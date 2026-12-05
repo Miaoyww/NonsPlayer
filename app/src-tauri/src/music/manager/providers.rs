@@ -681,8 +681,8 @@ impl AdapterManager {
             .metadata
             .expires_at_ms
             .map(|expiry| expiry.saturating_sub(now_ms()))
-            .unwrap_or(60_000)
-            .min(60_000);
+            .unwrap_or(PLAYBACK_TICKET_MAX_TTL_MS)
+            .min(PLAYBACK_TICKET_MAX_TTL_MS);
         diagnostic.stage("resource_expiry", "resource_expired_before_registration");
         if ttl == 0 {
             return Err(ErrorCode::DeadlineExceeded.into());

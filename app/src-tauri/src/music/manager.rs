@@ -211,6 +211,8 @@ impl ResourceTicket {
             .unwrap_or(u64::MAX)
     }
 }
+const PLAYBACK_TICKET_MAX_TTL_MS: u64 = 30 * 60 * 1000;
+
 impl AdapterManager {
     pub fn cancel_login(&self, source: &SourceId, key: &str) -> MusicResult<()> {
         let entry = self.entry(source)?;
@@ -1186,8 +1188,8 @@ impl AdapterManager {
             .metadata
             .expires_at_ms
             .map(|expiry| expiry.saturating_sub(now_ms()))
-            .unwrap_or(60_000)
-            .min(60_000);
+            .unwrap_or(PLAYBACK_TICKET_MAX_TTL_MS)
+            .min(PLAYBACK_TICKET_MAX_TTL_MS);
         if ttl == 0 {
             return Err(ErrorCode::DeadlineExceeded.into());
         }
@@ -2106,6 +2108,16 @@ mod tests {
                 .unwrap_err()
                 .code,
             ErrorCode::DeadlineExceeded
+        );
+    }
+    #[tokio::test]
+    async fn playback_ticket_default_lifetime_exceeds_one_minute_and_caps_at_thirty_minutes() {
+        let (manager, _, _) = setup(adapter(false));
+        let resource = manager.resolve_playback(&request(), 7).await.unwrap();
+        let remaining = resource.valid_for_ms();
+        assert!(
+            remaining > 60_000 && remaining <= PLAYBACK_TICKET_MAX_TTL_MS,
+            "unexpected playback ticket ttl: {remaining}ms"
         );
     }
     #[test]
