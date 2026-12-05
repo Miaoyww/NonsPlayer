@@ -8,6 +8,17 @@ use std::sync::mpsc::SyncSender;
 
 #[cfg(windows)]
 pub struct MediaControls {
+    requests: Option<SyncSender<SmtcRequest>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+enum SmtcRequest {
+    Update(Box<PlayerSnapshot>, SyncSender<AppResult<()>>),
+}
+
+#[cfg(windows)]
+struct SmtcInner {
     controls: windows::Media::SystemMediaTransportControls,
     button_token: i64,
     seek_token: i64,
@@ -17,6 +28,84 @@ pub struct MediaControls {
 #[cfg(windows)]
 impl MediaControls {
     pub fn new(hwnd: isize, sender: SyncSender<Command>) -> AppResult<Self> {
+        let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<AppResult<()>>(1);
+        let (req_tx, req_rx) = std::sync::mpsc::sync_channel::<SmtcRequest>(8);
+        let worker = std::thread::Builder::new()
+            .name("nons-smtc".into())
+            .spawn(move || {
+                use windows::Win32::System::Com::{
+                    CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
+                };
+                let coinit = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                if let Err(error) = coinit.ok() {
+                    let _ = init_tx.send(Err(format!("CoInitializeEx: {error}")));
+                    return;
+                }
+                let mut inner = match SmtcInner::new(hwnd, sender) {
+                    Ok(inner) => {
+                        let _ = init_tx.send(Ok(()));
+                        inner
+                    }
+                    Err(error) => {
+                        let _ = init_tx.send(Err(error));
+                        unsafe { CoUninitialize() };
+                        return;
+                    }
+                };
+                while let Ok(request) = req_rx.recv() {
+                    match request {
+                        SmtcRequest::Update(state, reply) => {
+                            let _ = reply.send(inner.update(&state));
+                        }
+                    }
+                }
+                drop(inner);
+                unsafe { CoUninitialize() };
+            })
+            .map_err(|error| format!("启动系统媒体控制线程失败：{error}"))?;
+        match init_rx.recv() {
+            Ok(Ok(())) => Ok(Self {
+                requests: Some(req_tx),
+                worker: Some(worker),
+            }),
+            Ok(Err(error)) => {
+                let _ = worker.join();
+                Err(error)
+            }
+            Err(_) => {
+                let _ = worker.join();
+                Err("系统媒体控制线程意外退出".into())
+            }
+        }
+    }
+
+    pub fn update(&mut self, state: &PlayerSnapshot) -> AppResult<()> {
+        let Some(requests) = &self.requests else {
+            return Err("系统媒体控制已停止".into());
+        };
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        requests
+            .send(SmtcRequest::Update(Box::new(state.clone()), reply_tx))
+            .map_err(|_| "系统媒体控制线程已断开".to_string())?;
+        reply_rx
+            .recv()
+            .map_err(|_| "系统媒体控制线程未响应".to_string())?
+    }
+}
+
+#[cfg(windows)]
+impl Drop for MediaControls {
+    fn drop(&mut self) {
+        self.requests.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(windows)]
+impl SmtcInner {
+    fn new(hwnd: isize, sender: SyncSender<Command>) -> AppResult<Self> {
         use windows::{
             core::factory,
             Foundation::TypedEventHandler,
@@ -25,19 +114,8 @@ impl MediaControls {
                 SystemMediaTransportControlsButton,
                 SystemMediaTransportControlsButtonPressedEventArgs,
             },
-            Win32::{
-                Foundation::HWND,
-                System::{
-                    Com::{CoInitializeEx, COINIT_MULTITHREADED},
-                    WinRT::ISystemMediaTransportControlsInterop,
-                },
-            },
+            Win32::{Foundation::HWND, System::WinRT::ISystemMediaTransportControlsInterop},
         };
-        unsafe {
-            CoInitializeEx(None, COINIT_MULTITHREADED)
-                .ok()
-                .map_err(|e| format!("CoInitializeEx: {e}"))?;
-        }
         let interop: ISystemMediaTransportControlsInterop =
             factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()
                 .map_err(|e| format!("factory: {e}"))?;
@@ -114,7 +192,7 @@ impl MediaControls {
         })
     }
 
-    pub fn update(&mut self, state: &PlayerSnapshot) -> AppResult<()> {
+    fn update(&mut self, state: &PlayerSnapshot) -> AppResult<()> {
         use windows::{
             core::HSTRING,
             Foundation::TimeSpan,
@@ -232,7 +310,7 @@ fn thumbnail(
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::thumbnail;
+    use super::{thumbnail, MediaControls};
 
     #[test]
     fn missing_cover_is_valid_metadata() {
@@ -250,10 +328,27 @@ mod tests {
         assert!(error.contains("0x80070002"), "{error}");
         unsafe { CoUninitialize() };
     }
+
+    #[test]
+    fn smtc_worker_does_not_conflict_with_sta_caller() {
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
+        let sta_init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let (sender, _) = std::sync::mpsc::sync_channel(1);
+        let error = MediaControls::new(0, sender).err().unwrap();
+        assert!(
+            !error.starts_with("CoInitializeEx"),
+            "SMTC worker should isolate MTA from STA caller: {error}"
+        );
+        if sta_init.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+    }
 }
 
 #[cfg(windows)]
-impl Drop for MediaControls {
+impl Drop for SmtcInner {
     fn drop(&mut self) {
         let _ = (self.controls.RemoveButtonPressed(self.button_token)).inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("smtc.shutdown.unsubscribe_buttons", error);
@@ -267,8 +362,6 @@ impl Drop for MediaControls {
         let _ = (self.controls.SetIsEnabled(false)).inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("smtc.shutdown.disable", error);
         });
-        // Controls are released after Drop; balancing COM while references remain
-        // would be premature. The owning thread exits immediately afterwards.
     }
 }
 
