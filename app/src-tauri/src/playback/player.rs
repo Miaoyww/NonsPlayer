@@ -566,11 +566,14 @@ impl Actor {
             return Ok(());
         }
         if feedback.kind == FeedbackKind::DeviceDefault {
+            #[cfg(not(target_os = "android"))]
+            {
+                self.state.position_ms =
+                    crate::audio::track_position(self.state.current(), feedback.position_ms);
+            }
             let result = self.select_device(None);
             #[cfg(not(target_os = "android"))]
             if let Err(error) = result {
-                self.state.position_ms =
-                    crate::audio::track_position(self.state.current(), feedback.position_ms);
                 return self.stop_with_output_error(error);
             }
             return result;
@@ -612,6 +615,7 @@ impl Actor {
                     PlaybackStatus::Paused
                 };
                 self.state.error = None;
+                self.resource_retry = None;
                 self.play_instance_id = uuid::Uuid::new_v4().to_string();
                 self.recorded_instance_id = None;
                 self.audio_engine
@@ -649,7 +653,6 @@ impl Actor {
             crate::audio::track_position(self.state.current(), feedback.position_ms);
         if self.state.position_ms >= 1000 && feedback.kind == FeedbackKind::Playing {
             self.failed_keys.clear();
-            self.resource_retry = None;
         }
         if feedback.duration_ms > 0 {
             self.state.duration_ms =
@@ -908,7 +911,6 @@ impl Actor {
                 | Command::WebReady(_)
         ) {
             self.failed_keys.clear();
-            self.resource_retry = None;
         }
 
         #[cfg(target_os = "android")]
@@ -1863,7 +1865,14 @@ impl Actor {
             .as_ref()
             .filter(|local| !std::path::Path::new(&local.path).is_file())
             .map(|_| "本地文件不存在或无法访问".to_owned());
-        let attempt = if next { self.next_attempts } else { 1 };
+        let retry = if next {
+            0
+        } else {
+            self.resource_retry
+                .as_ref()
+                .map_or(0, |(_, attempt)| *attempt)
+        };
+        let attempt = if next { self.next_attempts } else { retry + 1 };
         let sender = self.sender.clone();
         let app = self.app.clone();
         let quality = self
@@ -1889,6 +1898,9 @@ impl Actor {
             .as_deref()
             != Some("false");
         let task = tauri::async_runtime::spawn(async move {
+            if retry > 1 {
+                tokio::time::sleep(Duration::from_millis(150 * u64::from(retry - 1))).await;
+            }
             let started = Instant::now();
             let source_id = crate::infrastructure::diagnostics::field(track.source_id());
             let track_id = match &track.source {

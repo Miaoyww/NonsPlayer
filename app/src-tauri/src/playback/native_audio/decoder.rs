@@ -66,7 +66,9 @@ impl Decoder {
                             }
                             crate::model::TrackSource::Local { .. } => "local".into(),
                         };
-                        let retryable = is_retryable_playback_error(&error);
+                        let retryable = resolved.decoded_audio.is_none()
+                            && matches!(resolved.track.source, crate::model::TrackSource::Online { .. })
+                            && is_retryable_playback_error(&error);
                         let decoded_ms = if stats.source_rate == 0 {
                             0
                         } else {
@@ -205,8 +207,7 @@ pub(super) fn is_retryable_playback_error(error: &str) -> bool {
     error.contains("http error status: 403")
         || error.contains("http error status: 410")
         || error.contains("invalid data found when processing input")
-        || error.contains("ffmpeg error -5")
-        || error.contains("i/o error")
+        || error.contains("ffmpeg error -5:")
         || error.contains("http reconnect timeout")
         || error.contains("stream read timeout")
 }
