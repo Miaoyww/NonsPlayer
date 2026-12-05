@@ -114,6 +114,9 @@ struct StreamState {
     authority: String,
 }
 
+const UPSTREAM_CHUNK_BYTES: u64 = 1024 * 1024;
+const UPSTREAM_CHUNK_MAX_RETRIES: usize = 2;
+
 struct StreamAudit {
     status: u16,
     host: String,
@@ -569,41 +572,47 @@ async fn stream(
                     .filter(|url| *url != source.resolved.uri.as_str()),
             );
         }
-        let mut last = None;
-        for (index, url) in urls.iter().enumerate() {
-            let uri = url::Url::parse(url).map_err(|_| StatusCode::BAD_GATEWAY)?;
-            let mut upstream = state
-                .client
-                .request(request.method().clone(), uri)
-                .header(header::ACCEPT_ENCODING, "identity");
-            if let Some(resource) = &source.resource {
-                for (name, value) in resource.headers() {
-                    if let (Ok(name), Ok(value)) = (
-                        header::HeaderName::try_from(name),
-                        header::HeaderValue::try_from(value),
-                    ) {
-                        upstream = upstream.header(name, value);
-                    }
-                }
-            }
-            for name in [header::RANGE, header::IF_RANGE] {
-                if let Some(value) = request.headers().get(&name) {
-                    upstream = upstream.header(name, value);
-                }
-            }
-            let response = tokio::select! {
-                _ = cancelled.changed() => return Err(StatusCode::GONE),
-                result = upstream.send() => result.map_err(|_| StatusCode::BAD_GATEWAY)?,
-            };
-            if can_retry(response.status()) && index + 1 < urls.len() {
-                log::debug!(target: "nons::audio", "operation=audio_stream.retry index={index} status={}", response.status());
-                continue;
-            }
-            last = Some(response);
-            break;
-        }
-        let upstream = last.ok_or(StatusCode::BAD_GATEWAY)?;
+        let owned_urls: Vec<String> = urls.into_iter().map(str::to_owned).collect();
+        let chunked_target = (request.method() == axum::http::Method::GET)
+            .then_some(requested_range)
+            .flatten()
+            .filter(|(start, end)| {
+                end.is_none_or(|end| end.saturating_sub(*start) >= UPSTREAM_CHUNK_BYTES)
+            });
+        let initial_range = if let Some((start, end)) = chunked_target {
+            let first_end = start
+                .saturating_add(UPSTREAM_CHUNK_BYTES - 1)
+                .min(end.unwrap_or(u64::MAX));
+            header::HeaderValue::from_str(&format!("bytes={start}-{first_end}")).ok()
+        } else {
+            request.headers().get(header::RANGE).cloned()
+        };
+        let if_range = request.headers().get(header::IF_RANGE).cloned();
+        let upstream = fetch_upstream(
+            &state.client,
+            &owned_urls,
+            source.resource.as_ref(),
+            request.method(),
+            initial_range.as_ref(),
+            if_range.as_ref(),
+            &mut cancelled,
+        )
+        .await?;
         let upstream_url = upstream.url().clone();
+        let parsed_chunk = chunked_target
+            .filter(|_| upstream.status() == StatusCode::PARTIAL_CONTENT)
+            .and_then(|(req_start, req_end)| {
+                let (start, end, total) = upstream
+                    .headers()
+                    .get(header::CONTENT_RANGE)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(parse_content_range)?;
+                if start != req_start || total == 0 {
+                    return None;
+                }
+                let final_end = req_end.unwrap_or(total - 1).min(total - 1);
+                (end < final_end).then_some((req_start, final_end, total))
+            });
         let ignored_range = (upstream.status() == StatusCode::OK)
             .then_some(requested_range)
             .flatten()
@@ -644,13 +653,22 @@ async fn stream(
             header::ACCEPT_RANGES,
         ] {
             if let Some(value) = upstream.headers().get(&name) {
-                if ignored_range.is_some()
+                if (ignored_range.is_some() || parsed_chunk.is_some())
                     && matches!(name, header::CONTENT_LENGTH | header::CONTENT_RANGE)
                 {
                     continue;
                 }
                 response = response.header(name, value);
             }
+        }
+        if let Some((start, end, total)) = parsed_chunk {
+            response = response
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(
+                    header::CONTENT_RANGE,
+                    format!("bytes {start}-{end}/{total}"),
+                )
+                .header(header::CONTENT_LENGTH, end - start + 1);
         }
         if let Some((start, end, total)) = ignored_range {
             log::debug!(target: "nons::audio", "operation=audio_stream.range_restore status=200 start={start} end={end} total={total}");
@@ -696,6 +714,17 @@ async fn stream(
                 },
             );
             Body::from_stream(stream)
+        } else if let Some((start, final_end, _)) = parsed_chunk {
+            Body::from_stream(chunked_upstream_stream(
+                state.client.clone(),
+                owned_urls,
+                source.clone(),
+                if_range,
+                upstream,
+                start,
+                final_end,
+                upstream_url.host_str().unwrap_or("-").to_owned(),
+            ))
         } else {
             Body::from_stream(upstream.bytes_stream())
         };
@@ -802,11 +831,12 @@ async fn stream(
                         if let Some(audit) = &audit {
                             log::warn!(
                                 target: "nons::audio",
-                                "operation=audio_stream.body_error status={} host={} delivered_bytes={} expected_bytes={}",
+                                "operation=audio_stream.body_error status={} host={} delivered_bytes={} expected_bytes={} reason={}",
                                 audit.status,
                                 audit.host,
                                 delivered,
                                 audit.expected_bytes.map_or_else(|| "-".to_owned(), |bytes| bytes.to_string()),
+                                error,
                             );
                         }
                         Some((Err(error), (body, cancelled, permit, source, audit, delivered)))
@@ -841,6 +871,261 @@ async fn stream(
         },
     );
     Ok(Response::from_parts(parts, Body::from_stream(stream)))
+}
+
+async fn fetch_upstream(
+    client: &reqwest::Client,
+    urls: &[String],
+    resource: Option<&Arc<crate::music::manager::ResourceTicket>>,
+    method: &axum::http::Method,
+    range: Option<&header::HeaderValue>,
+    if_range: Option<&header::HeaderValue>,
+    cancelled: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<reqwest::Response, StatusCode> {
+    let mut last = None;
+    for (index, url) in urls.iter().enumerate() {
+        let uri = url::Url::parse(url).map_err(|_| StatusCode::BAD_GATEWAY)?;
+        let mut upstream = client
+            .request(method.clone(), uri)
+            .header(header::ACCEPT_ENCODING, "identity");
+        if let Some(resource) = resource {
+            for (name, value) in resource.headers() {
+                if let (Ok(name), Ok(value)) = (
+                    header::HeaderName::try_from(name),
+                    header::HeaderValue::try_from(value),
+                ) {
+                    upstream = upstream.header(name, value);
+                }
+            }
+        }
+        if let Some(value) = range {
+            upstream = upstream.header(header::RANGE, value);
+        }
+        if let Some(value) = if_range {
+            upstream = upstream.header(header::IF_RANGE, value);
+        }
+        let response = tokio::select! {
+            _ = cancelled.changed() => return Err(StatusCode::GONE),
+            result = upstream.send() => result.map_err(|_| StatusCode::BAD_GATEWAY)?,
+        };
+        if can_retry(response.status()) && index + 1 < urls.len() {
+            log::debug!(
+                target: "nons::audio",
+                "operation=audio_stream.retry index={index} status={}",
+                response.status()
+            );
+            continue;
+        }
+        last = Some(response);
+        break;
+    }
+    last.ok_or(StatusCode::BAD_GATEWAY)
+}
+
+struct ChunkedStreamState {
+    client: reqwest::Client,
+    urls: Vec<String>,
+    source: Arc<Source>,
+    cancelled: tokio::sync::watch::Receiver<bool>,
+    if_range: Option<header::HeaderValue>,
+    host: String,
+    current: Option<
+        std::pin::Pin<
+            Box<dyn futures_util::Stream<Item = Result<axum::body::Bytes, reqwest::Error>> + Send>,
+        >,
+    >,
+    next_offset: u64,
+    final_end: u64,
+    retries: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chunked_upstream_stream(
+    client: reqwest::Client,
+    urls: Vec<String>,
+    source: Arc<Source>,
+    if_range: Option<header::HeaderValue>,
+    first: reqwest::Response,
+    start: u64,
+    final_end: u64,
+    host: String,
+) -> impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send {
+    let cancelled = source.cancelled.subscribe();
+    let state = ChunkedStreamState {
+        client,
+        urls,
+        source,
+        cancelled,
+        if_range,
+        host,
+        current: Some(Box::pin(first.bytes_stream())),
+        next_offset: start,
+        final_end,
+        retries: 0,
+    };
+    futures_util::stream::unfold(state, |mut state| async move {
+        loop {
+            if state.next_offset > state.final_end {
+                return None;
+            }
+            if *state.cancelled.borrow() || !state.source.authorized() {
+                return None;
+            }
+            if let Some(current) = state.current.as_mut() {
+                let item = tokio::select! {
+                    _ = state.cancelled.changed() => return None,
+                    item = current.next() => item,
+                };
+                match item {
+                    Some(Ok(chunk)) => {
+                        if chunk.is_empty() {
+                            continue;
+                        }
+                        let remaining = state.final_end - state.next_offset + 1;
+                        let take = (chunk.len() as u64).min(remaining) as usize;
+                        state.next_offset = state.next_offset.saturating_add(take as u64);
+                        state.retries = 0;
+                        return Some((Ok(chunk.slice(..take)), state));
+                    }
+                    Some(Err(error)) => {
+                        state.current = None;
+                        log::warn!(
+                            target: "nons::audio",
+                            "operation=audio_stream.chunk_error host={} offset={} end={} retry={} reason={}",
+                            state.host,
+                            state.next_offset,
+                            state.final_end,
+                            state.retries,
+                            error,
+                        );
+                        if state.retries >= UPSTREAM_CHUNK_MAX_RETRIES {
+                            return Some((
+                                Err(std::io::Error::other(format!(
+                                    "上游音频分块读取失败：{error}"
+                                ))),
+                                state,
+                            ));
+                        }
+                        state.retries += 1;
+                        tokio::select! {
+                            _ = state.cancelled.changed() => return None,
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+                        }
+                    }
+                    None => {
+                        state.current = None;
+                        if state.next_offset > state.final_end {
+                            return None;
+                        }
+                    }
+                }
+            }
+            #[cfg(not(target_os = "android"))]
+            if let Some(error) = state.source.lease_error() {
+                log::warn!(
+                    target: "nons::audio",
+                    "operation=audio_stream.lease_rejected status=410 lease_age_ms={} lease_remaining_ms=0 reason={}",
+                    state.source.lease_age_ms(),
+                    error
+                );
+                return Some((Err(std::io::Error::other(error)), state));
+            }
+            let chunk_end = state
+                .next_offset
+                .saturating_add(UPSTREAM_CHUNK_BYTES - 1)
+                .min(state.final_end);
+            let range_header =
+                header::HeaderValue::from_str(&format!("bytes={}-{chunk_end}", state.next_offset))
+                    .ok();
+            match fetch_upstream(
+                &state.client,
+                &state.urls,
+                state.source.resource.as_ref(),
+                &axum::http::Method::GET,
+                range_header.as_ref(),
+                state.if_range.as_ref(),
+                &mut state.cancelled,
+            )
+            .await
+            {
+                Ok(response) if response.status() == StatusCode::PARTIAL_CONTENT => {
+                    let valid = response
+                        .headers()
+                        .get(header::CONTENT_RANGE)
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(parse_content_range)
+                        .is_some_and(|(start, _, _)| start == state.next_offset);
+                    if valid {
+                        state.current = Some(Box::pin(response.bytes_stream()));
+                        continue;
+                    }
+                    log::warn!(
+                        target: "nons::audio",
+                        "operation=audio_stream.chunk_range_mismatch host={} offset={}",
+                        state.host,
+                        state.next_offset,
+                    );
+                    return Some((Err(std::io::Error::other("上游音频分块范围不匹配")), state));
+                }
+                Ok(response) => {
+                    let status = response.status();
+                    log::warn!(
+                        target: "nons::audio",
+                        "operation=audio_stream.chunk_status host={} offset={} status={} retry={}",
+                        state.host,
+                        state.next_offset,
+                        status,
+                        state.retries,
+                    );
+                    if can_retry(status) && state.retries < UPSTREAM_CHUNK_MAX_RETRIES {
+                        state.retries += 1;
+                        tokio::select! {
+                            _ = state.cancelled.changed() => return None,
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+                        }
+                        continue;
+                    }
+                    return Some((
+                        Err(std::io::Error::other(format!(
+                            "HTTP error status: {}",
+                            status.as_u16()
+                        ))),
+                        state,
+                    ));
+                }
+                Err(status) => {
+                    if status == StatusCode::GONE {
+                        return None;
+                    }
+                    if state.retries < UPSTREAM_CHUNK_MAX_RETRIES {
+                        state.retries += 1;
+                        tokio::select! {
+                            _ = state.cancelled.changed() => return None,
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+                        }
+                        continue;
+                    }
+                    return Some((
+                        Err(std::io::Error::other(format!(
+                            "上游音频分块请求失败：{}",
+                            status.as_u16()
+                        ))),
+                        state,
+                    ));
+                }
+            }
+        }
+    })
+}
+
+fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
+    let rest = value.strip_prefix("bytes ")?;
+    let (range, total) = rest.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let start = start.parse().ok()?;
+    let end = end.parse().ok()?;
+    let total = total.parse().ok()?;
+    (start <= end && end < total).then_some((start, end, total))
 }
 
 fn requested_range(value: Option<&header::HeaderValue>) -> Option<(u64, Option<u64>)> {
@@ -1083,6 +1368,111 @@ mod tests {
         assert_eq!(response.headers()["content-range"], "bytes 4-7/10");
         assert!(response.headers().get("location").is_none());
         assert_eq!(response.bytes().await.unwrap().as_ref(), b"4567");
+        upstream.abort();
+    }
+
+    #[tokio::test]
+    async fn online_stream_chunks_open_ended_range_and_recovers_mid_stream_error() {
+        let total = (UPSTREAM_CHUNK_BYTES as usize) * 2 + 12345;
+        let payload = Arc::new(
+            (0..total)
+                .map(|index| (index % 251) as u8)
+                .collect::<Vec<_>>(),
+        );
+        let ranges = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let fail_second_once = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server_payload = payload.clone();
+        let server_ranges = ranges.clone();
+        let server_fail = fail_second_once.clone();
+        let upstream = tauri::async_runtime::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().fallback(move |request: Request| {
+                    let payload = server_payload.clone();
+                    let ranges = server_ranges.clone();
+                    let fail_second_once = server_fail.clone();
+                    async move {
+                        let header_str = request
+                            .headers()
+                            .get(header::RANGE)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned();
+                        ranges.lock().unwrap().push(header_str.clone());
+                        let (start, end) =
+                            requested_range(request.headers().get(header::RANGE)).unwrap();
+                        let end = end
+                            .unwrap_or(payload.len() as u64 - 1)
+                            .min(payload.len() as u64 - 1);
+                        let slice = payload[start as usize..=end as usize].to_vec();
+                        if start == UPSTREAM_CHUNK_BYTES
+                            && fail_second_once.swap(false, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            let first_half = axum::body::Bytes::from(slice[..1024].to_vec());
+                            let stream = futures_util::stream::iter(vec![
+                                Ok::<_, std::io::Error>(first_half),
+                                Err(std::io::Error::new(
+                                    std::io::ErrorKind::ConnectionReset,
+                                    "simulated reset",
+                                )),
+                            ]);
+                            return Response::builder()
+                                .status(206)
+                                .header(
+                                    "content-range",
+                                    format!("bytes {start}-{end}/{}", payload.len()),
+                                )
+                                .header("content-type", "audio/flac")
+                                .header("content-length", slice.len().to_string())
+                                .body(Body::from_stream(stream))
+                                .unwrap();
+                        }
+                        Response::builder()
+                            .status(206)
+                            .header(
+                                "content-range",
+                                format!("bytes {start}-{end}/{}", payload.len()),
+                            )
+                            .header("content-type", "audio/flac")
+                            .header("content-length", slice.len().to_string())
+                            .body(Body::from(slice))
+                            .unwrap()
+                    }
+                }),
+            )
+            .await
+            .unwrap();
+        });
+        let audio = WebAudio::new().unwrap();
+        let (cancelled, _) = tokio::sync::watch::channel(false);
+        *audio.streams.source.write().unwrap() = Some(Arc::new(Source {
+            token: "chunked".into(),
+            generation: 0,
+            resolved: resolved(format!("http://{address}/track.flac"), None),
+            resource: None,
+            cancelled,
+        }));
+        let response = reqwest::Client::new()
+            .get(format!("http://{}/chunked", audio.streams.authority))
+            .header("Range", "bytes=0-")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response.headers()["content-range"],
+            format!("bytes 0-{}/{total}", total - 1)
+        );
+        assert_eq!(response.headers()["content-length"], total.to_string());
+        let received = response.bytes().await.unwrap();
+        assert_eq!(received.as_ref(), payload.as_slice());
+        let recorded = ranges.lock().unwrap().clone();
+        assert!(
+            recorded.len() >= 4,
+            "expected chunked requests plus mid-stream retry, got {recorded:?}"
+        );
         upstream.abort();
     }
 
