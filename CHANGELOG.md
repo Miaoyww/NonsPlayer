@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 本地音乐与播放
+
+- Windows 系统媒体控制在独立线程运行，避免音频设备切换时的 COM 模式冲突。设备配置读取失败时短暂重试，自动切换时从实际播放进度恢复。
+- 桌面在线播放支持分段拉取和断流重试，资源租约上限延长至 30 分钟，减少长连接断流或租约过期时的播放中断。
+- 桌面在线播放遇到 `FFmpeg error -5: I/O error` 等可恢复的读取错误时，从原进度重新解析并播放。每次播放同一首歌时最多自动重试三次。
+
 ## [1.12.5] - 2026-11-24
 
 ![NonsPlayer v1.12.5 播放恢复与升级兼容修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.5/docs/release-assets/header.png)
