@@ -187,15 +187,21 @@ fn retry_position(state: &PlayerSnapshot, revision: u64, key: &str) -> Option<(u
     Some((state.index?, state.position_ms))
 }
 
+const MAX_RESOURCE_RETRIES: u8 = 3;
+
 fn resource_retry_allowed(
     retryable: bool,
     mode: Option<PlaybackMode>,
     current_key: Option<&str>,
-    retried_key: Option<&str>,
+    retried: Option<(&str, u8)>,
 ) -> bool {
     retryable
         && mode.is_some_and(|mode| mode != PlaybackMode::Local)
-        && current_key.is_some_and(|key| retried_key != Some(key))
+        && current_key.is_some_and(|key| {
+            retried
+                .filter(|(retried_key, _)| *retried_key == key)
+                .is_none_or(|(_, attempts)| attempts < MAX_RESOURCE_RETRIES)
+        })
 }
 
 fn prefers_local(
@@ -493,7 +499,7 @@ struct Actor {
     thumbar: Option<ThumbarControls>,
     desired_playing: bool,
     failed_keys: std::collections::HashSet<String>,
-    resource_retry: Option<String>,
+    resource_retry: Option<(String, u8)>,
     generation: Arc<AtomicU64>,
     prepared: Arc<Mutex<Option<Prepared>>>,
     current_job: Option<tauri::async_runtime::JoinHandle<()>>,
@@ -676,24 +682,31 @@ impl Actor {
                     .filter(|e| e.len() <= 256)
                     .unwrap_or_else(|| "无法解码或播放此音频".into());
                 let current_key = self.state.current().map(|track| track.key.clone());
+                let retried = self
+                    .resource_retry
+                    .as_ref()
+                    .map(|(key, attempts)| (key.as_str(), *attempts));
                 if resource_retry_allowed(
                     feedback.retryable,
                     self.state.playback_mode,
                     current_key.as_deref(),
-                    self.resource_retry.as_deref(),
+                    retried,
                 ) {
                     if let (Some(index), Some(track)) =
                         (self.state.index, self.state.current().cloned())
                     {
                         let position = self.state.position_ms;
                         let playing = self.desired_playing;
+                        let attempt = retried
+                            .filter(|(key, _)| *key == track.key.as_str())
+                            .map_or(1, |(_, attempts)| attempts.saturating_add(1));
                         log::warn!(
                             target: "nons::playback",
-                            "operation=playback_retry stage=start key={} position_ms={position} reason={}",
+                            "operation=playback_retry stage=start attempt={attempt} key={} position_ms={position} reason={}",
                             crate::infrastructure::diagnostics::field(&track.key),
                             crate::infrastructure::diagnostics::field(&error),
                         );
-                        self.resource_retry = Some(track.key);
+                        self.resource_retry = Some((track.key, attempt));
                         return self.load_at_internal(index, playing, position, true);
                     }
                 }
@@ -702,9 +715,11 @@ impl Actor {
                         .state
                         .playback_mode
                         .is_some_and(|mode| mode != PlaybackMode::Local)
-                    && current_key
-                        .as_deref()
-                        .is_some_and(|key| self.resource_retry.as_deref() == Some(key))
+                    && current_key.as_deref().is_some_and(|key| {
+                        retried.is_some_and(|(retried_key, attempts)| {
+                            retried_key == key && attempts >= MAX_RESOURCE_RETRIES
+                        })
+                    })
                 {
                     log::warn!(
                         target: "nons::playback",
@@ -2269,12 +2284,18 @@ mod tests {
     }
 
     #[test]
-    fn resource_retry_is_limited_to_stream_playback_and_one_attempt() {
+    fn resource_retry_is_limited_to_stream_playback_and_bounded_attempts() {
         assert!(resource_retry_allowed(
             true,
             Some(PlaybackMode::Stream),
             Some("track"),
             None,
+        ));
+        assert!(resource_retry_allowed(
+            true,
+            Some(PlaybackMode::Stream),
+            Some("track"),
+            Some(("track", MAX_RESOURCE_RETRIES - 1)),
         ));
         assert!(!resource_retry_allowed(
             true,
@@ -2286,7 +2307,7 @@ mod tests {
             true,
             Some(PlaybackMode::Stream),
             Some("track"),
-            Some("track"),
+            Some(("track", MAX_RESOURCE_RETRIES)),
         ));
         assert!(!resource_retry_allowed(
             false,

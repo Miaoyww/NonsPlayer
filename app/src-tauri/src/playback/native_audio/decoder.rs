@@ -205,6 +205,10 @@ pub(super) fn is_retryable_playback_error(error: &str) -> bool {
     error.contains("http error status: 403")
         || error.contains("http error status: 410")
         || error.contains("invalid data found when processing input")
+        || error.contains("ffmpeg error -5")
+        || error.contains("i/o error")
+        || error.contains("http reconnect timeout")
+        || error.contains("stream read timeout")
 }
 
 fn drain(
@@ -286,6 +290,10 @@ mod tests {
         assert!(is_retryable_playback_error(
             "音频解码失败：FFmpeg error -1094995529: Invalid data found when processing input"
         ));
+        assert!(is_retryable_playback_error(
+            "音频解码失败：FFmpeg error -5: I/O error"
+        ));
+        assert!(is_retryable_playback_error("HTTP reconnect timeout"));
         assert!(!is_retryable_playback_error(
             "打开在线音频失败：HTTP error: HTTP error status: 404"
         ));
