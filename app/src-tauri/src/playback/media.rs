@@ -8,13 +8,27 @@ use std::sync::mpsc::SyncSender;
 
 #[cfg(windows)]
 pub struct MediaControls {
-    requests: Option<SyncSender<SmtcRequest>>,
+    requests: Option<SyncSender<(SmtcSnapshot, SyncSender<AppResult<()>>)>>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
 #[cfg(windows)]
-enum SmtcRequest {
-    Update(Box<PlayerSnapshot>, SyncSender<AppResult<()>>),
+struct SmtcSnapshot {
+    status: PlaybackStatus,
+    can_next: bool,
+    can_previous: bool,
+    track: Option<SmtcTrack>,
+    duration_ms: u64,
+    position_ms: u64,
+}
+
+#[cfg(windows)]
+struct SmtcTrack {
+    key: String,
+    title: String,
+    artist: String,
+    album: String,
+    cover: String,
 }
 
 #[cfg(windows)]
@@ -29,7 +43,8 @@ struct SmtcInner {
 impl MediaControls {
     pub fn new(hwnd: isize, sender: SyncSender<Command>) -> AppResult<Self> {
         let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<AppResult<()>>(1);
-        let (req_tx, req_rx) = std::sync::mpsc::sync_channel::<SmtcRequest>(8);
+        let (req_tx, req_rx) =
+            std::sync::mpsc::sync_channel::<(SmtcSnapshot, SyncSender<AppResult<()>>)>(1);
         let worker = std::thread::Builder::new()
             .name("nons-smtc".into())
             .spawn(move || {
@@ -52,12 +67,8 @@ impl MediaControls {
                         return;
                     }
                 };
-                while let Ok(request) = req_rx.recv() {
-                    match request {
-                        SmtcRequest::Update(state, reply) => {
-                            let _ = reply.send(inner.update(&state));
-                        }
-                    }
+                while let Ok((state, reply)) = req_rx.recv() {
+                    let _ = reply.send(inner.update(&state));
                 }
                 drop(inner);
                 unsafe { CoUninitialize() };
@@ -84,8 +95,25 @@ impl MediaControls {
             return Err("系统媒体控制已停止".into());
         };
         let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        let snapshot = SmtcSnapshot {
+            status: state.status,
+            can_next: state.following(true).is_some(),
+            can_previous: state.previous().is_some(),
+            track: state.current().map(|track| SmtcTrack {
+                key: track.key.clone(),
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+                album: track.album.clone(),
+                cover: track
+                    .cover
+                    .url(nons_music_adapter_sdk::cover::CoverSize::Exlarge)
+                    .to_owned(),
+            }),
+            duration_ms: state.duration_ms,
+            position_ms: state.position_ms,
+        };
         requests
-            .send(SmtcRequest::Update(Box::new(state.clone()), reply_tx))
+            .send((snapshot, reply_tx))
             .map_err(|_| "系统媒体控制线程已断开".to_string())?;
         reply_rx
             .recv()
@@ -192,7 +220,7 @@ impl SmtcInner {
         })
     }
 
-    fn update(&mut self, state: &PlayerSnapshot) -> AppResult<()> {
+    fn update(&mut self, state: &SmtcSnapshot) -> AppResult<()> {
         use windows::{
             core::HSTRING,
             Foundation::TimeSpan,
@@ -212,12 +240,12 @@ impl SmtcInner {
             .SetPlaybackStatus(status)
             .map_err(|e| format!("SetPlaybackStatus: {e}"))?;
         controls
-            .SetIsNextEnabled(state.following(true).is_some())
+            .SetIsNextEnabled(state.can_next)
             .map_err(|e| format!("SetIsNextEnabled: {e}"))?;
         controls
-            .SetIsPreviousEnabled(state.previous().is_some())
+            .SetIsPreviousEnabled(state.can_previous)
             .map_err(|e| format!("SetIsPreviousEnabled: {e}"))?;
-        if let Some(track) = state.current() {
+        if let Some(track) = &state.track {
             if self.last_key.as_deref() != Some(&track.key) {
                 let updater = controls
                     .DisplayUpdater()
@@ -238,11 +266,8 @@ impl SmtcInner {
                 music
                     .SetAlbumTitle(&HSTRING::from(&track.album))
                     .map_err(|e| format!("SetAlbumTitle: {e}"))?;
-                let cover = track
-                    .cover
-                    .url(nons_music_adapter_sdk::cover::CoverSize::Exlarge);
                 // A missing cover is valid metadata, not a file with an empty path.
-                if let Some(thumbnail) = thumbnail(cover)? {
+                if let Some(thumbnail) = thumbnail(&track.cover)? {
                     updater
                         .SetThumbnail(&thumbnail)
                         .map_err(|e| format!("SetThumbnail: {e}"))?;
@@ -334,15 +359,15 @@ mod tests {
         use windows::Win32::System::Com::{
             CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
         };
-        let sta_init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let (sender, _) = std::sync::mpsc::sync_channel(1);
-        let error = MediaControls::new(0, sender).err().unwrap();
-        assert!(
-            !error.starts_with("CoInitializeEx"),
-            "SMTC worker should isolate MTA from STA caller: {error}"
-        );
-        if sta_init.is_ok() {
-            unsafe { CoUninitialize() };
+        let result = MediaControls::new(0, sender);
+        unsafe { CoUninitialize() };
+        if let Err(error) = result {
+            assert!(
+                !error.starts_with("CoInitializeEx"),
+                "SMTC worker should isolate MTA from STA caller: {error}"
+            );
         }
     }
 }
