@@ -10,6 +10,16 @@
 - 桌面在线播放支持分段拉取和断流重试，资源租约上限延长至 30 分钟，减少长连接断流或租约过期时的播放中断。
 - 桌面在线播放遇到 `FFmpeg error -5: I/O error` 等可恢复的读取错误时，从原进度重新解析并播放。每次播放同一首歌时最多自动重试三次。
 
+### 安装与使用提示
+
+- Windows x64 安装版可通过内置更新获取新版；便携版请完整解压 `Nons_1.12.6_windows_x64_portable.zip` 后运行 `Nons.exe`，并保留 `data/` 目录。系统需已有 Microsoft Edge WebView2 Runtime。
+- Linux x64 提供 AppImage 与 deb；Android 提供 ARM64 试用 APK。
+
+### 已知限制与发布验收
+
+- 本次未提供 macOS 构建；macOS 安装与基本播放尚未完成验收。Android 仍为 ARM64 试用版，正式移动端发布待后续完成。
+- 在线播放断流重试、音频设备切换和系统媒体控制恢复仍需使用 Windows 发布构建结合真实在线曲目与音频设备验证；自动化测试不替代这些验收。
+
 ## [1.12.5] - 2026-11-24
 
 ![NonsPlayer v1.12.5 播放恢复与升级兼容修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.5/docs/release-assets/header.png)
