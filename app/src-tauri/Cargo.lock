@@ -4347,7 +4347,7 @@ dependencies = [
 
 [[package]]
 name = "nons"
-version = "1.12.5"
+version = "1.12.6"
 dependencies = [
  "aes",
  "amll-lyric",

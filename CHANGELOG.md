@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.12.6] - 2026-12-06
+
+![NonsPlayer v1.12.6 在线播放与媒体控制稳定性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.6/docs/release-assets/header.png)
+
+NonsPlayer 1.12.6 在线播放与媒体控制稳定性修复。本次 Release 提供 **Windows x64、Linux x64、Android ARM64** 构建附件：Windows 提供 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，Android 提供 ARM64 试用 APK。
+
 ### 本地音乐与播放
 
 - Windows 系统媒体控制在独立线程运行，避免音频设备切换时的 COM 模式冲突。设备配置读取失败时短暂重试，自动切换时从实际播放进度恢复。
