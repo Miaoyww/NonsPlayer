@@ -20,11 +20,13 @@ pub(crate) fn output_devices() -> AppResult<Vec<OutputDevice>> {
     Ok(Vec::new())
 }
 
+pub(crate) use super::control::{Control, Feedback, FeedbackKind};
+
 #[cfg(target_os = "android")]
-pub(crate) use super::web_audio::{Control, Feedback, FeedbackKind, WebAudio as AudioEngine};
+pub(crate) use super::web_audio::WebAudio as AudioEngine;
 
 #[cfg(not(target_os = "android"))]
-pub(crate) use super::native_audio::{AudioEngine, Control, Feedback, FeedbackKind};
+pub(crate) use super::native_audio::AudioEngine;
 
 #[cfg(target_os = "android")]
 pub(crate) fn create(

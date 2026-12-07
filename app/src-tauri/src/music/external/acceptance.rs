@@ -760,29 +760,23 @@ async fn bilibili_component_live_pcdn_range_probe() {
                 .and_then(|value| value.to_str().ok())
         );
     }
-    let mut audio = crate::playback::web_audio::WebAudio::new().unwrap();
-    let local = audio
-        .install_source(
-            crate::model::ResolvedTrack {
-                decoded_audio: None,
-                uri: ticket.uri().into(),
-                quality: Some(ticket.quality().into()),
-                track: crate::model::Track::from_music(track.clone()).unwrap(),
-            },
-            Some(ticket),
-            false,
-            0,
+    let uri = ticket.uri().to_owned();
+    let headers = ticket.headers().to_vec();
+    tokio::task::spawn_blocking(move || {
+        let mut source = ffmpeg_audio::HttpAudioSource::new_with_request_options(
+            &uri,
+            ffmpeg_audio::HttpCancelHandle::new(),
+            &headers,
+            || true,
         )
         .unwrap();
-    tokio::task::spawn_blocking(move || {
-        let mut source = ffmpeg_audio::HttpAudioSource::new(&local).unwrap();
         let mut first = [0; 4096];
         std::io::Read::read_exact(&mut source, &mut first).unwrap();
         std::io::Seek::seek(&mut source, std::io::SeekFrom::Start(1_000_000)).unwrap();
         let mut second = [0; 4096];
         std::io::Read::read_exact(&mut source, &mut second).unwrap();
         eprintln!(
-            "proxy playback read {} + {} bytes",
+            "direct playback read {} + {} bytes",
             first.len(),
             second.len()
         );

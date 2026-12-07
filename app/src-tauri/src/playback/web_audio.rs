@@ -1,5 +1,10 @@
 //! Browser execution endpoint. Only the current opaque URL is exposed to the main WebView.
 //! Audio bodies stream with backpressure; no audio bytes enter IPC or a whole-file buffer.
+use super::control::{Control, Feedback};
+#[cfg(test)]
+use super::control::FeedbackKind;
+#[cfg(target_os = "android")]
+use super::control::{NextSource, emit_web_audio};
 use crate::model::{AppResult, ResolvedTrack};
 use axum::{
     body::Body,
@@ -9,67 +14,7 @@ use axum::{
     Router,
 };
 use futures_util::StreamExt;
-use serde::{Deserialize, Serialize};
 use std::sync::{Arc, RwLock};
-#[cfg(target_os = "android")]
-use tauri::Emitter;
-
-#[derive(Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Control {
-    pub serial: u64,
-    pub source: Option<String>,
-    pub seek_id: u64,
-    pub position_ms: u64,
-    pub start_ms: u64,
-    pub end_ms: Option<u64>,
-    pub playing: bool,
-    pub volume: f64,
-    pub fades: bool,
-    pub crossfade_ms: u32,
-    pub device_id: Option<String>,
-    pub next: Option<NextSource>,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NextSource {
-    pub source: String,
-    pub start_ms: u64,
-    pub end_ms: Option<u64>,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Feedback {
-    pub serial: u64,
-    pub sequence: u64,
-    pub kind: FeedbackKind,
-    pub position_ms: u64,
-    pub duration_ms: u64,
-    pub error: Option<String>,
-    #[serde(default)]
-    pub retryable: bool,
-    pub next_source: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum FeedbackKind {
-    Playing,
-    Paused,
-    Buffering,
-    Progress,
-    Ended,
-    Error,
-    Stopped,
-    Transition,
-    TransitionEnd,
-    PreloadError,
-    DeviceDefault,
-    #[cfg(not(target_os = "android"))]
-    DeviceError,
-}
 
 struct Source {
     token: String,
@@ -113,10 +58,6 @@ struct StreamState {
     requests: Arc<tokio::sync::Semaphore>,
     authority: String,
 }
-
-const UPSTREAM_CHUNK_BYTES: u64 = 1024 * 1024;
-const UPSTREAM_INITIAL_BYTES: u64 = 128 * 1024;
-const UPSTREAM_CHUNK_MAX_RETRIES: usize = 2;
 
 struct StreamAudit {
     status: u16,
@@ -194,8 +135,7 @@ impl WebAudio {
     pub fn emit(&mut self, app: &tauri::AppHandle) -> AppResult<()> {
         self.control.serial += 1;
         self.last_sequence = 0;
-        app.emit_to("main", "web-audio-control", &self.control)
-            .map_err(|e| e.to_string())
+        emit_web_audio(app, &self.control)
     }
 
     #[cfg(target_os = "android")]
@@ -224,65 +164,6 @@ impl WebAudio {
         {
             self.control.next = None;
             self.retired_until = None;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn install_source(
-        &mut self,
-        resolved: ResolvedTrack,
-        resource: super::engine::Resource,
-        secondary: bool,
-        generation: u64,
-    ) -> AppResult<String> {
-        let token = uuid::Uuid::new_v4().to_string();
-        let uri = format!("http://{}/{}", self.streams.authority, token);
-        let (cancelled, _) = tokio::sync::watch::channel(false);
-        let slot = if secondary {
-            &self.streams.secondary
-        } else {
-            &self.streams.source
-        };
-        if let Some(previous) = slot
-            .write()
-            .map_err(|_| "音频资源状态不可用")?
-            .replace(Arc::new(Source {
-                token,
-                generation,
-                resolved,
-                resource,
-                cancelled,
-            }))
-        {
-            let _ = previous.cancelled.send(true);
-        }
-        Ok(uri)
-    }
-
-    pub(super) fn promote_source(&mut self) -> AppResult<()> {
-        let mut current = self
-            .streams
-            .source
-            .write()
-            .map_err(|_| "音频资源状态不可用")?;
-        let mut next = self
-            .streams
-            .secondary
-            .write()
-            .map_err(|_| "音频资源状态不可用")?;
-        std::mem::swap(&mut *current, &mut *next);
-        Ok(())
-    }
-
-    pub(super) fn clear_current(&mut self) -> AppResult<()> {
-        if let Some(source) = self
-            .streams
-            .source
-            .write()
-            .map_err(|_| "音频资源状态不可用")?
-            .take()
-        {
-            let _ = source.cancelled.send(true);
         }
         Ok(())
     }
@@ -574,23 +455,9 @@ async fn stream(
             );
         }
         let owned_urls: Vec<String> = urls.into_iter().map(str::to_owned).collect();
-        let chunked_target = (!cfg!(target_os = "android")
-            && request.method() == axum::http::Method::GET)
-            .then_some(requested_range)
-            .flatten()
-            .filter(|(start, end)| {
-                end.is_none_or(|end| end.saturating_sub(*start) >= UPSTREAM_CHUNK_BYTES)
-            });
-        let initial_range = if let Some((start, end)) = chunked_target {
-            let first_end = start
-                .saturating_add(UPSTREAM_INITIAL_BYTES - 1)
-                .min(end.unwrap_or(u64::MAX));
-            header::HeaderValue::from_str(&format!("bytes={start}-{first_end}")).ok()
-        } else {
-            request.headers().get(header::RANGE).cloned()
-        };
+        let initial_range = request.headers().get(header::RANGE).cloned();
         let if_range = request.headers().get(header::IF_RANGE).cloned();
-        let (upstream, selected_url) = fetch_upstream(
+        let (upstream, _) = fetch_upstream(
             &state.client,
             &owned_urls,
             source.resource.as_ref(),
@@ -601,25 +468,6 @@ async fn stream(
         )
         .await?;
         let upstream_url = upstream.url().clone();
-        let parsed_chunk = match chunked_target {
-            Some((start, end)) if upstream.status() == StatusCode::PARTIAL_CONTENT => {
-                let Some((actual_start, actual_end, total)) = response_range(&upstream) else {
-                    log::warn!(target: "nons::audio", "operation=audio_stream.chunk_range_invalid offset={start}");
-                    return Err(StatusCode::BAD_GATEWAY);
-                };
-                let end = end.unwrap_or(total - 1).min(total - 1);
-                let initial_end = end.min(start.saturating_add(UPSTREAM_INITIAL_BYTES - 1));
-                if actual_start == start && actual_end == initial_end {
-                    Some((start, end, total))
-                } else if actual_start == start && actual_end == end {
-                    None
-                } else {
-                    log::warn!(target: "nons::audio", "operation=audio_stream.chunk_range_mismatch offset={start} actual_start={actual_start} actual_end={actual_end}");
-                    return Err(StatusCode::BAD_GATEWAY);
-                }
-            }
-            _ => None,
-        };
         let ignored_range = (upstream.status() == StatusCode::OK && if_range.is_none())
             .then_some(requested_range)
             .flatten()
@@ -660,25 +508,13 @@ async fn stream(
             header::ACCEPT_RANGES,
         ] {
             if let Some(value) = upstream.headers().get(&name) {
-                if parsed_chunk.is_some() && name == header::ACCEPT_RANGES {
-                    continue;
-                }
-                if (ignored_range.is_some() || parsed_chunk.is_some())
+                if ignored_range.is_some()
                     && matches!(name, header::CONTENT_LENGTH | header::CONTENT_RANGE)
                 {
                     continue;
                 }
                 response = response.header(name, value);
             }
-        }
-        if let Some((start, end, total)) = parsed_chunk {
-            response = response
-                .header(header::ACCEPT_RANGES, "bytes")
-                .header(
-                    header::CONTENT_RANGE,
-                    format!("bytes {start}-{end}/{total}"),
-                )
-                .header(header::CONTENT_LENGTH, end - start + 1);
         }
         if let Some((start, end, total)) = ignored_range {
             log::debug!(target: "nons::audio", "operation=audio_stream.range_restore status=200 start={start} end={end} total={total}");
@@ -724,25 +560,6 @@ async fn stream(
                 },
             );
             Body::from_stream(stream)
-        } else if let Some((start, final_end, total)) = parsed_chunk {
-            let validator = representation_validator(&upstream);
-            let chunks = ChunkedStream {
-                client: state.client.clone(),
-                urls: [owned_urls[selected_url].clone()],
-                source: source.clone(),
-                cancelled: source.cancelled.subscribe(),
-                if_range,
-                validator,
-                host: upstream_url.host_str().unwrap_or("-").to_owned(),
-                first: Some(upstream),
-                offset: start,
-                final_end,
-                total,
-            };
-            Body::from_stream(futures_util::stream::try_unfold(
-                chunks,
-                ChunkedStream::next,
-            ))
         } else {
             Body::from_stream(upstream.bytes_stream())
         };
@@ -948,176 +765,6 @@ async fn fetch_upstream(
         return Ok((response, index));
     }
     Err(StatusCode::BAD_GATEWAY)
-}
-
-struct ChunkedStream {
-    client: reqwest::Client,
-    urls: [String; 1],
-    source: Arc<Source>,
-    cancelled: tokio::sync::watch::Receiver<bool>,
-    if_range: Option<header::HeaderValue>,
-    validator: Option<(header::HeaderName, header::HeaderValue)>,
-    host: String,
-    first: Option<reqwest::Response>,
-    offset: u64,
-    final_end: u64,
-    total: u64,
-}
-
-impl ChunkedStream {
-    async fn next(mut self) -> std::io::Result<Option<(axum::body::Bytes, Self)>> {
-        if self.offset > self.final_end {
-            return Ok(None);
-        }
-        let start = self.offset;
-        let limit = if self.first.is_some() {
-            UPSTREAM_INITIAL_BYTES
-        } else {
-            UPSTREAM_CHUNK_BYTES
-        };
-        let end = self.final_end.min(start.saturating_add(limit - 1));
-        let range = header::HeaderValue::from_str(&format!("bytes={start}-{end}"))
-            .map_err(std::io::Error::other)?;
-        for attempt in 0..=UPSTREAM_CHUNK_MAX_RETRIES {
-            if *self.cancelled.borrow() || !self.source.authorized() {
-                return Ok(None);
-            }
-            #[cfg(not(target_os = "android"))]
-            if let Some(error) = self.source.lease_error() {
-                log::warn!(
-                    target: "nons::audio",
-                    "operation=audio_stream.lease_rejected status=410 lease_age_ms={} lease_remaining_ms=0 reason={}",
-                    self.source.lease_age_ms(),
-                    error
-                );
-                return Err(std::io::Error::other(error));
-            }
-            let response = match self.first.take() {
-                Some(response) => Ok(response),
-                None => fetch_upstream(
-                    &self.client,
-                    &self.urls,
-                    self.source.resource.as_ref(),
-                    &axum::http::Method::GET,
-                    Some(&range),
-                    self.if_range
-                        .as_ref()
-                        .or(self.validator.as_ref().map(|(_, value)| value)),
-                    &mut self.cancelled,
-                )
-                .await
-                .map(|(response, _)| response),
-            };
-            let (error, retryable) = match response {
-                Ok(response) if response.status() == StatusCode::PARTIAL_CONTENT => {
-                    if response_range(&response) != Some((start, end, self.total))
-                        || self.validator.as_ref().is_some_and(|(name, value)| {
-                            response.headers().get(name) != Some(value)
-                        })
-                    {
-                        return Err(std::io::Error::other("上游音频分块范围或资源标识已变化"));
-                    }
-                    let body = tokio::select! {
-                        _ = self.cancelled.changed() => return Ok(None),
-                        body = read_chunk(response, (end - start + 1) as usize) => body,
-                    };
-                    match body {
-                        Ok(bytes) => {
-                            self.offset = end + 1;
-                            return Ok(Some((bytes, self)));
-                        }
-                        Err(error) => (error, true),
-                    }
-                }
-                Ok(response) => {
-                    let status = response.status();
-                    (
-                        std::io::Error::other(format!("HTTP error status: {}", status.as_u16())),
-                        matches!(status.as_u16(), 408 | 429 | 500..=599),
-                    )
-                }
-                Err(StatusCode::GONE) => return Ok(None),
-                Err(status) => (
-                    std::io::Error::other(format!("HTTP error status: {}", status.as_u16())),
-                    true,
-                ),
-            };
-            log::warn!(
-                target: "nons::audio",
-                "operation=audio_stream.chunk_error host={} offset={start} end={end} attempt={} reason={}",
-                self.host,
-                attempt + 1,
-                crate::infrastructure::diagnostics::field(&error.to_string()),
-            );
-            if !retryable || attempt == UPSTREAM_CHUNK_MAX_RETRIES {
-                return Err(error);
-            }
-            tokio::select! {
-                _ = self.cancelled.changed() => return Ok(None),
-                _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
-            }
-        }
-        unreachable!()
-    }
-}
-
-async fn read_chunk(
-    mut response: reqwest::Response,
-    length: usize,
-) -> std::io::Result<axum::body::Bytes> {
-    let mut bytes = Vec::with_capacity(length);
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| std::io::Error::other(error.without_url()))?
-    {
-        if chunk.len() > length - bytes.len() {
-            return Err(std::io::Error::other("上游音频分块超过声明长度"));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    if bytes.len() != length {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::UnexpectedEof,
-            format!("上游音频分块只收到 {}/{length} 字节", bytes.len()),
-        ));
-    }
-    Ok(bytes.into())
-}
-
-fn representation_validator(
-    response: &reqwest::Response,
-) -> Option<(header::HeaderName, header::HeaderValue)> {
-    let headers = response.headers();
-    if let Some(etag) = headers
-        .get(header::ETAG)
-        .filter(|value| value.as_bytes().starts_with(b"\""))
-    {
-        Some((header::ETAG, etag.clone()))
-    } else {
-        headers
-            .get(header::LAST_MODIFIED)
-            .map(|value| (header::LAST_MODIFIED, value.clone()))
-    }
-}
-
-fn response_range(response: &reqwest::Response) -> Option<(u64, u64, u64)> {
-    response
-        .headers()
-        .get(header::CONTENT_RANGE)?
-        .to_str()
-        .ok()
-        .and_then(parse_content_range)
-}
-
-fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
-    let rest = value.strip_prefix("bytes ")?;
-    let (range, total) = rest.split_once('/')?;
-    let (start, end) = range.split_once('-')?;
-    let start = start.parse().ok()?;
-    let end = end.parse().ok()?;
-    let total = total.parse().ok()?;
-    (start <= end && end < total).then_some((start, end, total))
 }
 
 fn requested_range(value: Option<&header::HeaderValue>) -> Option<(u64, Option<u64>)> {
@@ -1365,103 +1012,6 @@ mod tests {
         assert_eq!(response.headers()["content-range"], "bytes 4-7/10");
         assert!(response.headers().get("location").is_none());
         assert_eq!(response.bytes().await.unwrap().as_ref(), b"4567");
-        upstream.abort();
-    }
-
-    #[tokio::test]
-    async fn online_stream_chunks_open_ended_range_and_recovers_mid_stream_error() {
-        let total = (UPSTREAM_CHUNK_BYTES as usize) * 2 + 12345;
-        let payload = Arc::new(
-            (0..total)
-                .map(|index| (index % 251) as u8)
-                .collect::<Vec<_>>(),
-        );
-        let ranges = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let fail_second_once = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server_payload = payload.clone();
-        let server_ranges = ranges.clone();
-        let server_fail = fail_second_once.clone();
-        let upstream = tauri::async_runtime::spawn(async move {
-            axum::serve(
-                listener,
-                Router::new().fallback(move |request: Request| {
-                    let payload = server_payload.clone();
-                    let ranges = server_ranges.clone();
-                    let fail_second_once = server_fail.clone();
-                    async move {
-                        let header_str = request
-                            .headers()
-                            .get(header::RANGE)
-                            .and_then(|v| v.to_str().ok())
-                            .unwrap_or("")
-                            .to_owned();
-                        ranges.lock().unwrap().push(header_str.clone());
-                        let (start, end) =
-                            requested_range(request.headers().get(header::RANGE)).unwrap();
-                        let end = end
-                            .unwrap_or(payload.len() as u64 - 1)
-                            .min(payload.len() as u64 - 1);
-                        let slice = payload[start as usize..=end as usize].to_vec();
-                        if start == UPSTREAM_INITIAL_BYTES
-                            && fail_second_once.swap(false, std::sync::atomic::Ordering::AcqRel)
-                        {
-                            return Response::builder()
-                                .status(206)
-                                .header(
-                                    "content-range",
-                                    format!("bytes {start}-{end}/{}", payload.len()),
-                                )
-                                .header("content-type", "audio/flac")
-                                .body(Body::from(slice[..1024].to_vec()))
-                                .unwrap();
-                        }
-                        Response::builder()
-                            .status(206)
-                            .header(
-                                "content-range",
-                                format!("bytes {start}-{end}/{}", payload.len()),
-                            )
-                            .header("content-type", "audio/flac")
-                            .header("content-length", slice.len().to_string())
-                            .body(Body::from(slice))
-                            .unwrap()
-                    }
-                }),
-            )
-            .await
-            .unwrap();
-        });
-        let audio = WebAudio::new().unwrap();
-        let (cancelled, _) = tokio::sync::watch::channel(false);
-        *audio.streams.source.write().unwrap() = Some(Arc::new(Source {
-            token: "chunked".into(),
-            generation: 0,
-            resolved: resolved(format!("http://{address}/track.flac"), None),
-            resource: None,
-            cancelled,
-        }));
-        let response = reqwest::Client::new()
-            .get(format!("http://{}/chunked", audio.streams.authority))
-            .header("Range", "bytes=0-")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
-        assert_eq!(
-            response.headers()["content-range"],
-            format!("bytes 0-{}/{total}", total - 1)
-        );
-        assert_eq!(response.headers()["content-length"], total.to_string());
-        let received = response.bytes().await.unwrap();
-        assert_eq!(received.as_ref(), payload.as_slice());
-        let recorded = ranges.lock().unwrap().clone();
-        let first_end = UPSTREAM_INITIAL_BYTES - 1;
-        let second_end = first_end + UPSTREAM_CHUNK_BYTES;
-        let second_range = format!("bytes={UPSTREAM_INITIAL_BYTES}-{second_end}");
-        assert_eq!(recorded[0], format!("bytes=0-{first_end}"));
-        assert_eq!(recorded[1..3], [second_range.clone(), second_range]);
         upstream.abort();
     }
 

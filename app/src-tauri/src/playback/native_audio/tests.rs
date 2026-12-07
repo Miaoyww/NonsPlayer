@@ -49,8 +49,46 @@ fn resolved(file: Arc<tempfile::NamedTempFile>) -> ResolvedTrack {
     }
 }
 
+fn online(uri: String) -> ResolvedTrack {
+    ResolvedTrack {
+        uri,
+        decoded_audio: None,
+        quality: None,
+        track: Track {
+            key: "test".into(),
+            title: "test".into(),
+            aliases: vec![],
+            artist: "test".into(),
+            artists: vec![],
+            album: String::new(),
+            duration_ms: 500,
+            cover: String::new().into(),
+            source: TrackSource::Online {
+                track: Box::new(nons_music_adapter_sdk::identity::MusicTrack {
+                    reference: nons_music_adapter_sdk::identity::EntityRef {
+                        source: "test".to_owned().try_into().unwrap(),
+                        kind: nons_music_adapter_sdk::identity::EntityKind::Track,
+                        id: "1".to_owned().try_into().unwrap(),
+                    },
+                    title: "test".into(),
+                    aliases: vec![],
+                    artist: "test".into(),
+                    artists: vec![],
+                    album: String::new(),
+                    album_reference: None,
+                    duration_ms: 500,
+                    cover: Default::default(),
+                    associations: vec![],
+                    lyric_identifiers: vec![],
+                    unavailable_reason: None,
+                }),
+            },
+        },
+    }
+}
+
 fn decode_all(resolved: ResolvedTrack, rate: u32, channels: usize, position: u64) -> Vec<f32> {
-    let decoder = Decoder::spawn(resolved, String::new(), rate, channels, position).unwrap();
+    let decoder = Decoder::spawn(resolved, rate, channels, position).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut samples = Vec::new();
     loop {
@@ -78,7 +116,7 @@ fn decoder_failure_is_preserved_for_playback_feedback() {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(b"not an audio file").unwrap();
     file.flush().unwrap();
-    let decoder = Decoder::spawn(resolved(Arc::new(file)), String::new(), 48000, 2, 0).unwrap();
+    let decoder = Decoder::spawn(resolved(Arc::new(file)), 48000, 2, 0).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !decoder.buffer.done.load(Ordering::Acquire) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
@@ -150,7 +188,7 @@ fn cue_seek_and_end_are_enforced_at_the_pcm_boundary() {
 #[test]
 fn stalled_decoder_has_bounded_memory_and_stop_releases_full_buffer() {
     let decoder =
-        Decoder::spawn(resolved(wave(48000, 2, 96_000)), String::new(), 48000, 2, 0).unwrap();
+        Decoder::spawn(resolved(wave(48000, 2, 96_000)), 48000, 2, 0).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     while !decoder.buffer.samples.is_full() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
@@ -332,9 +370,9 @@ fn output_failure_is_distinct_from_decode_failure_and_early_eof_waits_for_outgoi
 #[test]
 fn preload_reuses_decoded_pcm_and_poll_promotes_before_reporting_the_next_clock() {
     let mut engine = AudioEngine::new().unwrap();
-    let first = Decoder::spawn(resolved(wave(48000, 2, 9600)), String::new(), 48000, 2, 0).unwrap();
+    let first = Decoder::spawn(resolved(wave(48000, 2, 9600)), 48000, 2, 0).unwrap();
     let second =
-        Decoder::spawn(resolved(wave(48000, 2, 9600)), String::new(), 48000, 2, 0).unwrap();
+        Decoder::spawn(resolved(wave(48000, 2, 9600)), 48000, 2, 0).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     while (!first.buffer.done.load(Ordering::Acquire)
         || !second.buffer.done.load(Ordering::Acquire))
@@ -450,6 +488,8 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
     let bytes = Arc::new(std::fs::read(file.path()).unwrap());
     let requests = Arc::new(AtomicU64::new(0));
     let observed = requests.clone();
+    let bounded = Arc::new(AtomicU64::new(0));
+    let bounded_requests = bounded.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let upstream = tokio::spawn(async move {
@@ -458,6 +498,7 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
             Router::new().fallback(move |request: Request<Body>| {
                 let bytes = bytes.clone();
                 let requests = observed.clone();
+                let bounded_requests = bounded_requests.clone();
                 async move {
                     requests.fetch_add(1, Ordering::Relaxed);
                     assert_eq!(
@@ -468,14 +509,14 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
                         std::future::pending::<()>().await;
                     }
                     let range = request.headers().get("range").unwrap().to_str().unwrap();
-                    let mut parts = range.strip_prefix("bytes=").unwrap().split('-');
-                    let start: usize = parts.next().unwrap().parse().unwrap();
-                    let end = parts
-                        .next()
-                        .filter(|end| !end.is_empty())
-                        .map(|end| end.parse::<usize>().unwrap())
-                        .unwrap_or(bytes.len() - 1)
-                        .min(bytes.len() - 1);
+                    // Model a source that serves open-ended reads but ignores bounded ranges.
+                    let Some(start) = range.strip_prefix("bytes=").unwrap().strip_suffix('-')
+                    else {
+                        bounded_requests.fetch_add(1, Ordering::Relaxed);
+                        return Response::new(Body::from(bytes.as_ref().clone()));
+                    };
+                    let start: usize = start.parse().unwrap();
+                    let end = bytes.len() - 1;
                     Response::builder()
                         .status(StatusCode::PARTIAL_CONTENT)
                         .header(
@@ -491,39 +532,14 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
         .await
         .unwrap();
     });
-    let mut transport = WebAudio::new().unwrap();
-    let mut source = resolved(file);
-    source.decoded_audio = None;
-    source.uri = format!("http://{address}/audio");
-    source.track.source = TrackSource::Online {
-        track: Box::new(nons_music_adapter_sdk::identity::MusicTrack {
-            reference: nons_music_adapter_sdk::identity::EntityRef {
-                source: "test".to_owned().try_into().unwrap(),
-                kind: nons_music_adapter_sdk::identity::EntityKind::Track,
-                id: "1".to_owned().try_into().unwrap(),
-            },
-            title: "test".into(),
-            aliases: vec![],
-            artist: "test".into(),
-            artists: vec![],
-            album: String::new(),
-            album_reference: None,
-            duration_ms: 500,
-            cover: Default::default(),
-            associations: vec![],
-            lyric_identifiers: vec![],
-            unavailable_reason: None,
-        }),
-    };
+    let source = online(format!("http://{address}/audio"));
     let ticket = crate::music::manager::ResourceTicket::for_audio_test(
         source.uri.clone(),
         vec![("Authorization".into(), "Bearer audio-fixture".into())],
     );
-    let uri = transport
-        .install_source(source.clone(), Some(ticket.clone()), false, 0)
-        .unwrap();
     let shared = tokio::task::spawn_blocking(move || {
-        let decoder = Decoder::spawn(source, uri, 48000, 2, 137).unwrap();
+        let decoder =
+            Decoder::spawn_with_resource(source, 48000, 2, 137, Some(ticket), 0).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         while !decoder.buffer.done.load(Ordering::Acquire) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
@@ -544,17 +560,12 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
     .unwrap();
     assert!(shared.done.load(Ordering::Acquire));
     assert!(requests.load(Ordering::Relaxed) > 0);
+    assert_eq!(bounded.load(Ordering::Relaxed), 0);
     let mut hung = resolved(wave(48000, 2, 100));
     hung.decoded_audio = None;
     hung.uri = format!("http://{address}/hang");
-    let uri = transport
-        .install_source(hung, Some(ticket), true, 0)
-        .unwrap();
-    let buffer = buffer::Buffer::new(48000, 2, 0);
-    let handle = buffer.cancel.clone();
-    let probe = tokio::task::spawn_blocking(move || {
-        ffmpeg_audio::HttpAudioSource::new_with_cancel_handle(&uri, handle).is_err()
-    });
+    let decoder =
+        Decoder::spawn_with_resource(hung, 48000, 2, 0, None, 0).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     let before = requests.load(Ordering::Relaxed);
     while requests.load(Ordering::Relaxed) == before && Instant::now() < deadline {
@@ -565,13 +576,31 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
         "hung probe did not reach the upstream"
     );
     let start = Instant::now();
-    buffer.stop();
-    assert!(tokio::time::timeout(Duration::from_millis(500), probe)
-        .await
-        .unwrap()
-        .unwrap());
+    decoder.buffer.stop();
+    while !decoder.buffer.done.load(Ordering::Acquire) && start.elapsed() < Duration::from_millis(500)
+    {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(decoder.buffer.done.load(Ordering::Acquire));
     assert!(start.elapsed() < Duration::from_millis(500));
     upstream.abort();
+}
+
+#[tokio::test]
+async fn expired_online_lease_fails_instead_of_streaming() {
+    let uri = "http://127.0.0.1:1/audio".to_owned();
+    let ticket = crate::music::manager::ResourceTicket::for_audio_test_expired(uri.clone());
+    let decoder = Decoder::spawn_with_resource(online(uri), 48000, 2, 0, Some(ticket), 0)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !decoder.buffer.done.load(Ordering::Acquire) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(decoder.buffer.done.load(Ordering::Acquire));
+    assert!(decoder.buffer.failed.load(Ordering::Acquire));
+    assert!(decoder.buffer.failure_retryable.load(Ordering::Acquire));
+    let error = decoder.buffer.error.lock().unwrap().clone().unwrap();
+    assert!(error.contains("410"), "{error}");
 }
 
 #[test]

@@ -97,7 +97,7 @@ tauri-plugin-android-fs = { version = "=30.2.0", default-features = false }
 [target.'cfg(not(target_os = "android"))'.dependencies]
 amll-lyric = { version = "0.3", default-features = false, features = ["lrc", "qrc", "yrc"] }
 ttml_processor = { path = "vendor/ttml_processor" }
-ffmpeg_audio = { version = "0.3.1", default-features = false, features = ["http", "tracing"] }
+ffmpeg_audio = { git = "https://github.com/Miaoyww/ffmpeg-audio.git", branch = "main", default-features = false, features = ["http", "tracing"] }
 cpal = { version = "0.18.2", default-features = false, features = ["pipewire", "pulseaudio"] }
 crossbeam-queue = "0.3.14"
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
