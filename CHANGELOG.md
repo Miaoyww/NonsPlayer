@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 歌词与界面
+
+- 修复 Linux 上打开或在启动时恢复已锁定的桌面歌词可能导致应用崩溃的问题。
+
 ## [1.12.6] - 2026-12-06
 
 ![NonsPlayer v1.12.6 在线播放与媒体控制稳定性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.6/docs/release-assets/header.png)

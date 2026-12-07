@@ -305,7 +305,11 @@ fn build(app: &AppHandle) -> AppResult<WebviewWindow> {
             .set_position(position)
             .map_err(|error| error.to_string())?;
     }
+    // GTK creates the native window on show. Tao needs it for click-through.
+    #[cfg(target_os = "linux")]
+    window.show().map_err(|error| error.to_string())?;
     set_window_lock(&window, locked)?;
+    #[cfg(not(target_os = "linux"))]
     window.show().map_err(|error| error.to_string())?;
     Ok(window)
 }
