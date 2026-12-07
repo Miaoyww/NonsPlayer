@@ -56,9 +56,9 @@ export function PlaybackPage() {
     const fetchDevices = android
       ? import('@/features/playback/audio/audio-output').then(async (module) => {
           if (disposed) return []
-          const supported = module.browserOutput().supportsDevices
+          const supported = module.browserOutput(reportCaughtError).supportsDevices
           if (!disposed) setBrowserDevicesSupported(supported)
-          return module.browserOutputDevices()
+          return module.browserOutputDevices(reportCaughtError)
         })
       : nativeCall<OutputDevice[]>('player_devices').then((value) => {
           if (!disposed) setBrowserDevicesSupported(true)
@@ -261,7 +261,7 @@ export function PlaybackPage() {
                 void (
                   android
                     ? import('@/features/playback/audio/audio-output').then((module) =>
-                        module.browserOutputDevices()
+                        module.browserOutputDevices(reportCaughtError)
                       )
                     : nativeCall<OutputDevice[]>('player_devices')
                 )
@@ -278,11 +278,11 @@ export function PlaybackPage() {
                 const module = android
                   ? await import('@/features/playback/audio/audio-output')
                   : undefined
-                if (module) await module.selectBrowserOutput(deviceId)
+                if (module) await module.selectBrowserOutput(deviceId, reportCaughtError)
                 try {
                   await nativeCall('player_device', { deviceId })
                 } catch (cause) {
-                  if (module) await module.selectBrowserOutput(state.deviceId)
+                  if (module) await module.selectBrowserOutput(state.deviceId, reportCaughtError)
                   throw cause
                 }
               })()
@@ -324,16 +324,19 @@ export function PlaybackPage() {
                   .call(navigator.mediaDevices)
                   .then(async (selected) => {
                     const module = await import('@/features/playback/audio/audio-output')
-                    await module.selectBrowserOutput(selected.deviceId)
+                    await module.selectBrowserOutput(selected.deviceId, reportCaughtError)
                     try {
                       await nativeCall('player_device', { deviceId: selected.deviceId })
                     } catch (cause) {
-                      await module.selectBrowserOutput(state.deviceId)
+                      await module.selectBrowserOutput(state.deviceId, reportCaughtError)
                       throw cause
                     }
-                    setDevices(await module.browserOutputDevices())
+                    setDevices(await module.browserOutputDevices(reportCaughtError))
                   })
-                  .catch((cause) => setError(errorText(cause)))
+                  .catch((cause) => {
+                    reportCaughtError('playback.output.choose', cause)
+                    setError(errorText(cause))
+                  })
                   .finally(() => setSwitching(false))
               }}
             >

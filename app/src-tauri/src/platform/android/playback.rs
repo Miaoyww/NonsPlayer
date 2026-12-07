@@ -74,6 +74,88 @@ struct Request {
     #[serde(default)]
     liked: Option<bool>,
 }
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+enum DiagnosticEvent {
+    Diagnostic {
+        operation: DiagnosticOperation,
+        exception: String,
+        cause: Option<String>,
+    },
+}
+
+#[derive(Deserialize)]
+enum DiagnosticOperation {
+    #[serde(rename = "android.artwork.load")]
+    ArtworkLoad,
+    #[serde(rename = "android.media_command.result")]
+    MediaCommandResult,
+    #[serde(rename = "android.playback.update")]
+    PlaybackUpdate,
+    #[serde(rename = "android.credentials.access")]
+    Credentials,
+}
+
+fn diagnostic_type(exception: &str) -> &str {
+    match exception {
+        "AEADBadTagException"
+        | "CancellationException"
+        | "ErrnoException"
+        | "ExecutionException"
+        | "FileNotFoundException"
+        | "ForegroundServiceStartNotAllowedException"
+        | "IOException"
+        | "IllegalArgumentException"
+        | "IllegalStateException"
+        | "InterruptedException"
+        | "InvalidKeyException"
+        | "KeyStoreException"
+        | "RejectedExecutionException"
+        | "SecurityException"
+        | "UnrecoverableKeyException" => exception,
+        _ => "Exception",
+    }
+}
+
+fn log_diagnostic(event: DiagnosticEvent) {
+    let DiagnosticEvent::Diagnostic {
+        operation,
+        exception,
+        cause,
+    } = event;
+    let exception = diagnostic_type(&exception);
+    let (operation, impact, level) = match operation {
+        DiagnosticOperation::ArtworkLoad => (
+            "android.artwork.load",
+            "artwork_not_updated",
+            if exception == "RejectedExecutionException" {
+                log::Level::Info
+            } else {
+                log::Level::Warn
+            },
+        ),
+        DiagnosticOperation::MediaCommandResult => (
+            "android.media_command.result",
+            "media_command_failed",
+            log::Level::Warn,
+        ),
+        DiagnosticOperation::PlaybackUpdate => (
+            "android.playback.update",
+            "playback_update_rejected",
+            log::Level::Error,
+        ),
+        DiagnosticOperation::Credentials => (
+            "android.credentials.access",
+            "credential_operation_rejected",
+            log::Level::Error,
+        ),
+    };
+    let cause = cause.as_deref().map(diagnostic_type).unwrap_or("none");
+    log::log!(target: "nons::diagnostics", level,
+        "operation={operation} exception={exception} cause={cause} impact={impact}"
+    );
+}
+
 fn command(request: &Request) -> AppResult<Command> {
     match request.action.as_str() {
         "play" => Ok(Command::Resume),
@@ -100,8 +182,15 @@ pub(crate) fn initialize(sender: SyncSender<Command>) -> AppResult<()> {
         let InvokeResponseBody::Json(json) = body else {
             return Ok(());
         };
-        let Ok(request) = serde_json::from_str::<Request>(&json) else {
-            return Ok(());
+        let request = match serde_json::from_str::<Request>(&json) {
+            Ok(request) if request.action != "diagnostic" => request,
+            _ => {
+                if let Ok(event) = serde_json::from_str::<DiagnosticEvent>(&json) {
+                    // File logging and stack formatting must not block the Android caller.
+                    let _ = tauri::async_runtime::spawn_blocking(move || log_diagnostic(event));
+                }
+                return Ok(());
+            }
         };
         if request.action == "favorite" {
             if favorites

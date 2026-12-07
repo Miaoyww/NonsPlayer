@@ -89,7 +89,11 @@ function readGlobalLikes(source: string): { ids: Set<string>; updatedAt: number 
     )
       return null
     return { ids: new Set(parsed.ids), updatedAt: parsed.updatedAt }
-  } catch {
+  } catch (cause) {
+    reportCaughtError('account.favorites.snapshot.read', cause, {
+      level: 'warn',
+      includeDetails: false
+    })
     return null
   }
 }

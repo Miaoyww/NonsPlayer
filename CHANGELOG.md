@@ -8,6 +8,10 @@
 
 - 修复 Linux 上打开或在启动时恢复已锁定的桌面歌词可能导致应用崩溃的问题。
 
+### 诊断日志
+
+- 补全播放、设备切换、桌面歌词、下载、歌单和界面回退路径的错误日志，便于从本机日志定位故障。
+
 ## [1.12.6] - 2026-12-06
 
 ![NonsPlayer v1.12.6 在线播放与媒体控制稳定性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.6/docs/release-assets/header.png)

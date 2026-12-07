@@ -1,3 +1,4 @@
+import { reportCaughtError } from '@/lib/diagnostics'
 import { useEffect, useRef, useState } from 'react'
 import { Menu } from '@base-ui/react/menu'
 import { Ellipsis, GitBranch } from 'lucide-react'
@@ -62,6 +63,7 @@ export function PlatformPlaylistMenu({
         })
       )
     } catch (cause) {
+      reportCaughtError('aggregate.platformPlaylist.derive', cause)
       if (mounted.current) onError(cause)
     } finally {
       if (mounted.current) setBusy(false)

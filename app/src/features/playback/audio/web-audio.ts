@@ -58,9 +58,9 @@ const milliseconds = (seconds: number) =>
 // IPC has one in-flight report and one coalesced pending report; audio never crosses IPC.
 export function createWebAudio(
   send: (feedback: AudioFeedback) => Promise<unknown>,
-  onError: (error: unknown) => void,
+  onError: (error: unknown, operation?: string) => void,
   createAudio: () => HTMLAudioElement = () => new Audio(),
-  getOutput: () => Output = browserOutput
+  getOutput: () => Output = () => browserOutput((operation, cause) => onError(cause, operation))
 ) {
   let control: AudioControl | undefined
   let active: Voice | undefined
@@ -349,7 +349,8 @@ export function createWebAudio(
         audio.currentTime = Number.isFinite(audio.duration)
           ? Math.min(target, audio.duration)
           : target
-      } catch {
+      } catch (cause) {
+        onError(cause, 'webAudio.seek')
         report('error', '浏览器无法定位此音频')
         return
       }
@@ -369,7 +370,8 @@ export function createWebAudio(
         voice.playing = true
         voice.gain.ramp(1, control.fades ? 0.2 : 0.02)
       })()
-        .catch(() => {
+        .catch((cause) => {
+          onError(cause, 'webAudio.play')
           if (active === voice && control?.playing && control.serial === command.serial)
             report('error', '浏览器无法开始播放')
         })
@@ -442,10 +444,10 @@ export function createWebAudio(
         deviceWork = graph
           .setDevice(next.deviceId)
           .catch(async (cause) => {
+            onError(cause, 'webAudio.output.select')
             if (output !== graph || device !== requested || disposed) return
             // A missing or revoked device recovers to system default.
             device = ''
-            onError(cause)
             await graph.setDevice(null)
             report('deviceDefault')
           })

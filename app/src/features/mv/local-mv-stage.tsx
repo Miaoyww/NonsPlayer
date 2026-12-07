@@ -1,3 +1,4 @@
+import { reportCaughtError } from '@/lib/diagnostics'
 import { currentPosition, getProgress, useProgress } from '@/lib/player'
 import { useEffect, useRef, useState } from 'react'
 import { localMvNeedsSync, localMvTargetSeconds, localMvWaiting } from './sync'
@@ -13,8 +14,8 @@ function align(element: HTMLVideoElement, positionMs: number, offsetMs: number, 
   if (element.ended && target >= element.duration) return
   try {
     element.currentTime = target
-  } catch {
-    /* A source switch can invalidate the seek before metadata is ready. */
+  } catch (cause) {
+    reportCaughtError('mv.local.seek', cause, { level: 'warn' })
   }
 }
 
@@ -57,7 +58,9 @@ export function LocalMvStage({
     align(element, position, offsetMs, true)
     if (!localMvWaiting(position, offsetMs)) {
       void element.play().catch((cause) => {
-        if (cause instanceof DOMException && cause.name === 'AbortError') return
+        const aborted = cause instanceof DOMException && cause.name === 'AbortError'
+        reportCaughtError('mv.local.play', cause, { level: aborted ? 'info' : 'error' })
+        if (aborted) return
         errorHandler.current(new Error('本地 MV 无法开始播放。'))
       })
     }
@@ -83,7 +86,9 @@ export function LocalMvStage({
           if (!element.paused) element.pause()
         } else if (element.paused && !element.ended) {
           void element.play().catch((cause) => {
-            if (cause instanceof DOMException && cause.name === 'AbortError') return
+            const aborted = cause instanceof DOMException && cause.name === 'AbortError'
+            reportCaughtError('mv.local.play', cause, { level: aborted ? 'info' : 'error' })
+            if (aborted) return
             errorHandler.current(new Error('本地 MV 无法开始播放。'))
           })
         }

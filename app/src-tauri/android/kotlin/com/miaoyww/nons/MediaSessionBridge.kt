@@ -2,14 +2,23 @@ package com.miaoyww.nons
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
 import app.tauri.plugin.Channel
+import app.tauri.plugin.JSObject
 
-/** Process-scoped bridge, without an Activity or WebView reference. Main-thread only. */
+internal enum class AndroidDiagnosticOperation(val wireName: String) {
+    ARTWORK_LOAD("android.artwork.load"),
+    MEDIA_COMMAND_RESULT("android.media_command.result"),
+    PLAYBACK_UPDATE("android.playback.update"),
+    CREDENTIALS("android.credentials.access")
+}
+
+/** Process-scoped bridge, without an Activity or WebView reference. Only diagnostics may run off-main. */
 @UnstableApi
 object MediaSessionBridge {
-    var commands: Channel? = null
+    @Volatile var commands: Channel? = null
     var latest = PlaybackArgs()
     var favorite = MediaFavoriteArgs()
     var lyrics = MediaLyricsArgs()
@@ -18,6 +27,36 @@ object MediaSessionBridge {
     private var artworkKey = ""
     private var artworkCover = ""
     private var artworkPath = ""
+
+    internal fun reportDiagnostic(operation: AndroidDiagnosticOperation, error: Exception) {
+        val exception = diagnosticType(error)
+        val cause = error.cause?.let(::diagnosticType)
+        val channel = commands
+        val fallback = if (channel == null) {
+            "channel_unavailable"
+        } else {
+            try {
+                channel.send(JSObject().put("action", "diagnostic").put("operation", operation.wireName)
+                    .put("exception", exception).put("cause", cause))
+                return
+            } catch (_: Exception) {
+                "channel_send_failed"
+            } catch (_: LinkageError) {
+                "channel_send_failed"
+            }
+        }
+        Log.w("NonsDiagnostics",
+            "operation=${operation.wireName} exception=$exception cause=${cause ?: "none"} transport=$fallback")
+    }
+
+    private fun diagnosticType(error: Throwable): String = when (val name = error.javaClass.simpleName) {
+        "AEADBadTagException", "CancellationException", "ErrnoException", "ExecutionException",
+        "FileNotFoundException", "ForegroundServiceStartNotAllowedException", "IOException",
+        "IllegalArgumentException", "IllegalStateException", "InterruptedException",
+        "InvalidKeyException", "KeyStoreException", "RejectedExecutionException",
+        "SecurityException", "UnrecoverableKeyException" -> name
+        else -> "Exception"
+    }
 
     fun update(context: Context, value: PlaybackArgs) {
         if (value.sequence < latest.sequence) return

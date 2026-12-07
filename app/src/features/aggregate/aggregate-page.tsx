@@ -1,3 +1,4 @@
+import { reportCaughtError } from '@/lib/diagnostics'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Plus, Trash2, ArrowUpDown } from 'lucide-react'
 import { isTauri } from '@tauri-apps/api/core'
@@ -179,6 +180,7 @@ export default function AggregatePage({
       await reload()
       if (message) onNotice(message)
     } catch (cause) {
+      reportCaughtError('aggregate.playlist.action', cause)
       onError(cause)
     } finally {
       setBusy(false)

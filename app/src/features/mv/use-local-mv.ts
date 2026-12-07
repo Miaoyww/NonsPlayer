@@ -1,3 +1,4 @@
+import { reportCaughtError } from '@/lib/diagnostics'
 import { errorText, nativeCall } from '@/lib/player'
 import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -111,6 +112,7 @@ export function useLocalMv(trackKey: string | undefined, onError: (message: stri
         else stop = cleanup
       })
       .catch((cause) => {
+        reportCaughtError('mv.saved.listen', cause)
         if (!disposed) onError(errorText(cause))
       })
     return () => {

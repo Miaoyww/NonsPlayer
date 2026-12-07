@@ -1,5 +1,7 @@
 'use client'
 
+import { reportCaughtError } from '@/lib/diagnostics'
+
 import * as React from 'react'
 import {
   motion,
@@ -229,7 +231,8 @@ function AnimateIcon({
       try {
         await controls[method](anim)
         setStatus(anim)
-      } catch {
+      } catch (cause) {
+        reportCaughtError('icon.animation.start', cause, { level: 'warn' })
         return
       }
     },
@@ -256,8 +259,8 @@ function AnimateIcon({
         if (completeOnStop && isAnimateInProgressRef.current && animateEndPromiseRef.current) {
           try {
             await animateEndPromiseRef.current
-          } catch {
-            // noop
+          } catch (cause) {
+            reportCaughtError('icon.animation.wait', cause, { level: 'warn' })
           }
         }
         if (!persistOnAnimateEnd) {

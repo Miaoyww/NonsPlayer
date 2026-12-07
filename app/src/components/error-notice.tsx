@@ -1,3 +1,4 @@
+import { reportCaughtError } from '@/lib/diagnostics'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { errorNotices } from '@/features/playback/recovery/error-notices'
 
@@ -63,9 +64,10 @@ export function ErrorNoticeViewport() {
                 errorNotices.dismiss(item.id)
                 void Promise.resolve()
                   .then(action.run)
-                  .catch((cause) =>
+                  .catch((cause) => {
+                    reportCaughtError('errorNotice.action', cause)
                     errorNotices.push(cause instanceof Error ? cause.message : String(cause))
-                  )
+                  })
               }}
             >
               {action.label}

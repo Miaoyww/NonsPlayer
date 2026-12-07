@@ -36,8 +36,8 @@ function sameIdentity(before: string, after: string) {
       right.length === 3 &&
       JSON.stringify(left.slice(0, 2)) === JSON.stringify(right.slice(0, 2))
     )
-  } catch {
-    // Unknown scope formats are deliberately opaque and are not parsing failures.
+  } catch (cause) {
+    reportCaughtError('music.scope.compare', cause, { level: 'info', includeDetails: false })
     return false
   }
 }

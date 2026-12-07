@@ -408,6 +408,7 @@ export default function LyricsView({
         else stop = cleanup
       })
       .catch((cause) => {
+        reportCaughtError('lyrics.correction.listen', cause)
         if (!disposed) setError(errorText(cause))
       })
     return () => {

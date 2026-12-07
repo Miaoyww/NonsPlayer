@@ -144,7 +144,10 @@ export function MusicWorkspace({
         if (disposed) fn()
         else stop = fn
       })
-      .catch(onError)
+      .catch((cause) => {
+        reportCaughtError('workspace.playbackNotice.listen', cause)
+        onError(cause)
+      })
     return () => {
       disposed = true
       stop?.()
@@ -223,7 +226,10 @@ export function MusicWorkspace({
         if (disposed) fn()
         else stop = fn
       })
-      .catch(onError)
+      .catch((cause) => {
+        reportCaughtError('workspace.localLibraryUpdated.listen', cause)
+        onError(cause)
+      })
     return () => {
       disposed = true
       stop?.()

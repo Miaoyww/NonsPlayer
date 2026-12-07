@@ -1,3 +1,4 @@
+import { reportCaughtError } from '@/lib/diagnostics'
 // Presentation behavior adapted from TaskbarLyrics (MIT). See NOTICE.md.
 
 import type { LyricLine } from '@applemusic-like-lyrics/core'
@@ -164,7 +165,7 @@ export class DesktopLyricStage {
           this.measure()
           this.refreshHorizontalScroll()
         })
-        .catch(() => {})
+        .catch((cause) => reportCaughtError('desktopLyrics.fonts.refresh', cause))
     }
   }
 

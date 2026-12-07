@@ -390,7 +390,7 @@ export async function connectPlayer(options: { observerOnly?: boolean } = {}): P
       const { createWebAudio } = await import('@/features/playback/audio/web-audio')
       const webAudio = createWebAudio(
         (feedback) => invoke('web_audio_feedback', { feedback }),
-        (cause) => reportCaughtError('app/src/features/playback/audio/web-audio.ts', cause)
+        (cause, operation) => reportCaughtError(operation ?? 'webAudio', cause)
       )
       listeners.push(() => webAudio.dispose())
       listeners.push(

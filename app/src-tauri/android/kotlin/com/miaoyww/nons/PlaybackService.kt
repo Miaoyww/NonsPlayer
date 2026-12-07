@@ -99,8 +99,11 @@ class PlaybackService : MediaSessionService() {
         val result = SettableFuture.create<SessionResult>()
         operation.addListener({
             try { operation.get(); result.set(SessionResult(SessionResult.RESULT_SUCCESS)) }
-            catch (error: Exception) { result.set(SessionResult(SessionError(SessionError.ERROR_UNKNOWN,
-                error.cause?.message ?: error.message ?: "媒体操作失败"))) }
+            catch (error: Exception) {
+                MediaSessionBridge.reportDiagnostic(AndroidDiagnosticOperation.MEDIA_COMMAND_RESULT, error)
+                result.set(SessionResult(SessionError(SessionError.ERROR_UNKNOWN,
+                    error.cause?.message ?: error.message ?: "媒体操作失败")))
+            }
         }, MoreExecutors.directExecutor())
         return result
     }

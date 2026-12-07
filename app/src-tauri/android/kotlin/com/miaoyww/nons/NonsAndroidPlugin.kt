@@ -114,7 +114,8 @@ class NonsAndroidPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 MediaSessionBridge.update(activity.applicationContext, args)
                 invoke.resolve()
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                MediaSessionBridge.reportDiagnostic(AndroidDiagnosticOperation.PLAYBACK_UPDATE, error)
                 invoke.reject("Android 后台播放服务启动失败，请返回应用后重试")
             }
         }
@@ -185,8 +186,8 @@ class NonsAndroidPlugin(private val activity: Activity) : Plugin(activity) {
                 else -> error("Unknown credential operation")
             }
             invoke.resolve(result)
-        } catch (_: Exception) {
-            // Do not put credential values, keys, or platform error details in logs.
+        } catch (error: Exception) {
+            MediaSessionBridge.reportDiagnostic(AndroidDiagnosticOperation.CREDENTIALS, error)
             invoke.reject("Android 凭据存储操作失败")
         }
     }

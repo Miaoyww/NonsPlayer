@@ -55,7 +55,7 @@ class NativeMediaPlayer(private val commands: Channel, cacheDirectory: java.io.F
         try {
             android.system.OsConstants.S_ISLNK(android.system.Os.lstat(file.path).st_mode)
         } catch (error: android.system.ErrnoException) { throw java.io.IOException("Artwork path unavailable", error) }
-    })
+    }, reportFailure = { MediaSessionBridge.reportDiagnostic(AndroidDiagnosticOperation.ARTWORK_LOAD, it) })
     private val lyricTick = object : Runnable {
         override fun run() {
             if (updateLyricIndex()) rebuild()

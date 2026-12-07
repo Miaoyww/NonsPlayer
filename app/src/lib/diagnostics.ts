@@ -41,7 +41,14 @@ function sourceLocation(value: string): string {
     const source = new URL(match?.[1] ?? value)
     // Source paths and line/column numbers are useful; origins and query strings are not.
     return `source:${source.pathname}${match?.[2] ?? ''}`
-  } catch {
+  } catch (cause) {
+    reportDiagnostic({
+      level: 'warn',
+      command: 'handled_error',
+      operation: 'diagnostics.stack.sourceLocation',
+      code: cause instanceof Error ? cause.name : 'exception',
+      message: 'Invalid stack source URL; using generic redaction.'
+    })
     return redactDiagnostic(value)
   }
 }
@@ -80,6 +87,8 @@ export type Diagnostic = {
 }
 type ErrorContext = Partial<Pick<Diagnostic, 'command' | 'source' | 'operation' | 'location'>> & {
   trigger?: string
+  level?: Diagnostic['level']
+  includeDetails?: boolean
 }
 let pending = 0
 const queue: Diagnostic[] = []
@@ -237,6 +246,17 @@ export function reportCaughtError(operation: string, cause: unknown, context: Er
     if (reportedErrors.has(cause)) return
     reportedErrors.add(cause)
   }
+  if (context.includeDetails === false) {
+    reportDiagnostic({
+      level: context.level ?? 'error',
+      command: context.command ?? 'handled_error',
+      operation: context.operation ?? operation,
+      source: context.source,
+      location: context.location,
+      code: cause instanceof Error ? cause.name : 'exception'
+    })
+    return
+  }
   const fields = errorFields(cause)
   const cacheError = cause as { attempt?: unknown; attempts?: unknown } | undefined
   const attempt =
@@ -256,7 +276,7 @@ export function reportCaughtError(operation: string, cause: unknown, context: Er
     .join('; ')
   const concise = fields.code === 'cacheInvalidated'
   reportDiagnostic({
-    level: expectedCodes.has(fields.code) ? 'info' : 'error',
+    level: context.level ?? (expectedCodes.has(fields.code) ? 'info' : 'error'),
     command: context.command ?? 'handled_error',
     operation: context.operation ?? operation,
     source: context.source,

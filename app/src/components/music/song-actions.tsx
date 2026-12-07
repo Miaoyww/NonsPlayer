@@ -97,7 +97,10 @@ export function SongActionsProvider({
         const message = typeof notice === 'function' ? notice(result) : notice
         if (message) onNotice(message)
       })
-      .catch(onError)
+      .catch((cause) => {
+        reportCaughtError('songActions.run', cause)
+        onError(cause)
+      })
   }
   async function copy(text: string) {
     if (!text || copying.current) return

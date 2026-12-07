@@ -55,6 +55,8 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
     let disposed = false
     const changed = listen<DownloadTask[]>('downloads-changed', ({ payload }) => {
       if (!disposed) setTasks(payload)
+    }).catch((cause) => {
+      reportCaughtError('downloads.changed.listen', cause)
     })
     const progress = listen<{ id: number; bytes: number; total?: number }>(
       'downloads-progress',
@@ -68,14 +70,12 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
           )
         )
       }
-    )
+    ).catch((cause) => {
+      reportCaughtError('downloads.progress.listen', cause)
+    })
     void Promise.all([changed, progress])
       .then(async ([stopChanged, stopProgress]) => {
-        if (disposed) {
-          stopChanged()
-          stopProgress()
-          return
-        }
+        if (disposed || !stopChanged || !stopProgress) return
         const list = await nativeCall<DownloadTask[]>('downloads_list')
         if (!disposed) setTasks(list)
       })
@@ -84,8 +84,12 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       })
     return () => {
       disposed = true
-      void changed.then((stop) => stop()).catch(() => {})
-      void progress.then((stop) => stop()).catch(() => {})
+      void changed
+        .then((stop) => stop?.())
+        .catch((cause) => reportCaughtError('downloads.changed.unlisten', cause))
+      void progress
+        .then((stop) => stop?.())
+        .catch((cause) => reportCaughtError('downloads.progress.unlisten', cause))
     }
   }, [])
 

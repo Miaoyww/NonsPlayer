@@ -325,8 +325,9 @@ export function DesktopLyricsApp() {
             aria-label="关闭桌面歌词"
             title="关闭"
             onClick={() => {
-              // The window is destroyed while this call is in flight.
-              void setDesktopLyricsEnabled(false).catch(() => {})
+              void setDesktopLyricsEnabled(false).catch((cause) =>
+                reportCaughtError('desktopLyrics.close', cause)
+              )
             }}
           >
             <X aria-hidden="true" />

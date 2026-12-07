@@ -1,3 +1,4 @@
+import { reportCaughtError } from '@/lib/diagnostics'
 import {
   createContext,
   useCallback,
@@ -146,6 +147,7 @@ export function AggregateLibraryProvider({ children }: { children: ReactNode }) 
             else stops.push(stop)
           })
           .catch((cause) => {
+            reportCaughtError('aggregate.library.listen', cause)
             if (!disposed) setError(String(cause))
           })
       }

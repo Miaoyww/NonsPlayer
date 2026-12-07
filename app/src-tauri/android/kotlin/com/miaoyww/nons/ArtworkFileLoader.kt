@@ -14,7 +14,8 @@ internal class ArtworkFileLoader(
     private val cacheDirectory: File,
     private val post: (() -> Unit) -> Unit,
     private val isLink: (File) -> Boolean,
-    private val read: (String) -> ByteArray = { path -> File(path).readBytes() }
+    private val read: (String) -> ByteArray = { path -> File(path).readBytes() },
+    private val reportFailure: (Exception) -> Unit = {}
 ) : AutoCloseable {
     private val revision = AtomicLong()
     private val closed = AtomicBoolean()
@@ -29,14 +30,23 @@ internal class ArtworkFileLoader(
         try {
             worker.execute {
                 if (closed.get() || expected != revision.get()) return@execute
-                val bytes = try { read(checkedPath(path)) } catch (_: IOException) { return@execute }
-                    catch (_: SecurityException) { return@execute }
+                val bytes = try {
+                    read(checkedPath(path))
+                } catch (error: IOException) {
+                    reportFailure(error)
+                    return@execute
+                } catch (error: SecurityException) {
+                    reportFailure(error)
+                    return@execute
+                }
                 if (closed.get() || expected != revision.get()) return@execute
                 post {
                     if (!closed.get() && expected == revision.get()) loaded(bytes)
                 }
             }
-        } catch (_: RejectedExecutionException) { /* Released players cannot publish artwork. */ }
+        } catch (error: RejectedExecutionException) {
+            reportFailure(error)
+        }
     }
 
     internal fun checkedPath(path: String): String {

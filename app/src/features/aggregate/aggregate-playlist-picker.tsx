@@ -97,6 +97,7 @@ export function AggregatePlaylistPicker({
       onNotice(`已添加到「${target.item.name}」。`)
       onClose()
     } catch (cause) {
+      reportCaughtError('aggregate.playlistPicker.add', cause)
       setError(errorText(cause))
     } finally {
       setBusy(false)

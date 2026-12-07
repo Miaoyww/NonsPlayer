@@ -300,7 +300,11 @@ export function invalidateCollectionCache(entity: { source: string; kind: string
           return same(JSON.parse(key.slice('music_query:'.length)).request?.entity)
         if (key.startsWith('presentation:'))
           return (JSON.parse(key.slice('presentation:'.length)) as unknown[]).some(same)
-      } catch {
+      } catch (cause) {
+        reportCaughtError('cache.invalidate.entityKey', cause, {
+          level: 'warn',
+          includeDetails: false
+        })
         return false
       }
       return false
@@ -333,7 +337,11 @@ export function invalidateAggregateCache(
             args[0] === 'aggregate-playlist-picker' ||
             (args[0] === 'local-detail' && args[1] === 'playlist' && (!id || args[2] === id))
           )
-      } catch {
+      } catch (cause) {
+        reportCaughtError('cache.invalidate.aggregateKey', cause, {
+          level: 'warn',
+          includeDetails: false
+        })
         return false
       }
       return false

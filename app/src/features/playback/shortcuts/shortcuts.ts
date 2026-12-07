@@ -98,9 +98,11 @@ export async function saveShortcuts(next: ShortcutSettings, persist = true) {
         registered = []
         await unregisterAll()
         await bind(value)
-      } catch {
+      } catch (retryCause) {
+        reportCaughtError('shortcuts.register.retry', retryCause)
         throw cause
       }
+      reportCaughtError('shortcuts.register.initial', cause, { level: 'warn' })
     }
   }
   async function clear() {

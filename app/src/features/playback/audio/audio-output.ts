@@ -1,8 +1,10 @@
+type ReportOutputError = (operation: string, cause: unknown) => void
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> }
 
 // One context/output per executor; per-track gains allow two bounded, overlapping voices.
 export function createAudioOutput(
-  createContext = () => new AudioContext({ latencyHint: 'playback' })
+  createContext = () => new AudioContext({ latencyHint: 'playback' }),
+  reportError?: ReportOutputError
 ) {
   const context = createContext() as SinkContext
   const volume = context.createGain()
@@ -96,6 +98,7 @@ export function createAudioOutput(
             if (!disposed) sinkId = requested
             return
           } catch (cause) {
+            reportError?.('webAudio.output.contextSink', cause)
             contextError = cause
           }
         }
@@ -141,21 +144,21 @@ export function createAudioOutput(
       volume.disconnect()
       limiter.disconnect()
       destination?.disconnect()
-      void context.close().catch(() => {})
+      void context.close().catch((cause) => reportError?.('webAudio.output.close', cause))
     }
   }
 }
 
 let output: ReturnType<typeof createAudioOutput> | undefined
-export function browserOutput() {
-  return (output ??= createAudioOutput())
+export function browserOutput(reportError: ReportOutputError) {
+  return (output ??= createAudioOutput(undefined, reportError))
 }
 export function releaseBrowserOutput() {
   output?.dispose()
   output = undefined
 }
-export async function browserOutputDevices() {
-  if (!browserOutput().supportsDevices) return []
+export async function browserOutputDevices(reportError: ReportOutputError) {
+  if (!browserOutput(reportError).supportsDevices) return []
   const devices = await navigator.mediaDevices.enumerateDevices()
   return devices
     .filter(
@@ -163,6 +166,6 @@ export async function browserOutputDevices() {
     )
     .map((device, i) => ({ id: device.deviceId, name: device.label || `音频输出 ${i + 1}` }))
 }
-export async function selectBrowserOutput(id: string | null) {
-  await browserOutput().setDevice(id)
+export async function selectBrowserOutput(id: string | null, reportError: ReportOutputError) {
+  await browserOutput(reportError).setDevice(id)
 }

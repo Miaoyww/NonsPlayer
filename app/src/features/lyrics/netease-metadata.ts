@@ -1,3 +1,4 @@
+import { reportCaughtError } from '@/lib/diagnostics'
 const metadataPrefix = /^\s*(?:\[[^\]\r\n]+\]\s*)*/
 
 function isNeteaseMetadata(line: string) {
@@ -6,7 +7,11 @@ function isNeteaseMetadata(line: string) {
   try {
     const value = JSON.parse(json) as { c?: { tx?: unknown }[] }
     return Array.isArray(value.c) && value.c.some((item) => typeof item?.tx === 'string')
-  } catch {
+  } catch (cause) {
+    reportCaughtError('lyrics.neteaseMetadata.parse', cause, {
+      level: 'info',
+      includeDetails: false
+    })
     return false
   }
 }
