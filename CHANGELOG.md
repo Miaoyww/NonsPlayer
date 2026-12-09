@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.12.7] - 2026-12-09
+
+![NonsPlayer v1.12.7 在线直连播放与稳定性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.7/docs/release-assets/header.png)
+
+NonsPlayer 1.12.7 在线直连播放与稳定性修复。本次 Release 提供 **Windows x64、Linux x64、Android ARM64** 构建附件：Windows 提供 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，Android 提供 ARM64 试用 APK。
+
 ### 本地音乐与播放
 
 - 桌面在线播放改为由原生解码器直接连接音源，按解码器实际请求的范围读取，不再经本地 HTTP 中转，也不再主动切成 128 KiB 首段和 1 MiB 续段。此前部分音源在续段时忽略 Range，导致播放反复断流重连，需要频繁缓冲。
