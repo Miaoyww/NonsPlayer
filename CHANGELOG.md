@@ -16,6 +16,16 @@
 
 - 补全播放、设备切换、桌面歌词、下载、歌单和界面回退路径的错误日志，便于从本机日志定位故障。
 
+### 安装与使用提示
+
+- Windows x64 安装版可通过内置更新获取新版；便携版请完整解压 `Nons_1.12.7_windows_x64_portable.zip` 后运行 `Nons.exe`，并保留 `data/` 目录。系统需已有 Microsoft Edge WebView2 Runtime。
+- Linux x64 提供 AppImage 与 deb；Android 提供 ARM64 试用 APK。
+
+### 已知限制与发布验收
+
+- 本次未提供 macOS 构建；macOS 安装与基本播放尚未完成验收。Android 仍为 ARM64 试用版，正式移动端发布待后续完成。
+- 桌面在线播放直连音源、Linux 桌面歌词锁定恢复与异常日志仍需使用发布构建结合真实环境验证；自动化测试不替代这些验收。
+
 ## [1.12.6] - 2026-12-06
 
 ![NonsPlayer v1.12.6 在线播放与媒体控制稳定性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.6/docs/release-assets/header.png)
