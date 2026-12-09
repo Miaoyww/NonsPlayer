@@ -1,10 +1,10 @@
 //! Browser execution endpoint. Only the current opaque URL is exposed to the main WebView.
 //! Audio bodies stream with backpressure; no audio bytes enter IPC or a whole-file buffer.
-use super::control::{Control, Feedback};
 #[cfg(test)]
 use super::control::FeedbackKind;
 #[cfg(target_os = "android")]
-use super::control::{NextSource, emit_web_audio};
+use super::control::{emit_web_audio, NextSource};
+use super::control::{Control, Feedback};
 use crate::model::{AppResult, ResolvedTrack};
 use axum::{
     body::Body,

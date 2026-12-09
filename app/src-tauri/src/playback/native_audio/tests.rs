@@ -187,8 +187,7 @@ fn cue_seek_and_end_are_enforced_at_the_pcm_boundary() {
 
 #[test]
 fn stalled_decoder_has_bounded_memory_and_stop_releases_full_buffer() {
-    let decoder =
-        Decoder::spawn(resolved(wave(48000, 2, 96_000)), 48000, 2, 0).unwrap();
+    let decoder = Decoder::spawn(resolved(wave(48000, 2, 96_000)), 48000, 2, 0).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     while !decoder.buffer.samples.is_full() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
@@ -371,8 +370,7 @@ fn output_failure_is_distinct_from_decode_failure_and_early_eof_waits_for_outgoi
 fn preload_reuses_decoded_pcm_and_poll_promotes_before_reporting_the_next_clock() {
     let mut engine = AudioEngine::new().unwrap();
     let first = Decoder::spawn(resolved(wave(48000, 2, 9600)), 48000, 2, 0).unwrap();
-    let second =
-        Decoder::spawn(resolved(wave(48000, 2, 9600)), 48000, 2, 0).unwrap();
+    let second = Decoder::spawn(resolved(wave(48000, 2, 9600)), 48000, 2, 0).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     while (!first.buffer.done.load(Ordering::Acquire)
         || !second.buffer.done.load(Ordering::Acquire))
@@ -538,8 +536,7 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
         vec![("Authorization".into(), "Bearer audio-fixture".into())],
     );
     let shared = tokio::task::spawn_blocking(move || {
-        let decoder =
-            Decoder::spawn_with_resource(source, 48000, 2, 137, Some(ticket), 0).unwrap();
+        let decoder = Decoder::spawn_with_resource(source, 48000, 2, 137, Some(ticket), 0).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         while !decoder.buffer.done.load(Ordering::Acquire) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
@@ -564,8 +561,7 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
     let mut hung = resolved(wave(48000, 2, 100));
     hung.decoded_audio = None;
     hung.uri = format!("http://{address}/hang");
-    let decoder =
-        Decoder::spawn_with_resource(hung, 48000, 2, 0, None, 0).unwrap();
+    let decoder = Decoder::spawn_with_resource(hung, 48000, 2, 0, None, 0).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     let before = requests.load(Ordering::Relaxed);
     while requests.load(Ordering::Relaxed) == before && Instant::now() < deadline {
@@ -577,7 +573,8 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
     );
     let start = Instant::now();
     decoder.buffer.stop();
-    while !decoder.buffer.done.load(Ordering::Acquire) && start.elapsed() < Duration::from_millis(500)
+    while !decoder.buffer.done.load(Ordering::Acquire)
+        && start.elapsed() < Duration::from_millis(500)
     {
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
@@ -590,8 +587,7 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
 async fn expired_online_lease_fails_instead_of_streaming() {
     let uri = "http://127.0.0.1:1/audio".to_owned();
     let ticket = crate::music::manager::ResourceTicket::for_audio_test_expired(uri.clone());
-    let decoder = Decoder::spawn_with_resource(online(uri), 48000, 2, 0, Some(ticket), 0)
-        .unwrap();
+    let decoder = Decoder::spawn_with_resource(online(uri), 48000, 2, 0, Some(ticket), 0).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     while !decoder.buffer.done.load(Ordering::Acquire) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));

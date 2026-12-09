@@ -19,8 +19,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{control::NextSource, engine::Resource};
 use super::control::{Control, Feedback, FeedbackKind};
+use super::{control::NextSource, engine::Resource};
 
 struct Session {
     stream: Option<cpal::Stream>,
