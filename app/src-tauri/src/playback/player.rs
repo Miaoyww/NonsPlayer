@@ -174,6 +174,14 @@ fn set_repeat(state: &mut PlayerSnapshot, mode: RepeatMode) {
     }
 }
 
+fn collection_start_index(count: usize, shuffle: bool) -> usize {
+    if shuffle && count > 1 {
+        fastrand::usize(..count)
+    } else {
+        0
+    }
+}
+
 fn retry_position(state: &PlayerSnapshot, revision: u64, key: &str) -> Option<(usize, u64)> {
     if state.revision != revision
         || state.current()?.key != key
@@ -1076,6 +1084,7 @@ impl Actor {
                 {
                     initial.clear();
                 }
+                let random_start = track.is_none() && self.state.shuffle;
                 let cached_ready = ready && !initial.is_empty();
                 if initial.is_empty() {
                     if let Some(track) = track {
@@ -1085,7 +1094,7 @@ impl Actor {
                 let index = known
                     .as_ref()
                     .and_then(|key| initial.iter().position(|track| &track.key == key))
-                    .unwrap_or(0);
+                    .unwrap_or_else(|| collection_start_index(initial.len(), random_start));
                 let key = initial.get(index).map(|track| track.key.clone());
                 let prefix = initial
                     .iter()
@@ -1202,8 +1211,10 @@ impl Actor {
                 }
                 if key.is_none() {
                     if let Ok((tracks, true)) = &result {
-                        if let Some(track) = tracks.first() {
-                            // Start the first song now; a new actor-owned request hydrates
+                        if let Some(track) =
+                            tracks.get(collection_start_index(tracks.len(), self.state.shuffle))
+                        {
+                            // Start the opening song now; a new actor-owned request hydrates
                             // the full collection without restarting this song.
                             return self.command_now(Command::Collection {
                                 entity,
@@ -1235,7 +1246,8 @@ impl Actor {
                         }
                         self.publish();
                     } else {
-                        self.command_now(Command::Queue(tracks, 0))?;
+                        let index = collection_start_index(tracks.len(), self.state.shuffle);
+                        self.command_now(Command::Queue(tracks, index))?;
                     }
                     Ok(more)
                 });
@@ -2237,6 +2249,16 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collection_start_index_respects_shuffle_and_empty_queues() {
+        assert_eq!(collection_start_index(0, true), 0);
+        assert_eq!(collection_start_index(1, true), 0);
+        assert_eq!(collection_start_index(10000, false), 0);
+        for _ in 0..100 {
+            assert!(collection_start_index(10000, true) < 10000);
+        }
+    }
 
     #[test]
     fn assignment_commands_preserve_the_existing_shuffle_repeat_matrix() {

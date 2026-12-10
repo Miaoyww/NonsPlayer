@@ -11,7 +11,7 @@ import { MusicPage } from '@/components/music/music-page'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { RefreshCw } from 'lucide-react'
-import { nativeCall, usePlayer, type Track } from '@/lib/player'
+import { collectionStartIndex, nativeCall, usePlayer, type Track } from '@/lib/player'
 import { playLibraryCollection } from '@/features/library/shared/library-api'
 import { useEntityDetail } from '@/features/library/shared/music-entities'
 import { invalidateNativeCache } from '@/lib/runtime-cache'
@@ -139,7 +139,7 @@ export default function ArtistPage({
               onClick={() => {
                 void nativeCall('play_queue', {
                   keys: songs.items.map((track) => track.key),
-                  index: 0
+                  index: collectionStartIndex(songs.items.length)
                 }).catch(onError)
               }}
             ></PlayButton>

@@ -1,4 +1,4 @@
-import { nativeCall, type Track } from '@/lib/player'
+import { collectionStartIndex, nativeCall, type Track } from '@/lib/player'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
 import type { ArtistAvatarStatus } from './artist-avatar/types'
 export interface LocalEntity {
@@ -36,7 +36,7 @@ export async function playLocalEntity(kind: string, id: string) {
   if (!tracks.length) throw new Error('这里还没有可播放的音乐。')
   await nativeCall('play_queue', {
     keys: tracks.slice(0, 1000).map((track) => track.key),
-    index: 0
+    index: collectionStartIndex(tracks.length)
   })
   return more
 }

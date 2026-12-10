@@ -335,8 +335,8 @@ test('uniform details retain cursor and rows on failure, reload only their own s
     await act(async () => document.querySelector('header button').click())
     assert.equal(
       playback[0].key,
-      'qqmusic:one',
-      'start the loaded first song before hydrating the remaining pages'
+      undefined,
+      'play the whole collection without preselecting a track so shuffle can choose the start'
     )
     await click()
     assert.equal(pending[2].request.page.cursor, 'opaque:next')

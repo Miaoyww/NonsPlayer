@@ -245,7 +245,7 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
           onPlay={() => {
             if (playing) return
             setPlaying(true)
-            void playLibraryCollection(detail, tracks[0]?.key)
+            void playLibraryCollection(detail)
               .then((truncated) => {
                 if (truncated) onNotice?.('已将前 1000 首歌曲加入播放队列。')
               })

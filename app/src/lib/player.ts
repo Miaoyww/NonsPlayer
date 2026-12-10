@@ -172,6 +172,11 @@ export function adjacentIndex(
   return order ? order[target] : target
 }
 
+export function collectionStartIndex(length: number): number {
+  if (!getPlayer().shuffle || length < 2) return 0
+  return Math.floor(Math.random() * length)
+}
+
 const musicQueries = new ScopedMusicQueries(requestCache, invoke)
 function diagnosticContext(command: string, args?: Record<string, unknown>) {
   const request = args?.request as { operation?: unknown } | undefined

@@ -34,7 +34,13 @@ pub async fn aggregate_play(
             .iter()
             .position(|t| t.key == key)
             .ok_or("所选歌曲已移除、已排除或不可用")?,
-        None => 0,
+        None => {
+            if backend.player.snapshot()?.shuffle && tracks.len() > 1 {
+                fastrand::usize(..tracks.len())
+            } else {
+                0
+            }
+        }
     };
     backend.player.send(if next.unwrap_or(false) {
         crate::player::Command::PlayNext(tracks)

@@ -390,7 +390,7 @@ export default function MusicLibrary({
             total={detailList.metadata?.total ?? collection.trackCount}
             busy={playing}
             disabled={playing || !profile || detailBusy || !detail.tracks.length}
-            onPlay={() => void playCollection(collection, detail.tracks[0]?.key)}
+            onPlay={() => void playCollection(collection)}
           />
           {!profile ? (
             <div className="library-empty">
