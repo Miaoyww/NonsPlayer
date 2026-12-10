@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 修复 QQ 音乐搜索持续被上游限流后显示为来源不可用的问题；搜索与歌词改用移动端接口，限流时提示稍后重试。
+
 ## [1.12.7] - 2026-12-09
 
 ![NonsPlayer v1.12.7 在线直连播放与稳定性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.7/docs/release-assets/header.png)

@@ -62,19 +62,18 @@ fn search_payload(query: &str, num_per_page: u32) -> Value {
             "udid": "0"
         },
         "request": {
-            "method": "DoSearchForQQMusicLite",
+            "method": "DoSearchForQQMusicMobile",
             "module": "music.search.SearchCgiService",
             "param": {
+                "searchid": "12345678901234",
                 "query": query,
                 "search_type": 0,
                 "num_per_page": num_per_page,
                 "page_num": 1,
-                "highlight": 0,
-                "nqc_flag": 0,
-                "page_id": 1,
-                "grp": 1,
-                "remoteplace": "search.android.keyboard",
-                "search_id": "12345678901234"
+                "highlight": false,
+                "grp": true,
+                "selectors": {},
+                "vec_selectors": []
             }
         }
     })
@@ -921,10 +920,10 @@ mod tests {
         assert_eq!(result[0].duration, 269.0);
     }
     #[test]
-    fn lite_search_payload_targets_the_qq_search_service() {
+    fn mobile_search_payload_targets_the_qq_search_service() {
         let payload = search_payload("晴天 周杰伦", 20);
         assert_eq!(payload["comm"]["tmeAppID"], "qqmusiclight");
-        assert_eq!(payload["request"]["method"], "DoSearchForQQMusicLite");
+        assert_eq!(payload["request"]["method"], "DoSearchForQQMusicMobile");
         assert_eq!(
             payload["request"]["module"],
             "music.search.SearchCgiService"
