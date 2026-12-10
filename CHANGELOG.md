@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.12.8] - 2026-12-10
+
+![NonsPlayer v1.12.8 歌单操作与随机播放修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.8/docs/release-assets/header.png)
+
+NonsPlayer 1.12.8 歌单操作与随机播放修复。本次 Release 提供 **Windows x64、Linux x64、Android ARM64** 构建附件：Windows 提供 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，Android 提供 ARM64 试用 APK。
+
 ### 音乐库与播放
 
 - 随机播放开启时，歌单、专辑和歌手页面的“播放”按钮从随机歌曲开始，并保持后续随机顺序。
