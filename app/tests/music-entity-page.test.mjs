@@ -23,6 +23,7 @@ test('uniform details retain cursor and rows on failure, reload only their own s
   const pending = []
   const calls = []
   const playback = []
+  const writes = []
   const downloadBatches = []
   const derivations = []
   const navigation = []
@@ -33,10 +34,24 @@ test('uniform details retain cursor and rows on failure, reload only their own s
     '@/features/account/account': {
       useAccount: (source) => {
         assert.equal(source, 'qqmusic')
-        return { profile: { reference: { source, id: 'owner' } } }
+        return { profile: { userId: 'owner', reference: { source, id: 'owner' } } }
       }
     },
-    '@/features/music/references': { collectionReference: (item) => item.reference },
+    '@/features/music/references': {
+      collectionReference: (item) => item.reference,
+      onlineReference: (track) =>
+        track.source.kind === 'online' ? track.source.track.reference : null
+    },
+    '@/features/music/use-music-sources': {
+      useMusicSources: () => ({
+        statuses: [
+          {
+            enabled: true,
+            descriptor: { source: 'qqmusic', capabilities: ['playlistWrite'] }
+          }
+        ]
+      })
+    },
     '@/features/music/client': {
       musicClient: {
         currentAccount: async () => ({ reference: { source: 'qqmusic', id: 'owner' } })
@@ -105,6 +120,9 @@ test('uniform details retain cursor and rows on failure, reload only their own s
       musicClient: {
         query: (source, request) =>
           new Promise((resolve, reject) => pending.push({ source, request, resolve, reject })),
+        write: async (source, request) => {
+          writes.push({ source, request })
+        },
         storedTracks: async (source, items) =>
           items.map((item) => ({
             key: `${source}:${item.id}`,
@@ -133,7 +151,8 @@ test('uniform details retain cursor and rows on failure, reload only their own s
       Ellipsis: () => null,
       GitBranch: () => null,
       ListChecks: () => null,
-      Download: () => null
+      Download: () => null,
+      Trash2: () => null
     },
     '@/lib/platform': { isWindows: () => true },
     '@/features/downloads/download-provider': {
@@ -260,6 +279,8 @@ test('uniform details retain cursor and rows on failure, reload only their own s
     id: 0,
     kind: 'playlist',
     name: 'Album',
+    subtitle: '',
+    creatorId: 'owner',
     reference: { source: 'qqmusic', kind: 'playlist', id: 'album/雪:1' }
   }
   const page = (id, nextCursor) => ({ type: 'tracks', data: { items: [{ id }], nextCursor } })
@@ -367,6 +388,14 @@ test('uniform details retain cursor and rows on failure, reload only their own s
     assert.deepEqual(downloadBatches, [['qqmusic:replacement']])
     assert.equal(table.selection, undefined)
     assert.equal(batch.textContent, '批量操作')
+    const replacement = table.tracks[0]
+    assert.equal(table.canRemove(replacement), true)
+    await act(async () => table.onRemove(replacement))
+    assert.equal(writes[0].source, 'qqmusic')
+    assert.equal(writes[0].request.operation, 'playlistTrack')
+    assert.equal(writes[0].request.add, false)
+    assert.equal(writes[0].request.track.id, 'replacement')
+    assert.equal(document.getElementById('tracks').textContent, '')
     for (const kind of ['artist', 'album']) {
       await act(async () =>
         root.render(

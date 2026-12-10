@@ -8,11 +8,15 @@ import { PlaylistCollectionHeader } from '@/features/library/playlist/playlist-c
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
 import { PlatformPlaylistMenu } from '@/features/aggregate/platform-playlist-menu'
 import { playLibraryCollection } from '@/features/library/shared/library-api'
+import { onlineReference } from '@/features/music/references'
+import { useMusicSources } from '@/features/music/use-music-sources'
 import { TrackList } from '@/components/music/track-list'
+import { ActionButton } from '@/components/music/action-button'
 import { BatchDownloadButton, BatchToolbar, useTrackBatch } from '@/components/music/batch-toolbar'
 import { InfiniteLoad } from '@/components/music/infinite-load'
 import { errorText, nativeCall, usePlayer, type Track } from '@/lib/player'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
+import { Trash2 } from 'lucide-react'
 import { isWindows } from '@/lib/platform'
 import { musicCollection } from './entities'
 import { musicClient } from './client'
@@ -71,11 +75,72 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
   const [detail, setDetail] = useState(collection)
   const [total, setTotal] = useState(cached?.total ?? collection.trackCount)
   const [playing, setPlaying] = useState(false)
+  const [removing, setRemoving] = useState(false)
   const [description, setDescription] = useState<string>()
   const player = usePlayer('index', 'queue')
   const selection = useTrackBatch(tracks)
+  const { statuses } = useMusicSources()
   const active = useRef(false)
   const query = useRef({ cursor: null as string | null, more: true, busy: false })
+  const writable = statuses.some(
+    (status) =>
+      status.enabled &&
+      status.descriptor.source === reference.source &&
+      status.descriptor.capabilities.includes('playlistWrite')
+  )
+  const canRemove = (track: Track) => {
+    const online = onlineReference(track)
+    return (
+      !!profile &&
+      detail.creatorId === profile.userId &&
+      writable &&
+      online?.kind === 'track' &&
+      online.source === reference.source
+    )
+  }
+  async function removeTracks(items: Track[]) {
+    if (removing || !items.length) return 0
+    const references = items.map(onlineReference)
+    if (references.some((item) => !item || item.source !== reference.source))
+      throw new Error('歌曲不属于当前歌单来源')
+    setRemoving(true)
+    const removed: string[] = []
+    try {
+      for (const track of references) {
+        await musicClient.write(reference.source, {
+          operation: 'playlistTrack',
+          playlist: reference,
+          track: track!,
+          add: false
+        })
+        removed.push(items[removed.length].key)
+      }
+      return removed.length
+    } catch (cause) {
+      if (removed.length)
+        throw new Error(`已移除 ${removed.length} 首歌曲，后续歌曲移除失败：${errorText(cause)}`)
+      throw cause
+    } finally {
+      if (removed.length) {
+        const keys = new Set(removed)
+        setTracks((previous) => previous.filter((track) => !keys.has(track.key)))
+        setTotal((value) => Math.max(0, value - keys.size))
+      }
+      setRemoving(false)
+    }
+  }
+  async function removeSelected() {
+    try {
+      const removed = await removeTracks(selection.selectedTracks)
+      if (removed) {
+        selection.exit()
+        onNotice?.(`已从歌单移除 ${removed} 首歌曲。`)
+      }
+    } catch (cause) {
+      reportCaughtError('app/src/features/music/streaming-playlist-page.tsx', cause)
+      onError(cause)
+    }
+  }
   const load = useCallback(async () => {
     const state = query.current
     if (!active.current || state.busy || !state.more) return
@@ -193,10 +258,25 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
       {selection.active && (
         <BatchToolbar
           tracks={selection.selectedTracks}
-          busy={busy}
+          busy={busy || removing}
           onInvert={selection.invert}
           onDone={selection.exit}
         >
+          {writable && detail.creatorId === profile?.userId && (
+            <ActionButton
+              disabled={
+                busy ||
+                removing ||
+                !selection.selectedCount ||
+                !selection.selectedTracks.every(canRemove)
+              }
+              variant="outline"
+              onClick={() => void removeSelected()}
+            >
+              <Trash2 aria-hidden="true" />
+              移除
+            </ActionButton>
+          )}
           <BatchDownloadButton
             tracks={selection.selectedTracks}
             onComplete={selection.exit}
@@ -225,6 +305,13 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
         onAppend={(track) => {
           void nativeCall('append_queue', { keys: [track.key] }).catch(onError)
         }}
+        onRemove={
+          writable && detail.creatorId === profile?.userId
+            ? (track) => removeTracks([track])
+            : undefined
+        }
+        canRemove={canRemove}
+        removeLabel="从歌单移除"
       />
       <InfiniteLoad
         more={query.current.more}
