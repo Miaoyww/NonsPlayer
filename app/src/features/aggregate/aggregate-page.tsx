@@ -225,14 +225,7 @@ export default function AggregatePage({
             batch={selection.active}
             onBatch={toggleBatch}
             busy={busy}
-            onPlay={() =>
-              void run(async () => {
-                const skipped = await playAggregate(id)
-                onNotice(
-                  skipped ? `已开始播放，跳过 ${skipped} 首已退出曲库的歌曲。` : '已开始播放。'
-                )
-              })
-            }
+            onPlay={() => void run(() => playAggregate(id))}
             onEdit={(operation) => {
               setName(playlist.name)
               setEdit(operation)
