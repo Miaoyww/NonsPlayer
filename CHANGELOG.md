@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.12.9] - 2026-12-13
+
+![NonsPlayer v1.12.9 歌单去重与播放体验更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.9/docs/release-assets/header.png)
+
+NonsPlayer 1.12.9 歌单去重与播放体验更新。本次 Release 提供 **Windows x64、Linux x64、Android ARM64** 构建附件：Windows 提供 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，Android 提供 ARM64 试用 APK。
+
 ### 音乐库与播放
 
 - 添加到歌单前检测目标歌单是否已包含所选歌曲；已包含的歌曲会跳过并在歌单选择列表中标记，避免误报为请求失败。
