@@ -81,6 +81,97 @@ impl MusicService {
     ) -> AppResult<CollectionQueue> {
         self.collection_tracks(entity, 1).await
     }
+
+    /// Returns one membership flag per requested track. Reads pages until every requested
+    /// track is found or the playlist ends, so cached prefixes still produce exact results.
+    pub async fn playlist_contains(
+        &self,
+        source: &super::identity::SourceId,
+        playlist: &super::identity::EntityRef,
+        tracks: &[super::identity::EntityRef],
+        refresh: bool,
+    ) -> super::MusicResult<Vec<bool>> {
+        use super::{
+            adapter::{Cursor, PageRequest},
+            business::{BusinessRequest, BusinessResponse},
+            identity::EntityKind,
+        };
+        if playlist.source != *source
+            || playlist.kind != EntityKind::Playlist
+            || tracks.len() > 1000
+            || tracks
+                .iter()
+                .any(|track| track.source != *source || track.kind != EntityKind::Track)
+        {
+            return Err(super::ErrorCode::InvalidData.into());
+        }
+        if tracks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted = tracks
+            .iter()
+            .map(|track| track.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        let mut found = std::collections::HashSet::new();
+        let mut cursor: Option<Cursor> = None;
+        for _ in 0..1000 {
+            let request = BusinessRequest::Tracks {
+                entity: playlist.clone(),
+                page: PageRequest {
+                    cursor: cursor.clone(),
+                    limit: 100,
+                },
+            };
+            let response = self
+                .query(source, &request, refresh && cursor.is_none())
+                .await
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn(
+                        "music.playlist_contains.query",
+                        error,
+                    );
+                })?;
+            let BusinessResponse::Tracks(page) = response else {
+                crate::infrastructure::diagnostics::warn(
+                    "music.playlist_contains.response",
+                    "unexpected response type",
+                );
+                return Err(super::ErrorCode::InvalidData.into());
+            };
+            for track in page.page.items {
+                if wanted.contains(track.reference.id.as_str()) {
+                    found.insert(track.reference.id.as_str().to_owned());
+                }
+            }
+            if found.len() == wanted.len() {
+                break;
+            }
+            let next = page.page.next_cursor;
+            if next.is_none() {
+                break;
+            }
+            if next == cursor {
+                crate::infrastructure::diagnostics::warn(
+                    "music.playlist_contains.cursor",
+                    "provider cursor did not advance",
+                );
+                return Err(super::ErrorCode::InvalidData.into());
+            }
+            cursor = next;
+        }
+        if found.len() != wanted.len() && cursor.is_some() {
+            crate::infrastructure::diagnostics::warn(
+                "music.playlist_contains.pages",
+                "playlist membership exceeded the page budget",
+            );
+            return Err(super::ErrorCode::InvalidData.into());
+        }
+        Ok(tracks
+            .iter()
+            .map(|track| found.contains(track.id.as_str()))
+            .collect())
+    }
+
     async fn collection_tracks(
         &self,
         entity: &super::identity::EntityRef,

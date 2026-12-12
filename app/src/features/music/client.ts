@@ -28,6 +28,12 @@ export const musicClient: MusicSourceClient & {
   queueTrack(reference: EntityRef): Promise<Track>
   queueTracks(source: string, tracks: MusicTrack[]): Promise<Track[]>
   storedTracks(source: string, tracks: MusicTrack[]): Promise<Track[]>
+  playlistContains(
+    source: string,
+    playlist: EntityRef,
+    tracks: EntityRef[],
+    refresh?: boolean
+  ): Promise<boolean[]>
   accounts(source: string): Promise<AccountRecord[]>
   currentAccount(source: string): Promise<AccountRecord | null>
   account(source: string, request: AccountRequest): Promise<AccountPresentation>
@@ -43,6 +49,12 @@ export const musicClient: MusicSourceClient & {
   queueTrack: (reference) => scoped(reference.source, 'music_queue_track', { reference }),
   queueTracks: (source, tracks) => scoped(source, 'music_queue_tracks', { tracks }),
   storedTracks: (source, tracks) => scoped(source, 'music_stored_tracks', { tracks }),
+  playlistContains: (source, playlist, tracks, refresh = false) =>
+    scopedNativeCall<boolean[]>(source, 'music_playlist_contains', {
+      playlist,
+      tracks,
+      refresh
+    }),
   getTrack: (reference: EntityRef) =>
     scoped<MusicTrack>(reference.source, 'music_read_track', { reference }),
   query: (source, request) => scoped(source, 'music_query', { request }),

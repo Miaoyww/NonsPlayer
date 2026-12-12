@@ -1,9 +1,12 @@
 import { CreatePlaylist } from '@/features/library/playlist/create-playlist'
-import { onlineReference } from '@/features/music/references'
+import { collectionReference, onlineReference } from '@/features/music/references'
 import {
   ownedPlaylistTargets,
   addToPlaylist,
   addToAggregatePlaylist,
+  playlistContains,
+  type PlaylistAddResult,
+  type PlaylistMembershipQuery,
   type PlaylistTarget
 } from './playlist-targets'
 import { useMusicSources } from '@/features/music/use-music-sources'
@@ -16,7 +19,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useCollectionActions } from '@/features/library/collection/collection-actions'
 import { nativeCall, errorText, type Track } from '@/lib/player'
-import type { LocalEntity } from '@/features/local/local-library'
+import { localCollection, type LocalEntity } from '@/features/local/local-library'
+import type { CoverInput } from '@/features/music/types'
 import { usePagedList } from '@/lib/use-paged-list'
 import {
   Dialog,
@@ -29,6 +33,125 @@ import { Input } from '@/components/ui/input'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
 import { InfiniteLoad } from '@/components/music/infinite-load'
+
+interface PickerRow {
+  id: string
+  name: string
+  cover: CoverInput
+  subtitle: string
+  membership: PlaylistMembershipQuery
+  run: (contains?: boolean[]) => Promise<void> | void
+}
+
+type MembershipState =
+  | { status: 'checking' }
+  | { status: 'ready'; contains: boolean[] }
+  | { status: 'error'; message: string }
+
+function createLimit(limit: number) {
+  let active = 0
+  const waiting: (() => void)[] = []
+  return async <T,>(work: () => Promise<T>): Promise<T> => {
+    if (active >= limit) await new Promise<void>((resolve) => waiting.push(resolve))
+    active++
+    try {
+      return await work()
+    } finally {
+      active--
+      waiting.shift()?.()
+    }
+  }
+}
+
+function addMessage(name: string, selected: Track[], result: PlaylistAddResult) {
+  if (!result.skipped) return `已添加到「${name}」。`
+  if (!result.added)
+    return selected.length === 1
+      ? `《${selected[0].title}》已在「${name}」中。`
+      : `所选歌曲均已在「${name}」中。`
+  return `已添加 ${result.added} 首；${result.skipped} 首已在「${name}」中。`
+}
+
+function PlaylistPickerRow({
+  row,
+  top,
+  height,
+  selectedCount,
+  selectedSignature,
+  busy,
+  check
+}: {
+  row: PickerRow
+  top: number
+  height: number
+  selectedCount: number
+  selectedSignature: string
+  busy: boolean
+  check: (row: PickerRow) => Promise<boolean[]>
+}) {
+  const [state, setState] = useState<MembershipState>({ status: 'checking' })
+  useEffect(() => {
+    let current = true
+    setState({ status: 'checking' })
+    void check(row)
+      .then((contains) => {
+        if (current) setState({ status: 'ready', contains })
+      })
+      .catch((cause) => {
+        reportCaughtError('aggregate.playlistPicker.membership', cause)
+        if (current) setState({ status: 'error', message: errorText(cause) })
+      })
+    return () => {
+      current = false
+    }
+  }, [check, row.id, selectedSignature])
+  const containsCount = state.status === 'ready' ? state.contains.filter(Boolean).length : 0
+  const allContained = state.status === 'ready' && containsCount === selectedCount
+  const detail =
+    state.status === 'checking'
+      ? '正在检测'
+      : state.status === 'error'
+        ? '无法检测'
+        : allContained
+          ? '已包含'
+          : containsCount
+            ? `已包含 ${containsCount} 首`
+            : undefined
+  async function open() {
+    if (busy || allContained) return
+    let contains = state.status === 'ready' ? state.contains : undefined
+    if (!contains) {
+      try {
+        contains = await check(row)
+        setState({ status: 'ready', contains })
+      } catch (cause) {
+        setState({ status: 'error', message: errorText(cause) })
+      }
+    }
+    await row.run(contains)
+  }
+  return (
+    <ActionButton
+      variant="ghost"
+      className="absolute left-0 w-full justify-start gap-3"
+      style={{ top, height }}
+      disabled={busy || allContained}
+      aria-busy={state.status === 'checking'}
+      aria-label={`${row.name}${detail ? `，${detail}` : ''}`}
+      title={
+        allContained ? '所选歌曲已在歌单中' : state.status === 'error' ? state.message : undefined
+      }
+      onClick={() => void open()}
+    >
+      <Cover cover={row.cover} className="size-10 shrink-0" />
+      <span className="min-w-0 truncate">{row.name}</span>
+      <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+        {detail ? `${row.subtitle} · ${detail}` : row.subtitle}
+      </span>
+    </ActionButton>
+  )
+}
+
 export function AggregatePlaylistPicker({
   track,
   tracks,
@@ -50,6 +173,10 @@ export function AggregatePlaylistPicker({
   const [targetError, setTargetError] = useState<string>()
   const [loadingTargets, setLoadingTargets] = useState(false)
   const selected = tracks ?? (track ? [track] : [])
+  const selectedSignature = selected.map((item) => item.key).join('\u0000')
+  const membershipChecks = useRef(new Map<string, Promise<boolean[]>>())
+  const membershipLimit = useRef(createLimit(3))
+  const open = !!track || !!tracks?.length
   useEffect(() => {
     let disposed = false
     setTargets([])
@@ -86,15 +213,34 @@ export function AggregatePlaylistPicker({
       disposed = true
     }
   }, [track, tracks, revision, retry])
-  async function addPlatform(target: PlaylistTarget) {
+  useEffect(() => {
+    if (!open) membershipChecks.current.clear()
+  }, [open])
+  const checkMembership = useCallback(
+    (row: PickerRow) => {
+      const key = `${row.id}\u0000${selectedSignature}`
+      const cached = membershipChecks.current.get(key)
+      if (cached) return cached
+      const promise = membershipLimit
+        .current(() => playlistContains(row.membership, tracks ?? (track ? [track] : [])))
+        .catch((cause) => {
+          membershipChecks.current.delete(key)
+          throw cause
+        })
+      membershipChecks.current.set(key, promise)
+      return promise
+    },
+    [selectedSignature, track, tracks]
+  )
+  async function addPlatform(target: PlaylistTarget, contains?: boolean[]) {
     if (busy) return
     setBusy(true)
     setError(undefined)
     try {
-      await addToPlaylist(target, selected, replacement(target.item)?.id)
+      const result = await addToPlaylist(target, selected, replacement(target.item)?.id, contains)
       await reload()
       changed()
-      onNotice(`已添加到「${target.item.name}」。`)
+      onNotice(addMessage(target.item.name, selected, result))
       onClose()
     } catch (cause) {
       reportCaughtError('aggregate.playlistPicker.add', cause)
@@ -120,10 +266,10 @@ export function AggregatePlaylistPicker({
       }),
     [track, tracks]
   )
-  const list = usePagedList<LocalEntity>(loader, 30, !!track || !!tracks?.length, {
+  const list = usePagedList<LocalEntity>(loader, 30, open, {
     cacheKey: presentationKey('aggregate-playlist-picker')
   })
-  const rows = [
+  const rows: PickerRow[] = [
     ...targets
       .filter(
         (target) =>
@@ -138,7 +284,13 @@ export function AggregatePlaylistPicker({
           ? '聚合歌单'
           : (statuses.find((s) => s.descriptor.source === target.account.source)?.descriptor
               .displayName ?? target.account.source),
-        run: () => addPlatform(target)
+        membership: {
+          platform: {
+            source: target.item.reference!.source,
+            playlist: collectionReference(target.item)
+          }
+        },
+        run: (contains?: boolean[]) => addPlatform(target, contains)
       })),
     ...list.items
       .filter((item) => !targets.some((target) => replacement(target.item)?.id === item.id))
@@ -146,13 +298,20 @@ export function AggregatePlaylistPicker({
         (item) =>
           item.playlistType !== 'local' || selected.every((track) => track.source.kind === 'local')
       )
-      .map((item) => ({
-        id: item.id,
-        name: item.name,
-        cover: item.cover,
-        subtitle: `${item.playlistType === 'local' ? '本地歌单' : '聚合歌单'} · ${item.trackCount} 首`,
-        run: () => add(item.id)
-      }))
+      .map((item) => {
+        const aggregate = replacement(localCollection(item))
+        const linked = aggregate?.link?.reference
+        return {
+          id: item.id,
+          name: item.name,
+          cover: item.cover,
+          subtitle: `${item.playlistType === 'local' ? '本地歌单' : '聚合歌单'} · ${item.trackCount} 首`,
+          membership: linked
+            ? { platform: { source: linked.source, playlist: linked } }
+            : { aggregateId: aggregate?.id ?? item.id },
+          run: (contains?: boolean[]) => add(item.id, item.name, contains)
+        }
+      })
   ].filter((item) => item.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const scroll = useRef<HTMLDivElement>(null)
   const virtual = useVirtualizer({
@@ -164,20 +323,22 @@ export function AggregatePlaylistPicker({
   useEffect(() => {
     scroll.current?.scrollTo({ top: 0 })
   }, [query])
-  async function add(id?: string) {
+  async function add(id?: string, targetName?: string, contains?: boolean[]) {
     if ((!track && !tracks?.length) || busy) return
     setBusy(true)
     setError(undefined)
     try {
-      const keys = (tracks ?? (track ? [track] : [])).map((item) => item.key)
-      if (id) await addToAggregatePlaylist(id, selected)
-      else await writeAggregate({ operation: 'create', name, keys })
+      let result: PlaylistAddResult
+      if (id) result = await addToAggregatePlaylist(id, selected, contains)
+      else {
+        await writeAggregate({ operation: 'create', name, keys: selected.map((item) => item.key) })
+        result = { added: selected.length, skipped: 0 }
+      }
       await reload()
-      onNotice('已添加到聚合歌单。')
+      onNotice(addMessage(targetName ?? name.trim(), selected, result))
       onClose()
     } catch (cause) {
       reportCaughtError('app/src/features/aggregate/aggregate-playlist-picker.tsx', cause)
-
       setError(errorText(cause))
     } finally {
       setBusy(false)
@@ -185,9 +346,9 @@ export function AggregatePlaylistPicker({
   }
   return (
     <Dialog
-      open={!!track || !!tracks?.length}
-      onOpenChange={(open) => {
-        if (!open && !busy) onClose()
+      open={open}
+      onOpenChange={(value) => {
+        if (!value && !busy) onClose()
       }}
     >
       <DialogContent className="max-h-[80dvh] overflow-auto">
@@ -239,7 +400,7 @@ export function AggregatePlaylistPicker({
             )}
         </div>
         {loadingTargets && <p role="status">正在读取平台歌单…</p>}
-        {busy && <p role="status">正在添加；首次加入其他来源的歌曲时会先完整读取原歌单…</p>}
+        {busy && <p role="status">正在添加…</p>}
         {targetError && (
           <div className="flex gap-2">
             <ErrorNotice error={targetError} />
@@ -257,20 +418,16 @@ export function AggregatePlaylistPicker({
             {virtual.getVirtualItems().map((row) => {
               const item = rows[row.index]
               return (
-                <ActionButton
+                <PlaylistPickerRow
                   key={item.id}
-                  variant="ghost"
-                  className="absolute left-0 w-full justify-start gap-3"
-                  style={{ top: row.start, height: row.size }}
-                  disabled={busy}
-                  onClick={() => void item.run()}
-                >
-                  <Cover cover={item.cover} className="size-10 shrink-0" />
-                  <span className="min-w-0 truncate">{item.name}</span>
-                  <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                    {item.subtitle}
-                  </span>
-                </ActionButton>
+                  row={item}
+                  top={row.start}
+                  height={row.size}
+                  selectedCount={selected.length}
+                  selectedSignature={selectedSignature}
+                  busy={busy}
+                  check={checkMembership}
+                />
               )
             })}
           </div>

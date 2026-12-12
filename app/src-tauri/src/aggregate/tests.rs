@@ -28,6 +28,49 @@ fn keys(store: &Store, id: &str) -> Vec<String> {
         .collect()
 }
 #[test]
+fn membership_detects_visible_members_and_ignores_excluded_tracks() {
+    let dir = TestDir::new();
+    let store = Store::open(&dir.0.join("library.sqlite")).unwrap();
+    let first = song(1);
+    let second = song(2);
+    store.save_tracks(&[first.clone(), second.clone()]).unwrap();
+    let id = write(
+        &store,
+        &Write::Create {
+            name: "Membership".into(),
+            keys: vec![first.key.clone()],
+        },
+    )
+    .unwrap();
+    write(
+        &store,
+        &Write::Add {
+            id: id.clone(),
+            keys: vec![second.key.clone()],
+        },
+    )
+    .unwrap();
+    let requested = vec![first.key.clone(), second.key.clone(), song(3).key];
+    assert_eq!(
+        contains(&store, &id, &requested).unwrap(),
+        vec![true, true, false]
+    );
+    store
+        .0
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE local_playlist_tracks SET excluded=1 WHERE playlist_id=?1 AND key=?2",
+            [id.as_str(), second.key.as_str()],
+        )
+        .unwrap();
+    assert_eq!(
+        contains(&store, &id, &requested).unwrap(),
+        vec![true, false, false]
+    );
+    assert!(contains(&store, "missing", &requested).is_err());
+}
+#[test]
 fn retained_local_metadata_survives_library_removal_and_restart() {
     let dir = TestDir::new();
     let path = dir.0.join("library.sqlite");

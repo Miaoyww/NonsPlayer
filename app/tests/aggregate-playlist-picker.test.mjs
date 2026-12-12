@@ -34,6 +34,7 @@ const tracks = [1, 2, 3, 4].map((number) => ({
 
 test('aggregate playlist picker atomically adds the selected tracks', async () => {
   const calls = [],
+    steps = [],
     buttons = []
   let closed = false
   const Wrapper = ({ children }) => React.createElement('div', {}, children)
@@ -41,8 +42,14 @@ test('aggregate playlist picker atomically adds the selected tracks', async () =
     '../src/features/aggregate/aggregate-playlist-picker.tsx',
     {
       './playlist-targets': {
-        addToAggregatePlaylist: async (id, tracks) =>
+        playlistContains: async (_query, selected) => {
+          steps.push(['contains', selected.map((track) => track.key)])
+          return selected.map(() => false)
+        },
+        addToAggregatePlaylist: async (id, tracks) => {
           calls.push({ operation: 'add', id, keys: tracks.map((track) => track.key) })
+          return { added: tracks.length, skipped: 0 }
+        }
       },
       '@/features/library/playlist/create-playlist': { CreatePlaylist: () => null },
       '@/features/library/collection/collection-actions': {
@@ -55,7 +62,13 @@ test('aggregate playlist picker atomically adds the selected tracks', async () =
             Array.from({ length: count }, (_, index) => ({ index, start: index * 64, size: 64 }))
         })
       },
-      '@/features/music/references': {},
+      '@/features/music/references': {
+        collectionReference: (item) => item.reference,
+        onlineReference: (track) => track.reference ?? null
+      },
+      '@/features/local/local-library': {
+        localCollection: (item) => ({ ...item, reference: null, localId: item.id })
+      },
       '@/features/music/use-music-sources': {
         useMusicSources: () => ({ statuses: [], revision: 0 })
       },
@@ -109,6 +122,7 @@ test('aggregate playlist picker atomically adds the selected tracks', async () =
   )
   buttons[0]()
   await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(steps, [['contains', tracks.map((track) => track.key)]])
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
     { operation: 'add', id: 'playlist', keys: tracks.map((track) => track.key) }
   ])

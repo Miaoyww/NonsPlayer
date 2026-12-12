@@ -3,8 +3,13 @@ import { musicCollection } from '@/features/music/entities'
 import { collectionReference, onlineReference } from '@/features/music/references'
 import { nativeCall, type Track } from '@/lib/player'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
-import type { AccountRef } from '@/features/music/types'
-import { writeAggregate, type AggregatePlaylist, type SyncProgress } from './aggregate-library'
+import type { AccountRef, EntityRef } from '@/features/music/types'
+import {
+  aggregateContainsTracks,
+  writeAggregate,
+  type AggregatePlaylist,
+  type SyncProgress
+} from './aggregate-library'
 
 export function mergeLibraryPlaylists(
   remote: MusicCollection[],
@@ -19,6 +24,19 @@ export interface PlaylistTarget {
   item: MusicCollection
   account: AccountRef
   writable: boolean
+}
+
+export interface PlaylistAddResult {
+  added: number
+  skipped: number
+}
+
+export interface PlaylistMembershipQuery {
+  platform?: {
+    source: string
+    playlist: EntityRef
+  }
+  aggregateId?: string
 }
 
 export async function ownedPlaylistTargets(
@@ -50,7 +68,46 @@ export async function ownedPlaylistTargets(
   throw new Error('歌单分页超过安全上限')
 }
 
-export async function addToPlaylist(target: PlaylistTarget, tracks: Track[], localId?: string) {
+export async function playlistContains(
+  query: PlaylistMembershipQuery,
+  tracks: Track[]
+): Promise<boolean[]> {
+  if (query.platform) {
+    const positions: number[] = []
+    const references: EntityRef[] = []
+    tracks.forEach((track, index) => {
+      const reference = onlineReference(track)
+      if (reference?.source === query.platform!.source) {
+        positions.push(index)
+        references.push(reference)
+      }
+    })
+    if (!references.length) return tracks.map(() => false)
+    const result = await musicClient.playlistContains(
+      query.platform.source,
+      query.platform.playlist,
+      references
+    )
+    const contains = tracks.map(() => false)
+    positions.forEach((position, index) => {
+      contains[position] = result[index] ?? false
+    })
+    return contains
+  }
+  if (query.aggregateId)
+    return aggregateContainsTracks(
+      query.aggregateId,
+      tracks.map((track) => track.key)
+    )
+  return tracks.map(() => false)
+}
+
+export async function addToPlaylist(
+  target: PlaylistTarget,
+  tracks: Track[],
+  localId?: string,
+  knownContains?: boolean[]
+): Promise<PlaylistAddResult> {
   const checkAccount = async () => {
     const current = (await musicClient.currentAccount(target.account.source))?.reference
     if (current?.source !== target.account.source || current.id !== target.account.id)
@@ -69,25 +126,32 @@ export async function addToPlaylist(target: PlaylistTarget, tracks: Track[], loc
         p.link.account.id === target.account.id
     )?.id
   }
-  if (localId) return addToAggregatePlaylist(localId, tracks)
+  const contains =
+    knownContains?.length === tracks.length
+      ? knownContains
+      : await playlistContains({ platform: { source: playlist.source, playlist } }, tracks)
+  const skipped = contains.filter(Boolean).length
+  const added = tracks.length - skipped
+  if (localId) return addToAggregatePlaylist(localId, tracks, contains)
   const references = tracks.map(onlineReference)
   if (references.every((reference) => reference?.source === playlist.source)) {
     if (!target.writable) throw new Error('此来源不支持修改平台歌单')
-    for (const track of references) {
+    for (let index = 0; index < references.length; index++) {
+      if (contains[index]) continue
       await checkAccount()
       await musicClient.write(playlist.source, {
         operation: 'playlistTrack',
         playlist,
-        track: track!,
+        track: references[index]!,
         add: true
       })
     }
-    return
+    return { added, skipped }
   }
   if (target.item.liked) throw new Error('我喜欢的音乐不能转为聚合歌单，请选择普通歌单')
   const id = await derivePlaylist(playlist)
   await checkAccount()
-  return addToAggregatePlaylist(id, tracks)
+  return addToAggregatePlaylist(id, tracks, contains)
 }
 
 export async function derivePlaylist(reference: ReturnType<typeof collectionReference>) {
@@ -109,20 +173,32 @@ export async function derivePlaylist(reference: ReturnType<typeof collectionRefe
 
 // Same-platform additions are uploaded before the local batch is committed.
 // Other sources and detached playlists remain local.
-export async function addToAggregatePlaylist(id: string, tracks: Track[]) {
+export async function addToAggregatePlaylist(
+  id: string,
+  tracks: Track[],
+  knownContains?: boolean[]
+): Promise<PlaylistAddResult> {
   const playlist = await nativeCall<AggregatePlaylist>('aggregate_playlist', { id, refresh: true })
   const link = playlist.link
-  const references = [
-    ...new Map(
-      tracks
-        .map(onlineReference)
-        .filter((reference) => reference && reference.source === link?.reference.source)
-        .map((reference) => [reference!.id, reference!])
-    ).values()
-  ]
+  const contains =
+    knownContains?.length === tracks.length
+      ? knownContains
+      : await playlistContains(
+          link
+            ? { platform: { source: link.reference.source, playlist: link.reference } }
+            : { aggregateId: id },
+          tracks
+        )
+  const skipped = contains.filter(Boolean).length
+  const references = tracks.map(onlineReference)
   let uploaded = 0
-  if (link && references.length) {
-    for (const track of references) {
+  if (link) {
+    const seen = new Set<string>()
+    for (let index = 0; index < references.length; index++) {
+      const track = references[index]
+      if (!track || track.source !== link.reference.source || contains[index] || seen.has(track.id))
+        continue
+      seen.add(track.id)
       const current = (await musicClient.currentAccount(link.account.source))?.reference
       if (current?.source !== link.account.source || current.id !== link.account.id)
         throw new Error('请先选择关联账号，再添加此平台的歌曲；本机尚未添加')
@@ -142,7 +218,8 @@ export async function addToAggregatePlaylist(id: string, tracks: Track[]) {
     }
   }
   try {
-    return await writeAggregate({ operation: 'add', id, keys: tracks.map((track) => track.key) })
+    await writeAggregate({ operation: 'add', id, keys: tracks.map((track) => track.key) })
+    return { added: tracks.length - skipped, skipped }
   } catch (cause) {
     if (uploaded) throw new Error(`服务器已保存，但本机添加失败，请重试：${String(cause)}`)
     throw cause

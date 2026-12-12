@@ -250,6 +250,40 @@ async fn cached_thousand_track_queue_uses_no_adapter_calls() {
 }
 
 #[tokio::test]
+async fn playlist_membership_scans_until_every_requested_track_is_resolved_and_reuses_snapshot() {
+    let h = harness(500);
+    let requested = [
+        track(250, false).reference,
+        track(499, false).reference,
+        EntityRef {
+            source: source(),
+            kind: EntityKind::Track,
+            id: OpaqueId::try_from("missing".to_owned()).unwrap(),
+        },
+    ];
+    assert_eq!(
+        h.music
+            .playlist_contains(&source(), &entity(), &requested, false)
+            .await
+            .unwrap(),
+        vec![true, true, false]
+    );
+    assert_eq!(
+        *h.fixture.calls.lock().unwrap(),
+        vec![0, 100, 200, 300, 400]
+    );
+    h.fixture.calls.lock().unwrap().clear();
+    assert_eq!(
+        h.music
+            .playlist_contains(&source(), &entity(), &requested, false)
+            .await
+            .unwrap(),
+        vec![true, true, false]
+    );
+    assert!(h.fixture.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn query_diagnostics_identify_cursor_and_snapshot_failures() {
     use crate::infrastructure::diagnostics::test_log;
     let h = harness(10);

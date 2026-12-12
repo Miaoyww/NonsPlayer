@@ -204,6 +204,9 @@ export async function writeAggregate(request: AggregateWrite) {
   const id = await nativeCall<string>('aggregate_write', { request })
   return id
 }
+export async function aggregateContainsTracks(id: string, keys: string[]) {
+  return nativeCall<boolean[]>('aggregate_contains_tracks', { id, keys })
+}
 export async function allAggregateTracks(id: string, excluded = false) {
   const items: AggregateMember[] = []
   for (let offset = 0; offset <= 10000; offset += 100) {

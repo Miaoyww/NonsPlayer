@@ -198,6 +198,19 @@ pub(crate) fn playlist(store: &Store, id: &str) -> AppResult<Playlist> {
         .map_err(|e| e.to_string())?;
     summary(&db, id.into(), name, PlaylistType::from_db(&playlist_type)?)
 }
+pub(crate) fn contains(store: &Store, id: &str, keys: &[String]) -> AppResult<Vec<bool>> {
+    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    exists(&db, id)?;
+    let mut statement = db
+        .prepare("SELECT key FROM local_playlist_tracks WHERE playlist_id=?1 AND excluded=0")
+        .map_err(|e| e.to_string())?;
+    let members = statement
+        .query_map([id], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<HashSet<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(keys.iter().map(|key| members.contains(key)).collect())
+}
 pub(crate) fn tracks(store: &Store, id: &str, offset: u32, excluded: bool) -> AppResult<ReadPage> {
     let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
     let mut statement=db.prepare("SELECT COALESCE(t.value,p.value),p.manual,p.remote,CASE WHEN json_extract(COALESCE(t.value,p.value),'$.source.kind')='local' AND NOT EXISTS(SELECT 1 FROM local_origins o WHERE o.key=p.key) THEN '本地歌曲已退出曲库' END FROM local_playlist_tracks p LEFT JOIN tracks t ON t.key=p.key WHERE p.playlist_id=?1 AND p.excluded=?2 ORDER BY p.position,p.key LIMIT 101 OFFSET ?3").map_err(|e|e.to_string())?;

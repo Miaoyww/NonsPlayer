@@ -5,8 +5,8 @@ pub(crate) mod sync;
 mod tests;
 use crate::{model::AppResult, Backend};
 pub(crate) use store::{
-    create_local, initialize, local_tracks, playlist, playlist_type, playlists, tracks, write,
-    Playlist, PlaylistType, ReadPage, Write,
+    contains, create_local, initialize, local_tracks, playlist, playlist_type, playlists, tracks,
+    write, Playlist, PlaylistType, ReadPage, Write,
 };
 pub(crate) use sync::SyncJobs;
 use tauri::{Emitter, State};
@@ -67,6 +67,21 @@ pub async fn aggregate_playlists(backend: State<'_, Backend>) -> AppResult<Vec<P
 pub async fn aggregate_playlist(id: String, backend: State<'_, Backend>) -> AppResult<Playlist> {
     let store = backend.store.clone();
     tauri::async_runtime::spawn_blocking(move || playlist(&store, &id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn aggregate_contains_tracks(
+    id: String,
+    keys: Vec<String>,
+    backend: State<'_, Backend>,
+) -> AppResult<Vec<bool>> {
+    if keys.len() > store::MAX_TRACKS {
+        return Err("一次最多检测 10000 首歌曲".into());
+    }
+    let store = backend.store.clone();
+    tauri::async_runtime::spawn_blocking(move || contains(&store, &id, &keys))
         .await
         .map_err(|e| e.to_string())?
 }

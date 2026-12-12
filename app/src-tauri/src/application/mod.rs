@@ -76,6 +76,27 @@ async fn music_query(
     Ok(response)
 }
 #[tauri::command]
+async fn music_playlist_contains(
+    source: crate::music::identity::SourceId,
+    playlist: crate::music::identity::EntityRef,
+    tracks: Vec<crate::music::identity::EntityRef>,
+    scope: String,
+    refresh: Option<bool>,
+    backend: State<'_, Backend>,
+) -> crate::music::MusicResult<Vec<bool>> {
+    if backend.music.adapters.cache_identity(&source)? != scope {
+        return Err(crate::music::ErrorCode::StaleContext.into());
+    }
+    let response = backend
+        .music
+        .playlist_contains(&source, &playlist, &tracks, refresh.unwrap_or(false))
+        .await?;
+    if backend.music.adapters.cache_identity(&source)? != scope {
+        return Err(crate::music::ErrorCode::StaleContext.into());
+    }
+    Ok(response)
+}
+#[tauri::command]
 async fn music_read_track(
     reference: crate::music::identity::EntityRef,
     scope: String,
@@ -1158,6 +1179,7 @@ pub fn run() {
             extension_store::extension_store_cancel,
             crate::aggregate::aggregate_playlists,
             crate::aggregate::aggregate_playlist,
+            crate::aggregate::aggregate_contains_tracks,
             crate::aggregate::aggregate_play,
             crate::aggregate::aggregate_tracks,
             crate::aggregate::aggregate_write,
@@ -1263,6 +1285,7 @@ pub fn run() {
             music_sources,
             music_context,
             music_query,
+            music_playlist_contains,
             music_write,
             music_read_track,
             music_queue_track,
