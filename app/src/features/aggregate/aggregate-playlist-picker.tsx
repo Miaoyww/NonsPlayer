@@ -44,9 +44,7 @@ interface PickerRow {
 }
 
 type MembershipState =
-  | { status: 'checking' }
-  | { status: 'ready'; contains: boolean[] }
-  | { status: 'error'; message: string }
+  { status: 'checking' } | { status: 'ready'; contains: boolean[] } | { status: 'error' }
 
 function createLimit(limit: number) {
   let active = 0
@@ -99,7 +97,7 @@ function PlaylistPickerRow({
       })
       .catch((cause) => {
         reportCaughtError('aggregate.playlistPicker.membership', cause)
-        if (current) setState({ status: 'error', message: errorText(cause) })
+        if (current) setState({ status: 'error' })
       })
     return () => {
       current = false
@@ -107,16 +105,6 @@ function PlaylistPickerRow({
   }, [check, row.id, selectedSignature])
   const containsCount = state.status === 'ready' ? state.contains.filter(Boolean).length : 0
   const allContained = state.status === 'ready' && containsCount === selectedCount
-  const detail =
-    state.status === 'checking'
-      ? '正在检测'
-      : state.status === 'error'
-        ? '无法检测'
-        : allContained
-          ? '已包含'
-          : containsCount
-            ? `已包含 ${containsCount} 首`
-            : undefined
   async function open() {
     if (busy || allContained) return
     let contains = state.status === 'ready' ? state.contains : undefined
@@ -124,8 +112,8 @@ function PlaylistPickerRow({
       try {
         contains = await check(row)
         setState({ status: 'ready', contains })
-      } catch (cause) {
-        setState({ status: 'error', message: errorText(cause) })
+      } catch {
+        setState({ status: 'error' })
       }
     }
     await row.run(contains)
@@ -137,17 +125,11 @@ function PlaylistPickerRow({
       style={{ top, height }}
       disabled={busy || allContained}
       aria-busy={state.status === 'checking'}
-      aria-label={`${row.name}${detail ? `，${detail}` : ''}`}
-      title={
-        allContained ? '所选歌曲已在歌单中' : state.status === 'error' ? state.message : undefined
-      }
       onClick={() => void open()}
     >
       <Cover cover={row.cover} className="size-10 shrink-0" />
       <span className="min-w-0 truncate">{row.name}</span>
-      <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-        {detail ? `${row.subtitle} · ${detail}` : row.subtitle}
-      </span>
+      <span className="ml-auto shrink-0 text-xs text-muted-foreground">{row.subtitle}</span>
     </ActionButton>
   )
 }
