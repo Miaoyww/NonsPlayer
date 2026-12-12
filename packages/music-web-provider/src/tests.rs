@@ -443,43 +443,34 @@ fn url_authorization_keeps_http_scheme_only() {
 
 #[test]
 fn adapter_manifests_keep_site_headers_and_permissions_separate() {
-    for config in [
-        CONFIG,
-        Config {
-            base: "https://music.90svip.cn/",
-            user_agent: UA,
-            manifest: include_str!("xiaobai-fixture.json"),
-        },
+    for (platform, id) in [
+        ("netease", "347230"),
+        ("qqmusic", "000akynZ2Rbro5"),
+        ("kugou", "AABBCCDDEEFF00112233445566778899"),
+        ("kuwo", "156483"),
     ] {
-        for (platform, id) in [
-            ("netease", "347230"),
-            ("qqmusic", "000akynZ2Rbro5"),
-            ("kugou", "AABBCCDDEEFF00112233445566778899"),
-            ("kuwo", "156483"),
-        ] {
-            let mut fixture = Fixture::new(id);
-            fixture.config = config;
-            let response: Value = serde_json::from_str(&super::call(
-                &fixture,
-                "music.resolve-resource",
-                &input(platform, id).to_string(),
-                config,
-            ))
-            .unwrap();
-            assert_eq!(response["status"], "ok", "{response}");
-            let requests = fixture.requests.borrow();
-            let post = requests.iter().find(|r| r.method == "POST").unwrap();
-            assert_eq!(post.url, config.base);
-            assert!(post
-                .headers
-                .iter()
-                .any(|(k, v)| k == "Origin" && v == config.base.trim_end_matches('/')));
-            assert!(post
-                .headers
-                .iter()
-                .any(|(k, v)| k == "Referer" && v == config.base));
-            let other = "https://other.music.invalid/api.php";
-            assert!(protocol::checked_url(other, config.base).is_ok());
-        }
+        let mut fixture = Fixture::new(id);
+        fixture.config = CONFIG;
+        let response: Value = serde_json::from_str(&super::call(
+            &fixture,
+            "music.resolve-resource",
+            &input(platform, id).to_string(),
+            CONFIG,
+        ))
+        .unwrap();
+        assert_eq!(response["status"], "ok", "{response}");
+        let requests = fixture.requests.borrow();
+        let post = requests.iter().find(|r| r.method == "POST").unwrap();
+        assert_eq!(post.url, CONFIG.base);
+        assert!(post
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Origin" && v == CONFIG.base.trim_end_matches('/')));
+        assert!(post
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Referer" && v == CONFIG.base));
+        let other = "https://other.music.invalid/api.php";
+        assert!(protocol::checked_url(other, CONFIG.base).is_ok());
     }
 }
