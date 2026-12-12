@@ -150,6 +150,10 @@ fn next_available(
     None
 }
 
+fn skipped_notice(title: &str, error: &str) -> String {
+    format!("「{title}」无法播放：{error}，已跳到下一首")
+}
+
 fn previous_command(state: &PlayerSnapshot) -> Option<Command> {
     state.current()?;
     // Manual navigation always selects a queue entry, regardless of position.
@@ -748,14 +752,14 @@ impl Actor {
                         && self.local_playback(track).is_some()
                 });
                 if let (Some(track), Some(index)) = (local, self.state.index) {
-                    self.stream_overrides.insert(track.key.clone());
-                    let _ = self.app.emit(
-                        "playback-notice",
-                        format!(
-                            "「{}」本地文件播放失败，已切换为流媒体：{error}",
-                            track.title
-                        ),
+                    log::info!(
+                        target: "nons::playback",
+                        "operation=playback_local_fallback stage=stream key={} position_ms={} reason={}",
+                        crate::infrastructure::diagnostics::field(&track.key),
+                        self.state.position_ms,
+                        crate::infrastructure::diagnostics::field(&error),
                     );
+                    self.stream_overrides.insert(track.key.clone());
                     return self.load_at(index, self.desired_playing, self.state.position_ms);
                 }
                 self.audio_engine.stop(&self.app)?;
@@ -1774,16 +1778,18 @@ impl Actor {
     }
 
     fn skip_failed(&mut self, error: String) -> AppResult<()> {
-        if let Some(track) = self.state.current() {
+        let failed = self.state.current().cloned();
+        if let Some(track) = &failed {
             self.failed_keys.insert(track.key.clone());
-            let _ = self.app.emit(
-                "playback-notice",
-                format!("已跳过「{}」：{}", track.title, error),
-            );
         }
         if self.desired_playing && self.state.private_fm_session.is_none() {
             if let Some(index) = next_available(&self.state, &self.failed_keys) {
                 self.load(index, true)?;
+                if let Some(track) = failed {
+                    let _ = self
+                        .app
+                        .emit("playback-notice", skipped_notice(&track.title, &error));
+                }
                 return Ok(());
             }
         }
@@ -1886,7 +1892,6 @@ impl Actor {
         };
         let attempt = if next { self.next_attempts } else { retry + 1 };
         let sender = self.sender.clone();
-        let app = self.app.clone();
         let quality = self
             .store
             .setting("quality")
@@ -1929,7 +1934,6 @@ impl Actor {
             );
             log::info!(target: "nons::playback", "operation=playback_resolve stage=start generation={generation} index={index} next={next} attempt={attempt} source={source_id} provider={provider} track_id={track_id} quality={} allow_downgrade={downgrade}", crate::infrastructure::diagnostics::field(&quality));
             let key = track.key.clone();
-            let title = track.title.clone();
             let progress_sender = sender.clone();
             let progress_key = key.clone();
             let notify = move |source| {
@@ -1950,10 +1954,6 @@ impl Actor {
                     Ok(resolved) => Ok((resolved, None, None)),
                     Err(error) => {
                         log::warn!(target: "nons::playback", "operation=playback_resolve stage=local_failed generation={generation} index={index} next={next} source={source_id} track_id={track_id} reason={error}");
-                        let _ = app.emit(
-                            "playback-notice",
-                            format!("「{title}」本地文件播放失败，已切换为流媒体：{error}"),
-                        );
                         music
                             .resolve_selected_notifying(
                                 track, &quality, downgrade, generation, selection, &notify,
@@ -1964,10 +1964,6 @@ impl Actor {
             } else {
                 if let Some(error) = local_error {
                     log::warn!(target: "nons::playback", "operation=playback_resolve stage=local_unavailable generation={generation} index={index} next={next} source={source_id} track_id={track_id} reason={error}");
-                    let _ = app.emit(
-                        "playback-notice",
-                        format!("「{title}」本地文件不可用，已切换为流媒体：{error}"),
-                    );
                 }
                 music
                     .resolve_selected_notifying(
@@ -2398,6 +2394,14 @@ mod tests {
         state.index = Some(2);
         state.repeat_mode = RepeatMode::Off;
         assert_eq!(next_available(&state, &failed), None);
+    }
+
+    #[test]
+    fn skipped_notice_explains_the_reason_and_destination() {
+        assert_eq!(
+            skipped_notice("示例歌曲", "音乐请求失败，请检查网络后重试"),
+            "「示例歌曲」无法播放：音乐请求失败，请检查网络后重试，已跳到下一首"
+        );
     }
 
     #[test]

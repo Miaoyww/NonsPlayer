@@ -1,7 +1,7 @@
 import { usePlayer } from '@/lib/player'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ErrorNoticeViewport } from '@/components/error-notice'
-import { NOTICE_DURATION_MS } from '../recovery/error-notices'
+import { errorNotices, NOTICE_DURATION_MS } from '../recovery/error-notices'
 
 export interface PlaybackNoticeMessage {
   id: number
@@ -10,8 +10,17 @@ export interface PlaybackNoticeMessage {
 
 export function PlaybackNotice({ notice }: { notice?: PlaybackNoticeMessage }) {
   const { playbackSource, status, revision } = usePlayer('playbackSource', 'status', 'revision')
+  const errors = useSyncExternalStore(errorNotices.subscribe, errorNotices.getSnapshot)
+  const [dismissed, setDismissed] = useState<number>()
+  useEffect(() => {
+    if (errors.length && notice) setDismissed(notice.id)
+  }, [errors.length, notice])
   const changed = playbackSource?.changed
-    ? `${status === 'error' ? '备用音源获取失败' : status === 'loading' ? '正在尝试其它音源' : '播放音源已变更为'} ${playbackSource.displayName} · ${playbackSource.title} — ${playbackSource.artist}`
+    ? status === 'loading'
+      ? `正在尝试其它音源 ${playbackSource.displayName} · ${playbackSource.title} — ${playbackSource.artist}`
+      : status === 'error'
+        ? `备用音源获取失败 ${playbackSource.displayName} · ${playbackSource.title} — ${playbackSource.artist}`
+        : undefined
     : undefined
   const [sourceNotice, setSourceNotice] = useState(changed)
   useEffect(() => {
@@ -28,7 +37,7 @@ export function PlaybackNotice({ notice }: { notice?: PlaybackNoticeMessage }) {
       aria-live="polite"
       aria-atomic="true"
     >
-      {notice && (
+      {notice && notice.id !== dismissed && !errors.length && (
         <p key={notice.id} className="playback-notice glass-surface">
           {notice.message}
         </p>
