@@ -1,7 +1,7 @@
 import { usePlayer } from '@/lib/player'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import { ErrorNoticeViewport } from '@/components/error-notice'
-import { errorNotices, NOTICE_DURATION_MS } from '../recovery/error-notices'
+import { NOTICE_DURATION_MS } from '../recovery/error-notices'
 
 export interface PlaybackNoticeMessage {
   id: number
@@ -10,11 +10,6 @@ export interface PlaybackNoticeMessage {
 
 export function PlaybackNotice({ notice }: { notice?: PlaybackNoticeMessage }) {
   const { playbackSource, status, revision } = usePlayer('playbackSource', 'status', 'revision')
-  const errors = useSyncExternalStore(errorNotices.subscribe, errorNotices.getSnapshot)
-  const [dismissed, setDismissed] = useState<number>()
-  useEffect(() => {
-    if (errors.length && notice) setDismissed(notice.id)
-  }, [errors.length, notice])
   const changed = playbackSource?.changed
     ? status === 'loading'
       ? `正在尝试其它音源 ${playbackSource.displayName} · ${playbackSource.title} — ${playbackSource.artist}`
@@ -37,7 +32,7 @@ export function PlaybackNotice({ notice }: { notice?: PlaybackNoticeMessage }) {
       aria-live="polite"
       aria-atomic="true"
     >
-      {notice && notice.id !== dismissed && !errors.length && (
+      {notice && (
         <p key={notice.id} className="playback-notice glass-surface">
           {notice.message}
         </p>

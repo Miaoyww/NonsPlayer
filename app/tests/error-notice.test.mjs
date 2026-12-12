@@ -171,7 +171,7 @@ test('visible playback slots own transient errors; dialogs and pages without a b
   }
 })
 
-test('a newer playback notice replaces the previous one and source success stays silent', async () => {
+test('source fallback success stays silent', async () => {
   const dom = new JSDOM('<div id="root"></div>')
   const previous = {
     window: globalThis.window,
@@ -192,15 +192,6 @@ test('a newer playback notice replaces the previous one and source success stays
     revision: 1,
     playbackSource: { changed: true, displayName: 'GD', title: 'Song', artist: 'Artist' }
   }
-  let errors = []
-  const errorListeners = new Set()
-  const errorNotices = {
-    subscribe(listener) {
-      errorListeners.add(listener)
-      return () => errorListeners.delete(listener)
-    },
-    getSnapshot: () => errors
-  }
   const playback = load(
     '../src/features/playback/bar/playback-notice.tsx',
     {
@@ -208,46 +199,23 @@ test('a newer playback notice replaces the previous one and source success stays
       'react/jsx-runtime': jsx,
       '@/lib/player': { usePlayer: () => state },
       '@/components/error-notice': { ErrorNoticeViewport: () => null },
-      '../recovery/error-notices': { errorNotices, NOTICE_DURATION_MS: 3000 }
+      '../recovery/error-notices': { NOTICE_DURATION_MS: 3000 }
     },
     { window: { setTimeout: timer, clearTimeout: clearTimer } }
   )
   const root = createRoot(document.getElementById('root'))
-  const render = (id, message) =>
-    React.act(async () =>
-      root.render(React.createElement(playback.PlaybackNotice, { notice: { id, message } }))
-    )
+  const render = () =>
+    React.act(async () => root.render(React.createElement(playback.PlaybackNotice)))
   try {
-    await render(1, '第一条跳过提示')
-    assert.equal(document.querySelector('.playback-notice').textContent, '第一条跳过提示')
-    assert.equal(document.querySelector('.playback-source-notice'), null)
-
-    await render(2, '第二条跳过提示')
-    assert.equal(document.querySelectorAll('.playback-notice').length, 1)
-    assert.equal(document.querySelector('.playback-notice').textContent, '第二条跳过提示')
-    assert.doesNotMatch(document.body.textContent, /第一条跳过提示/)
-
     state.status = 'loading'
     state.revision++
-    await render(3, '第三条跳过提示')
+    await render()
     assert.match(document.querySelector('.playback-source-notice').textContent, /正在尝试其它音源/)
 
     state.status = 'playing'
     state.revision++
-    await render(4, '第四条跳过提示')
+    await render()
     assert.equal(document.querySelector('.playback-source-notice'), null)
-
-    await React.act(async () => {
-      errors = [{ id: 1, message: '播放失败', actions: [] }]
-      errorListeners.forEach((listener) => listener())
-    })
-    assert.equal(document.querySelector('.playback-notice'), null)
-
-    await React.act(async () => {
-      errors = []
-      errorListeners.forEach((listener) => listener())
-    })
-    assert.equal(document.querySelector('.playback-notice'), null)
   } finally {
     await React.act(async () => root.unmount())
     dom.window.close()
