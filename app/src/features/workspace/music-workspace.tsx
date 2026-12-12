@@ -293,14 +293,14 @@ export function MusicWorkspace({
           <PerformanceProbe openLyrics={onNowPlayingChange} />
         </Suspense>
       )}
-      <PlaybackRecovery
-        fallback={barMode === 'off' && !playerVisible}
-        onAccount={() => onNowPlayingChange(false)}
-      />
       <ErrorNotice error={['stopped', 'error'].includes(state.status) ? undefined : state.error} />
       <ErrorNotice error={state.mediaError} />
       <ErrorNotice error={sources.error} />
       <SongActionsProvider onError={onError} onNotice={showNotice}>
+        <PlaybackRecovery
+          fallback={barMode === 'off' && !playerVisible}
+          onAccount={() => onNowPlayingChange(false)}
+        />
         <ListFindProvider
           playerVisible={playerVisible}
           onGlobalSearch={() => {

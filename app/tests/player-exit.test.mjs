@@ -19,7 +19,7 @@ function load(path, modules, storage) {
     localStorage: storage,
     require(name) {
       if (name === '@/features/playback/recovery/playback-recovery')
-        return { PlaybackRecovery: () => null }
+        return { PlaybackRecovery: 'PlaybackRecovery' }
       if (name === '@/components/error-notice') return errorNoticeModule
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
       assert.ok(name in modules, `unexpected dependency: ${name}`)
@@ -197,6 +197,16 @@ function harness(initialMode = 'collapsible', storage) {
     }
   }
 }
+
+test('playback recovery renders source selection inside song actions context', () => {
+  const workspace = harness().render().workspace
+  const actions = find(workspace, 'SongActionsProvider')
+  assert.ok(actions)
+  assert.ok(
+    find(actions, 'PlaybackRecovery'),
+    'source selection renders a TrackList and requires SongActionsProvider'
+  )
+})
 
 test('playback bar waits for the actual fullscreen exit completion', () => {
   const { render } = harness()
