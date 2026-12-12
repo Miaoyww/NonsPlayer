@@ -140,7 +140,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(7px, 1vh, 10px);
+  gap: clamp(2px, 0.35vh, 4px);
   width: fit-content;
   max-width: min(800px, 100%);
   padding: clamp(9px, 1.2vh, 13px) clamp(15px, 1.9vw, 23px);

@@ -843,7 +843,6 @@ export default function LyricsView({
               lines={lines}
               offsetMs={offsetMs}
               showTranslation={showTranslation && hasTranslation}
-              showPronunciation={showPronunciation && hasPronunciation}
             />
           )}
           <FullscreenPlaybackBar
