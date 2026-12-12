@@ -21,11 +21,9 @@ function status({
   port = 46321,
   lan = false,
   running = true,
-  addresses = ['127.0.0.1:46321'],
-  connections = 0,
-  error = null
+  addresses = ['127.0.0.1:46321']
 } = {}) {
-  return { config: { enabled, port, lan }, running, addresses, connections, error }
+  return { config: { enabled, port, lan }, running, addresses }
 }
 
 async function fixture({ initial = status(), failFirst = false } = {}) {
@@ -42,7 +40,6 @@ async function fixture({ initial = status(), failFirst = false } = {}) {
   let current = initial
   let statusReads = 0
   const calls = []
-  const copied = []
   const opened = []
   const listeners = new Map()
   const modules = {
@@ -55,15 +52,10 @@ async function fixture({ initial = status(), failFirst = false } = {}) {
         return () => listeners.delete(event)
       }
     },
-    '@tauri-apps/plugin-clipboard-manager': {
-      writeText: async (value) => copied.push(value)
-    },
     '@tauri-apps/plugin-opener': {
       openUrl: async (value) => opened.push(value)
     },
-    'lucide-react': Object.fromEntries(
-      ['BookOpen', 'Copy', 'Globe2', 'Link2', 'Server'].map((name) => [name, () => null])
-    ),
+    'lucide-react': { BookOpen: () => null },
     '@/components/error-notice': {
       ErrorNotice: ({ error }) => React.createElement('p', { role: 'alert' }, error)
     },
@@ -120,7 +112,6 @@ async function fixture({ initial = status(), failFirst = false } = {}) {
   return {
     root,
     calls,
-    copied,
     opened,
     listeners,
     async cleanup() {
@@ -147,18 +138,17 @@ async function change(input, value) {
   })
 }
 
-test('status events refresh runtime information without replacing a dirty port draft', async () => {
+test('status events do not replace a dirty port draft', async () => {
   const app = await fixture()
   try {
     const port = document.querySelector('#open-api-port')
     await change(port, '47000')
     await React.act(async () =>
       app.listeners.get('open-api-status-changed')({
-        payload: status({ port: 46321, connections: 2 })
+        payload: status({ port: 46321 })
       })
     )
     assert.equal(port.value, '47000')
-    assert.match(document.body.textContent, /2 个连接/)
   } finally {
     await app.cleanup()
   }
@@ -190,29 +180,20 @@ test('failed status loading exposes a retry that restores the page', async () =>
       (button) => button.textContent === '重试'
     )
     await React.act(async () => retry.click())
-    assert.match(document.body.textContent, /运行中/)
+    assert.equal(document.querySelector('[aria-label="启用开放 API"]').checked, true)
     assert.equal(app.calls.filter(([command]) => command === 'open_api_status').length, 2)
   } finally {
     await app.cleanup()
   }
 })
 
-test('HTTP and WebSocket addresses copy and protocol docs open from the active address', async () => {
+test('protocol docs open from the active address', async () => {
   const app = await fixture()
   try {
-    await React.act(async () =>
-      document.querySelector('[aria-label="复制 HTTP 地址 http://127.0.0.1:46321"]').click()
-    )
-    await React.act(async () =>
-      document
-        .querySelector('[aria-label="复制 WebSocket 地址 ws://127.0.0.1:46321/v1/events"]')
-        .click()
-    )
     const docs = [...document.querySelectorAll('button')].find(
       (button) => button.textContent === '打开文档'
     )
     await React.act(async () => docs.click())
-    assert.deepEqual(app.copied, ['http://127.0.0.1:46321', 'ws://127.0.0.1:46321/v1/events'])
     assert.deepEqual(app.opened, ['http://127.0.0.1:46321/v1/docs'])
   } finally {
     await app.cleanup()

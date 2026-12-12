@@ -1,8 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { BookOpen, Copy, Globe2, Link2, Server } from 'lucide-react'
+import { BookOpen } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ErrorNotice } from '@/components/error-notice'
 import { Button } from '@/components/ui/button'
@@ -22,7 +21,6 @@ type OpenApiStatus = {
   config: OpenApiConfig
   running: boolean
   addresses: string[]
-  connections: number
   error: string | null
 }
 
@@ -37,10 +35,6 @@ function httpAddress(address: string) {
   return /^https?:\/\//.test(normalized) ? normalized : `http://${normalized}`
 }
 
-function websocketAddress(address: string) {
-  return `${httpAddress(address).replace(/^http/, 'ws')}/v1/events`
-}
-
 export function NetworkServicePage() {
   const [status, setStatus] = useState<OpenApiStatus>()
   const [port, setPort] = useState(String(defaultConfig.port))
@@ -50,11 +44,9 @@ export function NetworkServicePage() {
   const [actionError, setActionError] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [copied, setCopied] = useState<string>()
   const busy = useRef(false)
   const mounted = useRef(true)
   const dirtyRef = useRef(false)
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const acceptStatus = useCallback((value: OpenApiStatus) => {
     setStatus(value)
@@ -70,7 +62,6 @@ export function NetworkServicePage() {
         config: defaultConfig,
         running: false,
         addresses: [],
-        connections: 0,
         error: null
       })
       return
@@ -109,7 +100,6 @@ export function NetworkServicePage() {
     return () => {
       mounted.current = false
       stop?.()
-      clearTimeout(copyTimer.current)
     }
   }, [acceptStatus, loadStatus])
 
@@ -150,19 +140,6 @@ export function NetworkServicePage() {
     }
   }
 
-  async function copy(value: string, key: string) {
-    try {
-      if (isTauri()) await writeText(value)
-      else await navigator.clipboard.writeText(value)
-      setCopied(key)
-      clearTimeout(copyTimer.current)
-      copyTimer.current = setTimeout(() => setCopied(undefined), 1800)
-    } catch (cause) {
-      reportCaughtError('app/src/features/settings/network-service/network-service-page.tsx', cause)
-      setActionError(errorText(cause))
-    }
-  }
-
   async function openDocs() {
     const address = status?.addresses[0]
     if (!address) return
@@ -177,19 +154,6 @@ export function NetworkServicePage() {
     }
   }
 
-  const statusLabel = status?.error
-    ? '启动失败'
-    : status?.running
-      ? '运行中'
-      : status?.config.enabled
-        ? '正在启动'
-        : '已关闭'
-  const statusTone = status?.error
-    ? 'bg-destructive/10 text-destructive'
-    : status?.running
-      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-      : 'bg-muted text-muted-foreground'
-
   return (
     <div className="flex flex-col gap-8">
       <div>
@@ -198,92 +162,24 @@ export function NetworkServicePage() {
           无需身份验证，允许连接的应用可读取信息并控制播放。
         </p>
       </div>
-      <section aria-labelledby="open-api-status-heading" className="flex flex-col gap-4">
-        <div>
-          <h3 id="open-api-status-heading" className="text-base font-semibold">
-            服务状态
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">当前运行状态、访问地址与连接数。</p>
-        </div>
-        <div
-          data-setting-id="open-api-status"
-          tabIndex={-1}
-          className="settings-card scroll-my-6 rounded-lg bg-muted/40 px-6 py-4 outline-none data-[search-highlighted]:ring-2 data-[search-highlighted]:ring-ring data-[search-highlighted]:ring-offset-2 data-[search-highlighted]:ring-offset-background focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <div className="flex w-full flex-col gap-3 lg:w-[32rem]">
-            <div className="flex flex-wrap items-center gap-3">
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${statusTone}`}
-                aria-live="polite"
+      {(status?.error || loadingError) && (
+        <div className="flex flex-col gap-3">
+          {status?.error && <ErrorNotice error={status.error} />}
+          {loadingError && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <ErrorNotice error={loadingError} />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={loading}
+                onClick={() => void loadStatus()}
               >
-                <Server className="size-3.5" aria-hidden="true" />
-                {statusLabel}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {status?.connections ?? 0} 个连接
-              </span>
+                重试
+              </Button>
             </div>
-            {status?.error && <ErrorNotice error={status.error} />}
-            {loadingError && (
-              <div className="flex items-center justify-between gap-3">
-                <ErrorNotice error={loadingError} />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={loading}
-                  onClick={() => void loadStatus()}
-                >
-                  重试
-                </Button>
-              </div>
-            )}
-            {status?.running && status.addresses.length ? (
-              <div className="flex flex-col gap-3" aria-label="开放 API 地址">
-                {status.addresses.map((address) => {
-                  const http = httpAddress(address)
-                  const websocket = websocketAddress(address)
-                  return (
-                    <div key={address} className="rounded-md border border-border/70 p-3">
-                      <div className="flex items-center gap-2">
-                        <Globe2 className="size-4 text-muted-foreground" aria-hidden="true" />
-                        <code className="min-w-0 flex-1 break-all text-xs">{http}</code>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`复制 HTTP 地址 ${http}`}
-                          title={copied === `http:${http}` ? '已复制' : '复制 HTTP 地址'}
-                          onClick={() => void copy(http, `http:${http}`)}
-                        >
-                          <Copy aria-hidden="true" />
-                        </Button>
-                      </div>
-                      <div className="mt-2 flex items-center gap-2">
-                        <Link2 className="size-4 text-muted-foreground" aria-hidden="true" />
-                        <code className="min-w-0 flex-1 break-all text-xs">{websocket}</code>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`复制 WebSocket 地址 ${websocket}`}
-                          title={copied === `ws:${websocket}` ? '已复制' : '复制 WebSocket 地址'}
-                          onClick={() => void copy(websocket, `ws:${websocket}`)}
-                        >
-                          <Copy aria-hidden="true" />
-                        </Button>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            ) : (
-              !status?.error && (
-                <p className="text-xs text-muted-foreground">
-                  {status?.config.enabled ? '服务启动后会在这里显示地址。' : '启用后显示访问地址。'}
-                </p>
-              )
-            )}
-          </div>
+          )}
         </div>
-      </section>
+      )}
       <section aria-labelledby="network-service-heading" className="flex flex-col gap-8">
         <h3 id="network-service-heading" className="text-base font-semibold">
           开放 API

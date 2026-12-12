@@ -80,7 +80,6 @@ const groups: SearchGroup[] = [
     path: '网络与服务 / 开放 API',
     items: [
       ['open-api-enabled', '启用开放 API', 'HTTP WebSocket 外部应用 控制 播放'],
-      ['open-api-status', '服务状态', '地址 连接 错误 运行'],
       ['open-api-docs', '协议文档', 'API 接口 文档'],
       ['open-api-port', '监听端口', '端口 46321'],
       ['open-api-lan', '允许局域网访问', '局域网 LAN 同一网络 设备']
@@ -219,7 +218,6 @@ const desktopOnly = new Set([
   'taskbar-cover',
   'interface-density',
   'open-api-enabled',
-  'open-api-status',
   'open-api-docs',
   'open-api-port',
   'open-api-lan'

@@ -21,7 +21,7 @@ async function launchBrowser() {
   )
 }
 
-test('network service status preserves drafts and lets an invalid port close the service', async (t) => {
+test('network service events preserve drafts and an invalid port can close the service', async (t) => {
   const root = fileURLToPath(new URL('../../', import.meta.url))
   const stub = fileURLToPath(new URL('./network-service-stubs.tsx', import.meta.url))
   const server = await createServer({
@@ -53,9 +53,10 @@ test('network service status preserves drafts and lets an invalid port close the
   await port.waitFor()
 
   await port.fill('47000')
-  await page.evaluate(() => window.networkServiceFixture.emitStatus({ connections: 2 }))
+  await page.evaluate(() =>
+    window.networkServiceFixture.emitStatus({ addresses: ['127.0.0.1:47000'] })
+  )
   assert.equal(await port.inputValue(), '47000')
-  await page.getByText('2 个连接').waitFor()
 
   await port.fill('0')
   await page.getByLabel('启用开放 API').click()
