@@ -20,6 +20,16 @@
 - 聚合歌单播放后不再提示“已开始播放”；仅在跳过已退出曲库的歌曲时显示跳过数量。
 - 网络与服务设置移除服务状态区块，保留开放 API 配置和文档入口。
 
+### 安装与使用提示
+
+- Windows x64 安装版可通过内置更新获取新版；便携版请完整解压 `Nons_1.12.9_windows_x64_portable.zip` 后运行 `Nons.exe`，并保留 `data/` 目录。系统需已有 Microsoft Edge WebView2 Runtime。
+- Linux x64 提供 AppImage 与 deb；Android 提供 ARM64 试用 APK。
+
+### 已知限制与发布验收
+
+- 本次未提供 macOS 构建；macOS 安装与基本播放尚未完成验收。Android 仍为 ARM64 试用版，正式移动端发布待后续完成。
+- 歌单去重、播放失败换源与常驻播放栏操作仍需使用发布构建结合真实账号、歌单和网络环境验证；自动化测试不替代这些验收。
+
 ## [1.12.8] - 2026-12-10
 
 ![NonsPlayer v1.12.8 歌单操作与随机播放修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.8/docs/release-assets/header.png)
