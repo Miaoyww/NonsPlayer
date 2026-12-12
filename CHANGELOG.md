@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 播放与界面
+
+- 常驻播放栏新增“更多”和“收藏到歌单”按钮；“更多”菜单提供下载与分享。
+- MV 歌词卡片收紧原文与翻译间距，并移除发音行。
+
 ## [1.12.8] - 2026-12-10
 
 ![NonsPlayer v1.12.8 歌单操作与随机播放修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.8/docs/release-assets/header.png)
