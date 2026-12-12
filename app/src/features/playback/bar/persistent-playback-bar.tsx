@@ -1,4 +1,6 @@
 import { CurrentTrackLike } from '@/features/playback/now-playing/current-track-like'
+import { CurrentTrackCollect } from '@/features/playback/now-playing/current-track-collect'
+import { CurrentTrackMore } from '@/features/playback/now-playing/current-track-more'
 import { statusLabels, usePlayer } from '@/lib/player'
 import { Cover } from '@/components/music/cover'
 import { PlaybackTimeline } from '@/features/playback/controls/playback-timeline'
@@ -65,6 +67,8 @@ export function PersistentPlaybackBar({
         {identity}
         <PlaybackTransport withModes onError={onError} />
         <div className="persistent-options">
+          <CurrentTrackMore track={track} />
+          <CurrentTrackCollect track={track} />
           <CurrentTrackLike track={track} onError={onError} />
           <DesktopLyricsButton onError={onError} />
           <VolumeControl onError={onError} />

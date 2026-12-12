@@ -78,6 +78,12 @@ function harness({
   }
   const like = load('current-track-like')
   modules['@/features/playback/now-playing/current-track-like'] = like
+  modules['@/features/playback/now-playing/current-track-collect'] = {
+    CurrentTrackCollect: 'current-track-collect'
+  }
+  modules['@/features/playback/now-playing/current-track-more'] = {
+    CurrentTrackMore: 'current-track-more'
+  }
   modules['@/features/playback/now-playing/music-options'] = { QualitySelect: 'quality' }
   const exports = load(bar === 'persistent' ? 'persistent-playback-bar' : 'playback-bar')
   function find(node) {
@@ -164,7 +170,7 @@ test('unknown favorites are not announced as unliked and failed refresh retains 
   assert.match(known.render().props.title, /读取失败.*重新读取/)
 })
 
-test('persistent player puts the shared favorite first without quality and uses the same like state', async () => {
+test('persistent player puts more and collect before the shared favorite without quality', async () => {
   const app = harness({ bar: 'persistent' })
   const surface = app
     .renderBar()
@@ -172,7 +178,9 @@ test('persistent player puts the shared favorite first without quality and uses 
   const options = surface.props.children.find(
     (child) => child.props?.className === 'persistent-options'
   )
-  assert.equal(options.props.children[0].type, app.like)
+  assert.equal(options.props.children[0].type, 'current-track-more')
+  assert.equal(options.props.children[1].type, 'current-track-collect')
+  assert.equal(options.props.children[2].type, app.like)
   app.render().props.onClick()
   await Promise.resolve()
   assert.deepEqual(app.calls, ['7'])

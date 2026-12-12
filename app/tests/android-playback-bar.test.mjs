@@ -40,6 +40,12 @@ function harness(android) {
     '@/components/music/action-button': { ActionButton: 'button' },
     '@/components/music/cover': { Cover: 'cover' },
     '@/features/playback/now-playing/current-track-like': { CurrentTrackLike: 'like' },
+    '@/features/playback/now-playing/current-track-collect': {
+      CurrentTrackCollect: 'current-track-collect'
+    },
+    '@/features/playback/now-playing/current-track-more': {
+      CurrentTrackMore: 'current-track-more'
+    },
     '@/features/queue/queue-popover': { QueuePopover: 'queue' },
     '@/features/playback/now-playing/music-options': { QualitySelect: 'quality' },
     '@/features/playback/controls/volume-control': { VolumeControl: 'volume' },
@@ -124,6 +130,13 @@ test('desktop retains track details, timeline and volume without the mobile expa
   const options = find(tree, (node) => node.props?.className === 'persistent-options')
   assert.deepEqual(
     Array.from(options.props.children, (child) => child.type),
-    ['like', 'desktop-lyrics-button', 'volume', 'queue']
+    [
+      'current-track-more',
+      'current-track-collect',
+      'like',
+      'desktop-lyrics-button',
+      'volume',
+      'queue'
+    ]
   )
 })
