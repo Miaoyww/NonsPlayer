@@ -284,6 +284,29 @@ async fn playlist_membership_scans_until_every_requested_track_is_resolved_and_r
 }
 
 #[tokio::test]
+async fn complete_collection_membership_uses_sql_instead_of_adapter_pages() {
+    let h = harness(500);
+    browse(&h, 5).await;
+    h.fixture.calls.lock().unwrap().clear();
+    let requested = [
+        track(450, false).reference,
+        EntityRef {
+            source: source(),
+            kind: EntityKind::Track,
+            id: OpaqueId::try_from("missing".to_owned()).unwrap(),
+        },
+    ];
+    assert_eq!(
+        h.music
+            .playlist_contains(&source(), &entity(), &requested, false)
+            .await
+            .unwrap(),
+        vec![true, false]
+    );
+    assert!(h.fixture.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn query_diagnostics_identify_cursor_and_snapshot_failures() {
     use crate::infrastructure::diagnostics::test_log;
     let h = harness(10);

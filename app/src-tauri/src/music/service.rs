@@ -108,6 +108,13 @@ impl MusicService {
         if tracks.is_empty() {
             return Ok(Vec::new());
         }
+        if !refresh {
+            if let Some(collections) = &self.collections {
+                if let Some(result) = collections.contains(playlist, tracks).await? {
+                    return Ok(result);
+                }
+            }
+        }
         let wanted = tracks
             .iter()
             .map(|track| track.id.as_str())
@@ -165,6 +172,11 @@ impl MusicService {
                 "playlist membership exceeded the page budget",
             );
             return Err(super::ErrorCode::InvalidData.into());
+        }
+        if let Some(collections) = &self.collections {
+            let _ = (collections.complete_in_background(playlist).await).inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("music.playlist_contains.complete", error);
+            });
         }
         Ok(tracks
             .iter()

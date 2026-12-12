@@ -1,6 +1,7 @@
 //! Persistent membership snapshots; song metadata remains in the shared tracks table.
 use super::*;
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashSet;
 
 pub(crate) fn failure(error: impl std::fmt::Display) -> MusicError {
     crate::infrastructure::diagnostics::warn("collection.store", error);
@@ -118,6 +119,36 @@ impl Collections {
             let rows = query.query_map(params![id,offset as i64,limit as i64], |r| r.get::<_,String>(0)).map_err(failure)?;
             rows.map(|row| serde_json::from_str(&row.map_err(failure)?).map_err(failure)).collect()
         }).await
+    }
+
+    pub(super) async fn membership(
+        &self,
+        snapshot: String,
+        keys: Vec<String>,
+    ) -> MusicResult<Vec<bool>> {
+        self.database(move |db| {
+            let mut found = HashSet::new();
+            for chunk in keys.chunks(500) {
+                let sql = format!(
+                    "SELECT key FROM music_collection_tracks WHERE snapshot=?1 AND key IN ({})",
+                    vec!["?"; chunk.len()].join(",")
+                );
+                let mut values = Vec::with_capacity(chunk.len() + 1);
+                values.push(snapshot.as_str());
+                values.extend(chunk.iter().map(String::as_str));
+                let mut statement = db.prepare(&sql).map_err(failure)?;
+                let rows = statement
+                    .query_map(rusqlite::params_from_iter(values), |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .map_err(failure)?;
+                for row in rows {
+                    found.insert(row.map_err(failure)?);
+                }
+            }
+            Ok(keys.iter().map(|key| found.contains(key)).collect())
+        })
+        .await
     }
 
     pub(super) async fn append(

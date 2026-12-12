@@ -226,6 +226,100 @@ impl Collections {
         }))
     }
 
+    /// Exact membership from a fresh complete snapshot. Returns `None` when the caller
+    /// must fall back to paging and filling the snapshot.
+    pub async fn contains(
+        self: &Arc<Self>,
+        entity: &identity::EntityRef,
+        tracks: &[identity::EntityRef],
+    ) -> MusicResult<Option<Vec<bool>>> {
+        let (key, scope) = self.context(entity)?;
+        let state = self.state(&key)?;
+        let epoch = state.epoch.load(Ordering::Acquire);
+        let Some(snapshot) = self.active(&key, &scope).await? else {
+            return Ok(None);
+        };
+        if !snapshot.complete || self.stale(&snapshot) {
+            return Ok(None);
+        }
+        let keys = tracks.iter().map(|track| track.key()).collect();
+        let result = self.membership(snapshot.id.clone(), keys).await?;
+        self.check(&key, &scope, &state, epoch)?;
+        Ok(Some(result))
+    }
+
+    /// Fills the remaining pages after an early membership hit so later checks can use SQL.
+    pub async fn complete_in_background(
+        self: &Arc<Self>,
+        entity: &identity::EntityRef,
+    ) -> MusicResult<()> {
+        let (key, scope) = self.context(entity)?;
+        let state = self.state(&key)?;
+        let Some(snapshot) = self.active(&key, &scope).await? else {
+            return Ok(());
+        };
+        if snapshot.complete || self.stale(&snapshot) {
+            return Ok(());
+        }
+        let now = crate::storage::now_seconds() as u64;
+        if now.saturating_sub(state.attempted.load(Ordering::Acquire)) < 30
+            || state.background.swap(true, Ordering::AcqRel)
+        {
+            return Ok(());
+        }
+        state.attempted.store(now, Ordering::Release);
+        let this = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let diagnostic = diagnostics::Query::new(
+                &key.entity,
+                &PageRequest {
+                    cursor: None,
+                    limit: 100,
+                },
+                true,
+                "collection_complete",
+            );
+            let epoch = state.epoch.load(Ordering::Acquire);
+            let result = tokio::time::timeout(Duration::from_secs(120), async {
+                loop {
+                    diagnostic.stage("snapshot_gate", "waiting_for_snapshot_writer");
+                    let gate = state.gate.lock().await;
+                    this.check(&key, &scope, &state, epoch)?;
+                    let snapshot = this
+                        .active(&key, &scope)
+                        .await?
+                        .ok_or(ErrorCode::StaleContext)?;
+                    if this.stale(&snapshot) || snapshot.complete {
+                        return Ok(());
+                    }
+                    this.fetch(
+                        &key,
+                        &scope,
+                        &state,
+                        epoch,
+                        Some(snapshot),
+                        true,
+                        &diagnostic,
+                    )
+                    .await?;
+                    drop(gate);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            let result = result.unwrap_or_else(|_| Err(ErrorCode::DeadlineExceeded.into()));
+            diagnostic.finish(&result);
+            if result.is_err() {
+                crate::infrastructure::diagnostics::warn(
+                    "collection.complete",
+                    "background completion failed; retained loaded prefix",
+                );
+            }
+            state.background.store(false, Ordering::Release);
+        });
+        Ok(())
+    }
+
     pub async fn query(
         self: &Arc<Self>,
         entity: &identity::EntityRef,
