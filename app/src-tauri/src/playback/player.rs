@@ -1869,7 +1869,32 @@ impl Actor {
                             return Ok(());
                         }
                         Err(error) => {
-                            self.skip_failed(error)?;
+                            let attempts = self
+                                .resource_retry
+                                .as_ref()
+                                .filter(|(retried, _)| retried == &key)
+                                .map_or(0, |(_, attempts)| *attempts);
+                            if attempts < MAX_RESOURCE_RETRIES {
+                                let attempt = attempts.saturating_add(1);
+                                self.resource_retry = Some((key.clone(), attempt));
+                                log::warn!(
+                                    target: "nons::playback",
+                                    "operation=playback_resolve_retry stage=start attempt={attempt} key={} reason={}",
+                                    crate::infrastructure::diagnostics::field(&key),
+                                    crate::infrastructure::diagnostics::field(&error)
+                                );
+                                if let Err(error) = self.load_at_internal(
+                                    index,
+                                    self.desired_playing,
+                                    self.state.position_ms,
+                                    true,
+                                ) {
+                                    self.state.error = Some(error);
+                                    self.publish();
+                                }
+                            } else {
+                                self.skip_failed(error)?;
+                            }
                         }
                     }
                 }
