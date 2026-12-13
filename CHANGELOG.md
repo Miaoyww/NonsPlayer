@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.12.10] - 2026-12-13
+
+![NonsPlayer v1.12.10 歌曲缓存与连续播放更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.10/docs/release-assets/header.png)
+
+NonsPlayer 1.12.10 歌曲缓存与连续播放更新。本次 Release 提供 **Windows x64、Linux x64、Android ARM64** 构建附件：Windows 提供 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，Android 提供 ARM64 试用 APK。
+
 ### 音乐库与播放
 
 - 本地、聚合与流媒体歌单页面右下角新增定位当前播放歌曲按钮；当前歌曲尚未加载时，点击会继续加载歌单并滚动到对应行。
