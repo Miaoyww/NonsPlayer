@@ -320,6 +320,10 @@ impl SongCache {
             .enabled)
     }
 
+    pub fn is_enabled(&self) -> AppResult<bool> {
+        self.enabled()
+    }
+
     fn max_bytes(&self) -> AppResult<u64> {
         Ok(self
             .options
