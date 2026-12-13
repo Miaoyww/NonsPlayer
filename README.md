@@ -48,9 +48,3 @@ Copyright Miaoyww 2026.
 Distributed under the terms of the [GPL-3.0 license](https://github.com/Miaoyww/Nons/blob/main/LICENSE).
 
 匿名使用统计的采集字段、数据用途和关闭方式见 [隐私政策（Privacy Policy）](PRIVACY.md)。
-
-<div align="center">
-
-<img src="docs/sponsor.png" alt="赞助" width="800">
-
-</div>
