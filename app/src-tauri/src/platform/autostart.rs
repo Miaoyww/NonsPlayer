@@ -1,9 +1,55 @@
 use crate::model::AppResult;
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 
 pub(crate) const ENTRY_NAME: &str = "NonsPlayer";
+pub(crate) const LAUNCH_ARG: &str = "--autostart";
+const SILENT_STARTUP_KEY: &str = "silentStartup";
+
+fn has_launch_arg<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    args.into_iter()
+        .any(|arg| arg.as_ref() == std::ffi::OsStr::new(LAUNCH_ARG))
+}
+
+pub(crate) fn launched_by_autostart() -> bool {
+    has_launch_arg(std::env::args_os())
+}
+
+pub(crate) fn silent_startup_enabled(store: &crate::storage::Store) -> AppResult<bool> {
+    let value = store.setting(SILENT_STARTUP_KEY)?;
+    match value.as_deref() {
+        Some("true") => Ok(true),
+        Some("false") | None => Ok(false),
+        Some(value) => {
+            crate::infrastructure::diagnostics::warn(
+                "autostart.silent_startup.read",
+                format!("静默启动配置无效，按未启用处理：{value}"),
+            );
+            Ok(false)
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) fn silent_startup(backend: State<'_, crate::application::Backend>) -> AppResult<bool> {
+    silent_startup_enabled(&backend.store)
+}
+
+#[tauri::command]
+pub(crate) fn set_silent_startup(
+    enabled: bool,
+    backend: State<'_, crate::application::Backend>,
+) -> AppResult<bool> {
+    backend
+        .store
+        .set_setting(SILENT_STARTUP_KEY, if enabled { "true" } else { "false" })?;
+    Ok(enabled)
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +95,20 @@ pub(crate) fn set_autostart(enabled: bool, app: AppHandle) -> AppResult<Autostar
 }
 
 #[cfg(windows)]
+pub(crate) fn refresh_registration(_app: &AppHandle) -> AppResult<()> {
+    windows::refresh()
+}
+
+#[cfg(not(windows))]
+pub(crate) fn refresh_registration(app: &AppHandle) -> AppResult<()> {
+    let manager = app.autolaunch();
+    if manager.is_enabled().map_err(|e| e.to_string())? {
+        manager.enable().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 pub(crate) fn cleanup() -> AppResult<()> {
     windows::remove_value(windows::RUN)?;
     windows::clear_approval()
@@ -64,13 +124,21 @@ mod windows {
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     pub(super) const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
+    fn quoted_path(exe: &std::path::Path) -> String {
+        format!("\"{}\"", exe.display())
+    }
+
+    fn launch_command(exe: &std::path::Path) -> String {
+        format!("{} {LAUNCH_ARG}", quoted_path(exe))
+    }
+
     pub(super) fn quote_launch_path() -> AppResult<()> {
         // auto-launch 0.5 writes a bare path. Quoting is required for Program Files
         // and any user-selected installation directory containing spaces.
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags(RUN, KEY_SET_VALUE)
-            .and_then(|key| key.set_value(ENTRY_NAME, &format!("\"{}\"", exe.display())))
+            .and_then(|key| key.set_value(ENTRY_NAME, &launch_command(&exe)))
             .map_err(|e| e.to_string())
     }
 
@@ -83,13 +151,31 @@ mod windows {
         match key.get_value::<String, _>(ENTRY_NAME) {
             Ok(command) => {
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                Ok(command
-                    .trim()
-                    .eq_ignore_ascii_case(&format!("\"{}\"", exe.display())))
+                let command = command.trim();
+                Ok(command.eq_ignore_ascii_case(&launch_command(&exe))
+                    || command.eq_ignore_ascii_case(&quoted_path(&exe)))
             }
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    pub(super) fn refresh() -> AppResult<()> {
+        let key = match RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN) {
+            Ok(key) => key,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let command = match key.get_value::<String, _>(ENTRY_NAME) {
+            Ok(command) => command,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        if command.trim().eq_ignore_ascii_case(&quoted_path(&exe)) {
+            quote_launch_path()?;
+        }
+        Ok(())
     }
 
     fn approval_blocked(bytes: &[u8]) -> AppResult<bool> {
@@ -139,6 +225,16 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn launch_command_keeps_the_path_quoted_and_adds_the_marker() {
+            let exe = std::path::Path::new(r"C:\Program Files\Nons\Nons.exe");
+            assert_eq!(
+                launch_command(exe),
+                "\"C:\\Program Files\\Nons\\Nons.exe\" --autostart"
+            );
+        }
+
         #[test]
         fn recognizes_system_veto_and_rejects_unknown_records() {
             for (state, blocked) in [(2u32, false), (3, true), (6, false), (7, true)] {
@@ -164,5 +260,32 @@ mod windows {
             drop(key);
             hkcu.delete_subkey(&path).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_marker_must_match_exactly() {
+        assert!(has_launch_arg(["--autostart"]));
+        assert!(has_launch_arg(["--other", "--autostart"]));
+        assert!(!has_launch_arg(["--auto-start"]));
+        assert!(!has_launch_arg(["--AUTOSTART"]));
+    }
+
+    #[test]
+    fn silent_startup_defaults_off_and_round_trips() {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            crate::storage::Store::open(&directory.path().join("settings.sqlite3")).unwrap();
+        assert!(!silent_startup_enabled(&store).unwrap());
+        store.set_setting(SILENT_STARTUP_KEY, "true").unwrap();
+        assert!(silent_startup_enabled(&store).unwrap());
+        store.set_setting(SILENT_STARTUP_KEY, "false").unwrap();
+        assert!(!silent_startup_enabled(&store).unwrap());
+        store.set_setting(SILENT_STARTUP_KEY, "invalid").unwrap();
+        assert!(!silent_startup_enabled(&store).unwrap());
     }
 }

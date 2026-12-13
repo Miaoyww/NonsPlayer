@@ -893,6 +893,14 @@ pub fn run() {
                 Some(format!("{args} --autoplay-policy=no-user-gesture-required"));
         }
     }
+    #[cfg(desktop)]
+    if autostart::launched_by_autostart() {
+        for window in &mut context.config_mut().app.windows {
+            if window.label == "main" {
+                window.visible = false;
+            }
+        }
+    }
     if crate::infrastructure::directories::portable().is_some() {
         // Absolute WebView paths must be supplied through the builder, not WindowConfig.
         for window in &mut context.config_mut().app.windows {
@@ -912,6 +920,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name(autostart::ENTRY_NAME)
+                .arg(autostart::LAUNCH_ARG)
                 .build(),
         )
         .plugin(
@@ -933,6 +942,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             crate::infrastructure::diagnostics::initialize(app.handle());
+            #[cfg(desktop)]
+            if let Err(error) = autostart::refresh_registration(app.handle()) {
+                crate::infrastructure::diagnostics::warn(
+                    "autostart.refresh_registration",
+                    error,
+                );
+            }
             #[cfg(windows)]
             if let Some(data) = crate::infrastructure::directories::portable() {
                 for config in &app.config().app.windows {
@@ -978,6 +994,21 @@ pub fn run() {
                 std::fs::write(&fallback, include_bytes!("../../icons/128x128.png"))?;
             }
             let store = Arc::new(storage::Store::open(&data.join("nons.sqlite3"))?);
+            #[cfg(desktop)]
+            if autostart::launched_by_autostart() {
+                let silent = autostart::silent_startup_enabled(&store).unwrap_or_else(|error| {
+                    crate::infrastructure::diagnostics::warn(
+                        "autostart.silent_startup.startup_read",
+                        error,
+                    );
+                    false
+                });
+                if !silent {
+                    let window = app.get_window("main").ok_or("主窗口不可用")?;
+                    window.show().map_err(|e| e.to_string())?;
+                    window.set_focus().map_err(|e| e.to_string())?;
+                }
+            }
             if crate::performance::root().is_some() {
                 store.set_setting("anonymousTelemetryEnabled", "false")?;
                 store.set_setting("updateAutoCheck", "false")?;
@@ -1258,6 +1289,10 @@ pub fn run() {
             autostart::autostart_status,
             #[cfg(desktop)]
             autostart::set_autostart,
+            #[cfg(desktop)]
+            autostart::silent_startup,
+            #[cfg(desktop)]
+            autostart::set_silent_startup,
             #[cfg(desktop)]
             desktop::close_behavior,
             #[cfg(desktop)]

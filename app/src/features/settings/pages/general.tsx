@@ -1,6 +1,7 @@
 import { CloseBehaviorSelect } from '@/features/settings/general/close-behavior-select'
 import { BackgroundWebviewReleaseSwitch } from '@/features/settings/general/background-webview-release-switch'
 import { AutostartSwitch } from '@/features/settings/general/autostart-switch'
+import { SilentStartupSwitch } from '@/features/settings/general/silent-startup-switch'
 import { isAndroid } from '@/lib/platform'
 import { TelemetrySwitch } from '../telemetry/telemetry-switch'
 import { SettingsCard } from '../shell/settings-card'
@@ -25,6 +26,7 @@ export function GeneralPage() {
           <CloseBehaviorSelect />
           <BackgroundWebviewReleaseSwitch />
           <AutostartSwitch />
+          <SilentStartupSwitch />
         </section>
       )}
       <section aria-labelledby="general-welcome-heading" className="flex flex-col gap-8">
