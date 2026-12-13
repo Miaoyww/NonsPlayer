@@ -571,10 +571,34 @@
 .playlist-locate-button {
   position: fixed;
   right: calc(24px + var(--nons-safe-area-right, env(safe-area-inset-right)));
-  bottom: calc(var(--music-page-bottom, 112px) + 12px);
+  bottom: max(16px, calc(var(--music-page-bottom, 112px) - 20px));
   z-index: 30;
+  width: 48px;
+  height: 48px;
   border-radius: 999px;
-  box-shadow: 0 10px 30px rgb(0 0 0 / 18%);
+  box-shadow: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 180ms ease,
+    visibility 0s linear 180ms;
+}
+.playlist-locate-button-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 180ms ease,
+    visibility 0s linear 0s;
+}
+.playlist-locate-button:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--background) 72%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .playlist-locate-button {
+    transition: none;
+  }
 }
 .library-liked-open:focus-visible,
 .library-song:focus-visible,
