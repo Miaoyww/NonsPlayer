@@ -258,7 +258,7 @@ export function DownloadPage() {
         <SettingsCard
           searchId="mv-save-enabled"
           title="保存在线 MV"
-          description="播放或确认适配器 MV 后保存到本地，之后优先使用本地文件；关闭后不再保存新的 MV，已保存文件保留。"
+          description="保存后优先使用本地文件"
         >
           <label className="flex items-center gap-2 text-sm">
             <Switch
@@ -272,7 +272,7 @@ export function DownloadPage() {
         <SettingsCard
           searchId="mv-save-directory"
           title="MV 保存目录"
-          description="固定为应用数据目录下的 mvs，清理其它缓存不会删除。"
+          description="设置MV的保存目录"
         >
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <code className="min-w-0 break-all rounded-lg bg-muted px-3 py-2 text-xs">

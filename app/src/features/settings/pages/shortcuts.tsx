@@ -114,7 +114,7 @@ export function ShortcutsPage() {
         <SettingsCard
           searchId="shortcut-app-search"
           title="快捷搜索歌曲"
-          description="应用内生效，固定不可更改。在歌曲列表中查找已加载歌曲，上下方向键选择，Enter 插入下一首并立即播放；发现页、播放队列及没有歌曲列表的页面聚焦顶部搜索框。Mac 可使用 Command+F。"
+          description="查找已加载歌曲；↑↓ 选择，Enter 插入下一首并立即播放。"
         >
           <KbdGroup>
             <Kbd>Ctrl</Kbd>
@@ -157,7 +157,7 @@ export function ShortcutsPage() {
                 key={action}
                 searchId={`shortcut-global-${action}`}
                 title={title}
-                description={action === 'like' ? '收藏当前网易云歌曲。' : '留空不绑定。'}
+                description={action === 'like' ? '收藏当前歌曲。' : '留空不绑定。'}
               >
                 <div className="flex items-center gap-2">
                   <Button

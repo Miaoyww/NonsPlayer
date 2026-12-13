@@ -224,7 +224,7 @@ export function PlaybackPage() {
         <SettingsCard
           searchId="track-double-click-scope"
           title="双击播放范围"
-          description="播放此队列优先：用歌曲所在列表替换当前队列，并从双击歌曲开始播放。仅播放这一首或没有所属列表时，按上方行为加入下一曲。列表使用当前筛选、排序后已加载的歌曲。"
+          description="改变双击播放的范围"
         >
           <ToggleGroup
             aria-label="双击播放范围"
