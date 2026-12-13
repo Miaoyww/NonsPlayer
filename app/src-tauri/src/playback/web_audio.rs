@@ -238,6 +238,11 @@ impl WebAudio {
     }
 
     #[cfg(target_os = "android")]
+    pub fn promote_at_end(&mut self, app: &tauri::AppHandle, position_ms: u64) -> AppResult<()> {
+        self.promote(app, position_ms)
+    }
+
+    #[cfg(target_os = "android")]
     pub fn retire(&mut self) -> AppResult<()> {
         if self.retired_until.is_some() {
             self.clear_secondary()?;
