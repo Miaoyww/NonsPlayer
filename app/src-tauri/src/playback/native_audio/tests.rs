@@ -193,7 +193,8 @@ fn stalled_decoder_has_bounded_memory_and_stop_releases_full_buffer() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(decoder.buffer.samples.is_full());
-    assert!(decoder.buffer.samples.capacity() * buffer::CHUNK_FRAMES <= 25_600);
+    let expected_frames = 48_000 * buffer::BUFFER_MS / 1000 + buffer::CHUNK_FRAMES;
+    assert!(decoder.buffer.samples.capacity() * buffer::CHUNK_FRAMES <= expected_frames);
     let start = Instant::now();
     drop(decoder);
     assert!(start.elapsed() < Duration::from_millis(200));

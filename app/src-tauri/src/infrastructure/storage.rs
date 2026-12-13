@@ -118,6 +118,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS mv_links (track_key TEXT PRIMARY KEY, source TEXT NOT NULL, mv_id TEXT NOT NULL, title TEXT NOT NULL, offset_ms INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS saved_mvs (source TEXT NOT NULL, mv_id TEXT NOT NULL, path TEXT NOT NULL, bytes INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(source,mv_id));
             CREATE TABLE IF NOT EXISTS download_local_tracks (track_key TEXT PRIMARY KEY, path TEXT NOT NULL, quality TEXT, updated_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS song_cache (key TEXT PRIMARY KEY, path TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS song_cache_accessed ON song_cache(accessed);
             CREATE INDEX IF NOT EXISTS local_audio_path ON tracks(json_extract(value,'$.source.path')) WHERE source='local';
             CREATE VIEW IF NOT EXISTS visible_local_tracks AS
                 SELECT t.* FROM tracks t WHERE t.source='local' AND (
@@ -890,6 +892,122 @@ impl Store {
                 .map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+
+    pub fn song_cache_lookup(&self, key: &str) -> AppResult<Option<(String, i64)>> {
+        self.0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("storage.song_cache_lookup.lock", error);
+            })
+            .map_err(|_| "歌曲缓存锁不可用")?
+            .query_row(
+                "SELECT path,bytes FROM song_cache WHERE key=?1",
+                [key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn touch_song_cache(&self, key: &str) -> AppResult<()> {
+        self.0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("storage.song_cache_touch.lock", error);
+            })
+            .map_err(|_| "歌曲缓存锁不可用")?
+            .execute(
+                "UPDATE song_cache SET accessed=?2 WHERE key=?1",
+                params![key, now_millis()],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn upsert_song_cache(&self, key: &str, path: &str, bytes: i64) -> AppResult<()> {
+        self.0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("storage.song_cache_upsert.lock", error);
+            })
+            .map_err(|_| "歌曲缓存锁不可用")?
+            .execute(
+                "INSERT INTO song_cache(key,path,bytes,accessed) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(key) DO UPDATE SET path=excluded.path,bytes=excluded.bytes,accessed=excluded.accessed",
+                params![key, path, bytes, now_millis()],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn song_cache_usage(&self) -> AppResult<(i64, i64)> {
+        self.0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("storage.song_cache_usage.lock", error);
+            })
+            .map_err(|_| "歌曲缓存锁不可用")?
+            .query_row(
+                "SELECT COALESCE(SUM(bytes),0),COUNT(*) FROM song_cache",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn song_cache_lru(&self, limit: usize) -> AppResult<Vec<(String, String, i64)>> {
+        let db = self
+            .0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("storage.song_cache_lru.lock", error);
+            })
+            .map_err(|_| "歌曲缓存锁不可用")?;
+        let mut statement = db
+            .prepare("SELECT key,path,bytes FROM song_cache ORDER BY accessed ASC LIMIT ?1")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([limit as i64], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn delete_song_cache(&self, key: &str) -> AppResult<()> {
+        self.0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("storage.song_cache_delete.lock", error);
+            })
+            .map_err(|_| "歌曲缓存锁不可用")?
+            .execute("DELETE FROM song_cache WHERE key=?1", [key])
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn clear_song_cache(&self) -> AppResult<Vec<String>> {
+        let db = self
+            .0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("storage.song_cache_clear.lock", error);
+            })
+            .map_err(|_| "歌曲缓存锁不可用")?;
+        let mut statement = db
+            .prepare("SELECT path FROM song_cache")
+            .map_err(|error| error.to_string())?;
+        let paths = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        drop(statement);
+        db.execute("DELETE FROM song_cache", [])
+            .map_err(|error| error.to_string())?;
+        Ok(paths)
     }
 }
 

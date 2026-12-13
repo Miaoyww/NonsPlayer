@@ -50,8 +50,12 @@ pub(crate) struct AudioEngine {
     last_sequence: u64,
     last_status: Option<FeedbackKind>,
     last_progress: Instant,
+    last_consumed: u64,
+    last_consumed_at: Instant,
     recovering_device: bool,
 }
+
+const OUTPUT_STALL_TIMEOUT: Duration = Duration::from_millis(1200);
 
 impl AudioEngine {
     pub fn new() -> AppResult<Self> {
@@ -64,6 +68,8 @@ impl AudioEngine {
             last_sequence: 0,
             last_status: None,
             last_progress: Instant::now(),
+            last_consumed: 0,
+            last_consumed_at: Instant::now(),
             recovering_device: false,
         })
     }
@@ -192,6 +198,34 @@ impl AudioEngine {
         if let Some(session) = &mut self.session {
             session.drained_at = None;
         }
+        self.last_status = None;
+        self.last_consumed = 0;
+        self.last_consumed_at = Instant::now();
+        Ok(())
+    }
+
+    pub fn promote_at_end(&mut self, _app: &tauri::AppHandle, position_ms: u64) -> AppResult<()> {
+        let prepared = self.prepared.take().ok_or("下一首音频尚未准备")?;
+        let next = self.control.next.take().ok_or("下一首音频尚未准备")?;
+        {
+            let session = self.session.as_mut().ok_or("当前音频尚未启动")?;
+            let mut mixer = session.mixer.lock().unwrap();
+            let token = mixer.promote_at_end().ok_or("下一首音频尚未准备好交接")?;
+            if token != next.source {
+                return Err("预加载音频状态已变化".into());
+            }
+            session.drained_at = None;
+        }
+        self.current = Some(prepared);
+        self.control.source = Some(next.source);
+        self.control.start_ms = next.start_ms;
+        self.control.end_ms = next.end_ms;
+        self.control.position_ms = position_ms;
+        self.last_sequence = 0;
+        self.last_status = None;
+        self.last_progress = Instant::now();
+        self.last_consumed = 0;
+        self.last_consumed_at = Instant::now();
         Ok(())
     }
 
@@ -227,6 +261,37 @@ impl AudioEngine {
         self.control.source = None;
         self.control.next = None;
         self.control.playing = false;
+        self.last_consumed = 0;
+        self.last_consumed_at = Instant::now();
+        Ok(())
+    }
+
+    pub fn recover_output(&mut self, _app: &tauri::AppHandle) -> AppResult<()> {
+        let (device, supported) = select_device_and_config(self.control.device_id.as_deref())?;
+        let session = self.session.as_mut().ok_or("当前音频尚未启动")?;
+        let (rate, channels) = {
+            let mixer = session.mixer.lock().unwrap();
+            (mixer.current.buffer.rate, mixer.current.buffer.channels)
+        };
+        if supported.sample_rate() != rate || supported.channels() as usize != channels {
+            return Err("音频设备格式已变化".into());
+        }
+        session.stream.take();
+        session.output_failed.store(false, Ordering::Release);
+        let stream = build_stream(
+            &device,
+            &supported,
+            session.mixer.clone(),
+            session.output_failed.clone(),
+            session.latency_ms.clone(),
+        )?;
+        stream
+            .play()
+            .map_err(|error| format!("恢复音频输出失败：{error}"))?;
+        session.stream = Some(stream);
+        self.last_status = None;
+        self.last_consumed = 0;
+        self.last_consumed_at = Instant::now();
         Ok(())
     }
 
@@ -287,6 +352,11 @@ impl AudioEngine {
             .current
             .cue_start_ms
             .saturating_add(mixer.current.duration_ms());
+        let consumed = mixer.current.buffer.consumed.load(Ordering::Acquire);
+        if consumed != self.last_consumed {
+            self.last_consumed = consumed;
+            self.last_consumed_at = Instant::now();
+        }
         let mut next_source = None;
         let mut error = None;
         let mut retryable = false;
@@ -320,6 +390,20 @@ impl AudioEngine {
                 .failure_retryable
                 .load(Ordering::Acquire);
             FeedbackKind::Error
+        } else if mixer.playing
+            && !mixer.buffering
+            && !mixer.current.buffer.samples.is_empty()
+            && self.last_consumed_at.elapsed() >= OUTPUT_STALL_TIMEOUT
+        {
+            FeedbackKind::OutputStalled
+        } else if mixer.playing
+            && mixer.current.finished()
+            && mixer.outgoing.is_none()
+            && mixer.next.as_ref().is_some_and(Voice::ready)
+        {
+            let next = mixer.next.as_ref().unwrap();
+            next_source = Some(next.token.clone());
+            FeedbackKind::HandoffReady
         } else if mixer.playing && mixer.current.finished() && mixer.outgoing.is_none() {
             let drained_at = session.drained_at.get_or_insert_with(Instant::now);
             if drained_at.elapsed()
@@ -426,6 +510,8 @@ impl AudioEngine {
         self.control.playing = playing;
         self.control.volume = volume;
         self.current = Some((resolved, resource, generation));
+        self.last_consumed = 0;
+        self.last_consumed_at = Instant::now();
         self.recovering_device = false;
         Ok(())
     }

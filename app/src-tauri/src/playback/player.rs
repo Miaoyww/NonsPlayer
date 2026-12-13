@@ -113,6 +113,7 @@ pub enum Command {
         generation: u64,
         index: usize,
         key: String,
+        quality: String,
         result: Box<AppResult<crate::music::service::ResolvedPlayback>>,
         next: bool,
     },
@@ -200,6 +201,9 @@ fn retry_position(state: &PlayerSnapshot, revision: u64, key: &str) -> Option<(u
 }
 
 const MAX_RESOURCE_RETRIES: u8 = 3;
+const PLAYBACK_RESOLVE_TIMEOUT: Duration = Duration::from_secs(15);
+const BUFFERING_RETRY_TIMEOUT: Duration = Duration::from_secs(10);
+const INITIAL_BUFFERING_RETRY_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn resource_retry_allowed(
     retryable: bool,
@@ -294,6 +298,7 @@ impl Player {
         app: tauri::AppHandle,
         store: Arc<Store>,
         music: Arc<MusicService>,
+        song_cache: Arc<crate::playback::song_cache::SongCache>,
         hwnd: isize,
         cover_runtime: crate::infrastructure::covers::CoverRuntime,
     ) -> AppResult<Self> {
@@ -333,6 +338,7 @@ impl Player {
                     app.clone(),
                     store,
                     music,
+                    song_cache,
                     actor_history,
                     shared.clone(),
                     actor_sender,
@@ -504,6 +510,7 @@ struct Actor {
     store: Arc<Store>,
     history: Arc<PlaybackHistory>,
     music: Arc<MusicService>,
+    song_cache: Arc<crate::playback::song_cache::SongCache>,
     shared: Arc<RwLock<Publication>>,
     sender: SyncSender<Command>,
     state: PlayerSnapshot,
@@ -512,6 +519,8 @@ struct Actor {
     desired_playing: bool,
     failed_keys: std::collections::HashSet<String>,
     resource_retry: Option<(String, u8)>,
+    current_from_cache: bool,
+    current_cache_quality: Option<String>,
     generation: Arc<AtomicU64>,
     prepared: Arc<Mutex<Option<Prepared>>>,
     current_job: Option<tauri::async_runtime::JoinHandle<()>>,
@@ -520,6 +529,7 @@ struct Actor {
     next_job: Option<tauri::async_runtime::JoinHandle<()>>,
     next_attempt: Option<Instant>,
     next_attempts: u8,
+    buffering_since: Option<Instant>,
     last_tick: Instant,
     last_save: Instant,
     listen_last: Instant,
@@ -566,6 +576,64 @@ impl Actor {
         local
     }
 
+    fn adopt_prepared(
+        &mut self,
+        next: Prepared,
+        position_ms: u64,
+        duration_ms: u64,
+        handoff: bool,
+    ) -> AppResult<()> {
+        self.state.index = Some(next.index);
+        self.state.revision += 1;
+        self.state.position_ms = crate::audio::track_position(self.state.current(), position_ms);
+        let duration = if duration_ms > 0 {
+            duration_ms
+        } else {
+            next.resolved.track.duration_ms
+        };
+        self.state.duration_ms = crate::audio::track_duration(self.state.current(), duration);
+        self.state.playback_mode = Some(
+            if matches!(next.resolved.track.source, TrackSource::Local { .. }) {
+                PlaybackMode::Local
+            } else {
+                PlaybackMode::Stream
+            },
+        );
+        let current_from_cache = matches!(&next.resolved.track.source, TrackSource::Online { .. })
+            && next.resolved.uri.starts_with("file:");
+        let current_cache_quality = current_from_cache
+            .then(|| next.resolved.quality.clone())
+            .flatten();
+        self.state.actual_quality = next.resolved.quality;
+        self.state.playback_source = next.source;
+        self.refresh_local_playback();
+        self.state.status = if self.desired_playing {
+            PlaybackStatus::Playing
+        } else {
+            PlaybackStatus::Paused
+        };
+        self.state.error = None;
+        self.resource_retry = None;
+        self.current_from_cache = current_from_cache;
+        self.current_cache_quality = current_cache_quality;
+        self.play_instance_id = uuid::Uuid::new_v4().to_string();
+        self.recorded_instance_id = None;
+        if handoff {
+            self.audio_engine
+                .promote_at_end(&self.app, self.state.position_ms)?;
+        } else {
+            self.audio_engine
+                .promote(&self.app, self.state.position_ms)?;
+        }
+        if self.desired_playing {
+            self.record_playback_history();
+        }
+        self.next_attempt = None;
+        self.next_attempts = 0;
+        self.publish();
+        Ok(())
+    }
+
     fn web_feedback(&mut self, feedback: super::engine::Feedback) -> AppResult<()> {
         use super::engine::FeedbackKind;
         if !self.audio_engine.accepts(&feedback) {
@@ -590,12 +658,38 @@ impl Actor {
             }
             return result;
         }
+        if feedback.kind == FeedbackKind::OutputStalled {
+            #[cfg(not(target_os = "android"))]
+            {
+                log::warn!(
+                    target: "nons::playback",
+                    "operation=playback_output_recover stage=stalled position_ms={}",
+                    self.state.position_ms
+                );
+                if let Err(error) = self.audio_engine.recover_output(&self.app) {
+                    log::warn!(
+                        target: "nons::playback",
+                        "operation=playback_output_recover stage=reinit_failed reason={}",
+                        crate::infrastructure::diagnostics::field(&error)
+                    );
+                    if let Some(index) = self.state.index {
+                        if let Err(error) = self.load_at_internal(
+                            index,
+                            self.desired_playing,
+                            self.state.position_ms,
+                            true,
+                        ) {
+                            self.state.error = Some(error);
+                            self.publish();
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
         if feedback.kind == FeedbackKind::Transition {
             let control = self.audio_engine.control();
-            if !self.state.playback_options.crossfade
-                || control.next.as_ref().map(|n| n.source.as_str())
-                    != feedback.next_source.as_deref()
-            {
+            if control.next.as_ref().map(|n| n.source.as_str()) != feedback.next_source.as_deref() {
                 return Ok(());
             }
             let next = self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
@@ -605,39 +699,26 @@ impl Actor {
                         .as_ref()
                         .is_none_or(|r| r.check(p.generation).is_ok())
             }) {
-                self.state.index = Some(next.index);
-                self.state.revision += 1;
-                self.state.position_ms =
-                    crate::audio::track_position(self.state.current(), feedback.position_ms);
-                self.state.duration_ms =
-                    crate::audio::track_duration(self.state.current(), feedback.duration_ms);
-                self.state.playback_mode = Some(
-                    if matches!(next.resolved.track.source, TrackSource::Local { .. }) {
-                        PlaybackMode::Local
-                    } else {
-                        PlaybackMode::Stream
-                    },
-                );
-                self.state.actual_quality = next.resolved.quality;
-                self.state.playback_source = next.source;
-                self.refresh_local_playback();
-                self.state.status = if self.desired_playing {
-                    PlaybackStatus::Playing
-                } else {
-                    PlaybackStatus::Paused
-                };
-                self.state.error = None;
-                self.resource_retry = None;
-                self.play_instance_id = uuid::Uuid::new_v4().to_string();
-                self.recorded_instance_id = None;
-                self.audio_engine
-                    .promote(&self.app, self.state.position_ms)?;
-                if self.desired_playing {
-                    self.record_playback_history();
-                }
-                self.next_attempt = None;
-                self.next_attempts = 0;
-                self.publish();
+                self.adopt_prepared(next, feedback.position_ms, feedback.duration_ms, false)?;
+            } else {
+                self.audio_engine.cancel_preload(&self.app)?;
+            }
+            return Ok(());
+        }
+        if feedback.kind == FeedbackKind::HandoffReady {
+            let control = self.audio_engine.control();
+            if control.next.as_ref().map(|n| n.source.as_str()) != feedback.next_source.as_deref() {
+                return Ok(());
+            }
+            let next = self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
+            if let Some(next) = next.filter(|p| {
+                self.state.following(false) == Some(p.index)
+                    && p.resource
+                        .as_ref()
+                        .is_none_or(|r| r.check(p.generation).is_ok())
+            }) {
+                let duration = next.resolved.track.duration_ms;
+                self.adopt_prepared(next, 0, duration, true)?;
             } else {
                 self.audio_engine.cancel_preload(&self.app)?;
             }
@@ -679,6 +760,7 @@ impl Actor {
             FeedbackKind::Paused if !self.desired_playing => Some(PlaybackStatus::Paused),
             FeedbackKind::Buffering if self.desired_playing => Some(PlaybackStatus::Buffering),
             FeedbackKind::Ended => {
+                self.buffering_since = None;
                 if self.desired_playing {
                     if let Some(index) = self.state.following(false) {
                         return self.load(index, true);
@@ -692,6 +774,24 @@ impl Actor {
                 return Ok(());
             }
             FeedbackKind::Error => {
+                self.buffering_since = None;
+                if self.current_from_cache {
+                    self.current_from_cache = false;
+                    if let Some(track) = self.state.current().cloned() {
+                        let quality = self
+                            .current_cache_quality
+                            .take()
+                            .unwrap_or_else(|| "default".into());
+                        let _ = self.song_cache.remove(&track, &quality).inspect_err(|error| {
+                            log::warn!(
+                                target: "nons::playback",
+                                "operation=playback_song_cache stage=invalidate_failed key={} reason={}",
+                                crate::infrastructure::diagnostics::field(&track.key),
+                                crate::infrastructure::diagnostics::field(&error.to_string())
+                            );
+                        });
+                    }
+                }
                 let error = feedback
                     .error
                     .filter(|e| e.len() <= 256)
@@ -777,6 +877,11 @@ impl Actor {
             _ => None,
         };
         if let Some(status) = status {
+            if status == PlaybackStatus::Buffering {
+                self.buffering_since.get_or_insert_with(Instant::now);
+            } else {
+                self.buffering_since = None;
+            }
             if self.state.status != status {
                 self.state.status = status;
                 if status == PlaybackStatus::Playing {
@@ -792,6 +897,7 @@ impl Actor {
         app: tauri::AppHandle,
         store: Arc<Store>,
         music: Arc<MusicService>,
+        song_cache: Arc<crate::playback::song_cache::SongCache>,
         history: Arc<PlaybackHistory>,
         shared: Arc<RwLock<Publication>>,
         sender: SyncSender<Command>,
@@ -844,6 +950,7 @@ impl Actor {
             store,
             history,
             music,
+            song_cache,
             shared,
             sender,
             state,
@@ -852,6 +959,8 @@ impl Actor {
             desired_playing: false,
             failed_keys: Default::default(),
             resource_retry: None,
+            current_from_cache: false,
+            current_cache_quality: None,
             generation,
             prepared,
             current_job: None,
@@ -860,6 +969,7 @@ impl Actor {
             next_job: None,
             next_attempt: None,
             next_attempts: 0,
+            buffering_since: None,
             last_tick: Instant::now(),
             last_save: Instant::now(),
             listen_last: Instant::now(),
@@ -1651,6 +1761,7 @@ impl Actor {
                 generation,
                 index,
                 key,
+                quality,
                 result,
                 next,
             } => {
@@ -1658,8 +1769,7 @@ impl Actor {
                     return Ok(());
                 }
                 if next {
-                    if !self.state.playback_options.crossfade
-                        || self.state.following(false) != Some(index)
+                    if self.state.following(false) != Some(index)
                         || self
                             .state
                             .queue
@@ -1711,6 +1821,15 @@ impl Actor {
                     });
                     match result {
                         Ok((resolved, resource, source)) => {
+                            let cache_track = resolved.track.clone();
+                            let cache_quality = quality.clone();
+                            let cache_ticket = resource.clone();
+                            let cache_online =
+                                matches!(resolved.track.source, TrackSource::Online { .. });
+                            self.current_from_cache =
+                                cache_online && resolved.uri.starts_with("file:");
+                            self.current_cache_quality =
+                                self.current_from_cache.then(|| quality.clone());
                             self.state.playback_mode = Some(
                                 if matches!(resolved.track.source, TrackSource::Local { .. }) {
                                     PlaybackMode::Local
@@ -1735,6 +1854,17 @@ impl Actor {
                                 self.skip_failed(error)?;
                                 #[cfg(not(target_os = "android"))]
                                 self.stop_with_output_error(error)?;
+                                return Ok(());
+                            }
+                            if cache_online {
+                                if let Some(ticket) = cache_ticket {
+                                    self.schedule_song_cache(
+                                        cache_track,
+                                        cache_quality,
+                                        ticket,
+                                        generation,
+                                    );
+                                }
                             }
                             return Ok(());
                         }
@@ -1762,17 +1892,7 @@ impl Actor {
         if self.audio_engine.configure(&self.state)? {
             self.reload_current_after_device_change()?;
         }
-        if !options.crossfade {
-            if let Some(job) = self.next_job.take() {
-                job.abort();
-            }
-            self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
-            self.next_attempt = None;
-            self.next_attempts = 0;
-            self.audio_engine.cancel_preload(&self.app)?;
-        } else {
-            self.audio_engine.emit(&self.app)?;
-        }
+        self.audio_engine.emit(&self.app)?;
         self.publish();
         Ok(())
     }
@@ -1857,6 +1977,9 @@ impl Actor {
         self.state.error = None;
         self.state.status = PlaybackStatus::Loading;
         self.desired_playing = playing;
+        self.current_from_cache = false;
+        self.current_cache_quality = None;
+        self.buffering_since = None;
         self.resolve(index, track, false);
         self.publish();
         Ok(())
@@ -1865,6 +1988,7 @@ impl Actor {
     fn resolve(&mut self, index: usize, track: Track, next: bool) {
         let generation = self.generation.load(Ordering::Acquire);
         let music = self.music.clone();
+        let song_cache = self.song_cache.clone();
         let selection = self.selections.get(&track.key).cloned();
         let local = if prefers_local(
             &track,
@@ -1949,28 +2073,65 @@ impl Actor {
                     });
                 }
             };
-            let result = if let Some(local_track) = local_track {
-                match crate::playback_resource::resolve(local_track).await {
-                    Ok(resolved) => Ok((resolved, None, None)),
-                    Err(error) => {
-                        log::warn!(target: "nons::playback", "operation=playback_resolve stage=local_failed generation={generation} index={index} next={next} source={source_id} track_id={track_id} reason={error}");
-                        music
-                            .resolve_selected_notifying(
-                                track, &quality, downgrade, generation, selection, &notify,
-                            )
-                            .await
+            let resolve = async {
+                if let Some(local_track) = local_track {
+                    match crate::playback_resource::resolve(local_track).await {
+                        Ok(resolved) => Ok((resolved, None, None)),
+                        Err(error) => {
+                            log::warn!(target: "nons::playback", "operation=playback_resolve stage=local_failed generation={generation} index={index} next={next} source={source_id} track_id={track_id} reason={error}");
+                            music
+                                .resolve_selected_notifying(
+                                    track, &quality, downgrade, generation, selection, &notify,
+                                )
+                                .await
+                        }
+                    }
+                } else {
+                    if let Some(error) = local_error {
+                        log::warn!(target: "nons::playback", "operation=playback_resolve stage=local_unavailable generation={generation} index={index} next={next} source={source_id} track_id={track_id} reason={error}");
+                    }
+                    match song_cache.lookup(&track, &quality) {
+                        Ok(Some(path)) => {
+                            let uri = url::Url::from_file_path(&path)
+                                .map_err(|_| "歌曲缓存路径无效".to_string())?;
+                            Ok((
+                                ResolvedTrack {
+                                    decoded_audio: None,
+                                    track,
+                                    uri: uri.into(),
+                                    quality: Some(quality.clone()),
+                                },
+                                None,
+                                None,
+                            ))
+                        }
+                        Ok(None) => {
+                            music
+                                .resolve_selected_notifying(
+                                    track, &quality, downgrade, generation, selection, &notify,
+                                )
+                                .await
+                        }
+                        Err(error) => {
+                            log::warn!(target: "nons::playback", "operation=playback_resolve stage=cache_lookup generation={generation} index={index} next={next} track_id={track_id} reason={error}");
+                            music
+                                .resolve_selected_notifying(
+                                    track, &quality, downgrade, generation, selection, &notify,
+                                )
+                                .await
+                        }
                     }
                 }
-            } else {
-                if let Some(error) = local_error {
-                    log::warn!(target: "nons::playback", "operation=playback_resolve stage=local_unavailable generation={generation} index={index} next={next} source={source_id} track_id={track_id} reason={error}");
-                }
-                music
-                    .resolve_selected_notifying(
-                        track, &quality, downgrade, generation, selection, &notify,
-                    )
-                    .await
             };
+            let result = tokio::time::timeout(PLAYBACK_RESOLVE_TIMEOUT, resolve)
+                .await
+                .unwrap_or_else(|_| {
+                    log::warn!(
+                        target: "nons::playback",
+                        "operation=playback_resolve stage=timeout generation={generation} index={index} next={next} attempt={attempt}"
+                    );
+                    Err("播放解析超时".into())
+                });
             match &result {
                 Ok(_) => {
                     log::info!(target: "nons::playback", "operation=playback_resolve stage=complete generation={generation} index={index} next={next} attempt={attempt} elapsed_ms={} source={source_id} provider={provider} track_id={track_id} code=ok", started.elapsed().as_millis())
@@ -1985,6 +2146,7 @@ impl Actor {
                     generation,
                     index,
                     key,
+                    quality,
                     result: Box::new(result),
                     next,
                 }))
@@ -2002,6 +2164,38 @@ impl Actor {
         } else {
             self.current_job = Some(task);
         }
+    }
+
+    fn schedule_song_cache(
+        &self,
+        track: Track,
+        quality: String,
+        ticket: Arc<crate::music::manager::ResourceTicket>,
+        generation: u64,
+    ) {
+        let cache = self.song_cache.clone();
+        let current_generation = self.generation.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            if current_generation.load(Ordering::Acquire) != generation {
+                return;
+            }
+            match cache.cache_resource(&track, &quality, ticket).await {
+                Ok(Some(path)) => log::info!(
+                    target: "nons::playback",
+                    "operation=playback_song_cache stage=complete key={} path={}",
+                    crate::infrastructure::diagnostics::field(&track.key),
+                    crate::infrastructure::diagnostics::field(&path.to_string_lossy())
+                ),
+                Ok(None) => {}
+                Err(error) => log::warn!(
+                    target: "nons::playback",
+                    "operation=playback_song_cache stage=failed key={} reason={}",
+                    crate::infrastructure::diagnostics::field(&track.key),
+                    crate::infrastructure::diagnostics::field(&error)
+                ),
+            }
+        });
     }
 
     fn cancel_jobs(&mut self) {
@@ -2085,10 +2279,69 @@ impl Actor {
         self.listen_pending_ms -= seconds as u64 * 1000;
     }
 
+    fn recover_stalled_buffering(&mut self) {
+        if !self.desired_playing
+            || self.state.status != PlaybackStatus::Buffering
+            || self.current_job.is_some()
+        {
+            return;
+        }
+        let Some(since) = self.buffering_since else {
+            return;
+        };
+        let timeout = if self.state.position_ms == 0 {
+            INITIAL_BUFFERING_RETRY_TIMEOUT
+        } else {
+            BUFFERING_RETRY_TIMEOUT
+        };
+        if since.elapsed() < timeout {
+            return;
+        }
+        self.buffering_since = None;
+        let Some(track) = self.state.current().cloned() else {
+            return;
+        };
+        let attempts = self
+            .resource_retry
+            .as_ref()
+            .filter(|(key, _)| key == &track.key)
+            .map_or(0, |(_, attempts)| *attempts);
+        if attempts >= MAX_RESOURCE_RETRIES {
+            log::warn!(
+                target: "nons::playback",
+                "operation=playback_buffering_recover stage=exhausted key={} position_ms={}",
+                crate::infrastructure::diagnostics::field(&track.key),
+                self.state.position_ms
+            );
+            if let Err(error) = self.skip_failed("播放缓冲超时".into()) {
+                self.state.error = Some(error);
+                self.publish();
+            }
+            return;
+        }
+        let Some(index) = self.state.index else {
+            return;
+        };
+        let attempt = attempts.saturating_add(1);
+        self.resource_retry = Some((track.key.clone(), attempt));
+        log::warn!(
+            target: "nons::playback",
+            "operation=playback_buffering_recover stage=retry attempt={attempt} key={} position_ms={}",
+            crate::infrastructure::diagnostics::field(&track.key),
+            self.state.position_ms
+        );
+        if let Err(error) =
+            self.load_at_internal(index, self.desired_playing, self.state.position_ms, true)
+        {
+            self.state.error = Some(error);
+            self.publish();
+        }
+    }
+
     fn tick(&mut self) {
         self.accumulate_listening();
-        if self.state.playback_options.crossfade
-            && self.desired_playing
+        self.recover_stalled_buffering();
+        if self.desired_playing
             && self.state.status == PlaybackStatus::Playing
             && !self.collection_request.is_pending()
             && self.state.duration_ms > 0

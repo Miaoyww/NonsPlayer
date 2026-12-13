@@ -35,6 +35,7 @@ pub(crate) struct Backend {
     pub(crate) cover_client: reqwest::Client,
     pub(crate) cover_requests: Arc<tokio::sync::Semaphore>,
     pub(crate) online_covers: Arc<crate::infrastructure::covers::CoverCache>,
+    pub(crate) song_cache: Arc<crate::playback::song_cache::SongCache>,
     pub(crate) mv_proxy: crate::mv::MvProxy,
     pub(crate) saved_mvs: Arc<crate::mv::SavedMvs>,
 }
@@ -333,6 +334,43 @@ async fn clear_local_cache(app: tauri::AppHandle, backend: State<'_, Backend>) -
     app.emit("lyric-cache-changed", ())
         .map_err(|error| error.to_string())
 }
+
+#[tauri::command]
+async fn song_cache_status(
+    backend: State<'_, Backend>,
+) -> AppResult<crate::playback::song_cache::CacheStatus> {
+    let cache = backend.song_cache.clone();
+    tauri::async_runtime::spawn_blocking(move || cache.status())
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn set_song_cache_options(
+    options: crate::playback::song_cache::CacheOptions,
+    app: tauri::AppHandle,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
+    let cache = backend.song_cache.clone();
+    tauri::async_runtime::spawn_blocking(move || cache.configure(options))
+        .await
+        .map_err(|error| error.to_string())??;
+    use tauri::Emitter;
+    app.emit("song-cache-changed", ())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn clear_song_cache(app: tauri::AppHandle, backend: State<'_, Backend>) -> AppResult<()> {
+    let cache = backend.song_cache.clone();
+    tauri::async_runtime::spawn_blocking(move || cache.clear())
+        .await
+        .map_err(|error| error.to_string())??;
+    use tauri::Emitter;
+    app.emit("song-cache-changed", ())
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 fn local_options(backend: State<'_, Backend>) -> AppResult<serde_json::Value> {
     Ok(
@@ -1008,10 +1046,16 @@ pub fn run() {
                 cover_requests.clone(),
                 online_covers.clone(),
             );
+            let song_cache = Arc::new(crate::playback::song_cache::SongCache::new(
+                store.clone(),
+                cache_directory.join("songs"),
+                Arc::new(crate::infrastructure::http::Http::new()?),
+            )?);
             let player = Arc::new(Player::start(
                 app.handle().clone(),
                 store.clone(),
                 music.clone(),
+                song_cache.clone(),
                 hwnd,
                 cover_runtime.clone(),
             )?);
@@ -1125,6 +1169,7 @@ pub fn run() {
                 cover_client,
                 cover_requests,
                 online_covers,
+                song_cache,
                 mv_proxy,
                 saved_mvs,
             });
@@ -1320,6 +1365,9 @@ pub fn run() {
             local_cache_status,
             set_local_cache_options,
             clear_local_cache,
+            song_cache_status,
+            set_song_cache_options,
+            clear_song_cache,
             crate::infrastructure::other_cache::other_cache_status,
             crate::infrastructure::other_cache::clear_other_cache,
             crate::infrastructure::other_cache::open_logs_folder,

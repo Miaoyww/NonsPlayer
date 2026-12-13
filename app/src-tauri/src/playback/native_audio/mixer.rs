@@ -55,7 +55,7 @@ impl Voice {
         true
     }
 
-    fn ready(&self) -> bool {
+    pub(super) fn ready(&self) -> bool {
         !self.buffer.failed.load(Ordering::Acquire)
             && (self.offset < self.samples.len() || !self.buffer.samples.is_empty())
     }
@@ -151,6 +151,25 @@ impl Mixer {
         if !fades {
             self.envelope.to(if self.playing { 1.0 } else { 0.0 }, 0);
         }
+    }
+
+    pub fn promote_at_end(&mut self) -> Option<String> {
+        if !self.current.finished() || self.outgoing.is_some() {
+            return None;
+        }
+        let next = self.next.take()?;
+        if !next.ready() {
+            self.next = Some(next);
+            return None;
+        }
+        let previous = std::mem::replace(&mut self.current, next);
+        previous.buffer.stop();
+        self.outgoing = None;
+        self.transition_started = false;
+        self.transition_finished = false;
+        self.buffering = false;
+        self.envelope = Ramp::new(if self.playing { 1.0 } else { 0.0 });
+        Some(self.current.token.clone())
     }
 
     pub fn render<T: cpal::Sample + cpal::FromSample<f32>>(&mut self, data: &mut [T]) {

@@ -6,7 +6,7 @@ use std::sync::{
 };
 
 pub(super) const CHUNK_FRAMES: usize = 1024;
-const BUFFER_MS: usize = 500;
+pub(super) const BUFFER_MS: usize = 2000;
 
 pub(super) struct Buffer {
     pub samples: ArrayQueue<Vec<f32>>,

@@ -53,8 +53,10 @@ pub enum FeedbackKind {
     Stopped,
     Transition,
     TransitionEnd,
+    HandoffReady,
     PreloadError,
     DeviceDefault,
+    OutputStalled,
     #[cfg(not(target_os = "android"))]
     DeviceError,
 }

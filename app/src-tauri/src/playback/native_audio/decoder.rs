@@ -128,6 +128,12 @@ fn decode(
             crate::local::source::open(std::path::PathBuf::from(path))
                 .map_err(|error| format!("打开本地音频失败：{error}"))?,
         )
+    } else if resolved.uri.starts_with("file:") {
+        let path = url::Url::parse(&resolved.uri)
+            .ok()
+            .and_then(|uri| uri.to_file_path().ok())
+            .ok_or("打开缓存音频失败：路径无效")?;
+        AudioReader::new(File::open(path).map_err(|error| format!("打开缓存音频失败：{error}"))?)
     } else {
         AudioReader::new(open_http(resolved, resource, generation, shared)?)
     }

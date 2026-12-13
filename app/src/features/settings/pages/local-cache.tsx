@@ -19,6 +19,7 @@ import { SettingsCard } from '@/features/settings/shell/settings-card'
 import { FolderManager } from '@/features/local/folder-manager'
 import { ArtistSeparatorsDialog } from '@/features/local/artist-separators-dialog'
 import { OtherCacheSettings } from '@/features/settings/cache/other-cache-settings'
+import { SongCacheSettings } from '@/features/settings/cache/song-cache-settings'
 import { CoverRebuildSettings } from '@/features/local/cover-rebuild-settings'
 
 interface CacheOptions {
@@ -155,6 +156,12 @@ export function LocalCachePage() {
           <FolderManager />
         </SettingsCard>
         <CoverRebuildSettings />
+      </section>
+      <section aria-labelledby="song-cache-heading" className="flex flex-col gap-8">
+        <h3 id="song-cache-heading" className="text-base font-semibold">
+          歌曲缓存
+        </h3>
+        <SongCacheSettings />
       </section>
       <section aria-labelledby="cache-heading" className="flex flex-col gap-8">
         <h3 id="cache-heading" className="text-base font-semibold">

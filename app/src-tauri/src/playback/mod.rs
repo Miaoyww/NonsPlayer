@@ -10,6 +10,7 @@ pub(crate) mod media;
 mod native_audio;
 pub(crate) mod player;
 pub(crate) mod publication;
+pub(crate) mod song_cache;
 mod thumbar;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod web_audio;

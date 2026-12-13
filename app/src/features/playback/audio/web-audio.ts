@@ -154,9 +154,67 @@ export function createWebAudio(
   }
   function finish() {
     if (!active || active.ended || promoting || transitionStarting) return
+    if (control && !control.crossfadeMs && startHandoff()) return
     active.ended = true
     active.audio.pause()
     report('ended')
+  }
+  function startHandoff(): boolean {
+    const old = active,
+      incoming = nextVoice,
+      command = control
+    if (
+      !old ||
+      !incoming ||
+      !command?.playing ||
+      command.crossfadeMs > 0 ||
+      promoting ||
+      transitionStarting ||
+      outgoing ||
+      old.audio.seeking ||
+      incoming.audio.readyState < 3
+    )
+      return false
+    transitionStarting = true
+    void (async () => {
+      await output?.resume()
+      await incoming.audio.play()
+      if (disposed || active !== old || nextVoice !== incoming || !control?.playing) {
+        if (active !== incoming) incoming.audio.pause()
+        return
+      }
+      if (incoming.audio.ended) throw new Error('预加载音频已结束')
+      active = incoming
+      nextVoice = undefined
+      outgoing = old
+      incoming.playing = true
+      incoming.seekId = control.seekId
+      promoting = incoming.spec.source
+      incoming.gain.ramp(1, 0)
+      old.gain.ramp(0, 0)
+      old.audio.pause()
+      report('transition', undefined, position(incoming), incoming.spec.source)
+      transitionTimer = setTimeout(() => finishOutgoing(), 50)
+    })()
+      .catch((cause) => {
+        if (nextVoice === incoming) {
+          destroy(incoming)
+          nextVoice = undefined
+          report('preloadError', undefined, undefined, incoming.spec.source)
+        }
+        onError(cause)
+      })
+      .finally(() => {
+        transitionStarting = false
+        if (
+          active === old &&
+          (old.audio.ended ||
+            milliseconds(old.audio.currentTime) >=
+              (old.spec.endMs ?? milliseconds(old.audio.duration)))
+        )
+          finish()
+      })
+    return true
   }
   function tryTransition() {
     const old = active,
@@ -457,8 +515,7 @@ export function createWebAudio(
         destroy(nextVoice)
         nextVoice = undefined
       }
-      if (next.next && !nextVoice && !outgoing && !promoting && next.crossfadeMs > 0)
-        nextVoice = makeVoice(next.next, true)
+      if (next.next && !nextVoice && !outgoing && !promoting) nextVoice = makeVoice(next.next, true)
       if (!next.crossfadeMs) {
         finishOutgoing(false)
         if (wasCrossfading && next.playing) active?.gain.ramp(1, 0.02)
