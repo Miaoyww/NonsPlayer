@@ -498,6 +498,33 @@ test('a key locate request waits for the current song to arrive from a later pag
   })
 })
 
+test('original and aggregate removal actions are exposed separately to the row menu', async () => {
+  await harness(async ({ render, tracks, menus }) => {
+    const removals = []
+    const sourceRemovals = []
+    await render({
+      tracks: [tracks[0]],
+      onRemove: (track) => removals.push(track.key),
+      onRemoveFromSource: (track) => sourceRemovals.push(track.key),
+      removeLabel: '从聚合歌单删除',
+      removeFromSourceLabel: '从原歌单删除'
+    })
+    const menu = menus.at(-1)
+    assert.equal(menu.removeLabel, '从聚合歌单删除')
+    assert.equal(menu.removeFromSourceLabel, '从原歌单删除')
+    menu.onRemove()
+    menu.onRemoveFromSource()
+    assert.deepEqual(removals, ['a'])
+    assert.deepEqual(sourceRemovals, ['a'])
+    await render({
+      tracks: [tracks[0]],
+      onRemoveFromSource: (track) => sourceRemovals.push(track.key),
+      canRemoveFromSource: () => false
+    })
+    assert.equal(menus.at(-1).onRemoveFromSource, undefined)
+  })
+})
+
 test('list search matches aliases, artists and albums and plays the filtered queue', async () => {
   await harness(async ({ plays, search }) => {
     for (const query of [' MIDNIGHT ', 'beta', 'first']) {

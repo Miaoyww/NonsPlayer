@@ -21,7 +21,9 @@ import { Input } from '@/components/ui/input'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { usePagedList } from '@/lib/use-paged-list'
-import { nativeCall, usePlayer } from '@/lib/player'
+import { nativeCall, usePlayer, type Track } from '@/lib/player'
+import { musicClient } from '@/features/music/client'
+import { onlineReference } from '@/features/music/references'
 import { AggregateHeader } from './aggregate-header'
 import { PlaylistCard } from '@/features/library/playlist/playlist-card'
 import {
@@ -210,6 +212,44 @@ export default function AggregatePage({
         <ActionButton onClick={() => navigate('library')}>返回音乐库</ActionButton>
       </MusicPage>
     )
+  async function removeFromAggregate(track: Track) {
+    if (busy) throw new Error('正在处理歌单操作，请稍候。')
+    setBusy(true)
+    try {
+      await writeAggregate({ operation: 'remove', id, keys: [track.key] })
+      await reload()
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function removeFromSource(track: Track) {
+    if (busy) throw new Error('正在处理歌单操作，请稍候。')
+    const link = playlist?.link
+    if (!link) throw new Error('这个歌单未关联原歌单')
+    const reference = onlineReference(track)
+    if (!reference || reference.source !== link.reference.source)
+      throw new Error('歌曲不属于关联的原歌单来源')
+    setBusy(true)
+    try {
+      const current = (await musicClient.currentAccount(link.account.source))?.reference
+      if (current?.source !== link.account.source || current.id !== link.account.id)
+        throw new Error('请先选择关联账号，再从原歌单删除')
+      await musicClient.write(link.reference.source, {
+        operation: 'playlistTrack',
+        playlist: link.reference,
+        track: reference,
+        add: false
+      })
+      try {
+        await writeAggregate({ operation: 'remove', id, keys: [track.key] })
+      } catch (cause) {
+        throw new Error(`已从原歌单删除，但本机聚合歌单更新失败，请从原歌单更新：${String(cause)}`)
+      }
+      await reload()
+    } finally {
+      setBusy(false)
+    }
+  }
   const sourceName = (m: AggregateMember) =>
     m.track.source.kind === 'local'
       ? '本地'
@@ -257,17 +297,9 @@ export default function AggregatePage({
             onDone={selection.exit}
           >
             <ActionButton
-              disabled={
-                busy ||
-                !selection.selectedCount ||
-                list.items.some((m) => selection.selected.has(m.track.key) && m.remote)
-              }
+              disabled={busy || !selection.selectedCount}
               variant="outline"
-              title={
-                list.items.some((m) => selection.selected.has(m.track.key) && m.remote)
-                  ? '原歌单歌曲始终跟随平台，请在原歌单中删除'
-                  : undefined
-              }
+              title="从聚合歌单移除"
               onClick={() => void mutate('remove')}
             >
               <Trash2 aria-hidden="true" />
@@ -301,9 +333,11 @@ export default function AggregatePage({
           onPlay={(_, tracks) => {
             void run(() => playAggregate(id, tracks[_]?.key))
           }}
-          onRemove={(track) => mutate('remove', [track.key])}
-          canRemove={(track) => !members.get(track.key)?.remote}
-          removeLabel="从聚合歌单移除"
+          onRemove={removeFromAggregate}
+          onRemoveFromSource={removeFromSource}
+          canRemoveFromSource={(track) => !!members.get(track.key)?.remote}
+          removeLabel="从聚合歌单删除"
+          removeFromSourceLabel="从原歌单删除"
           renderSource={(track) => {
             const m = members.get(track.key)!
             return (

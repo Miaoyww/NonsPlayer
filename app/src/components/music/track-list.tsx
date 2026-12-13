@@ -96,8 +96,11 @@ interface Props {
   locateKey?: string
   locateRequest?: number
   onRemove?: (track: Track, index: number) => void | Promise<unknown>
+  onRemoveFromSource?: (track: Track, index: number) => void | Promise<unknown>
   canRemove?: (track: Track) => boolean
+  canRemoveFromSource?: (track: Track) => boolean
   removeLabel?: string
+  removeFromSourceLabel?: string
   extraColumns?: {
     label: string
     className?: string
@@ -135,8 +138,11 @@ export const TrackList = memo(function TrackList({
   locateKey,
   locateRequest,
   onRemove,
+  onRemoveFromSource,
   removeLabel,
   canRemove,
+  canRemoveFromSource,
+  removeFromSourceLabel,
   extraColumns = [],
   selection,
   sortable = false,
@@ -639,7 +645,13 @@ export const TrackList = memo(function TrackList({
                         ? () => onRemove(track, index)
                         : undefined
                     }
+                    onRemoveFromSource={
+                      onRemoveFromSource && canRemoveFromSource?.(track) !== false
+                        ? () => onRemoveFromSource(track, index)
+                        : undefined
+                    }
                     removeLabel={removeLabel}
+                    removeFromSourceLabel={removeFromSourceLabel}
                     render={
                       <tr
                         ref={virtualizer.measureElement}

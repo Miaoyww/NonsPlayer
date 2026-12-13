@@ -14,6 +14,7 @@ import {
   FolderPlus,
   Heart,
   Info,
+  ListMinus,
   ListPlus,
   LocateFixed,
   Play,
@@ -179,6 +180,8 @@ export function SongContextMenu({
   busy = false,
   onRemove,
   removeLabel = '从列表删除',
+  onRemoveFromSource,
+  removeFromSourceLabel = '从原歌单删除',
   onLocate
 }: {
   track: Track
@@ -188,6 +191,8 @@ export function SongContextMenu({
   busy?: boolean
   onRemove?: () => void | Promise<unknown>
   removeLabel?: string
+  onRemoveFromSource?: () => void | Promise<unknown>
+  removeFromSourceLabel?: string
   onLocate?: () => void
 }) {
   const actions = useSongActions()
@@ -359,6 +364,17 @@ export function SongContextMenu({
                 </ContextMenu.Portal>
               </ContextMenu.SubmenuRoot>
             )}
+            {onRemoveFromSource && !unavailable && (
+              <ContextMenu.Item
+                className="song-menu-remove"
+                onClick={() => {
+                  if (onRemoveFromSource) actions.run(onRemoveFromSource, '已从原歌单删除。')
+                }}
+              >
+                <Trash2 aria-hidden="true" />
+                {removeFromSourceLabel}
+              </ContextMenu.Item>
+            )}
             {onRemove && !unavailable && (
               <ContextMenu.Item
                 className="song-menu-remove"
@@ -366,7 +382,7 @@ export function SongContextMenu({
                   if (onRemove) actions.run(onRemove, '已移除歌曲。')
                 }}
               >
-                <Trash2 aria-hidden="true" />
+                <ListMinus aria-hidden="true" />
                 {removeLabel}
               </ContextMenu.Item>
             )}

@@ -129,16 +129,6 @@ fn sync_always_follows_original_members_and_preserves_only_other_sources() {
         },
     )
     .unwrap();
-    // Mixed removal must roll back even the preceding extra member deletion.
-    assert!(write(
-        &store,
-        &Write::Remove {
-            id: id.clone(),
-            keys: vec![extra.key.clone(), song(1).key]
-        }
-    )
-    .is_err());
-    assert_eq!(playlist(&store, &id).unwrap().track_count, 5);
     write(
         &store,
         &Write::Reorder {
@@ -206,6 +196,32 @@ fn sync_always_follows_original_members_and_preserves_only_other_sources() {
     .unwrap();
     write(&store, &Write::Delete { id }).unwrap();
     assert!(store.track(&song(1).key).is_ok());
+}
+#[test]
+fn local_removal_of_original_member_is_preserved_through_sync() {
+    let dir = TestDir::new();
+    let store = Store::open(&dir.0.join("db")).unwrap();
+    let l = link();
+    let id = apply(&store, None, &l, "原名", &[song(1), song(2), song(3)]).unwrap();
+    write(
+        &store,
+        &Write::Remove {
+            id: id.clone(),
+            keys: vec![song(2).key],
+        },
+    )
+    .unwrap();
+    assert_eq!(playlist(&store, &id).unwrap().track_count, 2);
+    assert_eq!(keys(&store, &id), vec![song(1).key, song(3).key]);
+    assert_eq!(contains(&store, &id, &[song(2).key]).unwrap(), vec![false]);
+    apply(&store, Some(&id), &l, "原名", &[song(1), song(2), song(3)]).unwrap();
+    assert_eq!(playlist(&store, &id).unwrap().track_count, 2);
+    assert_eq!(keys(&store, &id), vec![song(1).key, song(3).key]);
+    apply(&store, Some(&id), &l, "原名", &[song(1), song(3)]).unwrap();
+    assert_eq!(playlist(&store, &id).unwrap().track_count, 2);
+    apply(&store, Some(&id), &l, "原名", &[song(1), song(2), song(3)]).unwrap();
+    assert_eq!(playlist(&store, &id).unwrap().track_count, 3);
+    assert!(keys(&store, &id).contains(&song(2).key));
 }
 #[test]
 fn batch_add_and_sync_capacity_fail_atomically_and_cross_platform_ids_remain_distinct() {

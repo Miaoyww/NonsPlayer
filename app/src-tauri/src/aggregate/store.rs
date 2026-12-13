@@ -401,13 +401,18 @@ pub(crate) fn write(store: &Store, request: &Write) -> AppResult<String> {
             for key in keys {
                 let remote: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM local_playlist_tracks WHERE playlist_id=?1 AND key=?2 AND remote=1)",params![id,key],|row| row.get(0)).map_err(|e|e.to_string())?;
                 if remote {
-                    return Err("原歌单歌曲始终跟随平台，请在原歌单中删除".into());
+                    tx.execute(
+                        "UPDATE local_playlist_tracks SET excluded=1 WHERE playlist_id=?1 AND key=?2",
+                        params![id, key],
+                    )
+                    .map_err(|e| e.to_string())?;
+                } else {
+                    tx.execute(
+                        "DELETE FROM local_playlist_tracks WHERE playlist_id=?1 AND key=?2",
+                        params![id, key],
+                    )
+                    .map_err(|e| e.to_string())?;
                 }
-                tx.execute(
-                    "DELETE FROM local_playlist_tracks WHERE playlist_id=?1 AND key=?2",
-                    params![id, key],
-                )
-                .map_err(|e| e.to_string())?;
             }
         }
         Write::Rename { name, .. } => {
@@ -516,7 +521,7 @@ pub(crate) fn apply_checked(
         params![id,link.reference.source.as_str()],
     ).map_err(|e|e.to_string())?;
     tx.execute(
-        "UPDATE local_playlist_tracks SET remote=0,excluded=0 WHERE playlist_id=?1",
+        "UPDATE local_playlist_tracks SET remote=0 WHERE playlist_id=?1",
         [&id],
     )
     .map_err(|e| e.to_string())?;
@@ -526,9 +531,13 @@ pub(crate) fn apply_checked(
         if index % 100 == 0 {
             validate()?;
         }
-        tx.execute("INSERT INTO local_playlist_tracks(playlist_id,key,position,manual,remote,excluded,value) VALUES(?1,?2,?4,0,1,0,?3) ON CONFLICT(playlist_id,key) DO UPDATE SET manual=0,remote=1,excluded=0,value=excluded.value",params![id,track.key,serde_json::to_string(track).map_err(|e|e.to_string())?,first + index as i64]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO local_playlist_tracks(playlist_id,key,position,manual,remote,excluded,value) VALUES(?1,?2,?4,0,1,0,?3) ON CONFLICT(playlist_id,key) DO UPDATE SET manual=0,remote=1,excluded=local_playlist_tracks.excluded,value=excluded.value",params![id,track.key,serde_json::to_string(track).map_err(|e|e.to_string())?,first + index as i64]).map_err(|e|e.to_string())?;
     }
-    tx.execute("DELETE FROM local_playlist_tracks WHERE playlist_id=?1 AND remote=0 AND manual=0 AND excluded=0",[&id]).map_err(|e|e.to_string())?;
+    tx.execute(
+        "DELETE FROM local_playlist_tracks WHERE playlist_id=?1 AND remote=0 AND manual=0",
+        [&id],
+    )
+    .map_err(|e| e.to_string())?;
     capacity(&tx, &id)?;
     tx.execute(
         "UPDATE local_playlists SET name=?1 WHERE id=?2",
