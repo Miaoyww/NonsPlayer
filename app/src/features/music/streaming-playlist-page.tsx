@@ -6,6 +6,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { PlaylistCollectionHeader } from '@/features/library/playlist/playlist-collection-header'
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
+import { usePlaylistLocate } from '@/features/library/playlist/use-playlist-locate'
 import { PlatformPlaylistMenu } from '@/features/aggregate/platform-playlist-menu'
 import { playLibraryCollection } from '@/features/library/shared/library-api'
 import { onlineReference } from '@/features/music/references'
@@ -78,6 +79,7 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
   const [removing, setRemoving] = useState(false)
   const [description, setDescription] = useState<string>()
   const player = usePlayer('index', 'queue')
+  const currentKey = player.index === null ? undefined : player.queue[player.index]?.key
   const selection = useTrackBatch(tracks)
   const { statuses } = useMusicSources()
   const active = useRef(false)
@@ -172,6 +174,7 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
       state.cursor = response.data.nextCursor
       if (response.data.total !== null) setTotal(response.data.total)
       state.more = state.cursor !== null
+      return { items: next, more: state.more }
     } catch (cause) {
       reportCaughtError('app/src/features/music/streaming-playlist-page.tsx', cause)
 
@@ -221,10 +224,20 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
     }
   }, [load, reference, onError])
   const toggleBatch = () => (selection.active ? selection.exit() : selection.enter())
+  const locate = usePlaylistLocate({
+    tracks,
+    more: query.current.more,
+    busy,
+    currentKey,
+    loadMore: load,
+    onError,
+    onNotice
+  })
   return (
     <PlaylistPageShell
       hasMore={query.current.more}
       searchable={!selection.active}
+      locate={locate}
       header={
         <PlaylistCollectionHeader
           collection={detail}
@@ -293,7 +306,9 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
         showLikes
         searchable={!selection.active}
         sortable
-        currentKey={player.index === null ? undefined : player.queue[player.index]?.key}
+        currentKey={currentKey}
+        locateKey={currentKey}
+        locateRequest={locate.locateRequest}
         selection={selection.active ? selection.selection : undefined}
         onPlay={(index, items) => {
           const start = Math.max(0, index - 999)

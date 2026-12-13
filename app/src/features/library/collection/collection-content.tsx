@@ -54,3 +54,8 @@ export function CollectionSearch() {
     </label>
   )
 }
+
+export function useCollectionSearchClear() {
+  const controls = useContext(SearchControls)
+  return controls ? () => controls.setQuery('') : undefined
+}

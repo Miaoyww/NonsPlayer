@@ -568,6 +568,14 @@
 .playlist-collection-header .collection-search input {
   height: 44px;
 }
+.playlist-locate-button {
+  position: fixed;
+  right: calc(24px + var(--nons-safe-area-right, env(safe-area-inset-right)));
+  bottom: calc(var(--music-page-bottom, 112px) + 12px);
+  z-index: 30;
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 18%);
+}
 .library-liked-open:focus-visible,
 .library-song:focus-visible,
 .library-cover-open:focus-visible,

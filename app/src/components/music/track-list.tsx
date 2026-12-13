@@ -93,6 +93,7 @@ interface Props {
   onAppend?: (track: Track) => void
   offset?: number
   currentIndex?: number
+  locateKey?: string
   locateRequest?: number
   onRemove?: (track: Track, index: number) => void | Promise<unknown>
   canRemove?: (track: Track) => boolean
@@ -131,6 +132,7 @@ export const TrackList = memo(function TrackList({
   onAppend,
   offset = 0,
   currentIndex,
+  locateKey,
   locateRequest,
   onRemove,
   removeLabel,
@@ -281,11 +283,19 @@ export const TrackList = memo(function TrackList({
     observer.observe(element.closest('section') ?? element.closest('table')!)
     return () => observer.disconnect()
   }, [])
+  const handledLocate = useRef<number | undefined>(undefined)
   useLayoutEffect(() => {
-    if (locateRequest === undefined || currentIndex === undefined || currentIndex < 0) return
-    const visibleIndex = entries.findIndex((entry) => entry.index === currentIndex)
-    if (visibleIndex >= 0) virtualizer.scrollToIndex(visibleIndex, { align: 'center' })
-  }, [locateRequest, scrollMargin, virtualizer])
+    if (locateRequest === undefined || handledLocate.current === locateRequest) return
+    const visibleIndex =
+      locateKey === undefined
+        ? currentIndex === undefined
+          ? -1
+          : entries.findIndex((entry) => entry.index === currentIndex)
+        : entries.findIndex((entry) => entry.track.key === locateKey)
+    if (visibleIndex < 0) return
+    handledLocate.current = locateRequest
+    virtualizer.scrollToIndex(visibleIndex, { align: 'center' })
+  }, [locateRequest, locateKey, currentIndex, entries, scrollMargin, virtualizer])
   useListFind(
     useMemo(
       () => ({

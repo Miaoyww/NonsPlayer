@@ -55,6 +55,7 @@ async function harness(run, android = false, rangeStart = 0, rangeSize = Infinit
   let likesError
   let likesRetries = 0
   const floatingErrors = []
+  const scrolls = []
   const reloadLikes = () => {
     likesRetries++
   }
@@ -62,7 +63,9 @@ async function harness(run, android = false, rangeStart = 0, rangeSize = Infinit
     measure() {},
     measureElement() {},
     getTotalSize: () => 0,
-    scrollToIndex() {},
+    scrollToIndex(index, options) {
+      scrolls.push({ index, options })
+    },
     getVirtualItems: () => []
   }
   const trackSearchContext = React.createContext(undefined)
@@ -326,6 +329,7 @@ async function harness(run, android = false, rangeStart = 0, rangeSize = Infinit
       actionErrors,
       nativeCalls,
       floatingErrors,
+      scrolls,
       getLikesRetries: () => likesRetries,
       setLikesError: (value) => {
         likesError = value
@@ -479,6 +483,18 @@ test('the playback indicator follows the current queue occurrence through search
     assert.equal(indicators()[0].closest('.track-row'), currentRow)
     await search('Beta')
     assert.equal(indicators().length, 0)
+  })
+})
+
+test('a key locate request waits for the current song to arrive from a later page', async () => {
+  await harness(async ({ render, tracks, scrolls }) => {
+    await render({ tracks: tracks.slice(0, 1), locateKey: 'b', locateRequest: 1 })
+    assert.equal(scrolls.length, 0)
+    await render({ tracks, locateKey: 'b', locateRequest: 1 })
+    assert.equal(scrolls.at(-1).index, 1)
+    assert.equal(scrolls.at(-1).options.align, 'center')
+    await render({ tracks, locateKey: 'b', locateRequest: 2 })
+    assert.equal(scrolls.length, 2)
   })
 })
 

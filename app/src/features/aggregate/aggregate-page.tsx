@@ -4,6 +4,7 @@ import { Plus, Trash2, ArrowUpDown } from 'lucide-react'
 import { isTauri } from '@tauri-apps/api/core'
 import { MusicPage } from '@/components/music/music-page'
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
+import { usePlaylistLocate } from '@/features/library/playlist/use-playlist-locate'
 import { ActionButton } from '@/components/music/action-button'
 import { BatchDownloadButton, BatchToolbar, useTrackBatch } from '@/components/music/batch-toolbar'
 import { TrackList } from '@/components/music/track-list'
@@ -166,6 +167,20 @@ export default function AggregatePage({
     [id, revision]
   )
   const list = usePagedList(loader, 100, isTauri())
+  const trackItems = useMemo(() => list.items.map((member) => member.track), [list.items])
+  const loadMoreTracks = useCallback(async () => {
+    const page = await list.loadMore()
+    return page && { items: page.items.map((member) => member.track), more: page.more }
+  }, [list.loadMore])
+  const locate = usePlaylistLocate({
+    tracks: trackItems,
+    more: list.more,
+    busy: list.busy,
+    currentKey,
+    loadMore: loadMoreTracks,
+    onError,
+    onNotice
+  })
   const members = useMemo(() => new Map(list.items.map((m) => [m.track.key, m])), [list.items])
   const selection = useTrackBatch(list.items.map((member) => member.track))
   useEffect(() => {
@@ -218,6 +233,7 @@ export default function AggregatePage({
         key={id}
         hasMore={list.more}
         searchable={!selection.active}
+        locate={locate}
         header={
           <AggregateHeader
             key={id}
@@ -274,9 +290,11 @@ export default function AggregatePage({
           </BatchToolbar>
         )}
         <TrackList
-          tracks={list.items.map((m) => m.track)}
+          tracks={trackItems}
           busy={busy}
           currentKey={currentKey}
+          locateKey={currentKey}
+          locateRequest={locate.locateRequest}
           searchable={!selection.active}
           hasMore={list.more}
           selection={selection.active ? selection.selection : undefined}

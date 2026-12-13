@@ -223,6 +223,14 @@ test('uniform details retain cursor and rows on failure, reload only their own s
       PlaylistPageShell: ({ header, children }) =>
         React.createElement(React.Fragment, {}, header, children)
     },
+    '@/features/library/playlist/use-playlist-locate': {
+      usePlaylistLocate: () => ({
+        visible: false,
+        locating: false,
+        onLocate: () => {},
+        locateRequest: undefined
+      })
+    },
     '@/features/library/playlist/playlist-collection-header': {
       PlaylistCollectionHeader: (props) =>
         React.createElement(

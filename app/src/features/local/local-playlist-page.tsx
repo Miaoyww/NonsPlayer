@@ -4,6 +4,7 @@ import { ErrorNotice } from '@/components/error-notice'
 import { TrackListSkeleton } from '@/components/music/loading'
 import { PlaylistCollectionHeader } from '@/features/library/playlist/playlist-collection-header'
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
+import { usePlaylistLocate } from '@/features/library/playlist/use-playlist-locate'
 import { useCallback, useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { Pencil, Trash2 } from 'lucide-react'
@@ -75,6 +76,16 @@ export default function LocalPlaylistPage({
   })
   const selection = useTrackBatch(list.items)
   const player = usePlayer('index', 'queue')
+  const currentKey = player.index === null ? undefined : player.queue[player.index]?.key
+  const locate = usePlaylistLocate({
+    tracks: list.items,
+    more: list.more,
+    busy: list.busy,
+    currentKey,
+    loadMore: list.loadMore,
+    onError,
+    onNotice
+  })
   async function play() {
     if (playing) return
     setPlaying(true)
@@ -115,6 +126,7 @@ export default function LocalPlaylistPage({
       <PlaylistPageShell
         hasMore={list.more}
         searchable={!selection.active}
+        locate={locate}
         header={
           <PlaylistCollectionHeader
             collection={collection}
@@ -176,7 +188,9 @@ export default function LocalPlaylistPage({
             hasMore={list.more}
             busy={!isTauri()}
             selection={selection.active ? selection.selection : undefined}
-            currentKey={player.index === null ? undefined : player.queue[player.index]?.key}
+            currentKey={currentKey}
+            locateKey={currentKey}
+            locateRequest={locate.locateRequest}
             onPlay={(index, tracks) => {
               const start = index >= 1000 ? index : 0
               void nativeCall('play_queue', {
