@@ -1,4 +1,4 @@
-"""Generate a Tauri updater feed from collected, signed Windows installers."""
+"""Generate a Tauri updater feed from collected, signed installers."""
 import argparse
 import base64
 from datetime import datetime, timezone
@@ -9,7 +9,15 @@ import re
 from urllib.parse import quote
 
 
-def manifest(tag, assets, notes, base_url, pub_date=None):
+def read_signature(path):
+    signature = path.read_text(encoding="utf-8").strip()
+    decoded = base64.b64decode(signature, validate=True)
+    if not decoded.startswith(b"untrusted comment:"):
+        raise ValueError("Invalid Tauri updater signature")
+    return signature
+
+
+def manifest(tag, assets, notes, base_url, pub_date=None, linux_assets=None):
     if not re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag):
         raise ValueError("Expected stable release tag v<major>.<minor>.<patch>")
     if not base_url.startswith("https://"):
@@ -18,18 +26,27 @@ def manifest(tag, assets, notes, base_url, pub_date=None):
     if len(installers) != 1:
         raise ValueError("Expected one NSIS installer for the release version")
     installer = installers[0]
-    signature = installer.with_name(installer.name + ".sig").read_text(encoding="utf-8").strip()
-    decoded = base64.b64decode(signature, validate=True)
-    if not decoded.startswith(b"untrusted comment:"):
-        raise ValueError("Invalid Tauri updater signature")
+    signature = read_signature(installer.with_name(installer.name + ".sig"))
+    platforms = {
+        "windows-x86_64": {
+            "url": f"{base_url.rstrip('/')}/{quote(installer.name)}",
+            "signature": signature,
+        }
+    }
+    if linux_assets is not None:
+        appimage = linux_assets / f"Nons_{tag[1:]}_amd64.AppImage"
+        if not appimage.is_file():
+            raise ValueError(f"Missing Linux AppImage: {appimage.name}")
+        linux_signature = read_signature(appimage.with_name(appimage.name + ".sig"))
+        platforms["linux-x86_64-appimage"] = {
+            "url": f"{base_url.rstrip('/')}/{quote(appimage.name)}",
+            "signature": linux_signature,
+        }
     return {
         "version": tag[1:],
         "notes": notes,
         "pub_date": pub_date or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "platforms": {"windows-x86_64": {
-            "url": f"{base_url.rstrip('/')}/{quote(installer.name)}",
-            "signature": signature,
-        }},
+        "platforms": platforms,
     }
 
 
@@ -39,14 +56,25 @@ def main():
     parser.add_argument("assets", type=Path)
     parser.add_argument("notes", type=Path)
     parser.add_argument("--base-url", required=True)
+    parser.add_argument("--linux-assets", type=Path)
+    parser.add_argument("--pub-date")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--checksum", action="store_true")
     args = parser.parse_args()
     output = args.output or args.assets / "latest.json"
     # Both feeds retain identical versions, notes, signatures and publication dates.
     existing = args.assets / "latest.json"
-    pub_date = json.loads(existing.read_text(encoding="utf-8"))["pub_date"] if existing.exists() else None
-    value = manifest(args.tag, args.assets, args.notes.read_text(encoding="utf-8"), args.base_url, pub_date)
+    pub_date = args.pub_date
+    if pub_date is None and existing.exists():
+        pub_date = json.loads(existing.read_text(encoding="utf-8"))["pub_date"]
+    value = manifest(
+        args.tag,
+        args.assets,
+        args.notes.read_text(encoding="utf-8"),
+        args.base_url,
+        pub_date,
+        args.linux_assets,
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if args.checksum:

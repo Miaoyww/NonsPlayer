@@ -7,6 +7,7 @@
 ### 安装与发布
 
 - 发布流程不再构建或发布 Android APK；Android ARM64 试用版保留本地构建入口。
+- Linux AppImage 接入自动更新，安装新版本后自动重启；Linux deb 仍需手动安装。
 
 ### 播放与界面
 

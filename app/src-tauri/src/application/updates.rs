@@ -1,4 +1,4 @@
-//! Signed Windows installer updates, with independent mirror and GitHub attempts.
+//! Signed installer updates, with independent mirror and GitHub attempts.
 use crate::model::AppResult;
 use serde::Serialize;
 use std::{
@@ -54,7 +54,7 @@ impl Updates {
                     notes: None,
                     source: "r2",
                     portable: crate::infrastructure::directories::portable().is_some(),
-                    supported: cfg!(all(windows, target_arch = "x86_64")),
+                    supported: update_supported(),
                     downloaded: 0,
                     total: None,
                     error: None,
@@ -308,15 +308,7 @@ async fn fetch(app: &tauri::AppHandle, endpoint: &str) -> AppResult<Option<Updat
             .map_err(|_| "更新地址无效")?])
         .map_err(|e| e.to_string())?
         .timeout(Duration::from_secs(8))
-        .on_before_exit(move || {
-            // The updater exits Windows directly; flush playback before that exit.
-            crate::platform::main_webview::stop(&exit_app);
-            exit_app
-                .state::<Arc<crate::plugins::PluginManager>>()
-                .stop();
-            exit_app.state::<super::Backend>().player.shutdown();
-            log::logger().flush();
-        })
+        .on_before_exit(move || before_exit(&exit_app))
         .build()
         .map_err(|e| e.to_string())?
         .check()
@@ -452,8 +444,15 @@ pub async fn update_install(
     .and_then(|result| result);
     if let Err(error) = &result {
         updates.fail(&app, error);
+        return Err(error.clone());
     }
-    Ok(result?)
+    #[cfg(target_os = "linux")]
+    {
+        before_exit(&app);
+        return app.restart();
+    }
+    #[cfg(not(target_os = "linux"))]
+    Ok(())
 }
 #[tauri::command]
 pub async fn update_open_download(
@@ -481,4 +480,21 @@ pub async fn update_open_download(
     app.opener()
         .open_url(if reachable { mirror } else { github }, None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+fn update_supported() -> bool {
+    if cfg!(windows) {
+        return cfg!(target_arch = "x86_64");
+    }
+    if cfg!(target_os = "linux") {
+        return cfg!(target_arch = "x86_64") && std::env::var_os("APPIMAGE").is_some();
+    }
+    false
+}
+
+fn before_exit(app: &tauri::AppHandle) {
+    crate::platform::main_webview::stop(app);
+    app.state::<Arc<crate::plugins::PluginManager>>().stop();
+    app.state::<super::Backend>().player.shutdown();
+    log::logger().flush();
 }

@@ -43,3 +43,26 @@ class UpdaterManifestTests(unittest.TestCase):
         self.signature.write_text("invalid signature")
         with self.assertRaises(ValueError):
             updater.manifest("v1.4.0", self.assets, "", "https://example.com")
+
+    def test_linux_appimage_and_signature_are_published(self):
+        linux = self.assets / "linux"
+        linux.mkdir()
+        appimage = linux / "Nons_1.4.0_amd64.AppImage"
+        appimage.write_bytes(b"appimage")
+        appimage.with_name(appimage.name + ".sig").write_text(
+            base64.b64encode(b"untrusted comment: fixture\nsignature").decode(),
+            encoding="utf-8",
+        )
+        value = updater.manifest(
+            "v1.4.0",
+            self.assets,
+            "更新说明",
+            "https://download.miaoyww.top/nons/releases/v1.4.0",
+            linux_assets=linux,
+        )
+        entry = value["platforms"]["linux-x86_64-appimage"]
+        self.assertEqual(
+            entry["url"],
+            "https://download.miaoyww.top/nons/releases/v1.4.0/Nons_1.4.0_amd64.AppImage",
+        )
+        self.assertTrue(entry["signature"])

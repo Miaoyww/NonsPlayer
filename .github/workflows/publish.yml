@@ -130,9 +130,6 @@ jobs:
       - name: Collect release files and checksums
         run: python scripts/release.py files $env:RELEASE_TAG .local/release-files
 
-      - name: Generate signed updater feed
-        run: python scripts/update-manifest.py $env:RELEASE_TAG .local/release-files .local/release-notes.md --base-url "https://github.com/${{ github.repository }}/releases/download/$env:RELEASE_TAG" --checksum
-
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -213,7 +210,15 @@ jobs:
           npm ci --prefix packages/wasm-crypto --include=dev
 
       - name: Build Linux AppImage and deb
-        run: pnpm --dir app tauri build --ci --bundles appimage,deb --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "Missing TAURI_SIGNING_PRIVATE_KEY" >&2
+            exit 1
+          fi
+          pnpm --dir app tauri build --ci --bundles appimage,deb -- --locked
 
       - name: Collect Linux packages and checksums
         run: python scripts/release.py linux-files "$RELEASE_TAG" .local/linux-release-files
@@ -290,7 +295,23 @@ jobs:
       - name: Generate mirror updater feed
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: python scripts/update-manifest.py "$RELEASE_TAG" artifacts/windows .local/release-notes.md --base-url "https://download.miaoyww.top/nons/releases/$RELEASE_TAG" --output .local/r2-latest.json
+        run: python scripts/update-manifest.py "$RELEASE_TAG" artifacts/windows .local/release-notes.md --linux-assets artifacts/linux --base-url "https://download.miaoyww.top/nons/releases/$RELEASE_TAG" --output .local/r2-latest.json
+
+      - name: Publish combined GitHub updater feed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PUB_DATE=$(python -c 'import json; print(json.load(open(".local/r2-latest.json", encoding="utf-8"))["pub_date"])')
+          python scripts/update-manifest.py "$TAG" artifacts/windows .local/release-notes.md \
+            --linux-assets artifacts/linux \
+            --base-url "https://github.com/$REPO/releases/download/$TAG" \
+            --pub-date "$PUB_DATE" \
+            --output .local/latest.json
+          gh release upload "$TAG" .local/latest.json --repo "$REPO" --clobber
 
       - name: Install R2 upload client
         run: python -m pip install 'awscli>=1.35,<2'
@@ -309,6 +330,8 @@ jobs:
           : "${R2_ACCOUNT_ID:?Missing R2_ACCOUNT_ID}"
           endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           aws s3 cp artifacts/windows/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
+            --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
+          aws s3 cp artifacts/linux/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
             --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
           aws s3 cp .local/r2-latest.json "s3://veto/nons/releases/latest.json" \
             --endpoint-url "$endpoint" --content-type 'application/json' --cache-control 'no-cache'

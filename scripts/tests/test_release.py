@@ -219,6 +219,7 @@ class ReleaseTests(unittest.TestCase):
         appimage.mkdir(parents=True)
         deb.mkdir(parents=True)
         (appimage / "Nons_1.0.0_amd64.AppImage").write_bytes(b"appimage fixture")
+        (appimage / "Nons_1.0.0_amd64.AppImage.sig").write_text("untrusted comment: fixture\nsignature", encoding="utf-8")
         (deb / "Nons_1.0.0_amd64.deb").write_bytes(b"deb fixture")
 
     def test_linux_collection_includes_appimage_and_deb(self):
@@ -226,7 +227,12 @@ class ReleaseTests(unittest.TestCase):
         release.collect_linux_files(self.root, "v1.0.0", self.output)
         self.assertEqual(
             {path.name for path in self.output.iterdir()},
-            {"Nons_1.0.0_amd64.AppImage", "Nons_1.0.0_amd64.deb", "SHA256SUMS-linux.txt"},
+            {
+                "Nons_1.0.0_amd64.AppImage",
+                "Nons_1.0.0_amd64.AppImage.sig",
+                "Nons_1.0.0_amd64.deb",
+                "SHA256SUMS-linux.txt",
+            },
         )
         for line in (self.output / "SHA256SUMS-linux.txt").read_text().splitlines():
             digest, name = line.split("  ")
@@ -236,6 +242,12 @@ class ReleaseTests(unittest.TestCase):
         self.linux_assets()
         (self.native / "target/release/bundle/deb/Nons_1.0.0_amd64.deb").unlink()
         with self.assertRaisesRegex(ValueError, "deb package"):
+            release.collect_linux_files(self.root, "v1.0.0", self.output)
+
+    def test_missing_linux_signature_blocks_collection(self):
+        self.linux_assets()
+        (self.native / "target/release/bundle/appimage/Nons_1.0.0_amd64.AppImage.sig").unlink()
+        with self.assertRaisesRegex(ValueError, "appimage signature"):
             release.collect_linux_files(self.root, "v1.0.0", self.output)
 
     def test_android_collection_only_includes_verified_current_apk(self):

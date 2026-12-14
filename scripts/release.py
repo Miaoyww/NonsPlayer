@@ -200,10 +200,16 @@ def collect_linux_files(root, tag, output):
     product = read_json(native / "tauri.conf.json")["productName"]
     bundle = native / "target/release/bundle"
     sources = []
-    for directory, suffix in [("appimage", ".AppImage"), ("deb", ".deb")]:
+    for directory, suffix, label in [
+        ("appimage", ".AppImage", "appimage"),
+        ("appimage", ".AppImage.sig", "appimage signature"),
+        ("deb", ".deb", "deb package"),
+    ]:
         matches = sorted((bundle / directory).glob(f"{product}_{version}_*{suffix}"))
         if len(matches) != 1:
-            raise ValueError(f"Expected one {directory} package for {version}, found {len(matches)}")
+            raise ValueError(f"Expected one {label} for {version}, found {len(matches)}")
+        if suffix == ".AppImage.sig" and not matches[0].read_text(encoding="utf-8").strip():
+            raise ValueError(f"Empty appimage signature for {version}")
         sources.append((matches[0], matches[0].name))
     write_assets(output, sources, "SHA256SUMS-linux.txt")
 
