@@ -21,7 +21,7 @@ const PATHS = {
   editorHtml: 'docs/release-assets/editor.html'
 }
 const PROJECT_URL = 'https://raw.githubusercontent.com/Miaoyww/Nons'
-const DEFAULT_PLATFORM = 'Windows x64、Linux x64、Android ARM64'
+const DEFAULT_PLATFORM = 'Windows x64、Linux x64'
 const MAX_LENGTH = { version: 12, subtitle: 28, platform: 48, releaseKind: 18 }
 
 const HELP = `用法：node scripts/release-version.mjs <版本号> [选项]
@@ -32,7 +32,7 @@ const HELP = `用法：node scripts/release-version.mjs <版本号> [选项]
 
 选项：
   --subtitle <文字>       头图副标题，最长 28 字
-  --platform <文字>       头图平台，最长 48 字；缺省为 Windows x64、Linux x64、Android ARM64
+  --platform <文字>       头图平台，最长 48 字；缺省为 Windows x64、Linux x64
   --release-kind <文字>   头图发布类型，最长 18 字
   --intro <文字>          CHANGELOG 版本概述；省略时交互输入或使用建议文案
   --dry-run               只校验并生成临时预览，不修改仓库、不提交

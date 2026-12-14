@@ -13,98 +13,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build_android:
-    name: Build Android ARM64 APK
-    runs-on: windows-2022
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      CARGO_TERM_COLOR: always
-      RELEASE_TAG: ${{ github.ref_name }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: app/pnpm-lock.yaml
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.95.0'
-          targets: aarch64-linux-android
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app/src-tauri -> target
-          shared-key: android-arm64
-
-      - name: Validate release version and notes
-        run: python scripts/release.py notes $env:RELEASE_TAG .local/release-notes.md
-
-      - name: Install frontend dependencies
-        run: |
-          pnpm --dir app install --frozen-lockfile
-          npm ci --prefix packages/wasm-crypto --include=dev
-
-      - name: Prepare Android SDK
-        run: python scripts/bootstrap-android.py --accept-licenses
-
-      - name: Build and verify Android APK
-        env:
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
-        run: |
-          if (-not $env:ANDROID_KEY_ALIAS) { throw 'Missing ANDROID_KEY_ALIAS' }
-          if (-not $env:ANDROID_KEY_PASSWORD) { throw 'Missing ANDROID_KEY_PASSWORD' }
-          if (-not $env:ANDROID_KEY_BASE64) { throw 'Missing ANDROID_KEY_BASE64' }
-          $keystore = Join-Path $env:RUNNER_TEMP 'nons-upload-keystore.jks'
-          [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:ANDROID_KEY_BASE64))
-          $env:ANDROID_KEYSTORE_PATH = $keystore
-          try {
-            pnpm --dir app build:android:release
-            if ($LASTEXITCODE -ne 0) { throw "Android release build failed with exit code $LASTEXITCODE" }
-          } finally {
-            Remove-Item -Force -ErrorAction SilentlyContinue $keystore
-            Remove-Item -Force -ErrorAction SilentlyContinue app/src-tauri/gen/android/keystore.properties
-          }
-
-      - name: Collect Android APK and checksum
-        run: python scripts/release.py android-files $env:RELEASE_TAG .local/android-release-files
-
-      - name: Upload Android artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: nons-android-arm64
-          path: .local/android-release-files/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
-
   build:
     name: Build Windows x64
     runs-on: windows-2022
@@ -321,7 +229,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build, build_android, build_linux]
+    needs: [build, build_linux]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -346,12 +254,6 @@ jobs:
           name: nons-windows-x64
           path: artifacts/windows
 
-      - name: Download Android artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: nons-android-arm64
-          path: artifacts/android
-
       - name: Download Linux artifact
         uses: actions/download-artifact@v4
         with:
@@ -362,7 +264,6 @@ jobs:
         run: |
           set -euo pipefail
           (cd artifacts/windows && sha256sum --check SHA256SUMS.txt)
-          (cd artifacts/android && sha256sum --check SHA256SUMS-android.txt)
           (cd artifacts/linux && sha256sum --check SHA256SUMS-linux.txt)
 
       - name: Create or update GitHub Release
@@ -379,8 +280,8 @@ jobs:
             gh release create "$TAG" --repo "$REPO" --title "Nons $TAG" \
               --verify-tag --draft --notes-file .local/release-notes.md
           fi
-          find artifacts/windows artifacts/android artifacts/linux -type f \
-            ! -name 'SHA256SUMS.txt' ! -name 'SHA256SUMS-android.txt' ! -name 'SHA256SUMS-linux.txt' \
+          find artifacts/windows artifacts/linux -type f \
+            ! -name 'SHA256SUMS.txt' ! -name 'SHA256SUMS-linux.txt' \
             -print0 | while IFS= read -r -d '' file; do
             gh release upload "$TAG" "$file" --repo "$REPO" --clobber
           done

@@ -1,6 +1,6 @@
 # GitHub Release CI
 
-发布流程由 [.github/workflows/publish.yml](../.github/workflows/publish.yml) 定义：推送 `v<主版本>.<次版本>.<补丁版本>` 标签后并行构建 Windows x64、Android ARM64 试用 APK 和 Linux x64 安装包，上传 Actions Artifact，再发布到 GitHub Release 与 Cloudflare R2。分支 push 由 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 运行前端、原生库和发布脚本测试；发布流程不重复执行这些测试。Windows 测试签名由独立的 [.github/workflows/signpath-test.yml](../.github/workflows/signpath-test.yml) 定义，可在 GitHub Actions 中手动触发，构建 Windows 主程序并使用 SignPath `test-signing` 策略签名，成功后提供带测试签名的 `Nons.exe` Actions Artifact；该流程不创建 GitHub Release。插件 SDK 发布由独立的 [.github/workflows/publish-plugin-sdk.yml](../.github/workflows/publish-plugin-sdk.yml) 定义，支持版本标签自动运行，也可在 GitHub Actions 中手动触发；手动运行会发布 `packages/plugin-sdk/package.json` 当前版本。Windows x64 安装版通过 Tauri updater 插件更新，便携版仅提示并打开压缩包下载地址；Linux 与 Android 当前仅发布附件，不接入自动更新。
+发布流程由 [.github/workflows/publish.yml](../.github/workflows/publish.yml) 定义：推送 `v<主版本>.<次版本>.<补丁版本>` 标签后并行构建 Windows x64 与 Linux x64 安装包，上传 Actions Artifact，再发布到 GitHub Release 与 Cloudflare R2。分支 push 由 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 运行前端、原生库和发布脚本测试；发布流程不重复执行这些测试。Windows 测试签名由独立的 [.github/workflows/signpath-test.yml](../.github/workflows/signpath-test.yml) 定义，可在 GitHub Actions 中手动触发，构建 Windows 主程序并使用 SignPath `test-signing` 策略签名，成功后提供带测试签名的 `Nons.exe` Actions Artifact；该流程不创建 GitHub Release。插件 SDK 发布由独立的 [.github/workflows/publish-plugin-sdk.yml](../.github/workflows/publish-plugin-sdk.yml) 定义，支持版本标签自动运行，也可在 GitHub Actions 中手动触发；手动运行会发布 `packages/plugin-sdk/package.json` 当前版本。Windows x64 安装版通过 Tauri updater 插件更新，便携版仅提示并打开压缩包下载地址；Linux 当前仅发布附件，不接入自动更新；Android 不随 CI 构建或发布。
 
 ## 发布前准备
 
@@ -16,13 +16,13 @@
 `node scripts/release-version.mjs <版本号>` 自动完成发布准备与推送：
 
 - 校验工作区干净、版本号不低于当前版本、标签在本地和远程都不存在。
-- 生成 `docs/release-assets/header.svg` 与 `header.png`，并同步 `editor.html` 中的版本号、副标题、平台与发布类型；副标题与发布类型默认沿用当前头图，平台默认使用 `Windows x64、Linux x64、Android ARM64`，也可交互覆盖。
+- 生成 `docs/release-assets/header.svg` 与 `header.png`，并同步 `editor.html` 中的版本号、副标题、平台与发布类型；副标题与发布类型默认沿用当前头图，平台默认使用 `Windows x64、Linux x64`，也可交互覆盖。
 - 同步 `app/package.json`、`app/src-tauri/tauri.conf.json`、`Cargo.toml` 与 `Cargo.lock` 的版本。
 - 在 CHANGELOG 的 `## [Unreleased]` 下插入 `## [版本] - 日期`、头图链接和版本概述；该版本正文沿用 Unreleased 已有内容，发布前仍需在 Unreleased 中写好本次用户可见变化、安装提示与已知限制。
 - 格式化发布文件，运行 `scripts/release.py notes` 校验版本与发布说明，提交 `chore(release): 发布 <版本>`，再推送分支和 `v<版本>` 标签。
 
 ```powershell
-node scripts/release-version.mjs 1.10.0 --subtitle "插件与窗口体验更新" --platform "Windows x64、Linux x64、Android ARM64" --release-kind "稳定性更新"
+node scripts/release-version.mjs 1.10.0 --subtitle "插件与窗口体验更新" --platform "Windows x64、Linux x64" --release-kind "稳定性更新"
 node scripts/release-version.mjs 1.10.0 --dry-run
 ```
 
@@ -50,10 +50,10 @@ node scripts/release-version.mjs 1.10.0 --dry-run
 - Windows 发布构建与 push CI 的原生库测试都设置 `LIBCLANG_PATH=C:\Program Files\LLVM\bin`，并在构建或测试前检查该目录中的 `libclang.dll`；FFmpeg 的 bindgen 绑定生成需要 LLVM/libclang，本机开发也需设置对应路径。
 - Linux job 在既有 Tauri 系统依赖之外准备 `libasound2-dev`、`libdbus-1-dev`、`libpipewire-0.3-dev`、`libpulse-dev`、`pkg-config`、`clang`、`libclang-dev`，分别供 CPAL 的 ALSA、实时 D-Bus、PipeWire、PulseAudio 支持及绑定生成使用。
 - QQ 音乐适配器使用 cargo-component 0.21.1 和自身 Cargo.lock 构建，目标为 `wasm32-unknown-unknown`。GD 音源仍需按锁文件安装 `adapters/gdstudio` 与 `packages/wasm-crypto` 的 npm 开发依赖，并将 WAC 0.12.0 安装到 `.local/tools`。
-- 通过应用打包入口生成 MSI 和 NSIS EXE，桌面音频使用 bundled 静态 FFmpeg 与 CPAL 共享输出；Linux 同一次构建生成 AppImage 与 deb，Android 保留 WebAudio，并构建 QQMusic 和 GDStudio 嵌入 APK。
+- 通过应用打包入口生成 MSI 和 NSIS EXE，桌面音频使用 bundled 静态 FFmpeg 与 CPAL 共享输出；Linux 同一次构建生成 AppImage 与 deb。
 - 从同一次构建的主程序与 Windows 资源映射生成 `Nons_<版本>_windows_x64_portable.zip`，包含随包插件、使用说明与匹配的 `Nons.pdb` 调试符号，沿用安装包的许可文件打包策略，不包含构建缓存。安装包同样携带匹配符号，请保留以支持错误日志中的函数名与代码行号。完整解压后运行 `Nons.exe`，无需安装应用，但系统必须已有 Microsoft Edge WebView2 Runtime。
 - 前端播放测试覆盖桌面不启动 WebAudio、Android 启动 WebAudio、两类设备选择路径，以及媒体控制、进度反馈和交叉淡入淡出；原生库测试覆盖 FFmpeg 解码、定位、重采样、PCM 缓冲与混音。Windows 本机实际输出链路已在零音量下验证，但听音、设备拔插恢复和格式矩阵仍需实机验收，macOS/Linux 原生构建与基本播放的验证尚未完成。
-- Windows 收集当前版本的 MSI、EXE 与便携 ZIP，生成 `SHA256SUMS.txt`；Android 收集 APK 与 `SHA256SUMS-android.txt`；Linux 收集 AppImage、deb 与 `SHA256SUMS-linux.txt`。Artifact 保留 14 天，发布任务下载后再次校验哈希。缺少 Windows 便携 ZIP、Android APK 或任一 Linux 包时阻止发布。
+- Windows 收集当前版本的 MSI、EXE 与便携 ZIP，生成 `SHA256SUMS.txt`；Linux 收集 AppImage、deb 与 `SHA256SUMS-linux.txt`。Artifact 保留 14 天，发布任务下载后再次校验哈希。缺少 Windows 便携 ZIP 或任一 Linux 包时阻止发布。
 - 新 Release 先创建为草稿，上传所有附件后公开；重跑时更新说明并覆盖同名附件，已有公开 Release 保持公开。
 
 ## 权限与配置
@@ -64,9 +64,6 @@ node scripts/release-version.mjs 1.10.0 --dry-run
 | -------- | ------------------------------------ | --------------------------------------------------------- |
 | Secret   | `TAURI_SIGNING_PRIVATE_KEY`          | Tauri updater 私钥正文，与 tauri.conf.json 的公钥对应     |
 | Secret   | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 私钥密码；无密码密钥可留空                                |
-| Secret   | `ANDROID_KEY_ALIAS`                  | Android upload keystore 的别名                            |
-| Secret   | `ANDROID_KEY_PASSWORD`               | Android upload keystore 密码                              |
-| Secret   | `ANDROID_KEY_BASE64`                 | Android upload keystore 的 Base64 内容                    |
 | Secret   | `NPM_TOKEN`                          | 发布 `@nonsplayer/plugin-sdk`；本地版本已发布时跳过该步骤 |
 | Secret   | `NONS_TELEMETRY_INGEST_KEY`          | nons-api 上报密钥，构建时嵌入 Rust；不能使用统计读取密钥  |
 | Secret   | `NONS_TELEMETRY_STATS_KEY`           | 读取发布构建统计快照；仅在构建步骤使用，不进入产物        |
@@ -99,7 +96,7 @@ node scripts/release-version.mjs 1.10.0 --dry-run
 
 本地开发可在 `app/.env.local` 配置 `NONS_TELEMETRY_STATS_KEY`（该文件被 `*.local` 忽略，不会提交）。`pnpm --dir app dev` 启动时 Vite 读取密钥并请求 `GET /v1/summary`，关于页通过仅开发环境提供的 `/__dev/telemetry-summary` 获取快照；密钥只保留在开发服务器进程，不进入前端产物。未配置或请求失败时显示构建期快照或“暂无统计数据”。
 
-Windows MSI/NSIS 安装包没有配置 Authenticode 代码签名；CI 的 `TAURI_SIGNING_PRIVATE_KEY` 只用于 Tauri updater，不会签署安装包。Android Release 附件使用固定 upload keystore 签名，但 Google Play 上架、Play App Signing 与 AAB 发布仍待配置。Linux AppImage 与 deb 没有配置发行包签名；AppImage 的可选 GPG 签名也未启用。Linux 与 Android 发布附带的 SHA-256 校验和用于检查文件完整性，不提供独立于发布渠道的签名身份。
+Windows MSI/NSIS 安装包没有配置 Authenticode 代码签名；CI 的 `TAURI_SIGNING_PRIVATE_KEY` 只用于 Tauri updater，不会签署安装包。Android 不随 CI 发布，本地构建仍使用固定 upload keystore 签名，Google Play 上架、Play App Signing 与 AAB 发布仍待配置。Linux AppImage 与 deb 没有配置发行包签名；AppImage 的可选 GPG 签名也未启用。Linux 发布附带的 SHA-256 校验和用于检查文件完整性，不提供独立于发布渠道的签名身份。
 
 ## 本地检查发布元数据
 
@@ -109,7 +106,7 @@ python -m unittest discover -s scripts/tests
 # 完成 pnpm --dir app build:release 后：
 python scripts/release.py portable v1.0.0 app/src-tauri/target/release/bundle/portable
 python scripts/release.py files v1.0.0 .local/release-files
-# 收集 Android 试用包：
+# 本地手动构建 Android 试用包后收集：
 python scripts/release.py android-files v1.0.0 .local/android-release-files
 python scripts/release.py linux-files v1.0.0 .local/linux-release-files
 ```

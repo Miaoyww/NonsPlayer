@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 安装与发布
+
+- 发布流程不再构建或发布 Android APK；Android ARM64 试用版保留本地构建入口。
+
 ## [1.12.10] - 2026-12-13
 
 ![NonsPlayer v1.12.10 歌曲缓存与连续播放更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.10/docs/release-assets/header.png)
