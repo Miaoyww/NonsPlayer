@@ -197,12 +197,8 @@ pub(crate) fn redact(value: &str) -> String {
 }
 
 pub(crate) fn initialize<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    use tauri::Manager;
     let destination = (|| -> Result<_, Box<dyn std::error::Error>> {
-        let directory = match super::directories::portable() {
-            Some(data) => data.join("logs"),
-            None => app.path().app_log_dir()?,
-        };
+        let directory = super::directories::log_directory(app).map_err(std::io::Error::other)?;
         let name = files::reserve(
             &directory,
             tauri_plugin_log::TimezoneStrategy::UseLocal.get_now(),

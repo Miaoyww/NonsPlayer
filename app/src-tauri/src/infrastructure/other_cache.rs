@@ -2,7 +2,7 @@
 use crate::model::AppResult;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use tauri::{Manager, State};
+use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default, Serialize)]
@@ -33,10 +33,7 @@ pub(crate) enum Kind {
 }
 
 fn logs_directory(app: &tauri::AppHandle) -> AppResult<PathBuf> {
-    match super::directories::portable() {
-        Some(data) => Ok(data.join("logs")),
-        None => app.path().app_log_dir().map_err(|error| error.to_string()),
-    }
+    super::directories::log_directory(app)
 }
 
 #[tauri::command]

@@ -34,7 +34,7 @@ import {
 import { isTauri } from '@tauri-apps/api/core'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { nativeCall, type Track } from '@/lib/player'
-import { isAndroid, isWindows } from '@/lib/platform'
+import { isAndroid, isDesktop } from '@/lib/platform'
 import {
   Dialog,
   DialogDescription,
@@ -249,7 +249,7 @@ export function SongContextMenu({
                 下一首播放
               </ContextMenu.Item>
             )}
-            {!unavailable && isWindows() && track.source.kind === 'online' && (
+            {!unavailable && isDesktop() && track.source.kind === 'online' && (
               <ContextMenu.Item
                 onClick={() =>
                   actions.run(

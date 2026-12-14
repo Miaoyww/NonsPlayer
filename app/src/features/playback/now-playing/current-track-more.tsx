@@ -5,7 +5,7 @@ import { ActionButton } from '@/components/music/action-button'
 import { songCopyName, useSongActions } from '@/components/music/song-actions'
 import { useDownloads } from '@/features/downloads/download-provider'
 import type { Track } from '@/lib/player'
-import { isWindows } from '@/lib/platform'
+import { isDesktop } from '@/lib/platform'
 
 export function CurrentTrackMore({ track }: { track?: Track }) {
   const actions = useSongActions()
@@ -31,7 +31,7 @@ export function CurrentTrackMore({ track }: { track?: Track }) {
       <Menu.Portal>
         <Menu.Positioner className="z-[70]" side="bottom" align="end" sideOffset={6}>
           <Menu.Popup className="song-context-menu" aria-label="更多操作">
-            {isWindows() && (
+            {isDesktop() && (
               <Menu.Item
                 onClick={() =>
                   actions.run(

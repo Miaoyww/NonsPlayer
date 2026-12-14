@@ -18,7 +18,7 @@ import { InfiniteLoad } from '@/components/music/infinite-load'
 import { errorText, nativeCall, usePlayer, type Track } from '@/lib/player'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
 import { Trash2 } from 'lucide-react'
-import { isWindows } from '@/lib/platform'
+import { isDesktop } from '@/lib/platform'
 import { musicCollection } from './entities'
 import { musicClient } from './client'
 
@@ -249,7 +249,7 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
               account={profile?.reference}
               onError={onError}
               batch={selection.active}
-              onBatch={isWindows() ? toggleBatch : undefined}
+              onBatch={isDesktop() ? toggleBatch : undefined}
             />
           }
           total={total || detail.trackCount}

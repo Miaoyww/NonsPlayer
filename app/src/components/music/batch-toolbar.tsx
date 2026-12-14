@@ -9,7 +9,7 @@ import {
   ListEnd
 } from 'lucide-react'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { isWindows } from '@/lib/platform'
+import { isDesktop } from '@/lib/platform'
 import { nativeCall, type Track } from '@/lib/player'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { useDownloads } from '@/features/downloads/download-provider'
@@ -190,7 +190,7 @@ export function BatchDownloadButton({
   const downloads = useDownloads()
   const [busy, setBusy] = useState(false)
   const items = tracks.filter((track) => track.source.kind === 'online')
-  if (!isWindows()) return null
+  if (!isDesktop()) return null
   const run = async () => {
     if (!items.length || busy) return
     setBusy(true)

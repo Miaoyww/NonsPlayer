@@ -82,11 +82,13 @@ pub enum Command {
         queue_revision: u64,
         value: bool,
     },
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SetShuffleNow(bool),
     SetRepeat {
         queue_revision: u64,
         mode: RepeatMode,
     },
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SetRepeatNow(RepeatMode),
     External {
         command: Box<Command>,

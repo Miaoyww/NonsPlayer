@@ -71,7 +71,7 @@ function harness() {
     'lucide-react': {},
     '@/plugins/song-menu': { PluginSongMenuItems: () => null },
     '@/lib/player': {},
-    '@/lib/platform': { isAndroid: () => false, isWindows: () => true },
+    '@/lib/platform': { isAndroid: () => false, isDesktop: () => true, isWindows: () => true },
     '@/features/downloads/download-provider': {
       useDownloads: () => ({ start: async () => '已加入下载' })
     },
@@ -207,7 +207,7 @@ test('song favorite action precedes the divider and unavailable remove actions a
     'lucide-react': {},
     '@/plugins/song-menu': { PluginSongMenuItems: () => null },
     '@/lib/player': {},
-    '@/lib/platform': { isAndroid: () => false, isWindows: () => true },
+    '@/lib/platform': { isAndroid: () => false, isDesktop: () => true, isWindows: () => true },
     '@/features/downloads/download-provider': {
       useDownloads: () => ({ start: async () => '已加入下载' })
     },

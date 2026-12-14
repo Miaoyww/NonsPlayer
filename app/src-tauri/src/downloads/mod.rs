@@ -1,4 +1,4 @@
-//! Native Windows song downloads and their progress state.
+//! Native desktop song downloads and their progress state.
 use crate::{
     application::Backend,
     infrastructure::{covers::CoverRuntime, http::Http},
@@ -170,10 +170,8 @@ impl Downloads {
         temporary: PathBuf,
     ) -> AppResult<Arc<Self>> {
         let directory = configured_directory(&store, &directory)?;
-        if cfg!(windows) {
-            std::fs::create_dir_all(&temporary).map_err(|error| error.to_string())?;
-            cleanup_temporary_files(&temporary);
-        }
+        std::fs::create_dir_all(&temporary).map_err(|error| error.to_string())?;
+        cleanup_temporary_files(&temporary);
         let origin = display_path(&directory);
         let this = Arc::new(Self {
             app,
@@ -192,10 +190,8 @@ impl Downloads {
             }),
         });
         this.restore()?;
-        if cfg!(windows) {
-            if let Err(error) = this.folders.add(origin) {
-                crate::infrastructure::diagnostics::warn("downloads.local_folder.add", &error);
-            }
+        if let Err(error) = this.folders.add(origin) {
+            crate::infrastructure::diagnostics::warn("downloads.local_folder.add", &error);
         }
         Ok(this)
     }
@@ -271,9 +267,6 @@ impl Downloads {
         self: &Arc<Self>,
         tracks: Vec<Track>,
     ) -> AppResult<Vec<DownloadEnqueueResult>> {
-        if !cfg!(windows) {
-            return Err("下载功能当前仅支持 Windows".into());
-        }
         if tracks.len() > MAX_BATCH_TRACKS {
             return Err(format!("单次最多批量下载 {MAX_BATCH_TRACKS} 首"));
         }
@@ -490,9 +483,6 @@ impl Downloads {
     }
 
     pub fn set_directory(&self, path: String) -> AppResult<DownloadSettings> {
-        if !cfg!(windows) {
-            return Err("下载功能当前仅支持 Windows".into());
-        }
         let path = PathBuf::from(path.trim());
         if !path.is_absolute() {
             return Err("下载目录必须是绝对路径".into());
@@ -528,9 +518,6 @@ impl Downloads {
     }
 
     pub fn open_directory(&self, app: &tauri::AppHandle) -> AppResult<()> {
-        if !cfg!(windows) {
-            return Err("下载功能当前仅支持 Windows".into());
-        }
         let directory = self.current_directory()?;
         app.opener()
             .open_path(directory.to_string_lossy(), None::<&str>)
@@ -580,13 +567,11 @@ impl Downloads {
     }
 
     fn ensure_folder(&self) -> AppResult<()> {
-        if cfg!(windows) {
-            let directory = self.current_directory()?;
-            std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-            std::fs::create_dir_all(&self.temporary).map_err(|error| error.to_string())?;
-            if let Err(error) = self.folders.add(display_path(&directory)) {
-                crate::infrastructure::diagnostics::warn("downloads.local_folder.ensure", &error);
-            }
+        let directory = self.current_directory()?;
+        std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(&self.temporary).map_err(|error| error.to_string())?;
+        if let Err(error) = self.folders.add(display_path(&directory)) {
+            crate::infrastructure::diagnostics::warn("downloads.local_folder.ensure", &error);
         }
         Ok(())
     }
@@ -632,9 +617,6 @@ impl Downloads {
     }
 
     fn pump(self: &Arc<Self>) {
-        if !cfg!(windows) {
-            return;
-        }
         let id = {
             let Ok(mut state) = self.state.lock() else {
                 return;

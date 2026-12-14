@@ -1,10 +1,9 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { Track } from '@/lib/player'
 import { nativeCall } from '@/lib/player'
-import { isWindows } from '@/lib/platform'
+import { isDesktop } from '@/lib/platform'
 import { DownloadDialog } from './download-dialog'
 
 export type DownloadState = 'waiting' | 'running' | 'completed' | 'failed' | 'cancelled'
@@ -51,7 +50,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
-    if (!isTauri() || !isWindows()) return
+    if (!isDesktop()) return
     let disposed = false
     const changed = listen<DownloadTask[]>('downloads-changed', ({ payload }) => {
       if (!disposed) setTasks(payload)

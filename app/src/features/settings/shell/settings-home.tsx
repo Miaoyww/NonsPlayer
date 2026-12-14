@@ -4,7 +4,7 @@ import { AccountAvatar } from '@/features/account/account-avatar'
 import { useAccountAdapters } from '@/features/account/use-account-adapters'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { settingsSections } from './settings-sections'
-import { isAndroid, isWindows } from '@/lib/platform'
+import { isAndroid, isDesktop } from '@/lib/platform'
 
 export function SettingsHome({
   onSelect
@@ -58,7 +58,7 @@ export function SettingsHome({
                   item.id !== 'plugins' &&
                   item.id !== 'about' &&
                   !(isAndroid() && ['shortcuts', 'network-services'].includes(item.id)) &&
-                  (isWindows() || item.id !== 'download')
+                  (isDesktop() || item.id !== 'download')
               )
               .map(card)}
           </nav>

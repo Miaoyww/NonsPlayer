@@ -64,7 +64,7 @@ function harness(writeText = async () => {}, { linked = null, onlineError } = {}
         }
       }
     },
-    '@/lib/platform': { isAndroid: () => false, isWindows: () => true },
+    '@/lib/platform': { isAndroid: () => false, isDesktop: () => true, isWindows: () => true },
     '@tauri-apps/api/core': { isTauri: () => true },
     '@tauri-apps/api/event': { listen: async () => () => {} },
     '@tauri-apps/plugin-clipboard-manager': {

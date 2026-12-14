@@ -13,6 +13,10 @@
 
 - Linux 桌面接入 MPRIS，系统媒体控制可查看歌曲信息并执行播放、暂停、切歌、定位、音量、循环和随机播放操作。
 
+### 音乐库与播放
+
+- Linux 桌面新增原生歌曲下载，默认保存到系统音乐目录下的 `Nons`；下载临时文件使用运行时目录，日志迁至 `$XDG_STATE_HOME/Nons/logs`。
+
 ## [1.12.10] - 2026-12-13
 
 ![NonsPlayer v1.12.10 歌曲缓存与连续播放更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.10/docs/release-assets/header.png)

@@ -56,6 +56,7 @@ async function harness({
     '@tauri-apps/api/core': { isTauri: () => true },
     '@/lib/platform': {
       isAndroid: () => platform === 'Android',
+      isDesktop: () => platform !== 'Android',
       isWindows: () => platform === 'Windows'
     },
     '@/components/error-notice': errorNoticeModule,

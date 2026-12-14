@@ -6,3 +6,11 @@ export function isAndroid() {
 export function isWindows() {
   return typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
 }
+
+export function isDesktop() {
+  return (
+    typeof globalThis !== 'undefined' &&
+    !!(globalThis as { isTauri?: boolean }).isTauri &&
+    !isAndroid()
+  )
+}

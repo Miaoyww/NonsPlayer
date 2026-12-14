@@ -24,7 +24,7 @@ function harness({ desktop = true, windows = true } = {}) {
     '@base-ui/react/menu': { Menu },
     'lucide-react': {},
     '@tauri-apps/api/core': { isTauri: () => desktop },
-    '@/lib/platform': { isWindows: () => windows },
+    '@/lib/platform': { isDesktop: () => desktop, isWindows: () => windows },
     '@/components/music/action-button': { ActionButton: 'button' },
     '@/components/music/song-actions': {
       songCopyName: (track) => `${track.title} - ${track.artist}`,
@@ -106,10 +106,10 @@ test('more menu exposes download and share only for the current online song', as
   ])
 })
 
-test('more menu keeps sharing without download outside Windows', () => {
-  const menu = harness({ windows: false }).render(stream)
+test('more menu exposes download on Linux desktop and keeps sharing', () => {
+  const menu = harness({ desktop: true, windows: false }).render(stream)
   assert.equal(menu.trigger.props.disabled, false)
-  assert.equal(menu.item('下载'), undefined)
+  assert.ok(menu.item('下载'))
   assert.ok(menu.submenu('分享'))
 })
 

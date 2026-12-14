@@ -967,10 +967,11 @@ pub fn run() {
                 Some(data) => data.join("cache"),
                 None => app.path().app_cache_dir()?,
             };
+            let log_directory = crate::infrastructure::directories::log_directory(app.handle())?;
             #[cfg(feature = "plugin-probe")]
             let data = plugins::probe::directory();
             std::fs::create_dir_all(&data)?;
-            log::info!(target: "nons::lifecycle", "application_started version={} logs={}", env!("CARGO_PKG_VERSION"), match crate::infrastructure::directories::portable() { Some(data) => data.join("logs"), None => app.path().app_log_dir()? }.display());
+            log::info!(target: "nons::lifecycle", "application_started version={} logs={}", env!("CARGO_PKG_VERSION"), log_directory.display());
             std::panic::set_hook(Box::new(move |info| {
                 crate::infrastructure::diagnostics::panic(info);
             }));
@@ -1158,10 +1159,8 @@ pub fn run() {
             });
             #[cfg(feature = "plugin-probe")]
             plugins::probe::start(plugin_manager.clone());
-            #[cfg(windows)]
-            let download_directory = app.path().audio_dir()?.join("Nons");
-            #[cfg(not(windows))]
-            let download_directory = data.join("downloads");
+            let download_directory =
+                crate::infrastructure::directories::download_directory(app.handle(), &data);
             let downloads = crate::downloads::Downloads::new(
                 app.handle().clone(),
                 store.clone(),
@@ -1170,7 +1169,10 @@ pub fn run() {
                 cover_runtime,
                 folders.clone(),
                 download_directory,
-                data.join("temp").join("downloads"),
+                crate::infrastructure::directories::download_temporary_directory(
+                    &data,
+                    &cache_directory,
+                ),
             )?;
             let downloads_startup = downloads.clone();
             let mv_proxy = crate::mv::MvProxy::new()?;

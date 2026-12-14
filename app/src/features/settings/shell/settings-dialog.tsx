@@ -24,7 +24,7 @@ import { WorkspaceDialogPopup } from '@/components/workspace-dialog'
 import { useTheme } from '@/features/settings/appearance/use-theme'
 import { SettingsContent } from './settings-content'
 import { nativeCall } from '@/lib/player'
-import { isWindows } from '@/lib/platform'
+import { isDesktop } from '@/lib/platform'
 import {
   Sheet,
   SheetTrigger,
@@ -260,7 +260,7 @@ export function SettingsDialog({
               <Globe2 aria-hidden="true" />
               <span>网络与服务</span>
             </Button>
-            {isWindows() && (
+            {isDesktop() && (
               <Button
                 variant={section === 'download' ? 'secondary' : 'ghost'}
                 className="justify-start gap-2.5 rounded-lg px-3"

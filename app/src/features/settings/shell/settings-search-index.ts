@@ -1,4 +1,4 @@
-import { isAndroid, isWindows } from '@/lib/platform'
+import { isAndroid, isDesktop, isWindows } from '@/lib/platform'
 import { getShortcutStatus, shortcutActions } from '@/features/playback/shortcuts/shortcuts'
 import type { SettingsSection } from './settings-sections'
 
@@ -242,7 +242,7 @@ export function getSettingsSearchItems(): SettingsSearchItem[] {
     )
     .filter(({ id }) => !isAndroid() || !desktopOnly.has(id))
     .filter(({ id }) => isWindows() || !windowsOnly.has(id))
-    .filter(({ section }) => isWindows() || section !== 'download')
+    .filter(({ section }) => isDesktop() || section !== 'download')
   if (getShortcutStatus().settings.enabled) {
     items.push(
       ...shortcutActions.map(([action, title]) => ({

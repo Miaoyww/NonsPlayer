@@ -154,7 +154,7 @@ test('uniform details retain cursor and rows on failure, reload only their own s
       Download: () => null,
       Trash2: () => null
     },
-    '@/lib/platform': { isWindows: () => true },
+    '@/lib/platform': { isDesktop: () => true, isWindows: () => true },
     '@/features/downloads/download-provider': {
       useDownloads: () => ({
         startMany: async (tracks) => {
