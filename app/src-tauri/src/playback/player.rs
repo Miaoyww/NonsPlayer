@@ -82,10 +82,12 @@ pub enum Command {
         queue_revision: u64,
         value: bool,
     },
+    SetShuffleNow(bool),
     SetRepeat {
         queue_revision: u64,
         mode: RepeatMode,
     },
+    SetRepeatNow(RepeatMode),
     External {
         command: Box<Command>,
         reply: tokio::sync::oneshot::Sender<AppResult<()>>,
@@ -1126,7 +1128,9 @@ impl Actor {
                 | Command::Repeat
                 | Command::Shuffle
                 | Command::SetShuffle { .. }
+                | Command::SetShuffleNow(_)
                 | Command::SetRepeat { .. }
+                | Command::SetRepeatNow(_)
                 | Command::Seek(_)
                 | Command::AppendFm { .. }
                 | Command::SelectSource { .. }
@@ -1653,7 +1657,7 @@ impl Actor {
                 self.next_attempts = 0;
                 self.publish();
             }
-            Command::SetShuffle { value, .. } => {
+            Command::SetShuffle { value, .. } | Command::SetShuffleNow(value) => {
                 self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
                 set_shuffle(&mut self.state, value);
                 if let Some(job) = self.next_job.take() {
@@ -1663,7 +1667,7 @@ impl Actor {
                 self.next_attempts = 0;
                 self.publish();
             }
-            Command::SetRepeat { mode, .. } => {
+            Command::SetRepeat { mode, .. } | Command::SetRepeatNow(mode) => {
                 self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
                 set_repeat(&mut self.state, mode);
                 if let Some(job) = self.next_job.take() {

@@ -8,6 +8,10 @@
 
 - 发布流程不再构建或发布 Android APK；Android ARM64 试用版保留本地构建入口。
 
+### 播放与界面
+
+- Linux 桌面接入 MPRIS，系统媒体控制可查看歌曲信息并执行播放、暂停、切歌、定位、音量、循环和随机播放操作。
+
 ## [1.12.10] - 2026-12-13
 
 ![NonsPlayer v1.12.10 歌曲缓存与连续播放更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.10/docs/release-assets/header.png)

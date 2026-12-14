@@ -6,6 +6,9 @@ use crate::{
 };
 use std::sync::mpsc::SyncSender;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 #[cfg(windows)]
 pub struct MediaControls {
     requests: Option<SyncSender<(SmtcSnapshot, SyncSender<AppResult<()>>)>>,
@@ -390,9 +393,9 @@ impl Drop for SmtcInner {
     }
 }
 
-#[cfg(all(not(windows), not(target_os = "android")))]
+#[cfg(all(not(windows), not(target_os = "android"), not(target_os = "linux")))]
 pub struct MediaControls;
-#[cfg(all(not(windows), not(target_os = "android")))]
+#[cfg(all(not(windows), not(target_os = "android"), not(target_os = "linux")))]
 impl MediaControls {
     pub fn new(_: isize, _: SyncSender<Command>) -> AppResult<Self> {
         Ok(Self)
@@ -401,6 +404,9 @@ impl MediaControls {
         Ok(())
     }
 }
+
+#[cfg(target_os = "linux")]
+pub use linux::MediaControls;
 
 #[cfg(target_os = "android")]
 pub struct MediaControls {
