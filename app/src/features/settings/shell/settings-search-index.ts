@@ -1,5 +1,6 @@
 import { isAndroid, isDesktop, isWindows } from '@/lib/platform'
 import { getShortcutStatus, shortcutActions } from '@/features/playback/shortcuts/shortcuts'
+import { getAutostartEnabled } from '@/features/settings/general/autostart-status'
 import type { SettingsSection } from './settings-sections'
 
 export interface SettingsSearchItem {
@@ -242,6 +243,7 @@ export function getSettingsSearchItems(): SettingsSearchItem[] {
     )
     .filter(({ id }) => !isAndroid() || !desktopOnly.has(id))
     .filter(({ id }) => isWindows() || !windowsOnly.has(id))
+    .filter(({ id }) => id !== 'silent-startup' || getAutostartEnabled())
     .filter(({ section }) => isDesktop() || section !== 'download')
   if (getShortcutStatus().settings.enabled) {
     items.push(

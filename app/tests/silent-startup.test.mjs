@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
 
-test('silent startup loads, saves and keeps the previous value on write failure', async () => {
+test('silent startup stays hidden until autostart is enabled, then loads and saves', async () => {
   const dom = new JSDOM('<div id="root"></div>')
   globalThis.window = dom.window
   globalThis.document = dom.window.document
@@ -18,6 +18,8 @@ test('silent startup loads, saves and keeps the previous value on write failure'
   let fail = false
   let toggle
   const calls = []
+  let autostartEnabled = false
+  const autostartListeners = new Set()
   const modules = {
     react: React,
     'react/jsx-runtime': jsx,
@@ -30,6 +32,13 @@ test('silent startup loads, saves and keeps the previous value on write failure'
     },
     '../shell/settings-card': {
       SettingsCard: ({ children }) => React.createElement('div', {}, children)
+    },
+    './autostart-status': {
+      getAutostartEnabled: () => autostartEnabled,
+      subscribeAutostartEnabled: (listener) => {
+        autostartListeners.add(listener)
+        return () => autostartListeners.delete(listener)
+      }
     },
     '@/lib/player': {
       errorText: (e) => e.message,
@@ -63,6 +72,13 @@ test('silent startup loads, saves and keeps the previous value on write failure'
   const root = createRoot(document.getElementById('root'))
   try {
     await React.act(async () => root.render(React.createElement(exports.SilentStartupSwitch)))
+    assert.equal(document.querySelector('input'), null)
+    assert.deepEqual(calls, [])
+
+    await React.act(async () => {
+      autostartEnabled = true
+      for (const listener of autostartListeners) listener()
+    })
     assert.deepEqual(calls, [['silent_startup', undefined]])
     assert.equal(document.querySelector('input').checked, false)
 
@@ -76,6 +92,12 @@ test('silent startup loads, saves and keeps the previous value on write failure'
     assert.equal(document.querySelector('input').checked, true)
     assert.match(document.querySelector('[role="alert"]').textContent, /写入失败/)
     assert.equal(calls.filter(([command]) => command === 'set_silent_startup').length, 2)
+
+    await React.act(async () => {
+      autostartEnabled = false
+      for (const listener of autostartListeners) listener()
+    })
+    assert.equal(document.querySelector('input'), null)
   } finally {
     await React.act(async () => root.unmount())
     dom.window.close()

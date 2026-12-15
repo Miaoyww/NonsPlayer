@@ -5,6 +5,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { Switch } from '@/components/ui/switch'
 import { errorText, nativeCall } from '@/lib/player'
 import { SettingsCard } from '../shell/settings-card'
+import { setAutostartEnabled } from './autostart-status'
 
 type AutostartStatus = { enabled: boolean; blockedBySystem: boolean }
 
@@ -24,6 +25,7 @@ export function AutostartSwitch() {
         const value = await nativeCall<AutostartStatus>('autostart_status')
         if (!disposed && current === revision.current) {
           setStatus(value)
+          setAutostartEnabled(value.enabled)
           setError(undefined)
         }
       } catch (cause) {
@@ -31,6 +33,7 @@ export function AutostartSwitch() {
 
         if (!disposed && current === revision.current) {
           setStatus(undefined)
+          setAutostartEnabled(false)
           setError(errorText(cause))
         }
       }
@@ -50,18 +53,23 @@ export function AutostartSwitch() {
     setSaving(true)
     setError(undefined)
     try {
-      setStatus(await nativeCall<AutostartStatus>('set_autostart', { enabled }))
+      const value = await nativeCall<AutostartStatus>('set_autostart', { enabled })
+      setStatus(value)
+      setAutostartEnabled(value.enabled)
     } catch (cause) {
       reportCaughtError('app/src/features/settings/general/autostart-switch.tsx', cause)
 
       setError(errorText(cause))
       // Writes can partially succeed: re-read the platform instead of retaining stale UI.
       try {
-        setStatus(await nativeCall<AutostartStatus>('autostart_status'))
+        const value = await nativeCall<AutostartStatus>('autostart_status')
+        setStatus(value)
+        setAutostartEnabled(value.enabled)
       } catch (cause) {
         reportCaughtError('app/src/features/settings/general/autostart-switch.tsx', cause)
 
         setStatus(undefined)
+        setAutostartEnabled(false)
       }
     } finally {
       busy.current = false

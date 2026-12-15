@@ -18,6 +18,7 @@ test('autostart reflects system veto, refreshes on focus and re-reads partial wr
   let fail = false
   let toggle
   const calls = []
+  const enabledStates = []
   const modules = {
     react: React,
     'react/jsx-runtime': jsx,
@@ -30,6 +31,9 @@ test('autostart reflects system veto, refreshes on focus and re-reads partial wr
     },
     '../shell/settings-card': {
       SettingsCard: ({ children }) => React.createElement('div', {}, children)
+    },
+    './autostart-status': {
+      setAutostartEnabled: (value) => enabledStates.push(value)
     },
     '@/lib/player': {
       errorText: (e) => e.message,
@@ -66,14 +70,18 @@ test('autostart reflects system veto, refreshes on focus and re-reads partial wr
     assert.equal(document.querySelector('input').checked, false)
     assert.match(document.body.textContent, /已被 Windows 禁用/)
     assert.equal(calls.filter(([c]) => c === 'set_autostart').length, 0)
+    assert.deepEqual(enabledStates, [false])
     await React.act(async () => toggle(true))
     assert.equal(document.querySelector('input').checked, true)
+    assert.deepEqual(enabledStates, [false, true])
     status = { enabled: false, blockedBySystem: true }
     await React.act(async () => window.dispatchEvent(new window.Event('focus')))
     assert.equal(document.querySelector('input').checked, false)
+    assert.deepEqual(enabledStates, [false, true, false])
     fail = true
     await React.act(async () => toggle(true))
     assert.equal(document.querySelector('input').checked, true)
+    assert.deepEqual(enabledStates, [false, true, false, true])
     assert.match(document.querySelector('[role="alert"]').textContent, /写入失败/)
     await React.act(async () => root.unmount())
     const count = calls.length

@@ -1,12 +1,18 @@
 import { isTauri } from '@tauri-apps/api/core'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ErrorNotice } from '@/components/error-notice'
 import { Switch } from '@/components/ui/switch'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { errorText, nativeCall } from '@/lib/player'
 import { SettingsCard } from '../shell/settings-card'
+import { getAutostartEnabled, subscribeAutostartEnabled } from './autostart-status'
 
 export function SilentStartupSwitch() {
+  const autostartEnabled = useSyncExternalStore(subscribeAutostartEnabled, getAutostartEnabled)
+  return autostartEnabled ? <SilentStartupSwitchCard /> : null
+}
+
+function SilentStartupSwitchCard() {
   const [enabled, setEnabled] = useState<boolean>()
   const [error, setError] = useState<string>()
   const [saving, setSaving] = useState(false)

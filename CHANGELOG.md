@@ -17,6 +17,10 @@
 
 - Linux 桌面新增原生歌曲下载，默认保存到系统音乐目录下的 `Nons`；下载临时文件使用运行时目录，日志迁至 `$XDG_STATE_HOME/Nons/logs`。
 
+### 后台播放与设置
+
+- 常规设置中的“静默启动”仅在开机自启开启后显示。
+
 ## [1.12.10] - 2026-12-13
 
 ![NonsPlayer v1.12.10 歌曲缓存与连续播放更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.12.10/docs/release-assets/header.png)

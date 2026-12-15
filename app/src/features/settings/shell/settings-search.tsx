@@ -10,6 +10,10 @@ import {
 } from '@/components/ui/combobox'
 import { InputGroupAddon } from '@/components/ui/input-group'
 import { getShortcutStatus, subscribeShortcuts } from '@/features/playback/shortcuts/shortcuts'
+import {
+  getAutostartEnabled,
+  subscribeAutostartEnabled
+} from '@/features/settings/general/autostart-status'
 import { getSettingsSearchItems, type SettingsSearchItem } from './settings-search-index'
 
 const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().trim()
@@ -18,7 +22,8 @@ export function SettingsSearch({ onSelect }: { onSelect: (item: SettingsSearchIt
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const { settings } = useSyncExternalStore(subscribeShortcuts, getShortcutStatus)
-  const items = useMemo(getSettingsSearchItems, [settings.enabled])
+  const autostartEnabled = useSyncExternalStore(subscribeAutostartEnabled, getAutostartEnabled)
+  const items = useMemo(getSettingsSearchItems, [settings.enabled, autostartEnabled])
   return (
     <Combobox
       items={items}
