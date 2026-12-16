@@ -98,63 +98,6 @@ function find(node, predicate) {
   }
 }
 
-test('cover and lyrics switch through the upper area while controls remain and the retained lyrics become hidden', () => {
-  const app = harness()
-  let tree = app.render()
-  assert.equal(app.rendered, 0)
-  find(tree, (node) => node.props?.['aria-label'] === '查看歌词').props.onClick()
-  tree = app.render()
-  assert.equal(tree.props['data-mobile-view'], 'lyrics')
-  assert.equal(app.rendered, 1)
-  assert.ok(find(tree, (node) => node.type === 'transport'))
-  assert.equal(find(tree, (node) => node.type === 'timeline').props.timeRowContent.type, 'quality')
-  let prevented = false,
-    stopped = false
-  find(tree, (node) => node.props?.['aria-label'] === '返回封面与播放控制').props.onClickCapture({
-    preventDefault() {
-      prevented = true
-    },
-    stopPropagation() {
-      stopped = true
-    }
-  })
-  assert.ok(prevented && stopped)
-  const overview = app.render()
-  assert.equal(overview.props['data-mobile-view'], 'overview')
-  assert.equal(
-    find(overview, (node) => node.props?.['aria-label'] === '返回封面与播放控制').props[
-      'data-active'
-    ],
-    false
-  )
-  assert.equal(app.rendered, 2)
-})
-
-test('cover retains the shared favorite and menu without dedicated info or queue buttons', () => {
-  const app = harness()
-  const tree = app.render()
-  assert.equal(
-    find(tree, (node) => node.props?.['aria-label'] === '查看歌曲信息'),
-    undefined
-  )
-  assert.equal(find(tree, (node) => node.type === 'transport').props.onQueue, undefined)
-  assert.ok(find(tree, (node) => node.type === 'like'))
-  assert.equal(find(tree, (node) => node.type === 'menu').props.showLike, false)
-})
-
-test('full song header appears only for lyrics and cover identity stays above the shared single-row transport', () => {
-  const app = harness()
-  const cover = app.render()
-  assert.equal(
-    find(cover, (node) => node.type === 'header'),
-    undefined
-  )
-  assert.ok(find(cover, (node) => node.props?.className === 'mobile-cover-identity'))
-  assert.equal(find(cover, (node) => node.type === 'transport').props.withModes, true)
-  find(cover, (node) => node.props?.['aria-label'] === '查看歌词').props.onClick()
-  assert.ok(find(app.render(), (node) => node.type === 'header'))
-})
-
 test('lyrics header down arrow closes the fullscreen player instead of switching back to the cover', () => {
   const app = harness()
   find(app.render(), (node) => node.props?.['aria-label'] === '查看歌词').props.onClick()

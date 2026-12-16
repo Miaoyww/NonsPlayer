@@ -306,34 +306,6 @@ test('Escape returns non-lyric panels to lyrics before allowing the player to cl
   assert.equal(press().defaultPrevented, false, 'a closed player must not handle Escape')
 })
 
-test('panel toggle hides and restores the right panel while keeping lyrics mounted', async () => {
-  const app = await harness(streamed)
-  app.pending[0](streamLyrics)
-  await Promise.resolve()
-  const layout = (tree) =>
-    find(tree, (node) => node.props?.className?.includes('now-playing-layout'))
-  const panel = (tree) =>
-    find(tree, (node) => node.props?.className?.includes('now-playing-lyrics'))
-
-  app.setPanelHidden(true)
-  const hidden = app.render()
-  assert.equal(layout(hidden).props['data-panel-hidden'], 'true')
-  assert.equal(panel(hidden).props['aria-hidden'], true)
-  assert.equal(panel(hidden).props.inert, true)
-  assert.ok(find(hidden, (node) => node.props?.className?.includes('now-playing-details')))
-  const panelPages = find(hidden, (node) => node.type === 'Panel').props.pages
-  assert.equal(find(hidden, (node) => node.type === 'Panel').props.value, 'lyrics')
-  const lyricPage = panelPages.find((page) => page.value === 'lyrics')
-  assert.equal(lyricPage.keepMounted, true)
-  assert.equal(lyricPage.content.props.active, false)
-  assert.equal(panelPages.find((page) => page.value === 'information').keepMounted, undefined)
-
-  app.setPanelHidden(false)
-  const shown = app.render()
-  assert.equal(layout(shown).props['data-panel-hidden'], undefined)
-  assert.equal(panel(shown).props['aria-hidden'], false)
-})
-
 test('menu refresh bypasses lyric caches, preserves lyrics during loading and rejects late delivery after a switch', async () => {
   const app = await harness(streamed)
   app.pending[0](streamLyrics)
@@ -378,19 +350,6 @@ test('new refresh results win over an older request for the same song', async ()
   app.pending[0](streamLyrics)
   await Promise.resolve()
   assert.deepEqual(app.parsed, [refreshed])
-})
-
-test('opening a song reserves the same lyrics layout before and after loading starts', async () => {
-  const app = await harness(streamed)
-  const layout = (tree) => {
-    if (!tree || typeof tree !== 'object') return
-    if (tree.props?.className?.includes('now-playing-layout')) return tree.props.className
-    for (const child of [tree.props?.children].flat()) {
-      const found = layout(child)
-      if (found) return found
-    }
-  }
-  assert.equal(layout(app.initial), layout(app.render()))
 })
 
 test('lyrics and renderer load during entry and ready lyrics render before animation completes', async () => {

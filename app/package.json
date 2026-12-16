@@ -6,7 +6,7 @@
   "scripts": {
     "plugins:fixtures": "cargo component build --manifest-path ../plugins/runtime-fixture/backend/Cargo.toml --release --target wasm32-unknown-unknown --locked && cargo component build --manifest-path ../plugins/music-fixture/backend/Cargo.toml --release --target wasm32-unknown-unknown --locked",
     "test": "node --test tests/*.test.mjs",
-    "test:layout": "node --test tests/browser/*.test.mjs",
+    "test:browser": "node --test tests/browser/*.test.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
     "build:release": "node ../scripts/tauri.mjs build --ci --bundles msi nsis -- --locked",

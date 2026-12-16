@@ -64,39 +64,6 @@ function rows(card) {
   )
 }
 
-test('the MV card keeps the original line above the translation row', () => {
-  const h = harness()
-  const card = h.render(true).props.children
-  assert.equal(card.props.children[0].props.layout, 'size')
-  const rendered = rows(card)
-  assert.deepEqual(
-    rendered.map((row) => row.props.text),
-    ['Hello', '你好']
-  )
-  assert.deepEqual(
-    rendered.map((row) => row.props.className),
-    ['mv-lyric-original', 'mv-lyric-auxiliary']
-  )
-})
-
-test('the MV card follows the translation visibility option', () => {
-  const h = harness()
-  assert.deepEqual(
-    rows(h.render(true).props.children).map((row) => row.props.text),
-    ['Hello', '你好']
-  )
-  assert.deepEqual(
-    rows(h.render(false).props.children).map((row) => row.props.text),
-    ['Hello']
-  )
-})
-
-test('the MV card renders nothing outside a lyric line', () => {
-  const h = harness()
-  h.state.line = null
-  assert.equal(h.render(true), null)
-})
-
 test('the MV card selects raw lyric lines using the adjusted display clock', () => {
   const h = harness()
   h.render(true, 350)

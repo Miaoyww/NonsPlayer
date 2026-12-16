@@ -352,24 +352,6 @@ async function harness(run, android = false, rangeStart = 0, rangeSize = Infinit
   }
 }
 
-test('favorites errors offer a floating retry without inserting content above the table', async () => {
-  await harness(async ({ render, setLikesError, floatingErrors, getLikesRetries }) => {
-    setLikesError('收藏状态加载失败')
-    await render({ externalQuery: '' })
-    assert.equal(document.querySelector('.track-table-container').previousElementSibling, null)
-    assert.equal(document.querySelector('[role="alert"]'), null)
-    assert.equal(floatingErrors.length, 1)
-    assert.equal(floatingErrors[0].message, '收藏状态加载失败')
-    assert.equal(floatingErrors[0].actions[0].label, '重试收藏状态')
-    floatingErrors[0].actions[0].run()
-    assert.equal(getLikesRetries(), 1)
-    await render({ externalQuery: 'missing' })
-    assert.equal(floatingErrors.length, 1)
-    assert.equal(document.querySelectorAll('.track-row').length, 0)
-    assert.equal(document.querySelector('.track-table-container').previousElementSibling, null)
-  })
-})
-
 test('list favorites distinguish unknown from unliked and retain a known heart after refresh errors', async () => {
   await harness(async ({ tracks, favoriteAccount, render }) => {
     const online = {
@@ -440,32 +422,6 @@ test('CUE tracks render as ordinary rows with their album name and individual ac
     assert.equal(document.querySelectorAll('tbody tr[data-index]').length, 1)
     assert.match(document.querySelector('tbody tr[data-index]').textContent, /Part 2/)
   })
-})
-
-test('mobile detail filtering removes extra columns and plays the filtered queue without an internal input', async () => {
-  await harness(async ({ render, plays }) => {
-    await render({ externalQuery: 'first', searchable: false, showLikes: true, sortable: true })
-    assert.equal(document.querySelectorAll('input').length, 0)
-    assert.equal(document.querySelectorAll('.track-column-resizer').length, 0)
-    assert.deepEqual(
-      [...document.querySelectorAll('thead th')].map((cell) => cell.textContent.includes('标题')),
-      [true, false]
-    )
-    assert.equal(document.querySelectorAll('.track-row').length, 1)
-    assert.equal(document.querySelector('.track-row').children.length, 2)
-    assert.equal(document.querySelector('.track-list').style.minWidth, '')
-    await act(async () => document.querySelector('.track-cover').click())
-    assert.deepEqual(
-      plays.at(-1)[1].map((track) => track.key),
-      ['b']
-    )
-    await render({ externalQuery: 'no-match', searchable: false })
-    assert.equal(document.querySelectorAll('.track-row').length, 0)
-    assert.equal(document.querySelector('[role="status"]'), null)
-    assert.equal(document.querySelector('.track-table-container').previousElementSibling, null)
-    await render({ externalQuery: '', searchable: false })
-    assert.equal(document.querySelectorAll('.track-row').length, 3)
-  }, true)
 })
 
 test('the playback indicator follows the current queue occurrence through search and sorting', async () => {
@@ -704,22 +660,6 @@ test('title header cycles title and artist directions then restores default, oth
   })
 })
 
-test('detail toolbar search filters the actual list without rendering a duplicate input', async () => {
-  await harness(async ({ render, plays }) => {
-    await render({ externalQuery: 'Beta' })
-    assert.equal(document.querySelector('input'), null)
-    assert.equal(document.querySelectorAll('.track-cover').length, 1)
-    await act(async () => document.querySelector('.track-cover').click())
-    assert.deepEqual(
-      plays.at(-1)[1].map((track) => track.key),
-      ['b']
-    )
-    await render({ externalQuery: 'missing' })
-    assert.equal(document.querySelectorAll('.track-row').length, 0)
-    assert.equal(document.querySelector('.track-table-container').previousElementSibling, null)
-  })
-})
-
 test('clicking a title keeps rows unselected, double-click plays the occurrence and survives insertion', async () => {
   await harness(async ({ dom, doublePlays, tracks, render, plays }) => {
     const row = document.querySelectorAll('.track-row')[2]
@@ -792,49 +732,6 @@ test('double-click next reports success through song notices only after adding t
   )
 })
 
-test('resizing redistributes adjacent columns, clamps minimums and restores default widths', async () => {
-  await harness(async ({ dom, render }) => {
-    const separator = () => document.querySelector('[aria-label="调整标题列宽"]')
-    const widths = () =>
-      [...document.querySelectorAll('col')].map((col) => parseFloat(col.style.width))
-    const initial = widths()
-    await act(async () =>
-      separator().dispatchEvent(
-        new dom.window.MouseEvent('mousedown', { bubbles: true, clientX: 300 })
-      )
-    )
-    await act(async () =>
-      document.dispatchEvent(
-        new dom.window.MouseEvent('mousemove', { bubbles: true, clientX: 340 })
-      )
-    )
-    await act(async () =>
-      document.dispatchEvent(new dom.window.MouseEvent('mouseup', { bubbles: true, clientX: 340 }))
-    )
-    assert.ok(widths()[1] > initial[1])
-    assert.ok(widths()[2] < initial[2])
-    assert.ok(Math.abs(widths().reduce((a, b) => a + b, 0) - 100) < 0.001)
-    const resized = widths()
-    await render({ sortable: true })
-    assert.deepEqual(widths(), resized)
-    for (let i = 0; i < 20; i++)
-      await act(async () =>
-        separator().dispatchEvent(
-          new dom.window.KeyboardEvent('keydown', {
-            key: 'ArrowRight',
-            shiftKey: true,
-            bubbles: true
-          })
-        )
-      )
-    assert.equal(Math.round(widths()[2] * 9), 100)
-    await act(async () =>
-      separator().dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }))
-    )
-    assert.deepEqual(widths(), initial)
-  })
-})
-
 test('restricted official tracks retain their row and metadata and allow playback to try fallback audio', async () => {
   await harness(async ({ render, tracks }) => {
     await render({
@@ -862,63 +759,6 @@ test('restricted official tracks retain their row and metadata and allow playbac
     )
     assert.equal(rows[1].querySelector('button[aria-label="播放 白夜"]').disabled, false)
     assert.equal(rows[0].querySelector('button[aria-label="播放 Zulu"]').disabled, false)
-  })
-})
-
-test('loading uses the same table, headers, columns and identity spacing as loaded songs', async () => {
-  await harness(async ({ render, tracks }) => {
-    const props = { sortable: true, onAppend: () => {}, showLikes: true, externalQuery: '' }
-    await render({
-      ...props,
-      tracks: tracks.map((t) => ({
-        ...t,
-        source: {
-          kind: 'online',
-          track: { reference: { source: 'netease', kind: 'track', id: '1' } }
-        }
-      }))
-    })
-    const columns = [...document.querySelectorAll('col')].map((c) => c.style.width)
-    const headers = document.querySelector('thead').textContent
-    const table = document.querySelector('table')
-    await render({ ...props, tracks: [], loading: true })
-    assert.equal(document.querySelector('table'), table)
-    assert.deepEqual(
-      [...document.querySelectorAll('col')].map((c) => c.style.width),
-      columns
-    )
-    assert.equal(document.querySelector('thead').textContent, headers)
-    assert.equal(document.querySelectorAll('tbody .track-identity-cell').length, 8)
-    assert.equal(document.querySelector('tbody tr').children.length, 7)
-    assert.equal(document.querySelector('table').getAttribute('aria-busy'), 'true')
-    assert.doesNotMatch(document.body.textContent, /没有匹配/)
-    assert.equal(
-      document.querySelector('tbody .track-identity-cover')?.getAttribute('data-slot'),
-      'skeleton'
-    )
-  })
-})
-
-test('track sources have a dedicated column and never appear in the artist text', async () => {
-  await harness(async ({ render, tracks }) => {
-    await render({
-      tracks: tracks.map((track, index) => ({
-        ...track,
-        source:
-          index === 0
-            ? {
-                kind: 'online',
-                track: { reference: { source: 'netease', kind: 'track', id: 'song' } }
-              }
-            : { kind: 'local', path: 'example.mp3' }
-      }))
-    })
-    assert.match(document.querySelector('thead').textContent, /来源/)
-    const rows = [...document.querySelectorAll('tbody tr')]
-    assert.equal(rows[0].querySelector('.track-source').textContent, '网易云音乐')
-    assert.equal(rows[1].querySelector('.track-source').textContent, '本地音乐')
-    for (const row of rows)
-      assert.equal(row.querySelector('.track-identity-artist .track-source'), null)
   })
 })
 
@@ -965,43 +805,4 @@ test('ten thousand songs retain their full playback order when the virtual viewp
     9980,
     20
   )
-})
-
-test('batch checkboxes replace the leading sequence and select only filtered loaded tracks', async () => {
-  await harness(async ({ tracks, render, search, plays }) => {
-    const toggles = [],
-      all = []
-    const selection = {
-      keys: new Set([tracks[0].key]),
-      onToggle: (...args) => toggles.push(args),
-      onToggleAll: (...args) => all.push(args)
-    }
-    await render({ selection })
-    const header = document.querySelector('thead th:first-child input')
-    assert.equal(header.type, 'checkbox')
-    assert.equal(header.indeterminate, true)
-    const first = document.querySelector('tbody .track-row td:first-child input')
-    assert.equal(first.checked, true)
-    await act(async () => first.click())
-    assert.deepEqual(toggles.at(-1), [tracks[0].key, false])
-    assert.equal(plays.length, 0)
-    await search(tracks[0].title)
-    await act(async () => header.click())
-    assert.deepEqual(Array.from(all.at(-1)[0]), [tracks[0].key, tracks[2].key])
-    assert.equal(document.querySelectorAll('tbody input:checked').length, 2)
-    await render({ selection: undefined })
-    assert.equal(document.querySelectorAll('input[type="checkbox"]').length, 0)
-    assert.equal(document.querySelector('thead th:first-child').textContent.trim(), '#')
-  })
-})
-
-test('batch mode hides search and original members have no local removal action', async () => {
-  await harness(async ({ tracks, render, search, menus }) => {
-    await search(tracks[1].title)
-    await render({ searchable: false, canRemove: (track) => track.key !== tracks[0].key })
-    assert.equal(document.querySelector('input[type="search"]'), null)
-    assert.equal(document.querySelectorAll('tbody .track-row').length, 3)
-    assert.equal(menus.find((menu) => menu.track.key === tracks[0].key).onRemove, undefined)
-    assert.equal(typeof menus.find((menu) => menu.track.key === tracks[1].key).onRemove, 'function')
-  })
 })

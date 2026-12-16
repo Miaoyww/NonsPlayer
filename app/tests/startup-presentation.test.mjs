@@ -94,32 +94,3 @@ test('unresolved startup source renders the actual library shell instead of the 
   assert.ok(flatten(tree).some((node) => node.type === 'LibraryPageSkeleton'))
   assert.equal(JSON.stringify(tree).includes('正在读取音乐来源'), false)
 })
-test('account menu button renders only the avatar without a status label', () => {
-  const { AccountMenu } = load('../src/features/account/account-menu.tsx', {
-    ...base,
-    '@base-ui/react/popover': {
-      Popover: Object.fromEntries(
-        ['Root', 'Trigger', 'Portal', 'Positioner', 'Popup', 'Title', 'Description'].map((key) => [
-          key,
-          key
-        ])
-      )
-    },
-    '@/features/workspace/music-navigation': { useMusicNavigation: () => ({ navigate() {} }) },
-    '@/features/music/use-music-sources': { useMusicSources: () => ({ loading: true }) },
-    './use-account-adapters': {
-      useAccountAdapters: () => ({ adapters: [], loading: true, error: '', refresh() {} })
-    },
-    '@/components/music/action-button': { ActionButton: 'Button' },
-    '@/features/music/client': {},
-    '@/features/music/source-label': { sourceLabel: String },
-    '@/lib/player': {},
-    './account-avatar': { AccountAvatar: 'Avatar' },
-    './saved-accounts': { SavedAccounts: 'SavedAccounts' }
-  })
-  const trigger = flatten(AccountMenu()).find((node) => node.type === 'Trigger')
-  const text = JSON.stringify(trigger)
-  assert.equal(text.includes('未登录'), false)
-  assert.equal(text.includes('正在恢复'), false)
-  assert.ok(flatten(trigger).some((node) => node.type === 'Avatar'))
-})

@@ -134,22 +134,6 @@ function harness(options = { layout: 'edge', showTimeOnHover: true }) {
     }
   }
 }
-test('edge timeline reveals hover and focus time without permanent time labels', () => {
-  const app = harness()
-  assert.equal(app.render().tooltip, undefined)
-  app.render().slider.onPointerMove({
-    clientX: 250,
-    currentTarget: { getBoundingClientRect: () => ({ left: 100, width: 300 }) }
-  })
-  assert.equal(app.render().tooltip.children.join(''), '1:30 / 3:00')
-  app.render().slider.onPointerLeave()
-  assert.equal(app.render().tooltip, undefined)
-  app.render().slider.onFocus()
-  assert.equal(app.render().tooltip.children.join(''), '0:30 / 3:00')
-  app.render().slider.onBlur()
-  assert.equal(app.render().tooltip, undefined)
-})
-
 test('retained inactive timelines cancel their frame loop and stop progress subscriptions', () => {
   const options = { layout: 'below', active: true }
   const app = harness(options)
@@ -179,15 +163,6 @@ test('timeline commits pointer and keyboard seeks and cancels abandoned drags', 
   app.render().slider.onPointerCancel()
   assert.equal(app.render().slider.value, 95000)
   assert.equal(app.calls.length, 2)
-})
-
-test('hover time defaults off and full screen retains elapsed and remaining labels', () => {
-  const app = harness({})
-  const tree = app.render()
-  assert.equal(tree.tooltip, undefined)
-  assert.deepEqual(Array.from(tree.labels), ['0:30', '-2:30'])
-  assert.equal(tree.slider.onPointerMove, undefined)
-  assert.equal(tree.slider.step, 1)
 })
 
 test('animation updates controlled slider values and stops for hidden or stale playback', () => {

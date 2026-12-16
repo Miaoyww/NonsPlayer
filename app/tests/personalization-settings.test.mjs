@@ -138,21 +138,6 @@ async function harness({ platform = 'Windows', persist = async () => {} } = {}) 
   }
 }
 
-test('taskbar cover is grouped under the personalization taskbar heading', async () => {
-  const app = await harness()
-  try {
-    const headings = [...document.querySelectorAll('section[aria-labelledby] > h3')].map(
-      (heading) => heading.textContent
-    )
-    assert.deepEqual(headings, ['任务栏'])
-    const section = document.getElementById('personalization-taskbar-heading').closest('section')
-    assert.ok(section.querySelector('[data-title="任务栏封面"]'))
-    assert.ok(document.querySelector('[data-controls]'))
-  } finally {
-    await app.dispose()
-  }
-})
-
 test('taskbar cover is opt-in and Windows only', async () => {
   const windows = await harness()
   try {

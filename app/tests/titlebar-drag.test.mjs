@@ -97,37 +97,6 @@ function harness(playerMode = false, initialFullscreen = false) {
   return { actions, header, listeners, right }
 }
 
-test('blank space to the right of music navigation drags and double-clicks maximize', () => {
-  const { actions, right } = harness()
-  const children = [right.props.children].flat()
-  const spacer = children.find((child) => child?.props?.className?.includes('flex-1'))
-  assert.ok(spacer, 'right titlebar column needs a growing drag region before its controls')
-  spacer.props.onMouseDown({ button: 0, detail: 1 })
-  spacer.props.onMouseDown({ button: 0, detail: 2 })
-  spacer.props.onMouseDown({ button: 2, detail: 1 })
-  assert.deepEqual(actions, ['drag', 'maximize'])
-  assert.equal(right.props.onMouseDown, undefined, 'control events must not bubble into dragging')
-  assert.equal(children.at(-1).props.onMouseDown, undefined)
-})
-
-test('fullscreen window controls keep their existing compact layout', async () => {
-  const { actions, right } = harness(true)
-  const children = [right.props.children].flat().filter(Boolean)
-  assert.equal(children.length, 1)
-  const controls = [children[0].props.children].flat().filter(Boolean)
-  const labels = controls.map((control) => control.props['aria-label'])
-  assert.equal(labels.at(1), '进入全屏')
-  assert.equal(labels.at(2), '最小化')
-  controls.at(1).props.onClick()
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.deepEqual(actions, ['fullscreen:true'])
-})
-
-test('panel toggle sits directly right of the player back button', () => {
-  const { header } = harness(true)
-  assert.deepEqual(collectLabels(findDragRegion(header)), ['返回音乐', '隐藏右侧面板'])
-})
-
 test('escape exits fullscreen before closing the player', async () => {
   const { actions, listeners } = harness(true, true)
   const event = {

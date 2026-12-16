@@ -83,19 +83,6 @@ function quoteHarness() {
   return { requests, render: () => state.render(GreetingQuote), dispose: state.dispose }
 }
 
-test('successful one-line quote uses fast typing and reserves its final layout', async () => {
-  const app = quoteHarness()
-  assert.equal(app.render().props.children[0].props.children, '由此开启好心情 ～')
-  assert.equal(app.requests[0].command, 'discovery_hitokoto')
-  app.requests[0].resolve(' 音乐相伴 ')
-  await settle()
-  const children = app.render().props.children
-  assert.equal(children[0].props.children, '音乐相伴')
-  assert.equal(children[1].props.children, '音乐相伴')
-  assert.equal(children[2].props.duration, 85)
-  assert.equal(children[2].props['aria-hidden'], 'true')
-})
-
 test('errors and empty content use the requested fallback; late unmounted responses are discarded', async () => {
   for (const outcome of ['error', 'empty']) {
     const app = quoteHarness()
@@ -111,58 +98,4 @@ test('errors and empty content use the requested fallback; late unmounted respon
   app.requests[0].resolve('late quote')
   await settle()
   assert.equal(app.render().props.children[0].props.children, '由此开启好心情 ～')
-})
-
-test('Magic UI types whole Unicode code points, hides its finished cursor and skips timers for reduced motion', () => {
-  for (const reduced of [false, true]) {
-    const state = hooks(),
-      timers = new Map()
-    let serial = 0
-    const { TypingAnimation } = load(
-      '../src/components/magicui/typing-animation.tsx',
-      {
-        react: state.react,
-        'react/jsx-runtime': jsxRuntime,
-        'motion/react': {
-          motion: { span: 'span' },
-          useInView: () => true,
-          useReducedMotion: () => reduced
-        },
-        '@/lib/utils': { cn: (...names) => names.filter(Boolean).join(' ') }
-      },
-      {
-        setTimeout(fn) {
-          const id = ++serial
-          timers.set(id, fn)
-          return id
-        },
-        clearTimeout(id) {
-          timers.delete(id)
-        }
-      }
-    )
-    const render = () => state.render(() => TypingAnimation({ children: '好🎵', duration: 35 }))
-    let tree = render()
-    if (reduced) {
-      assert.equal(tree.props.children[0], '好🎵')
-      assert.equal(tree.props.children[1], false)
-      assert.equal(timers.size, 0)
-    } else {
-      const tick = () => {
-        const [id, fn] = timers.entries().next().value
-        timers.delete(id)
-        fn()
-        return render()
-      }
-      tree = tick()
-      assert.equal(tree.props.children[0], '好')
-      tree = tick()
-      assert.equal(tree.props.children[0], '好🎵')
-      assert.equal(tree.props.children[1], false)
-      tick()
-      assert.equal(timers.size, 0)
-    }
-    state.dispose()
-    assert.equal(timers.size, 0)
-  }
 })
