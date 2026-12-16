@@ -2,7 +2,7 @@ import { LoaderCircle, LocateFixed } from 'lucide-react'
 import { ActionButton } from '@/components/music/action-button'
 import { scrollParent } from '@/components/music/infinite-load'
 import { useCollectionSearchClear } from '@/features/library/collection/collection-content'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export function PlaylistLocateButton({
   visible,
@@ -16,29 +16,30 @@ export function PlaylistLocateButton({
   const clearSearch = useCollectionSearchClear()
   const anchor = useRef<HTMLSpanElement>(null)
   const [scrolling, setScrolling] = useState(false)
+  const scrollingRef = useRef(false)
   const pointerHeld = useRef(false)
   const focusHeld = useRef(false)
+  const setScrollingState = useCallback((value: boolean) => {
+    if (scrollingRef.current === value) return
+    scrollingRef.current = value
+    setScrolling(value)
+  }, [])
   useEffect(() => {
     if (visible) return
     pointerHeld.current = false
     focusHeld.current = false
-    setScrolling(false)
-  }, [visible])
+    setScrollingState(false)
+  }, [setScrollingState, visible])
   useEffect(() => {
     const parent = anchor.current ? scrollParent(anchor.current) : null
     if (!parent) return
-    let showing = false
     let timer: number | undefined
     const show = () => {
-      if (!showing) {
-        showing = true
-        setScrolling(true)
-      }
+      setScrollingState(true)
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
         if (pointerHeld.current || focusHeld.current) return
-        showing = false
-        setScrolling(false)
+        setScrollingState(false)
       }, 2000)
     }
     parent.addEventListener('scroll', show, { passive: true })
@@ -46,7 +47,7 @@ export function PlaylistLocateButton({
       window.clearTimeout(timer)
       parent.removeEventListener('scroll', show)
     }
-  }, [])
+  }, [setScrollingState])
   const shown = visible && (scrolling || locating)
   return (
     <>
@@ -60,19 +61,19 @@ export function PlaylistLocateButton({
         title="定位当前播放歌曲"
         onPointerEnter={() => {
           pointerHeld.current = true
-          setScrolling(true)
+          setScrollingState(true)
         }}
         onPointerLeave={() => {
           pointerHeld.current = false
-          if (!focusHeld.current) setScrolling(false)
+          if (!focusHeld.current) setScrollingState(false)
         }}
         onFocus={() => {
           focusHeld.current = true
-          setScrolling(true)
+          setScrollingState(true)
         }}
         onBlur={() => {
           focusHeld.current = false
-          if (!pointerHeld.current) setScrolling(false)
+          if (!pointerHeld.current) setScrollingState(false)
         }}
         onClick={() => {
           clearSearch?.()
