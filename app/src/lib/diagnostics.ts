@@ -84,6 +84,7 @@ export type Diagnostic = {
   stack?: string
   stackKind?: 'origin' | 'observation' | 'unavailable'
   location?: string
+  concise?: boolean
 }
 type ErrorContext = Partial<Pick<Diagnostic, 'command' | 'source' | 'operation' | 'location'>> & {
   trigger?: string
@@ -147,7 +148,8 @@ export function reportDiagnostic(entry: Diagnostic) {
     stage: entry.stage && redactDiagnostic(entry.stage),
     message: entry.message && redactDiagnostic(entry.message),
     stack: entry.stack && redactDiagnosticStack(entry.stack),
-    location: entry.location && redactDiagnostic(entry.location)
+    location: entry.location && redactDiagnostic(entry.location),
+    concise: entry.concise
   }
   console[entry.level]('[NonsPlayer]', clean)
   if (!isTauri()) return

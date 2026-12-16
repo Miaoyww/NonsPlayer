@@ -359,6 +359,8 @@ pub(crate) struct FrontendEntry {
     stack: Option<String>,
     stack_kind: Option<String>,
     location: Option<String>,
+    #[serde(default)]
+    concise: bool,
 }
 #[tauri::command]
 pub(crate) fn diagnostic_report(entry: FrontendEntry) -> Result<(), String> {
@@ -417,11 +419,12 @@ pub(crate) fn diagnostic_report(entry: FrontendEntry) -> Result<(), String> {
         redact(entry.location.as_deref().unwrap_or("-")),
     );
     if level == log::Level::Info
-        && entry.code.as_deref() == Some("cacheInvalidated")
-        && entry
-            .stack
-            .as_deref()
-            .is_none_or(|stack| stack.trim().is_empty())
+        && (entry.concise
+            || (entry.code.as_deref() == Some("cacheInvalidated")
+                && entry
+                    .stack
+                    .as_deref()
+                    .is_none_or(|stack| stack.trim().is_empty())))
     {
         log::log!(target: "nons::webview", level, "{summary}");
         return Ok(());
@@ -560,6 +563,22 @@ mod tests {
         let output = test_log::take().join("\n");
         assert_eq!(output.trim_end().lines().count(), 1, "{output}");
         assert!(output.contains("stage=refresh"), "{output}");
+        assert!(!output.contains("original stack unavailable"), "{output}");
+        assert!(!output.contains("stack_kind="), "{output}");
+
+        test_log::start();
+        let probe: FrontendEntry = serde_json::from_value(serde_json::json!({
+            "level":"info", "command":"music_query", "source":"netease",
+            "operation":"libraryCollections", "code":"ok", "stage":"complete",
+            "message":"kind=playlist; filter=liked; offset=0; items=0; more=true",
+            "concise":true
+        }))
+        .unwrap();
+        diagnostic_report(probe).unwrap();
+        let output = test_log::take().join("\n");
+        assert_eq!(output.trim_end().lines().count(), 1, "{output}");
+        assert!(output.contains("stage=complete"), "{output}");
+        assert!(output.contains("items=0; more=true"), "{output}");
         assert!(!output.contains("original stack unavailable"), "{output}");
         assert!(!output.contains("stack_kind="), "{output}");
 

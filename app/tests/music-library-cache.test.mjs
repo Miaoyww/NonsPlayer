@@ -53,6 +53,7 @@ function load(path, modules) {
       return {
         diagnosticContext,
         reportCaughtError() {},
+        reportDiagnostic() {},
         ...modules[name]
       }
     assert.ok(name in modules, `unexpected dependency: ${name}`)

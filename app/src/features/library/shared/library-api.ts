@@ -1,5 +1,6 @@
 import { peekLibraryPreview, saveLibraryPreview, clearLibraryPreviews } from './library-preview'
 import { invalidateNativeCache } from '@/lib/runtime-cache'
+import { reportDiagnostic } from '@/lib/diagnostics'
 import { nativeCall, type Track } from '@/lib/player'
 import { accountProfile, type AccountProfile } from '@/features/account/account'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
@@ -83,11 +84,12 @@ export function getLibraryCollections(
 ): Promise<CollectionPage> {
   if (!userId || kind === 'history') throw new Error('收藏查询缺少账号或类型无效')
   const owner = selectAccount(userId)
+  const providerFilter = filter === 'mine' ? 'created' : filter === 'liked' ? 'collected' : filter
   return queryPage(
     {
       operation: 'libraryCollections',
       kind,
-      filter: filter === 'mine' ? 'created' : filter === 'liked' ? 'collected' : filter,
+      filter: providerFilter,
       page: { cursor: null, limit: 30 }
     },
     offset,
@@ -99,6 +101,16 @@ export function getLibraryCollections(
       items: response.data.items.map(musicCollection),
       more: response.data.nextCursor !== null
     }
+    reportDiagnostic({
+      level: 'info',
+      command: 'music_query',
+      operation: 'libraryCollections',
+      source: owner.source,
+      code: 'ok',
+      stage: 'complete',
+      message: `kind=${kind}; filter=${filter}; provider_filter=${providerFilter}; offset=${offset}; limit=30; items=${value.items.length}; more=${value.more}`,
+      concise: true
+    })
     if (
       kind === 'playlist' &&
       offset === 0 &&

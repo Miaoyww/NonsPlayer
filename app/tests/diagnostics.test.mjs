@@ -184,6 +184,25 @@ test('cache invalidations retain safe operation context while omitting their sta
   assert.ok(!JSON.stringify(entries[0]).includes('SECRET'))
 })
 
+test('concise business probes preserve their structured fields without capture stacks', () => {
+  const app = harness()
+  app.reportDiagnostic({
+    level: 'info',
+    command: 'music_query',
+    source: 'netease',
+    operation: 'libraryCollections',
+    code: 'ok',
+    stage: 'complete',
+    message: 'kind=playlist; filter=liked; offset=0; items=0; more=true',
+    concise: true
+  })
+  const entry = app.calls.at(-1).args.entry
+  assert.equal(entry.concise, true)
+  assert.equal(entry.stage, 'complete')
+  assert.equal(entry.stack, undefined)
+  assert.equal(entry.stackKind, undefined)
+})
+
 test('a burst stays bounded and records an overflow count after the sink recovers', async () => {
   const app = harness(false, true)
   for (let i = 0; i < 100; i++) {

@@ -659,6 +659,7 @@ impl AdapterManager {
                 entry.adapter.business(&internal, &context),
             )
             .await?;
+        Self::probe_library_collections(source, request, &result);
         result.validate(request, source)?;
         if let BusinessResponse::Summary(summary) = &result {
             if context.session.account.as_ref() != Some(&summary.account.reference.id) {
@@ -679,6 +680,44 @@ impl AdapterManager {
             entry.revision.fetch_add(1, Ordering::AcqRel);
         }
         Ok(result)
+    }
+    fn probe_library_collections(
+        source: &SourceId,
+        request: &super::business::BusinessRequest,
+        result: &super::business::BusinessResponse,
+    ) {
+        let super::business::BusinessRequest::LibraryCollections {
+            kind,
+            filter,
+            page: request_page,
+        } = request
+        else {
+            return;
+        };
+        let super::business::BusinessResponse::Entities(response_page) = result else {
+            return;
+        };
+        let kind = match kind {
+            EntityKind::Track => "track",
+            EntityKind::Playlist => "playlist",
+            EntityKind::Album => "album",
+            EntityKind::Artist => "artist",
+        };
+        let filter = match filter.as_str() {
+            "all" | "mine" | "liked" | "created" | "collected" => filter.as_str(),
+            _ => "other",
+        };
+        log::info!(
+            target: "nons::music",
+            "source={} operation=libraryCollections stage=adapter_response kind={} filter={} limit={} cursor_present={} items={} next_cursor_present={}",
+            crate::infrastructure::diagnostics::field(source.as_str()),
+            kind,
+            filter,
+            request_page.limit,
+            request_page.cursor.is_some(),
+            response_page.items.len(),
+            response_page.next_cursor.is_some(),
+        );
     }
     pub async fn account(
         &self,
@@ -2229,6 +2268,32 @@ mod tests {
                 .code,
             ErrorCode::StaleContext
         );
+    }
+    #[test]
+    fn library_collections_probe_logs_adapter_counts_without_raw_filter() {
+        use super::super::business::*;
+        crate::infrastructure::diagnostics::test_log::start();
+        let request = BusinessRequest::LibraryCollections {
+            kind: EntityKind::Playlist,
+            filter: "collected\nsecret".into(),
+            page: PageRequest {
+                cursor: Some(Cursor::try_from("provider".to_owned()).unwrap()),
+                limit: 30,
+            },
+        };
+        let response = BusinessResponse::Entities(Page {
+            items: Vec::new(),
+            next_cursor: None,
+        });
+        AdapterManager::probe_library_collections(&source(), &request, &response);
+        let output = crate::infrastructure::diagnostics::test_log::take().join("\n");
+        assert_eq!(output.lines().count(), 1, "{output}");
+        assert!(output.contains("stage=adapter_response"), "{output}");
+        assert!(output.contains("filter=other"), "{output}");
+        assert!(output.contains("cursor_present=true"), "{output}");
+        assert!(output.contains("items=0"), "{output}");
+        assert!(output.contains("next_cursor_present=false"), "{output}");
+        assert!(!output.contains("secret"), "{output}");
     }
     fn business_adapter(blocked: bool) -> TestAdapter {
         let mut provider = adapter(blocked);

@@ -7,7 +7,7 @@ import {
   useAggregateReplacement
 } from '@/features/aggregate/aggregate-library'
 import { presentationKey } from '@/lib/runtime-cache'
-import { reportCaughtError } from '@/lib/diagnostics'
+import { reportCaughtError, reportDiagnostic } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { FindSongGrid } from '@/components/music/list-find'
 import { onlineReference, collectionReference } from '@/features/music/references'
@@ -247,6 +247,32 @@ export default function MusicLibrary({
   }
   const history = { tracks: list.items as Track[], more: list.more }
   const listBusy = list.busy
+  const hasProfile = !!profile
+  useEffect(() => {
+    if (showingDetail || tab !== 'playlist') return
+    reportDiagnostic({
+      level: 'info',
+      command: 'music_library',
+      operation: 'libraryCollections',
+      source: account?.source,
+      code: list.error ? 'error' : listBusy ? 'loading' : 'ok',
+      stage: 'view',
+      message: `profile=${hasProfile ? 'present' : 'absent'}; account_loading=${accountLoading}; filter=${filter}; source_items=${list.items.length}; displayed_items=${collections.items.length}; more=${list.more}; busy=${listBusy}; error=${list.error ? 'present' : 'none'}`,
+      concise: true
+    })
+  }, [
+    account?.source,
+    accountLoading,
+    collections.items.length,
+    filter,
+    hasProfile,
+    list.error,
+    list.items.length,
+    list.more,
+    listBusy,
+    showingDetail,
+    tab
+  ])
   const detailLoader = useCallback(
     async (offset: number) => {
       const value = await getLibraryTracks(collection!, offset, account!.id)
