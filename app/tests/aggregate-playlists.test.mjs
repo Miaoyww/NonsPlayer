@@ -98,6 +98,7 @@ function targetsHarness({ query, write, native, aggregate, current } = {}) {
     '@/features/music/client': {
       musicClient: {
         currentAccount: current ?? (async () => ({ reference: account })),
+        playlistContains: async (_source, _playlist, references) => references.map(() => false),
         query:
           query ??
           (async () => {
@@ -132,7 +133,10 @@ function targetsHarness({ query, write, native, aggregate, current } = {}) {
           return { key: 'task', running: false, playlistId: 'local', error: null }
         })
     },
-    './aggregate-library': { writeAggregate: aggregate ?? (async (request) => calls.push(request)) }
+    './aggregate-library': {
+      writeAggregate: aggregate ?? (async (request) => calls.push(request)),
+      aggregateContainsTracks: async (_id, keys) => keys.map(() => false)
+    }
   })
   return {
     ...api,
