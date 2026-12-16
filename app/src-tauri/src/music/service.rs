@@ -155,6 +155,7 @@ impl MusicService {
             }
             let next = page.page.next_cursor;
             if next.is_none() {
+                cursor = None;
                 break;
             }
             if next == cursor {
