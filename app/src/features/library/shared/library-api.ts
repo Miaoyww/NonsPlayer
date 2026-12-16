@@ -1,6 +1,16 @@
 import { peekLibraryPreview, saveLibraryPreview, clearLibraryPreviews } from './library-preview'
+import {
+  reportCollectionComplete,
+  reportCollectionFailed,
+  reportCollectionRequest,
+  reportSummaryComplete,
+  reportSummaryFailed,
+  reportSummaryRequest,
+  reportTracksComplete,
+  reportTracksFailed,
+  reportTracksRequest
+} from './library-diagnostics'
 import { invalidateNativeCache } from '@/lib/runtime-cache'
-import { reportDiagnostic } from '@/lib/diagnostics'
 import { nativeCall, type Track } from '@/lib/player'
 import { accountProfile, type AccountProfile } from '@/features/account/account'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
@@ -57,19 +67,33 @@ export function peekMusicLibrary(userId: string, source?: string) {
 }
 export async function getMusicLibrary(userId: string): Promise<LibrarySummary> {
   const owner = selectAccount(userId)
-  const response = await queryMusic({ operation: 'librarySummary' }, owner.source)
-  if (response.type !== 'summary') throw new Error('音乐库摘要响应无效')
-  const value = {
-    profile: accountProfile(response.data.account),
-    likedPlaylist: response.data.likedPlaylist
-      ? musicCollection(response.data.likedPlaylist)
-      : null,
-    likedTracks: await musicClient.queueTracks(owner.source, response.data.likedTracks),
-    likedError: response.data.likedError?.code ?? null
+  reportSummaryRequest(owner.source)
+  let step = 'library_summary'
+  try {
+    const response = await queryMusic({ operation: 'librarySummary' }, owner.source)
+    if (response.type !== 'summary') throw new Error('音乐库摘要响应无效')
+    step = 'liked_tracks'
+    const value = {
+      profile: accountProfile(response.data.account),
+      likedPlaylist: response.data.likedPlaylist
+        ? musicCollection(response.data.likedPlaylist)
+        : null,
+      likedTracks: await musicClient.queueTracks(owner.source, response.data.likedTracks),
+      likedError: response.data.likedError?.code ?? null
+    }
+    if (!value.likedError && JSON.stringify(account) === JSON.stringify(owner))
+      saveLibraryPreview(JSON.stringify(owner), { summary: value })
+    reportSummaryComplete(
+      owner.source,
+      !!value.likedPlaylist,
+      value.likedTracks.length,
+      value.likedError
+    )
+    return value
+  } catch (cause) {
+    reportSummaryFailed(owner.source, step, cause)
+    throw cause
   }
-  if (!value.likedError && JSON.stringify(account) === JSON.stringify(owner))
-    saveLibraryPreview(JSON.stringify(owner), { summary: value })
-  return value
 }
 export function peekLibraryCollections(userId: string, source?: string) {
   if (!account || account.id !== userId || (source !== undefined && account.source !== source))
@@ -85,6 +109,7 @@ export function getLibraryCollections(
   if (!userId || kind === 'history') throw new Error('收藏查询缺少账号或类型无效')
   const owner = selectAccount(userId)
   const providerFilter = filter === 'mine' ? 'created' : filter === 'liked' ? 'collected' : filter
+  reportCollectionRequest(owner.source, kind, filter, providerFilter, offset)
   return queryPage(
     {
       operation: 'libraryCollections',
@@ -95,39 +120,60 @@ export function getLibraryCollections(
     offset,
     30,
     owner.source
-  ).then((response) => {
-    if (response.type !== 'entities') throw new Error('收藏列表响应无效')
-    const value = {
-      items: response.data.items.map(musicCollection),
-      more: response.data.nextCursor !== null
-    }
-    reportDiagnostic({
-      level: 'info',
-      command: 'music_query',
-      operation: 'libraryCollections',
-      source: owner.source,
-      code: 'ok',
-      stage: 'complete',
-      message: `kind=${kind}; filter=${filter}; provider_filter=${providerFilter}; offset=${offset}; limit=30; items=${value.items.length}; more=${value.more}`,
-      concise: true
+  )
+    .then((response) => {
+      if (response.type !== 'entities') throw new Error('收藏列表响应无效')
+      const value = {
+        items: response.data.items.map(musicCollection),
+        more: response.data.nextCursor !== null
+      }
+      if (
+        kind === 'playlist' &&
+        offset === 0 &&
+        filter === 'all' &&
+        JSON.stringify(account) === JSON.stringify(owner)
+      )
+        saveLibraryPreview(JSON.stringify(owner), { collections: value })
+      reportCollectionComplete(
+        owner.source,
+        kind,
+        filter,
+        providerFilter,
+        offset,
+        value.items.length,
+        value.more
+      )
+      return value
     })
-    if (
-      kind === 'playlist' &&
-      offset === 0 &&
-      filter === 'all' &&
-      JSON.stringify(account) === JSON.stringify(owner)
-    )
-      saveLibraryPreview(JSON.stringify(owner), { collections: value })
-    return value
-  })
+    .catch((cause) => {
+      reportCollectionFailed(owner.source, kind, filter, providerFilter, offset, cause)
+      throw cause
+    })
 }
 export function getLibraryTracks(
   collection: MusicCollection,
   offset: number,
   userId: string
 ): Promise<CollectionTracks> {
-  selectAccount(userId)
+  const owner = selectAccount(userId)
+  const source = collection.reference?.source ?? owner.source
+  reportTracksRequest(source, collection.kind, offset)
   return tracksForCollection(collection, offset)
+    .then((value) => {
+      reportTracksComplete(
+        source,
+        collection.kind,
+        offset,
+        value.tracks.length,
+        value.total,
+        value.more
+      )
+      return value
+    })
+    .catch((cause) => {
+      reportTracksFailed(source, collection.kind, offset, cause)
+      throw cause
+    })
 }
 export async function getLibraryHistory(week: boolean, offset: number): Promise<CollectionTracks> {
   const owner = account

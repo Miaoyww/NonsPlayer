@@ -201,6 +201,22 @@ test('concise business probes preserve their structured fields without capture s
   assert.equal(entry.stage, 'complete')
   assert.equal(entry.stack, undefined)
   assert.equal(entry.stackKind, undefined)
+
+  app.reportDiagnostic({
+    level: 'warn',
+    command: 'music_query',
+    source: 'netease',
+    operation: 'libraryCollections',
+    code: 'network',
+    stage: 'failed',
+    message: 'kind=playlist; filter=liked; offset=30',
+    concise: true
+  })
+  const failed = app.calls.at(-1).args.entry
+  assert.equal(failed.level, 'warn')
+  assert.equal(failed.code, 'network')
+  assert.equal(failed.concise, true)
+  assert.equal(failed.stack, undefined)
 })
 
 test('a burst stays bounded and records an overflow count after the sink recovers', async () => {

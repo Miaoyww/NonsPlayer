@@ -7,7 +7,7 @@ import {
   useAggregateReplacement
 } from '@/features/aggregate/aggregate-library'
 import { presentationKey } from '@/lib/runtime-cache'
-import { reportCaughtError, reportDiagnostic } from '@/lib/diagnostics'
+import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { FindSongGrid } from '@/components/music/list-find'
 import { onlineReference, collectionReference } from '@/features/music/references'
@@ -53,6 +53,10 @@ import {
   type LibraryTab,
   type PlaylistFilter
 } from '@/features/library/shared/library-api'
+import {
+  reportCollectionDetailView,
+  reportCollectionView
+} from '@/features/library/shared/library-diagnostics'
 import { CreatePlaylist } from '@/features/library/playlist/create-playlist'
 import {
   Select,
@@ -250,15 +254,16 @@ export default function MusicLibrary({
   const hasProfile = !!profile
   useEffect(() => {
     if (showingDetail || tab !== 'playlist') return
-    reportDiagnostic({
-      level: 'info',
-      command: 'music_library',
-      operation: 'libraryCollections',
+    reportCollectionView({
       source: account?.source,
-      code: list.error ? 'error' : listBusy ? 'loading' : 'ok',
-      stage: 'view',
-      message: `profile=${hasProfile ? 'present' : 'absent'}; account_loading=${accountLoading}; filter=${filter}; source_items=${list.items.length}; displayed_items=${collections.items.length}; more=${list.more}; busy=${listBusy}; error=${list.error ? 'present' : 'none'}`,
-      concise: true
+      profile: hasProfile,
+      accountLoading,
+      filter,
+      sourceItems: list.items.length,
+      displayedItems: collections.items.length,
+      more: list.more,
+      busy: listBusy,
+      error: !!list.error
     })
   }, [
     account?.source,
@@ -301,6 +306,35 @@ export default function MusicLibrary({
     selection.exit()
   }, [collection?.id, showingDetail])
   const detailBusy = detailList.busy
+  const detailId = collection?.id
+  const detailKind = collection?.kind ?? 'playlist'
+  const detailLiked = !!collection?.liked
+  useEffect(() => {
+    if (!showingDetail || detailId === undefined) return
+    reportCollectionDetailView({
+      source: account?.source,
+      profile: hasProfile,
+      kind: detailKind,
+      liked: detailLiked,
+      loadedItems: detailList.items.length,
+      total: detail.total,
+      more: detailList.more,
+      busy: detailBusy,
+      error: !!detailList.error
+    })
+  }, [
+    account?.source,
+    detailBusy,
+    detailId,
+    detailKind,
+    detailLiked,
+    detail.total,
+    detailList.error,
+    detailList.items.length,
+    detailList.more,
+    hasProfile,
+    showingDetail
+  ])
   useEffect(() => {
     if (!summary || summary.likedError || !account) return
     confirmLikedTracks(summary.likedTracks)

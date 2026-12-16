@@ -35,6 +35,17 @@ function load(path, modules) {
       peekLibraryPreview() {},
       saveLibraryPreview() {}
     },
+    './library-diagnostics': {
+      reportCollectionComplete() {},
+      reportCollectionFailed() {},
+      reportCollectionRequest() {},
+      reportSummaryComplete() {},
+      reportSummaryFailed() {},
+      reportSummaryRequest() {},
+      reportTracksComplete() {},
+      reportTracksFailed() {},
+      reportTracksRequest() {}
+    },
     ...modules
   }
   const exports = {}

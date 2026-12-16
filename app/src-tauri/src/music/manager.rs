@@ -660,6 +660,7 @@ impl AdapterManager {
             )
             .await?;
         Self::probe_library_collections(source, request, &result);
+        Self::probe_playlist_tracks(source, request, &result);
         result.validate(request, source)?;
         if let BusinessResponse::Summary(summary) = &result {
             if context.session.account.as_ref() != Some(&summary.account.reference.id) {
@@ -717,6 +718,36 @@ impl AdapterManager {
             request_page.cursor.is_some(),
             response_page.items.len(),
             response_page.next_cursor.is_some(),
+        );
+    }
+    fn probe_playlist_tracks(
+        source: &SourceId,
+        request: &super::business::BusinessRequest,
+        result: &super::business::BusinessResponse,
+    ) {
+        let super::business::BusinessRequest::Tracks {
+            entity,
+            page: request_page,
+        } = request
+        else {
+            return;
+        };
+        if entity.kind != EntityKind::Playlist {
+            return;
+        }
+        let super::business::BusinessResponse::Tracks(response_page) = result else {
+            return;
+        };
+        log::info!(
+            target: "nons::music",
+            "source={} operation=tracks stage=adapter_response kind=playlist limit={} cursor_present={} items={} total_present={} total={:?} next_cursor_present={}",
+            crate::infrastructure::diagnostics::field(source.as_str()),
+            request_page.limit,
+            request_page.cursor.is_some(),
+            response_page.page.items.len(),
+            response_page.total.is_some(),
+            response_page.total,
+            response_page.page.next_cursor.is_some(),
         );
     }
     pub async fn account(
@@ -2293,6 +2324,38 @@ mod tests {
         assert!(output.contains("cursor_present=true"), "{output}");
         assert!(output.contains("items=0"), "{output}");
         assert!(output.contains("next_cursor_present=false"), "{output}");
+        assert!(!output.contains("secret"), "{output}");
+    }
+    #[test]
+    fn playlist_tracks_probe_logs_counts_without_entity_id_or_cursor() {
+        use super::super::business::*;
+        crate::infrastructure::diagnostics::test_log::start();
+        let request = BusinessRequest::Tracks {
+            entity: EntityRef {
+                source: source(),
+                kind: EntityKind::Playlist,
+                id: OpaqueId::try_from("secret-playlist".to_owned()).unwrap(),
+            },
+            page: PageRequest {
+                cursor: Some(Cursor::try_from("secret-cursor".to_owned()).unwrap()),
+                limit: 100,
+            },
+        };
+        let response = BusinessResponse::Tracks(TrackPage {
+            page: Page {
+                items: Vec::new(),
+                next_cursor: Some(Cursor::try_from("secret-next".to_owned()).unwrap()),
+            },
+            total: Some(42),
+            description: None,
+        });
+        AdapterManager::probe_playlist_tracks(&source(), &request, &response);
+        let output = crate::infrastructure::diagnostics::test_log::take().join("\n");
+        assert_eq!(output.lines().count(), 1, "{output}");
+        assert!(output.contains("operation=tracks"), "{output}");
+        assert!(output.contains("items=0"), "{output}");
+        assert!(output.contains("total_present=true"), "{output}");
+        assert!(output.contains("next_cursor_present=true"), "{output}");
         assert!(!output.contains("secret"), "{output}");
     }
     fn business_adapter(blocked: bool) -> TestAdapter {

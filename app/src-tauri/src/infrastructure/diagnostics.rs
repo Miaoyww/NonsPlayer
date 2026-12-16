@@ -418,13 +418,13 @@ pub(crate) fn diagnostic_report(entry: FrontendEntry) -> Result<(), String> {
         redact(entry.message.as_deref().unwrap_or("-")),
         redact(entry.location.as_deref().unwrap_or("-")),
     );
-    if level == log::Level::Info
-        && (entry.concise
-            || (entry.code.as_deref() == Some("cacheInvalidated")
-                && entry
-                    .stack
-                    .as_deref()
-                    .is_none_or(|stack| stack.trim().is_empty())))
+    if entry.concise
+        || (level == log::Level::Info
+            && entry.code.as_deref() == Some("cacheInvalidated")
+            && entry
+                .stack
+                .as_deref()
+                .is_none_or(|stack| stack.trim().is_empty()))
     {
         log::log!(target: "nons::webview", level, "{summary}");
         return Ok(());
@@ -579,6 +579,22 @@ mod tests {
         assert_eq!(output.trim_end().lines().count(), 1, "{output}");
         assert!(output.contains("stage=complete"), "{output}");
         assert!(output.contains("items=0; more=true"), "{output}");
+        assert!(!output.contains("original stack unavailable"), "{output}");
+        assert!(!output.contains("stack_kind="), "{output}");
+
+        test_log::start();
+        let failed: FrontendEntry = serde_json::from_value(serde_json::json!({
+            "level":"warn", "command":"music_query", "source":"netease",
+            "operation":"libraryCollections", "code":"network", "stage":"failed",
+            "message":"kind=playlist; filter=liked; offset=30",
+            "concise":true
+        }))
+        .unwrap();
+        diagnostic_report(failed).unwrap();
+        let output = test_log::take().join("\n");
+        assert_eq!(output.trim_end().lines().count(), 1, "{output}");
+        assert!(output.contains("code=network"), "{output}");
+        assert!(output.contains("stage=failed"), "{output}");
         assert!(!output.contains("original stack unavailable"), "{output}");
         assert!(!output.contains("stack_kind="), "{output}");
 

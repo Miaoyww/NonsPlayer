@@ -52,6 +52,10 @@ import {
   type PlaylistFilter
 } from '@/features/library/shared/library-api'
 import {
+  reportCollectionDetailView,
+  reportCollectionView
+} from '@/features/library/shared/library-diagnostics'
+import {
   Select,
   SelectContent,
   SelectGroup,
@@ -249,6 +253,33 @@ export default function MobileMusicLibrary({
   }
   const history = { tracks: list.items as Track[], more: list.more }
   const listBusy = list.busy
+  const hasProfile = !!profile
+  useEffect(() => {
+    if (showingDetail || tab !== 'playlist') return
+    reportCollectionView({
+      source: account?.source,
+      profile: hasProfile,
+      accountLoading,
+      filter,
+      sourceItems: list.items.length,
+      displayedItems: collections.items.length,
+      more: list.more,
+      busy: listBusy,
+      error: !!list.error
+    })
+  }, [
+    account?.source,
+    accountLoading,
+    collections.items.length,
+    filter,
+    hasProfile,
+    list.error,
+    list.items.length,
+    list.more,
+    listBusy,
+    showingDetail,
+    tab
+  ])
   const detailLoader = useCallback(
     async (offset: number) => {
       const value = await getLibraryTracks(collection!, offset, account!.id)
@@ -277,6 +308,35 @@ export default function MobileMusicLibrary({
     selection.exit()
   }, [collection?.id, showingDetail])
   const detailBusy = detailList.busy
+  const detailId = collection?.id
+  const detailKind = collection?.kind ?? 'playlist'
+  const detailLiked = !!collection?.liked
+  useEffect(() => {
+    if (!showingDetail || detailId === undefined) return
+    reportCollectionDetailView({
+      source: account?.source,
+      profile: hasProfile,
+      kind: detailKind,
+      liked: detailLiked,
+      loadedItems: detailList.items.length,
+      total: detail.total,
+      more: detailList.more,
+      busy: detailBusy,
+      error: !!detailList.error
+    })
+  }, [
+    account?.source,
+    detailBusy,
+    detailId,
+    detailKind,
+    detailLiked,
+    detail.total,
+    detailList.error,
+    detailList.items.length,
+    detailList.more,
+    hasProfile,
+    showingDetail
+  ])
   useEffect(() => {
     if (!summary || summary.likedError || !account) return
     confirmLikedTracks(summary.likedTracks)
