@@ -173,7 +173,7 @@ impl Store {
             // track leaves the library, so the unusable ones are dropped instead of kept empty.
             connection
                 .execute_batch(
-                    "UPDATE local_playlist_tracks SET value=(SELECT value FROM tracks WHERE tracks.key=local_playlist_tracks.key) WHERE value='';
+                    "UPDATE local_playlist_tracks SET value=COALESCE((SELECT value FROM tracks WHERE tracks.key=local_playlist_tracks.key), '') WHERE value='';
                      DELETE FROM local_playlist_tracks WHERE value='';",
                 )
                 .map_err(|e| e.to_string())?;
