@@ -559,10 +559,15 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
     assert!(shared.done.load(Ordering::Acquire));
     assert!(requests.load(Ordering::Relaxed) > 0);
     assert_eq!(bounded.load(Ordering::Relaxed), 0);
-    let mut hung = resolved(wave(48000, 2, 100));
-    hung.decoded_audio = None;
-    hung.uri = format!("http://{address}/hang");
-    let decoder = Decoder::spawn_with_resource(hung, 48000, 2, 0, None, 0).unwrap();
+    let decoder = Decoder::spawn_with_resource(
+        online(format!("http://{address}/hang")),
+        48000,
+        2,
+        0,
+        None,
+        0,
+    )
+    .unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     let before = requests.load(Ordering::Relaxed);
     while requests.load(Ordering::Relaxed) == before && Instant::now() < deadline {
