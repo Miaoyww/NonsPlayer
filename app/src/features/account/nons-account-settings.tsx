@@ -22,7 +22,7 @@ import {
   setNonsDisplayProvider,
   useNonsAccount
 } from './nons-account-store'
-import { useNonsAccountSync, type ListeningDay } from './nons-sync-store'
+import { refreshNonsSync, useNonsAccountSync, type ListeningDay } from './nons-sync-store'
 import { NonsOAuthProviderIcon, type NonsAccountProvider } from './nons-oauth-provider'
 
 const providers: { id: NonsAccountProvider; label: string }[] = [
@@ -329,15 +329,27 @@ export function NonsAccountSettings() {
       </section>
 
       <section className="flex flex-col gap-5" aria-label="同步信息">
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-xl font-bold">同步信息</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mr-auto text-sm text-muted-foreground">
             {sync.status === 'syncing'
               ? '正在同步聚合歌单与听歌记录…'
               : sync.syncedAt
                 ? `上次同步：${new Date(sync.syncedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
                 : '登录后自动同步聚合歌单与听歌记录'}
           </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={sync.status === 'syncing'}
+            onClick={() => void refreshNonsSync()}
+          >
+            <RefreshCw
+              className={sync.status === 'syncing' ? 'animate-spin' : undefined}
+              aria-hidden="true"
+            />
+            立即同步
+          </Button>
         </div>
 
         <section className="rounded-lg bg-muted/40 p-6" aria-label="已同步的聚合歌单">
