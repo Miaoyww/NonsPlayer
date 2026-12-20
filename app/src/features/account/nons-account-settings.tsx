@@ -1,15 +1,17 @@
 import { ActivityCalendar, type Activity } from 'react-activity-calendar'
-import { Loader2, RefreshCw, Search, UserRound } from 'lucide-react'
+import { Loader2, Play, RefreshCw, Search, UserRound } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { ActionButton } from '@/components/music/action-button'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { reportCaughtError } from '@/lib/diagnostics'
+import { AggregateCover } from '@/features/aggregate/aggregate-cover'
 import {
   useAggregateLibrary,
   aggregateCollection,
-  playAggregate
+  playAggregate,
+  type AggregatePlaylist
 } from '@/features/aggregate/aggregate-library'
-import { PlaylistCard } from '@/features/library/playlist/playlist-card'
 import { formatListeningDuration } from '@/features/library/music-library/listening-statistics'
 import { useTheme } from '@/features/settings/appearance/use-theme'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
@@ -95,6 +97,43 @@ function useCalendarColorScheme() {
     return () => media.removeEventListener('change', update)
   }, [])
   return theme === 'dark' || (theme === 'system' && systemDark) ? 'dark' : 'light'
+}
+
+function SyncedPlaylistCard({
+  playlist,
+  onOpen,
+  onPlay
+}: {
+  playlist: AggregatePlaylist
+  onOpen: () => void
+  onPlay: () => void
+}) {
+  return (
+    <article className="library-cover-card">
+      <div className="library-cover-art">
+        <button
+          className="library-cover-open"
+          onClick={onOpen}
+          aria-label={`打开 ${playlist.name}`}
+        >
+          <AggregateCover playlist={playlist} />
+        </button>
+        <ActionButton
+          size="icon-lg"
+          className="library-cover-play"
+          aria-label={`播放 ${playlist.name}`}
+          title="播放整个聚合歌单"
+          onClick={onPlay}
+        >
+          <Play aria-hidden="true" />
+        </ActionButton>
+      </div>
+      <button className="library-cover-title" onClick={onOpen} title={playlist.name}>
+        {playlist.name}
+      </button>
+      <p className="library-cover-subtitle">聚合歌单 · {playlist.trackCount} 首</p>
+    </article>
+  )
 }
 
 export function NonsAccountSettings() {
@@ -326,12 +365,10 @@ export function NonsAccountSettings() {
           {visiblePlaylists.length ? (
             <div className="nons-account-playlists mt-5">
               {visiblePlaylists.map((playlist) => (
-                <PlaylistCard
+                <SyncedPlaylistCard
                   key={playlist.id}
-                  item={aggregateCollection(playlist)}
-                  busy={false}
-                  showPlayCount={false}
-                  onOpen={(item) => navigate('aggregate-playlist', '', item)}
+                  playlist={playlist}
+                  onOpen={() => navigate('aggregate-playlist', '', aggregateCollection(playlist))}
                   onPlay={() =>
                     void playAggregate(playlist.id).catch((cause) =>
                       reportCaughtError('app/src/features/account/nons-account-settings.tsx', cause)
