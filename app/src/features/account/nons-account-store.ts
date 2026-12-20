@@ -8,6 +8,7 @@ export type NonsAccountUser = {
   displayName: string
   avatar?: string | null
   provider: NonsAccountProvider
+  providers: NonsAccountProvider[]
 }
 
 export type NonsAccountSession = {
@@ -17,7 +18,7 @@ export type NonsAccountSession = {
 type NonsAccountSnapshot =
   | { status: 'loading'; user: null; error?: undefined }
   | { status: 'anonymous'; user: null; error?: string }
-  | { status: 'authenticated'; user: NonsAccountUser; error?: undefined }
+  | { status: 'authenticated'; user: NonsAccountUser; error?: string }
 
 type AuthResult = {
   session: NonsAccountSession | null
@@ -60,7 +61,9 @@ async function refreshNonsAccount(showLoading = false) {
     else publish({ status: 'anonymous', user: null })
   } catch (cause) {
     reportCaughtError('app/src/features/account/nons-account-store.ts', cause)
-    publish({ status: 'anonymous', user: null, error: messageOf(cause) })
+    if (snapshot.status === 'authenticated')
+      publish({ status: 'authenticated', user: snapshot.user, error: messageOf(cause) })
+    else publish({ status: 'anonymous', user: null, error: messageOf(cause) })
   }
 }
 
@@ -69,9 +72,23 @@ export async function startNonsSignIn(provider: NonsAccountProvider) {
   await invoke('nons_auth_start', { provider })
 }
 
+export async function bindNonsProvider(provider: NonsAccountProvider) {
+  if (snapshot.status === 'authenticated') publish({ status: 'authenticated', user: snapshot.user })
+  await invoke('nons_auth_bind_start', { provider })
+}
+
+export async function setNonsDisplayProvider(provider: NonsAccountProvider) {
+  const session = await invoke<NonsAccountSession>('nons_auth_set_display_provider', {
+    provider
+  })
+  publish({ status: 'authenticated', user: session.user })
+}
+
 export function clearNonsAccountError() {
   if (snapshot.status === 'anonymous' && snapshot.error)
     publish({ status: 'anonymous', user: null })
+  else if (snapshot.status === 'authenticated' && snapshot.error)
+    publish({ status: 'authenticated', user: snapshot.user })
 }
 
 export function useNonsAccount() {
@@ -88,13 +105,19 @@ export function NonsAccountProvider({ children }: { children: ReactNode }) {
     void listen<AuthResult>('nons-auth-result', ({ payload }) => {
       if (disposed) return
       if (payload.session) publish({ status: 'authenticated', user: payload.session.user })
+      else if (snapshot.status === 'authenticated')
+        publish({
+          status: 'authenticated',
+          user: snapshot.user,
+          error: payload.error ?? '操作失败，请重试'
+        })
       else publish({ status: 'anonymous', user: null, error: payload.error ?? '登录失败，请重试' })
     }).then((unlisten) => {
       if (disposed) unlisten()
       else stop = unlisten
     })
     const refreshOnFocus = () => {
-      if (snapshot.status === 'anonymous') void refreshNonsAccount()
+      if (snapshot.status !== 'loading') void refreshNonsAccount()
     }
     window.addEventListener('focus', refreshOnFocus)
     return () => {

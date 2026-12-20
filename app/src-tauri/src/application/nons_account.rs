@@ -5,11 +5,9 @@ use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
 const API_BASE_URL: &str = "https://nons-api.miaoyww.top";
-const CALLBACK_URL: &str = "nons://auth/callback";
 const TOKEN_SERVICE: &str = "NonsPlayer";
 const TOKEN_KEY: &str = "nons-account-token-v1";
-const USER_KEY: &str = "nonsAccountUserV1";
-const PROVIDER_KEY: &str = "nonsAccountProviderV1";
+const USER_KEY: &str = "nonsAccountUserV2";
 const PENDING_PROVIDER_KEY: &str = "nonsAccountPendingProviderV1";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -34,6 +32,8 @@ pub(crate) struct NonsAccountUser {
     display_name: String,
     avatar: Option<String>,
     provider: NonsAccountProvider,
+    #[serde(default)]
+    providers: Vec<NonsAccountProvider>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -50,13 +50,7 @@ struct AuthResult {
 }
 
 #[derive(Deserialize)]
-struct CsrfResponse {
-    #[serde(rename = "csrfToken")]
-    csrf_token: String,
-}
-
-#[derive(Deserialize)]
-struct SignInResponse {
+struct UrlResponse {
     url: String,
 }
 
@@ -77,6 +71,10 @@ struct RemoteUser {
     image: Option<String>,
     #[serde(default)]
     avatar: Option<String>,
+    #[serde(default)]
+    provider: Option<NonsAccountProvider>,
+    #[serde(default)]
+    providers: Vec<NonsAccountProvider>,
 }
 
 #[derive(Deserialize)]
@@ -85,9 +83,9 @@ struct ApiError {
     error: String,
 }
 
-enum CallbackToken {
+enum CallbackResult {
     Ignore,
-    Invalid,
+    Failure(String),
     Token(String),
 }
 
@@ -107,25 +105,22 @@ fn emit_error(app: &AppHandle, message: impl Into<String>) {
     );
 }
 
-fn response_message(status: reqwest::StatusCode, body: &str) -> String {
-    let message = serde_json::from_str::<ApiError>(body)
+fn api_error(status: reqwest::StatusCode, body: &str) -> String {
+    let code = serde_json::from_str::<ApiError>(body)
         .ok()
-        .map(|value| value.error.trim().chars().take(240).collect::<String>())
+        .map(|value| value.error.trim().chars().take(120).collect::<String>())
         .filter(|value| !value.is_empty());
-    message.unwrap_or_else(|| format!("Nons 账号服务请求失败（{}）", status.as_u16()))
-}
-
-fn csrf_cookie(response: &reqwest::Response) -> String {
-    response
-        .headers()
-        .get_all(reqwest::header::SET_COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .filter_map(|value| value.split(';').next())
-        .map(str::trim)
-        .filter(|value| value.contains('='))
-        .collect::<Vec<_>>()
-        .join("; ")
+    match code.as_deref() {
+        Some("already_bound") => "当前 Nons 账号已绑定该平台".to_owned(),
+        Some("provider_bound_elsewhere") => "该平台账号已绑定其他 Nons 账号".to_owned(),
+        Some("invalid_bind_ticket") => "绑定链接已失效，请重试".to_owned(),
+        Some("not_bound") => "当前 Nons 账号尚未绑定该平台".to_owned(),
+        Some("invalid_provider") => "不支持的登录平台".to_owned(),
+        Some("未登录") | Some("登录已过期，请重新登录") => {
+            "登录已过期，请重新登录".to_owned()
+        }
+        _ => format!("Nons 账号服务请求失败（{}）", status.as_u16()),
+    }
 }
 
 fn credential_entry() -> AppResult<keyring::Entry> {
@@ -144,6 +139,10 @@ fn read_token() -> AppResult<Option<String>> {
             Err("读取账号凭据失败".into())
         }
     }
+}
+
+fn required_token() -> AppResult<String> {
+    read_token()?.ok_or_else(|| "请先登录 Nons 账号".to_owned())
 }
 
 fn save_token(token: &str) -> AppResult<()> {
@@ -168,29 +167,13 @@ fn delete_token() {
 
 fn pending_provider(store: &crate::storage::Store) -> Option<NonsAccountProvider> {
     match store.setting(PENDING_PROVIDER_KEY) {
-        Ok(value) => provider_value(value.as_deref()),
+        Ok(Some(value)) if value == "google" => Some(NonsAccountProvider::Google),
+        Ok(Some(value)) if value == "github" => Some(NonsAccountProvider::Github),
+        Ok(_) => None,
         Err(error) => {
             log::warn!(target: "nons::account", "pending_provider_read_failed reason={error}");
             None
         }
-    }
-}
-
-fn stored_provider(store: &crate::storage::Store) -> Option<NonsAccountProvider> {
-    match store.setting(PROVIDER_KEY) {
-        Ok(value) => provider_value(value.as_deref()),
-        Err(error) => {
-            log::warn!(target: "nons::account", "provider_read_failed reason={error}");
-            None
-        }
-    }
-}
-
-fn provider_value(value: Option<&str>) -> Option<NonsAccountProvider> {
-    match value {
-        Some("google") => Some(NonsAccountProvider::Google),
-        Some("github") => Some(NonsAccountProvider::Github),
-        _ => None,
     }
 }
 
@@ -218,7 +201,6 @@ fn store_user(store: &crate::storage::Store, user: &NonsAccountUser) -> AppResul
         "账号资料保存失败".to_owned()
     })?;
     store.set_setting(USER_KEY, &raw)?;
-    store.set_setting(PROVIDER_KEY, user.provider.as_str())?;
     if let Err(error) = store.remove_setting(PENDING_PROVIDER_KEY) {
         log::warn!(target: "nons::account", "pending_provider_cleanup_failed reason={error}");
     }
@@ -253,12 +235,25 @@ fn display_name(remote: &RemoteUser) -> String {
     .collect()
 }
 
-fn build_user(remote: RemoteUser, provider: NonsAccountProvider) -> NonsAccountUser {
-    NonsAccountUser {
-        display_name: display_name(&remote),
-        avatar: safe_avatar(&remote),
-        provider,
+fn build_user(
+    remote: RemoteUser,
+    fallback: Option<NonsAccountProvider>,
+) -> Option<NonsAccountUser> {
+    let provider = remote.provider.or(fallback)?;
+    let name = display_name(&remote);
+    let avatar = safe_avatar(&remote);
+    let mut providers = remote.providers;
+    if providers.is_empty() {
+        providers.push(provider);
+    } else if !providers.contains(&provider) {
+        providers.push(provider);
     }
+    Some(NonsAccountUser {
+        display_name: name,
+        avatar,
+        provider,
+        providers,
+    })
 }
 
 async fn verify_user(client: &reqwest::Client, token: &str) -> AppResult<Option<RemoteUser>> {
@@ -282,7 +277,7 @@ async fn verify_user(client: &reqwest::Client, token: &str) -> AppResult<Option<
     })?;
     if !status.is_success() {
         log::warn!(target: "nons::account", "verify_rejected status={}", status.as_u16());
-        return Err(response_message(status, &body));
+        return Err(api_error(status, &body));
     }
     let envelope: UserEnvelope = serde_json::from_str(&body).map_err(|error| {
         log::warn!(target: "nons::account", "verify_decode_failed reason={error}");
@@ -294,14 +289,12 @@ async fn verify_user(client: &reqwest::Client, token: &str) -> AppResult<Option<
 async fn finish_sign_in(app: AppHandle, token: String) {
     let store = app.state::<Backend>().store.clone();
     let client = app.state::<Backend>().cover_client.clone();
-    let Some(provider) = pending_provider(&store) else {
-        log::warn!(target: "nons::account", "callback_without_pending_provider");
-        emit_error(&app, "登录会话已失效，请重新发起登录");
-        return;
-    };
     match verify_user(&client, &token).await {
         Ok(Some(remote)) => {
-            let user = build_user(remote, provider);
+            let Some(user) = build_user(remote, pending_provider(&store)) else {
+                emit_error(&app, "Nons 账号资料无效");
+                return;
+            };
             if let Err(error) = save_token(&token) {
                 emit_error(&app, error);
                 return;
@@ -321,21 +314,27 @@ async fn finish_sign_in(app: AppHandle, token: String) {
         }
         Ok(None) => {
             delete_token();
-            if let Err(error) = store.remove_setting(PENDING_PROVIDER_KEY) {
-                log::warn!(target: "nons::account", "pending_provider_cleanup_failed reason={error}");
-            }
             emit_error(&app, "登录凭证无效，请重新登录");
         }
         Err(error) => emit_error(&app, error),
     }
 }
 
-fn callback_token(url: &Url) -> CallbackToken {
-    if url.scheme() != "nons" || url.host_str() != Some("auth") || url.path() != "/callback" {
-        return CallbackToken::Ignore;
+fn callback_error(code: &str) -> String {
+    match code {
+        "already_bound" => "当前 Nons 账号已绑定该平台".to_owned(),
+        "provider_bound_elsewhere" => "该平台账号已绑定其他 Nons 账号".to_owned(),
+        "invalid_bind_ticket" => "绑定链接已失效，请重试".to_owned(),
+        _ => "登录回调无效，请重新登录".to_owned(),
     }
-    if url.query_pairs().any(|(key, _)| key == "error") {
-        return CallbackToken::Invalid;
+}
+
+fn callback_result(url: &Url) -> CallbackResult {
+    if url.scheme() != "nons" || url.host_str() != Some("auth") || url.path() != "/callback" {
+        return CallbackResult::Ignore;
+    }
+    if let Some((_, error)) = url.query_pairs().find(|(key, _)| key == "error") {
+        return CallbackResult::Failure(callback_error(&error));
     }
     let token = url
         .query_pairs()
@@ -348,26 +347,43 @@ fn callback_token(url: &Url) -> CallbackToken {
                     .chars()
                     .any(|character| character.is_control() || character.is_whitespace()) =>
         {
-            CallbackToken::Token(token)
+            CallbackResult::Token(token)
         }
-        _ => CallbackToken::Invalid,
+        _ => CallbackResult::Failure("登录回调无效，请重新登录".into()),
     }
 }
 
 fn dispatch_url(app: &AppHandle, url: Url) {
-    match callback_token(&url) {
-        CallbackToken::Ignore => {}
-        CallbackToken::Invalid => {
-            log::warn!(target: "nons::account", "invalid_deep_link_callback");
-            emit_error(app, "登录回调无效，请重新登录");
-        }
-        CallbackToken::Token(token) => {
+    match callback_result(&url) {
+        CallbackResult::Ignore => {}
+        CallbackResult::Failure(message) => emit_error(app, message),
+        CallbackResult::Token(token) => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 finish_sign_in(app, token).await;
             });
         }
     }
+}
+
+fn validate_browser_url(raw: &str) -> AppResult<Url> {
+    let url = Url::parse(raw).map_err(|error| {
+        log::warn!(target: "nons::account", "browser_url_invalid reason={error}");
+        "账号服务返回的登录地址无效".to_owned()
+    })?;
+    if url.scheme() != "https" || url.host_str().is_none() {
+        return Err("账号服务返回的登录地址不是安全的 HTTPS 地址".into());
+    }
+    Ok(url)
+}
+
+fn open_browser(app: &AppHandle, url: &Url) -> AppResult<()> {
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|error| {
+            log::warn!(target: "nons::account", "browser_open_failed reason={error}");
+            "无法打开系统浏览器".to_owned()
+        })
 }
 
 #[tauri::command]
@@ -377,15 +393,12 @@ pub(crate) async fn nons_account_session(
     let Some(token) = read_token()? else {
         return Ok(None);
     };
-    let provider = pending_provider(&backend.store).or_else(|| stored_provider(&backend.store));
     match verify_user(&backend.cover_client, &token).await {
         Ok(Some(remote)) => {
-            let Some(provider) = provider else {
-                log::warn!(target: "nons::account", "session_without_provider");
+            let Some(user) = build_user(remote, pending_provider(&backend.store)) else {
                 delete_token();
                 return Ok(None);
             };
-            let user = build_user(remote, provider);
             if let Err(error) = store_user(&backend.store, &user) {
                 log::warn!(target: "nons::account", "session_store_failed reason={error}");
                 return Ok(Some(NonsAccountSession {
@@ -398,9 +411,6 @@ pub(crate) async fn nons_account_session(
             delete_token();
             if let Err(error) = backend.store.remove_setting(USER_KEY) {
                 log::warn!(target: "nons::account", "cached_user_cleanup_failed reason={error}");
-            }
-            if let Err(error) = backend.store.remove_setting(PROVIDER_KEY) {
-                log::warn!(target: "nons::account", "provider_cleanup_failed reason={error}");
             }
             Ok(None)
         }
@@ -417,85 +427,87 @@ pub(crate) async fn nons_auth_start(
     app: AppHandle,
     backend: State<'_, Backend>,
 ) -> AppResult<()> {
-    let csrf_response = backend
-        .cover_client
-        .get(format!("{API_BASE_URL}/v1/auth/oauth/csrf"))
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .await
-        .map_err(|error| {
-            crate::infrastructure::diagnostics::warn_error("nons_account.csrf", &error);
-            "无法连接 Nons 账号服务，请稍后重试".to_owned()
-        })?;
-    let csrf_status = csrf_response.status();
-    let cookie = csrf_cookie(&csrf_response);
-    let csrf_body = csrf_response.text().await.map_err(|error| {
-        crate::infrastructure::diagnostics::warn_error("nons_account.csrf_body", &error);
-        "读取登录服务响应失败".to_owned()
-    })?;
-    if !csrf_status.is_success() {
-        log::warn!(target: "nons::account", "csrf_rejected status={}", csrf_status.as_u16());
-        return Err(response_message(csrf_status, &csrf_body));
-    }
-    let csrf: CsrfResponse = serde_json::from_str(&csrf_body).map_err(|error| {
-        log::warn!(target: "nons::account", "csrf_decode_failed reason={error}");
-        "登录服务响应无效".to_owned()
-    })?;
-    if csrf.csrf_token.is_empty() || csrf.csrf_token.len() > 2048 {
-        return Err("登录服务返回的校验令牌无效".into());
-    }
-
-    let mut request = backend
-        .cover_client
-        .post(format!(
-            "{API_BASE_URL}/v1/auth/oauth/signin/{}",
-            provider.as_str()
-        ))
-        .header("X-Auth-Return-Redirect", "1")
-        .header(reqwest::header::ACCEPT, "application/json");
-    if !cookie.is_empty() {
-        request = request.header(reqwest::header::COOKIE, cookie);
-    }
-    let sign_in_response = request
-        .form(&[
-            ("csrfToken", csrf.csrf_token.as_str()),
-            ("callbackUrl", CALLBACK_URL),
-        ])
-        .send()
-        .await
-        .map_err(|error| {
-            crate::infrastructure::diagnostics::warn_error("nons_account.signin", &error);
-            "无法发起第三方登录，请稍后重试".to_owned()
-        })?;
-    let sign_in_status = sign_in_response.status();
-    let sign_in_body = sign_in_response.text().await.map_err(|error| {
-        crate::infrastructure::diagnostics::warn_error("nons_account.signin_body", &error);
-        "读取第三方登录响应失败".to_owned()
-    })?;
-    if !sign_in_status.is_success() {
-        log::warn!(target: "nons::account", "signin_rejected status={}", sign_in_status.as_u16());
-        return Err(response_message(sign_in_status, &sign_in_body));
-    }
-    let sign_in: SignInResponse = serde_json::from_str(&sign_in_body).map_err(|error| {
-        log::warn!(target: "nons::account", "signin_decode_failed reason={error}");
-        "第三方登录响应无效".to_owned()
-    })?;
-    let url = Url::parse(&sign_in.url).map_err(|error| {
-        log::warn!(target: "nons::account", "signin_url_invalid reason={error}");
-        "第三方登录地址无效".to_owned()
-    })?;
-    if url.scheme() != "https" || url.host_str().is_none() {
-        return Err("第三方登录地址不是安全的 HTTPS 地址".into());
-    }
+    let url = validate_browser_url(&format!(
+        "{API_BASE_URL}/v1/auth/oauth/start/{}",
+        provider.as_str()
+    ))?;
     backend
         .store
         .set_setting(PENDING_PROVIDER_KEY, provider.as_str())?;
-    app.opener()
-        .open_url(url.as_str(), None::<&str>)
+    open_browser(&app, &url)
+}
+
+#[tauri::command]
+pub(crate) async fn nons_auth_bind_start(
+    provider: NonsAccountProvider,
+    app: AppHandle,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
+    let token = required_token()?;
+    let response = backend
+        .cover_client
+        .post(format!("{API_BASE_URL}/v1/auth/bind/start"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({ "provider": provider.as_str() }))
+        .send()
+        .await
         .map_err(|error| {
-            log::warn!(target: "nons::account", "browser_open_failed reason={error}");
-            "无法打开系统浏览器".to_owned()
-        })
+            crate::infrastructure::diagnostics::warn_error("nons_account.bind", &error);
+            "无法连接 Nons 账号服务，请稍后重试".to_owned()
+        })?;
+    let status = response.status();
+    let body = response.text().await.map_err(|error| {
+        crate::infrastructure::diagnostics::warn_error("nons_account.bind_body", &error);
+        "读取绑定服务响应失败".to_owned()
+    })?;
+    if !status.is_success() {
+        log::warn!(target: "nons::account", "bind_rejected status={}", status.as_u16());
+        return Err(api_error(status, &body));
+    }
+    let result: UrlResponse = serde_json::from_str(&body).map_err(|error| {
+        log::warn!(target: "nons::account", "bind_decode_failed reason={error}");
+        "绑定服务响应无效".to_owned()
+    })?;
+    let url = validate_browser_url(&result.url)?;
+    backend
+        .store
+        .set_setting(PENDING_PROVIDER_KEY, provider.as_str())?;
+    open_browser(&app, &url)
+}
+
+#[tauri::command]
+pub(crate) async fn nons_auth_set_display_provider(
+    provider: NonsAccountProvider,
+    backend: State<'_, Backend>,
+) -> AppResult<NonsAccountSession> {
+    let token = required_token()?;
+    let response = backend
+        .cover_client
+        .patch(format!("{API_BASE_URL}/v1/auth/account/preferred-provider"))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({ "provider": provider.as_str() }))
+        .send()
+        .await
+        .map_err(|error| {
+            crate::infrastructure::diagnostics::warn_error("nons_account.preferred", &error);
+            "无法连接 Nons 账号服务，请稍后重试".to_owned()
+        })?;
+    let status = response.status();
+    let body = response.text().await.map_err(|error| {
+        crate::infrastructure::diagnostics::warn_error("nons_account.preferred_body", &error);
+        "读取账号资料响应失败".to_owned()
+    })?;
+    if !status.is_success() {
+        log::warn!(target: "nons::account", "preferred_rejected status={}", status.as_u16());
+        return Err(api_error(status, &body));
+    }
+    let envelope: UserEnvelope = serde_json::from_str(&body).map_err(|error| {
+        log::warn!(target: "nons::account", "preferred_decode_failed reason={error}");
+        "账号资料响应无效".to_owned()
+    })?;
+    let user = build_user(envelope.user, Some(provider)).ok_or("Nons 账号资料无效")?;
+    store_user(&backend.store, &user)?;
+    Ok(NonsAccountSession { user })
 }
 
 #[cfg(desktop)]
@@ -534,43 +546,49 @@ mod tests {
     fn callback_accepts_only_the_nons_auth_callback_shape() {
         let token = "a".repeat(64);
         assert!(matches!(
-            callback_token(&Url::parse(&format!("nons://auth/callback?token={token}")).unwrap()),
-            CallbackToken::Token(value) if value == token
+            callback_result(&Url::parse(&format!("nons://auth/callback?token={token}")).unwrap()),
+            CallbackResult::Token(value) if value == token
         ));
         assert!(matches!(
-            callback_token(&Url::parse("nons://auth/callback?error=denied").unwrap()),
-            CallbackToken::Invalid
+            callback_result(&Url::parse("nons://auth/callback?error=denied").unwrap()),
+            CallbackResult::Failure(_)
         ));
         assert!(matches!(
-            callback_token(&Url::parse("nons://auth/other?token=value").unwrap()),
-            CallbackToken::Ignore
+            callback_result(&Url::parse("nons://auth/other?token=value").unwrap()),
+            CallbackResult::Ignore
         ));
         assert!(matches!(
-            callback_token(&Url::parse("https://auth/callback?token=value").unwrap()),
-            CallbackToken::Ignore
+            callback_result(&Url::parse("https://auth/callback?token=value").unwrap()),
+            CallbackResult::Ignore
         ));
         assert!(matches!(
-            callback_token(&Url::parse("nons://auth/callback?token=").unwrap()),
-            CallbackToken::Invalid
+            callback_result(&Url::parse("nons://auth/callback?token=").unwrap()),
+            CallbackResult::Failure(_)
         ));
     }
 
     #[test]
-    fn remote_user_metadata_is_sanitized_for_display() {
+    fn remote_user_metadata_supports_bound_providers_and_safe_avatars() {
         let remote = RemoteUser {
             name: Some("  猫猫  ".into()),
             display_name: None,
             email: Some("owner@example.com".into()),
             image: Some("https://example.com/avatar.png".into()),
             avatar: None,
+            provider: Some(NonsAccountProvider::Google),
+            providers: vec![NonsAccountProvider::Google, NonsAccountProvider::Github],
         };
-        let user = build_user(remote, NonsAccountProvider::Github);
+        let user = build_user(remote, None).unwrap();
         assert_eq!(user.display_name, "猫猫");
         assert_eq!(
             user.avatar.as_deref(),
             Some("https://example.com/avatar.png")
         );
-        assert_eq!(user.provider, NonsAccountProvider::Github);
+        assert_eq!(user.provider, NonsAccountProvider::Google);
+        assert_eq!(
+            user.providers,
+            vec![NonsAccountProvider::Google, NonsAccountProvider::Github]
+        );
 
         let unsafe_avatar = RemoteUser {
             name: None,
@@ -578,6 +596,8 @@ mod tests {
             email: None,
             image: Some("javascript:alert(1)".into()),
             avatar: None,
+            provider: None,
+            providers: vec![],
         };
         assert_eq!(safe_avatar(&unsafe_avatar), None);
         assert_eq!(display_name(&unsafe_avatar), "Fallback");

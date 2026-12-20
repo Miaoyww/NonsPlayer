@@ -1270,6 +1270,8 @@ pub fn run() {
             telemetry::set_telemetry_enabled,
             nons_account::nons_account_session,
             nons_account::nons_auth_start,
+            nons_account::nons_auth_bind_start,
+            nons_account::nons_auth_set_display_provider,
             #[cfg(desktop)]
             updates::update_status,
             #[cfg(desktop)]
