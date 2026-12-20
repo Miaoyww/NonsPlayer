@@ -33,7 +33,6 @@ const providers: { id: NonsAccountProvider; label: string }[] = [
 const calendarLabels = {
   months: ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
   weekdays: ['日', '一', '二', '三', '四', '五', '六'],
-  totalCount: '过去一年共 {{count}} 次播放',
   legend: { less: '少', more: '多' }
 }
 
@@ -403,8 +402,7 @@ export function NonsAccountSettings() {
               <p className="mt-1 text-xs text-muted-foreground">过去一年的每日播放记录</p>
             </div>
             <p className="text-xs text-muted-foreground">
-              {calendarTotals.plays.toLocaleString('zh-CN')} 次播放 ·{' '}
-              {formatListeningDuration(calendarTotals.seconds)}
+              {`过去一年共 ${calendarTotals.plays} 次播放，累计 ${formatListeningDuration(calendarTotals.seconds)}`}
             </p>
           </div>
           <div className="mt-5 overflow-x-auto pb-1">
@@ -415,6 +413,7 @@ export function NonsAccountSettings() {
               theme={calendarTheme}
               weekStart={1}
               showWeekdayLabels={['mon', 'wed', 'fri']}
+              showTotalCount={false}
               blockSize={12}
               blockMargin={4}
               blockRadius={3}
