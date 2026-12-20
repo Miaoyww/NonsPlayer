@@ -25,6 +25,7 @@ import { BatchMenuButton, BatchToolbar, useTrackBatch } from '@/components/music
 import { Cover } from '@/components/music/cover'
 import { TrackList } from '@/components/music/track-list'
 import { InfiniteLoad } from '@/components/music/infinite-load'
+import { aggregateContainsTracks } from '@/features/aggregate/aggregate-library'
 
 export default function LocalPlaylistPage({
   collection: initial,
@@ -77,12 +78,18 @@ export default function LocalPlaylistPage({
   const selection = useTrackBatch(list.items)
   const player = usePlayer('index', 'queue')
   const currentKey = player.index === null ? undefined : player.queue[player.index]?.key
+  const containsCurrent = useCallback(async () => {
+    if (!currentKey) return false
+    const [included] = await aggregateContainsTracks(id, [currentKey])
+    return included === true
+  }, [currentKey, id, refresh, revision])
   const locate = usePlaylistLocate({
     tracks: list.items,
     more: list.more,
     busy: list.busy,
     currentKey,
     loadMore: list.loadMore,
+    contains: containsCurrent,
     onError,
     onNotice
   })

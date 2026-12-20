@@ -28,6 +28,7 @@ import { AggregateHeader } from './aggregate-header'
 import { PlaylistCard } from '@/features/library/playlist/playlist-card'
 import {
   aggregateCollection,
+  aggregateContainsTracks,
   allAggregateTracks,
   playAggregate,
   useAggregateLibrary,
@@ -174,12 +175,18 @@ export default function AggregatePage({
     const page = await list.loadMore()
     return page && { items: page.items.map((member) => member.track), more: page.more }
   }, [list.loadMore])
+  const containsCurrent = useCallback(async () => {
+    if (!currentKey) return false
+    const [included] = await aggregateContainsTracks(id, [currentKey])
+    return included === true
+  }, [currentKey, id, revision])
   const locate = usePlaylistLocate({
     tracks: trackItems,
     more: list.more,
     busy: list.busy,
     currentKey,
     loadMore: loadMoreTracks,
+    contains: containsCurrent,
     onError,
     onNotice
   })

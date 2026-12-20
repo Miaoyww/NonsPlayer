@@ -4,8 +4,17 @@ import { test } from 'node:test'
 import ts from 'typescript'
 import { runInNewContext } from './helpers/diagnostic-vm.mjs'
 
-function harness({ tracks, more, busy = false, currentKey, pages, notices = [] }) {
+function harness({
+  tracks,
+  more,
+  busy = false,
+  currentKey,
+  pages,
+  contains = async () => false,
+  notices = []
+}) {
   const slots = []
+  const effects = []
   let cursor = 0
   const requests = []
   const react = {
@@ -36,6 +45,17 @@ function harness({ tracks, more, busy = false, currentKey, pages, notices = [] }
       if (!previous || deps.some((value, item) => value !== previous.deps[item]))
         slots[index] = { deps, callback }
       return slots[index].callback
+    },
+    useEffect(factory, deps) {
+      const index = cursor++,
+        previous = slots[index]
+      if (!previous || deps.some((value, item) => value !== previous.deps[item])) {
+        previous?.cleanup?.()
+        slots[index] = { deps }
+        effects.push(() => {
+          slots[index].cleanup = factory()
+        })
+      }
     }
   }
   const exports = {}
@@ -64,20 +84,24 @@ function harness({ tracks, more, busy = false, currentKey, pages, notices = [] }
     requests,
     render() {
       cursor = 0
-      return exports.usePlaylistLocate({
+      const result = exports.usePlaylistLocate({
         tracks,
         more,
         busy,
         currentKey,
         loadMore,
+        contains,
         onError: (cause) => {
           throw cause
         },
         onNotice: (message) => notices.push(message)
       })
+      effects.splice(0).forEach((run) => run())
+      return result
     }
   }
 }
+const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 test('locating walks later pages and requests a scroll once the current key arrives', async () => {
   const tracks = [{ key: 'a' }, { key: 'c' }, { key: 'b' }]
@@ -88,8 +112,11 @@ test('locating walks later pages and requests a scroll once the current key arri
     pages: [
       { items: [tracks[1]], more: true },
       { items: [tracks[2]], more: false }
-    ]
+    ],
+    contains: async () => true
   })
+  assert.equal(app.render().visible, false)
+  await settle()
   assert.equal(app.render().visible, true)
   await app.render().onLocate()
   const result = app.render()
@@ -98,7 +125,24 @@ test('locating walks later pages and requests a scroll once the current key arri
   assert.equal(result.locating, false)
 })
 
-test('a playlist that ends without the current song hides the button and reports the absence', async () => {
+test('a song confirmed absent hides the locate button without scanning or notifying', async () => {
+  const notices = []
+  const app = harness({
+    tracks: [{ key: 'a' }],
+    more: true,
+    currentKey: 'z',
+    pages: [],
+    contains: async () => false,
+    notices
+  })
+  assert.equal(app.render().visible, false)
+  await settle()
+  assert.equal(app.render().visible, false)
+  assert.equal(app.requests.length, 0)
+  assert.equal(notices.length, 0)
+})
+
+test('a confirmed playlist that ends without the current song hides after scanning', async () => {
   const tracks = [{ key: 'a' }, { key: 'b' }]
   const notices = []
   const app = harness({
@@ -106,8 +150,11 @@ test('a playlist that ends without the current song hides the button and reports
     more: true,
     currentKey: 'z',
     pages: [{ items: [tracks[1]], more: false }],
+    contains: async () => true,
     notices
   })
+  app.render()
+  await settle()
   assert.equal(app.render().visible, true)
   await app.render().onLocate()
   assert.equal(app.render().visible, false)
@@ -122,8 +169,11 @@ test('a failed continuation keeps the locate button available for a retry', asyn
     more: true,
     currentKey: 'b',
     pages: [undefined],
+    contains: async () => true,
     notices
   })
+  app.render()
+  await settle()
   await app.render().onLocate()
   const result = app.render()
   assert.equal(result.visible, true)

@@ -102,7 +102,8 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
   const [removing, setRemoving] = useState(false)
   const [description, setDescription] = useState<string>()
   const player = usePlayer('index', 'queue')
-  const currentKey = player.index === null ? undefined : player.queue[player.index]?.key
+  const current = player.index === null ? undefined : player.queue[player.index]
+  const currentKey = current?.key
   const selection = useTrackBatch(tracks)
   const { statuses } = useMusicSources()
   const active = useRef(false)
@@ -247,12 +248,23 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
     }
   }, [load, reference, onError])
   const toggleBatch = () => (selection.active ? selection.exit() : selection.enter())
+  const containsCurrent = useCallback(async () => {
+    const currentReference = current ? onlineReference(current) : null
+    if (!currentReference || currentReference.source !== reference.source) return false
+    const [included] = await musicClient.playlistContains(
+      reference.source,
+      { source: reference.source, kind: 'playlist', id: reference.id },
+      [currentReference]
+    )
+    return included === true
+  }, [current, reference.id, reference.source])
   const locate = usePlaylistLocate({
     tracks,
     more: query.current.more,
     busy,
     currentKey,
     loadMore: load,
+    contains: containsCurrent,
     onError,
     onNotice
   })
