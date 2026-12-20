@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-20
+
+![NonsPlayer v1.13.0 账号同步与 Linux 体验更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.13.0/docs/release-assets/header.png)
+
+NonsPlayer 1.13.0 账号同步与 Linux 体验更新。本次 Release 提供 **Windows x64、Linux x64** 构建附件：Windows 提供 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb。
+
 ### 新功能
 
 - 新增 Nons 账号：可在设置 → Nons 账号中使用 Google 或 Github 登录，为同一账号绑定两个平台并切换当前显示的资料。
