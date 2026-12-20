@@ -251,7 +251,7 @@ export function NonsAccountSettings() {
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-xl font-bold">{user.displayName}</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Nons 账号 · 当前显示 {user.provider === 'google' ? 'Google' : 'Github'} 资料
+              当前显示 {user.provider === 'google' ? 'Google' : 'Github'} 资料
             </p>
           </div>
           <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()}>
