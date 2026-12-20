@@ -95,6 +95,54 @@ fn cloud_sync_sanitizes_local_paths_and_restores_portable_tracks() {
     assert_eq!(first_count, 2);
 }
 #[test]
+fn cloud_sync_canonicalizes_legacy_track_fields() {
+    let dir = TestDir::new();
+    let store = Store::open(&dir.0.join("legacy.sqlite")).unwrap();
+    let legacy = serde_json::json!({
+        "key": "netease:legacy",
+        "title": "旧曲目",
+        "aliases": [],
+        "artist": "歌手",
+        "artists": [{ "id": "7", "name": "歌手" }],
+        "album": "专辑",
+        "albumId": "legacy-album",
+        "durationMs": 1000,
+        "cover": { "original": "", "small": "", "normal": "", "large": "", "exlarge": "" },
+        "source": {
+            "kind": "online",
+            "track": {
+                "reference": { "source": "netease", "kind": "track", "id": "legacy" },
+                "title": "旧曲目",
+                "aliases": [],
+                "artist": "歌手",
+                "artists": [],
+                "album": "专辑",
+                "albumReference": null,
+                "durationMs": 1000,
+                "cover": { "original": "", "small": "", "normal": "", "large": "", "exlarge": "" },
+                "associations": []
+            }
+        }
+    });
+    {
+        let db = store.0.lock().unwrap();
+        db.execute(
+            "INSERT INTO local_playlists(id,name,playlist_type,sync_id) VALUES(1,'旧歌单','aggregate','legacy-sync-id-123456')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO local_playlist_tracks(playlist_id,key,position,manual,remote,excluded,value) VALUES(1,'netease:legacy',0,1,0,0,?1)",
+            [legacy.to_string()],
+        )
+        .unwrap();
+    }
+    let (_, snapshot) = sync_snapshot(&store).unwrap();
+    let track = &snapshot[0].tracks[0];
+    assert!(track.get("albumId").is_none());
+    assert!(track["artists"][0].get("id").is_none());
+}
+#[test]
 fn membership_detects_visible_members_and_ignores_excluded_tracks() {
     let dir = TestDir::new();
     let store = Store::open(&dir.0.join("library.sqlite")).unwrap();

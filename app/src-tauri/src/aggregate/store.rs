@@ -650,8 +650,8 @@ pub(crate) fn sync_snapshot(store: &Store) -> AppResult<(i64, Vec<SyncPlaylist>)
             .map_err(|e| e.to_string())?;
         let mut values = Vec::with_capacity(tracks.len());
         for raw in tracks {
-            let mut value: serde_json::Value =
-                serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            let track: Track = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            let mut value = serde_json::to_value(&track).map_err(|e| e.to_string())?;
             sanitize_cloud_value(&mut value);
             values.push(value);
         }
