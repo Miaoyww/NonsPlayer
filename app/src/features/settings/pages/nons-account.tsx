@@ -6,7 +6,7 @@ export function NonsAccountPage() {
   const { status } = useNonsAccount()
   if (status === 'loading') return null
   return (
-    <div className="nons-account-page">
+    <div className={`nons-account-page ${status === 'anonymous' ? 'nons-account-login-page' : ''}`}>
       {status === 'authenticated' ? <NonsAccountSettings /> : <NonsLoginCard />}
     </div>
   )

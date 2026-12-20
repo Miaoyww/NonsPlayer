@@ -80,6 +80,13 @@ pub struct ReadPage {
     pub items: Vec<Member>,
     pub more: bool,
 }
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SyncPlaylist {
+    pub id: String,
+    pub name: String,
+    pub tracks: Vec<serde_json::Value>,
+}
 #[derive(Deserialize)]
 #[serde(
     tag = "operation",
@@ -310,13 +317,14 @@ fn create(db: &Connection, value: &str, playlist_type: PlaylistType) -> AppResul
         return Err("最多创建 200 个歌单".into());
     }
     db.execute(
-        "INSERT INTO local_playlists(name,playlist_type) VALUES(?1,?2)",
+        "INSERT INTO local_playlists(name,playlist_type,sync_id) VALUES(?1,?2,?3)",
         params![
             name(value)?,
             match playlist_type {
                 PlaylistType::Local => "local",
                 PlaylistType::Aggregate => "aggregate",
-            }
+            },
+            uuid::Uuid::new_v4().to_string(),
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -548,4 +556,219 @@ pub(crate) fn apply_checked(
     validate()?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(id)
+}
+
+fn clean_cover_url(value: &str) -> String {
+    if value.starts_with("https://") || value.starts_with("http://") {
+        value.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn sanitize_cover(value: &mut serde_json::Value) {
+    let Some(cover) = value.as_object_mut() else {
+        return;
+    };
+    for key in ["original", "small", "normal", "large", "exlarge"] {
+        if let Some(url) = cover
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+        {
+            cover.insert(key.to_string(), clean_cover_url(&url).into());
+        }
+    }
+}
+
+fn sanitize_cloud_value(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(object) => {
+            for (key, child) in object.iter_mut() {
+                if key == "cover" {
+                    sanitize_cover(child);
+                } else {
+                    sanitize_cloud_value(child);
+                }
+            }
+            if let Some(source) = object
+                .get_mut("source")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                if source.get("kind").and_then(serde_json::Value::as_str) == Some("local") {
+                    source.insert("path".into(), "".into());
+                    source.remove("cue");
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                sanitize_cloud_value(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn sync_snapshot(store: &Store) -> AppResult<(i64, Vec<SyncPlaylist>)> {
+    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let modified_at: i64 = db
+        .query_row(
+            "SELECT playlists_modified_at FROM account_sync_state WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = db
+        .prepare(
+            "SELECT CAST(id AS TEXT),name,sync_id FROM local_playlists WHERE playlist_type='aggregate' ORDER BY id",
+        )
+        .map_err(|e| e.to_string())?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut playlists = Vec::with_capacity(rows.len());
+    for (local_id, name, sync_id) in rows {
+        let Some(sync_id) = sync_id.filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        let tracks = db
+            .prepare(
+                "SELECT value FROM local_playlist_tracks WHERE playlist_id=?1 AND excluded=0 ORDER BY position,key",
+            )
+            .map_err(|e| e.to_string())?
+            .query_map([&local_id], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut values = Vec::with_capacity(tracks.len());
+        for raw in tracks {
+            let mut value: serde_json::Value =
+                serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            sanitize_cloud_value(&mut value);
+            values.push(value);
+        }
+        playlists.push(SyncPlaylist {
+            id: sync_id,
+            name,
+            tracks: values,
+        });
+    }
+    Ok((modified_at, playlists))
+}
+
+pub(crate) fn apply_sync_snapshot(
+    store: &Store,
+    updated_at: i64,
+    playlists: &[SyncPlaylist],
+) -> AppResult<()> {
+    let mut db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let mut retained = HashSet::new();
+    for playlist in playlists {
+        if playlist.tracks.len() > MAX_TRACKS {
+            return Err("云歌单超过 10000 首，未应用同步".into());
+        }
+        retained.insert(playlist.id.as_str());
+        let existing = tx
+            .query_row(
+                "SELECT id FROM local_playlists WHERE sync_id=?1 LIMIT 1",
+                [&playlist.id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let local_id = if let Some(id) = existing {
+            if read_playlist_type(&tx, &id.to_string())? != PlaylistType::Aggregate {
+                return Err("云歌单与本地歌单类型冲突".into());
+            }
+            tx.execute(
+                "UPDATE local_playlists SET name=?1 WHERE id=?2",
+                params![name(&playlist.name)?, id],
+            )
+            .map_err(|e| e.to_string())?;
+            id.to_string()
+        } else {
+            tx.execute(
+                "INSERT INTO local_playlists(name,playlist_type,sync_id) VALUES(?1,'aggregate',?2)",
+                params![name(&playlist.name)?, playlist.id],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.last_insert_rowid().to_string()
+        };
+        tx.execute(
+            "DELETE FROM local_playlist_tracks WHERE playlist_id=?1",
+            [&local_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let mut position = 0_i64;
+        for value in &playlist.tracks {
+            let track: Track = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            let stored_value = match &track.source {
+                TrackSource::Local { .. } => {
+                    let Some(existing) = tx
+                        .query_row(
+                            "SELECT value FROM tracks WHERE key=?1 AND source='local'",
+                            [&track.key],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .optional()
+                        .map_err(|e| e.to_string())?
+                    else {
+                        continue;
+                    };
+                    existing
+                }
+                TrackSource::Online { .. } => {
+                    Store::save_tracks_in(&tx, std::slice::from_ref(&track))?;
+                    serde_json::to_string(&track).map_err(|e| e.to_string())?
+                }
+            };
+            tx.execute(
+                "INSERT INTO local_playlist_tracks(playlist_id,key,position,manual,remote,excluded,value) VALUES(?1,?2,?3,1,0,0,?4)",
+                params![local_id, track.key, position, stored_value],
+            )
+            .map_err(|e| e.to_string())?;
+            position += 1;
+        }
+    }
+    let aggregate_rows = tx
+        .prepare("SELECT id,sync_id FROM local_playlists WHERE playlist_type='aggregate'")
+        .map_err(|e| e.to_string())?
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    for (id, sync_id) in aggregate_rows {
+        if sync_id
+            .as_deref()
+            .is_some_and(|value| retained.contains(value))
+        {
+            continue;
+        }
+        tx.execute(
+            "DELETE FROM local_playlist_tracks WHERE playlist_id=?1",
+            [id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM aggregate_links WHERE playlist_id=?1", [id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM local_playlists WHERE id=?1", [id])
+            .map_err(|e| e.to_string())?;
+    }
+    tx.execute(
+        "UPDATE account_sync_state SET playlists_modified_at=?1,synced_playlists_at=?1 WHERE id=1",
+        [updated_at],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
 }

@@ -49,7 +49,7 @@ function messageOf(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
-async function refreshNonsAccount(showLoading = false) {
+export async function refreshNonsAccount(showLoading = false) {
   if (!isTauri()) {
     publish({ status: 'anonymous', user: null })
     return

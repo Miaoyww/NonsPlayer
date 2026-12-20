@@ -43,6 +43,7 @@
     "lucide-react": "^1.48.0",
     "motion": "^14.9.0",
     "react": "^19.1.0",
+    "react-activity-calendar": "^3.2.7",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",

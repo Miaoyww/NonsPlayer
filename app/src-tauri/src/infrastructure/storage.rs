@@ -114,6 +114,14 @@ impl Store {
             );
             CREATE TABLE IF NOT EXISTS local_playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, playlist_type TEXT NOT NULL DEFAULT 'aggregate');
             CREATE TABLE IF NOT EXISTS local_playlist_tracks (playlist_id INTEGER NOT NULL, key TEXT NOT NULL, position INTEGER NOT NULL, manual INTEGER NOT NULL DEFAULT 1, remote INTEGER NOT NULL DEFAULT 0, excluded INTEGER NOT NULL DEFAULT 0, value TEXT NOT NULL, PRIMARY KEY(playlist_id,key));
+            CREATE TABLE IF NOT EXISTS account_sync_state (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                playlists_modified_at INTEGER NOT NULL DEFAULT 0,
+                listening_modified_at INTEGER NOT NULL DEFAULT 0,
+                synced_playlists_at INTEGER NOT NULL DEFAULT 0,
+                synced_listening_at INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT OR IGNORE INTO account_sync_state(id) VALUES(1);
             CREATE TABLE IF NOT EXISTS local_mv_links (track_key TEXT PRIMARY KEY, path TEXT NOT NULL, offset_ms INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS mv_links (track_key TEXT PRIMARY KEY, source TEXT NOT NULL, mv_id TEXT NOT NULL, title TEXT NOT NULL, offset_ms INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS saved_mvs (source TEXT NOT NULL, mv_id TEXT NOT NULL, path TEXT NOT NULL, bytes INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(source,mv_id));
@@ -139,6 +147,61 @@ impl Store {
                 )
                 .map_err(|e| e.to_string())?;
         }
+        if !has_column(&connection, "local_playlists", "sync_id").map_err(|e| e.to_string())? {
+            connection
+                .execute("ALTER TABLE local_playlists ADD COLUMN sync_id TEXT", [])
+                .map_err(|e| e.to_string())?;
+        }
+        {
+            let missing = connection
+                .prepare("SELECT id FROM local_playlists WHERE sync_id IS NULL OR sync_id=''")
+                .map_err(|e| e.to_string())?
+                .query_map([], |row| row.get::<_, i64>(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            for id in missing {
+                connection
+                    .execute(
+                        "UPDATE local_playlists SET sync_id=?1 WHERE id=?2",
+                        params![uuid::Uuid::new_v4().to_string(), id],
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        connection
+            .execute_batch(
+                "CREATE UNIQUE INDEX IF NOT EXISTS local_playlists_sync_id ON local_playlists(sync_id);
+                 CREATE TRIGGER IF NOT EXISTS account_sync_playlists_insert AFTER INSERT ON local_playlists
+                 WHEN NEW.playlist_type='aggregate'
+                 BEGIN UPDATE account_sync_state SET playlists_modified_at=MAX(playlists_modified_at,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)) WHERE id=1; END;
+                 CREATE TRIGGER IF NOT EXISTS account_sync_playlists_update AFTER UPDATE ON local_playlists
+                 WHEN NEW.playlist_type='aggregate' OR OLD.playlist_type='aggregate'
+                 BEGIN UPDATE account_sync_state SET playlists_modified_at=MAX(playlists_modified_at,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)) WHERE id=1; END;
+                 CREATE TRIGGER IF NOT EXISTS account_sync_playlists_delete AFTER DELETE ON local_playlists
+                 WHEN OLD.playlist_type='aggregate'
+                 BEGIN UPDATE account_sync_state SET playlists_modified_at=MAX(playlists_modified_at,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)) WHERE id=1; END;
+                 CREATE TRIGGER IF NOT EXISTS account_sync_playlist_tracks_insert AFTER INSERT ON local_playlist_tracks
+                 WHEN EXISTS(SELECT 1 FROM local_playlists WHERE id=NEW.playlist_id AND playlist_type='aggregate')
+                 BEGIN UPDATE account_sync_state SET playlists_modified_at=MAX(playlists_modified_at,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)) WHERE id=1; END;
+                 CREATE TRIGGER IF NOT EXISTS account_sync_playlist_tracks_update AFTER UPDATE ON local_playlist_tracks
+                 WHEN EXISTS(SELECT 1 FROM local_playlists WHERE id=NEW.playlist_id AND playlist_type='aggregate')
+                 BEGIN UPDATE account_sync_state SET playlists_modified_at=MAX(playlists_modified_at,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)) WHERE id=1; END;
+                 CREATE TRIGGER IF NOT EXISTS account_sync_playlist_tracks_delete AFTER DELETE ON local_playlist_tracks
+                 WHEN EXISTS(SELECT 1 FROM local_playlists WHERE id=OLD.playlist_id AND playlist_type='aggregate')
+                 BEGIN UPDATE account_sync_state SET playlists_modified_at=MAX(playlists_modified_at,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)) WHERE id=1; END;
+                 CREATE TRIGGER IF NOT EXISTS account_sync_playback_insert AFTER INSERT ON playback_history
+                 BEGIN UPDATE account_sync_state SET listening_modified_at=MAX(listening_modified_at,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)) WHERE id=1; END;
+                 CREATE TRIGGER IF NOT EXISTS account_sync_listening_insert AFTER INSERT ON listening_days
+                 BEGIN UPDATE account_sync_state SET listening_modified_at=MAX(listening_modified_at,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)) WHERE id=1; END;
+                 CREATE TRIGGER IF NOT EXISTS account_sync_listening_update AFTER UPDATE ON listening_days
+                 BEGIN UPDATE account_sync_state SET listening_modified_at=MAX(listening_modified_at,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)) WHERE id=1; END;
+                 UPDATE account_sync_state SET
+                   playlists_modified_at=CASE WHEN playlists_modified_at=0 AND EXISTS(SELECT 1 FROM local_playlists WHERE playlist_type='aggregate') THEN CAST((julianday('now')-2440587.5)*86400000 AS INTEGER) ELSE playlists_modified_at END,
+                   listening_modified_at=CASE WHEN listening_modified_at=0 AND (EXISTS(SELECT 1 FROM playback_history) OR EXISTS(SELECT 1 FROM listening_days WHERE seconds>0)) THEN CAST((julianday('now')-2440587.5)*86400000 AS INTEGER) ELSE listening_modified_at END
+                 WHERE id=1;",
+            )
+            .map_err(|e| e.to_string())?;
         if !has_column(&connection, "local_mv_links", "offset_ms").map_err(|e| e.to_string())? {
             connection
                 .execute(

@@ -105,7 +105,7 @@ fn emit_error(app: &AppHandle, message: impl Into<String>) {
     );
 }
 
-fn api_error(status: reqwest::StatusCode, body: &str) -> String {
+pub(super) fn api_error(status: reqwest::StatusCode, body: &str) -> String {
     let code = serde_json::from_str::<ApiError>(body)
         .ok()
         .map(|value| value.error.trim().chars().take(120).collect::<String>())
@@ -141,7 +141,7 @@ fn read_token() -> AppResult<Option<String>> {
     }
 }
 
-fn required_token() -> AppResult<String> {
+pub(super) fn required_token() -> AppResult<String> {
     read_token()?.ok_or_else(|| "请先登录 Nons 账号".to_owned())
 }
 

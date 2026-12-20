@@ -15,6 +15,7 @@ use tauri::{Manager, State};
 mod cover_export;
 mod extension_store;
 mod nons_account;
+mod nons_sync;
 mod telemetry;
 #[cfg(desktop)]
 mod updates;
@@ -1272,6 +1273,7 @@ pub fn run() {
             nons_account::nons_auth_start,
             nons_account::nons_auth_bind_start,
             nons_account::nons_auth_set_display_provider,
+            nons_sync::account_sync,
             #[cfg(desktop)]
             updates::update_status,
             #[cfg(desktop)]

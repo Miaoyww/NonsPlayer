@@ -134,8 +134,25 @@
   flex: none;
 }
 .nons-account-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+}
+.nons-account-login-page {
   display: grid;
   min-height: calc(85dvh - 5rem);
   place-items: center;
   padding-block: 1.5rem;
+}
+.nons-account-playlists {
+  display: flex;
+  gap: 16px;
+  padding-bottom: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.nons-account-playlists > * {
+  width: 160px;
+  flex: 0 0 160px;
 }

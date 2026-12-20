@@ -19,6 +19,7 @@ import { hasCompletedWelcome, openWelcomeEvent } from '@/features/onboarding/wel
 import { useEffect } from 'react'
 import { CloseBehaviorDialog } from '@/features/settings/general/close-behavior-dialog'
 import { NonsAccountProvider } from '@/features/account/nons-account-store'
+import { NonsSyncProvider } from '@/features/account/nons-sync-store'
 
 function App() {
   const [welcomeOpen, setWelcomeOpen] = useState(() => !hasCompletedWelcome())
@@ -47,56 +48,60 @@ function App() {
         <CloseBehaviorDialog />
         {isAndroid() && <AndroidMediaLyrics />}
         <NonsAccountProvider>
-          <AccountProvider>
-            <MusicOptionsProvider>
-              <AggregateLibraryProvider>
-                <MusicNavigationProvider>
-                  <PluginProvider>
-                    <DownloadProvider>
-                      <div
-                        className={`app-shell relative flex h-dvh flex-col overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell' : 'bg-background'} ${nowPlaying ? 'now-playing' : ''}`}
-                      >
-                        {welcomeOpen ? (
-                          <>
-                            <WelcomeTitlebar />
-                            <WelcomePage onComplete={completeWelcome} />
-                          </>
-                        ) : (
-                          <>
-                            {isAndroid() ? (
-                              <AndroidTitlebar playerMode={nowPlaying} />
-                            ) : (
-                              <Titlebar
-                                playerMode={nowPlaying}
-                                onBack={() => setNowPlaying(false)}
+          <NonsSyncProvider>
+            <AccountProvider>
+              <MusicOptionsProvider>
+                <AggregateLibraryProvider>
+                  <MusicNavigationProvider>
+                    <PluginProvider>
+                      <DownloadProvider>
+                        <div
+                          className={`app-shell relative flex h-dvh flex-col overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell' : 'bg-background'} ${nowPlaying ? 'now-playing' : ''}`}
+                        >
+                          {welcomeOpen ? (
+                            <>
+                              <WelcomeTitlebar />
+                              <WelcomePage onComplete={completeWelcome} />
+                            </>
+                          ) : (
+                            <>
+                              {isAndroid() ? (
+                                <AndroidTitlebar playerMode={nowPlaying} />
+                              ) : (
+                                <Titlebar
+                                  playerMode={nowPlaying}
+                                  onBack={() => setNowPlaying(false)}
+                                />
+                              )}
+                              <MusicWorkspace
+                                nowPlaying={nowPlaying}
+                                playerVisible={playerPhase !== 'closed'}
+                                onNowPlayingChange={setNowPlaying}
+                                onPlayerExitComplete={() =>
+                                  setPlayerPhase((phase) =>
+                                    phase === 'closing' ? 'closed' : phase
+                                  )
+                                }
                               />
-                            )}
-                            <MusicWorkspace
-                              nowPlaying={nowPlaying}
-                              playerVisible={playerPhase !== 'closed'}
-                              onNowPlayingChange={setNowPlaying}
-                              onPlayerExitComplete={() =>
-                                setPlayerPhase((phase) => (phase === 'closing' ? 'closed' : phase))
-                              }
-                            />
-                            <div
-                              className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
-                              aria-hidden={playerPhase !== 'closed'}
-                              style={{
-                                visibility: playerPhase !== 'closed' ? 'hidden' : undefined
-                              }}
-                            >
-                              <PluginSlot name="main.overlay" />
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </DownloadProvider>
-                  </PluginProvider>
-                </MusicNavigationProvider>
-              </AggregateLibraryProvider>
-            </MusicOptionsProvider>
-          </AccountProvider>
+                              <div
+                                className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
+                                aria-hidden={playerPhase !== 'closed'}
+                                style={{
+                                  visibility: playerPhase !== 'closed' ? 'hidden' : undefined
+                                }}
+                              >
+                                <PluginSlot name="main.overlay" />
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </DownloadProvider>
+                    </PluginProvider>
+                  </MusicNavigationProvider>
+                </AggregateLibraryProvider>
+              </MusicOptionsProvider>
+            </AccountProvider>
+          </NonsSyncProvider>
         </NonsAccountProvider>
       </UpdateProvider>
     </MotionConfig>

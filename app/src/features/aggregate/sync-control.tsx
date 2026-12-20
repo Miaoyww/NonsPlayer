@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { nativeCall, errorText } from '@/lib/player'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { useAggregateLibrary, type SyncProgress } from './aggregate-library'
+import { refreshNonsSync } from '@/features/account/nons-sync-store'
 
 export function usePlaylistSync(id: string, automatic = false) {
   const [progress, setProgress] = useState<SyncProgress>()
@@ -51,6 +52,7 @@ export function usePlaylistSync(id: string, automatic = false) {
         if (!value.running) {
           setError(value.error ?? undefined)
           await reload()
+          void refreshNonsSync()
         } else timer = setTimeout(poll, 750)
       } catch (cause) {
         if (!disposed) {

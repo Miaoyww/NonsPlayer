@@ -5,8 +5,8 @@ pub(crate) mod sync;
 mod tests;
 use crate::{model::AppResult, Backend};
 pub(crate) use store::{
-    contains, create_local, initialize, local_tracks, playlist, playlist_type, playlists, tracks,
-    write, Playlist, PlaylistType, ReadPage, Write,
+    apply_sync_snapshot, contains, create_local, initialize, local_tracks, playlist, playlist_type,
+    playlists, sync_snapshot, tracks, write, Playlist, PlaylistType, ReadPage, SyncPlaylist, Write,
 };
 pub(crate) use sync::SyncJobs;
 use tauri::{Emitter, State};

@@ -28,6 +28,73 @@ fn keys(store: &Store, id: &str) -> Vec<String> {
         .collect()
 }
 #[test]
+fn cloud_sync_sanitizes_local_paths_and_restores_portable_tracks() {
+    let first_dir = TestDir::new();
+    let first = Store::open(&first_dir.0.join("first.sqlite")).unwrap();
+    let online = song(1);
+    let mut local = song(2);
+    local.key = "local:cloud-test".into();
+    local.cover = "C:/private/cover.jpg".into();
+    local.source = TrackSource::Local {
+        path: "C:/private/song.flac".into(),
+        netease_id: Some(7),
+        cue: Some(nons_music_adapter_sdk::queue::CueTrack {
+            sheet_path: "C:/private/sheet.cue".into(),
+            track_number: 1,
+            start_ms: 0,
+            end_ms: 1000,
+        }),
+    };
+    first.save_tracks(&[online.clone(), local.clone()]).unwrap();
+    let id = write(
+        &first,
+        &Write::Create {
+            name: "云同步".into(),
+            keys: vec![online.key.clone(), local.key.clone()],
+        },
+    )
+    .unwrap();
+    let (modified_at, snapshot) = sync_snapshot(&first).unwrap();
+    assert!(modified_at > 0);
+    let cloud_tracks = &snapshot[0].tracks;
+    assert_eq!(cloud_tracks.len(), 2);
+    let local_json = &cloud_tracks[1];
+    assert_eq!(local_json["source"]["path"], "");
+    assert!(local_json["source"].get("cue").is_none());
+    assert_eq!(local_json["cover"]["original"], "");
+
+    let second_dir = TestDir::new();
+    let second = Store::open(&second_dir.0.join("second.sqlite")).unwrap();
+    apply_sync_snapshot(&second, 123456, &snapshot).unwrap();
+    let restored = playlists(&second).unwrap();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].name, "云同步");
+    assert_eq!(restored[0].track_count, 1);
+    assert_eq!(keys(&second, &restored[0].id), vec![online.key.clone()]);
+    let state: (i64, i64) = second
+        .0
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT playlists_modified_at,synced_playlists_at FROM account_sync_state WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(state, (123456, 123456));
+    let first_count: i64 = first
+        .0
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM local_playlist_tracks WHERE playlist_id=?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(first_count, 2);
+}
+#[test]
 fn membership_detects_visible_members_and_ignores_excluded_tracks() {
     let dir = TestDir::new();
     let store = Store::open(&dir.0.join("library.sqlite")).unwrap();

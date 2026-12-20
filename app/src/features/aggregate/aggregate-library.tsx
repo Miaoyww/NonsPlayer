@@ -19,6 +19,7 @@ import {
 import { musicClient } from '@/features/music/client'
 import type { AccountRef, EntityRef } from '@/features/music/types'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
+import { refreshNonsSync } from '@/features/account/nons-sync-store'
 
 export interface AggregatePlaylist {
   id: string
@@ -202,6 +203,7 @@ export function useAggregateReplacement() {
 }
 export async function writeAggregate(request: AggregateWrite) {
   const id = await nativeCall<string>('aggregate_write', { request })
+  void refreshNonsSync()
   return id
 }
 export async function aggregateContainsTracks(id: string, keys: string[]) {
