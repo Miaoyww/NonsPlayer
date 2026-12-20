@@ -627,11 +627,7 @@ export function AdaptersPage() {
                 {loadError && <ErrorNotice error={loadError} />}
                 {accountSource === row.key && account && (
                   <div className="mt-4">
-                    <AdapterLoginCard
-                      adapter={account}
-                      onChanged={refreshAccounts}
-                      startLogin={false}
-                    />
+                    <AdapterLoginCard adapter={account} onChanged={refreshAccounts} />
                   </div>
                 )}
               </div>

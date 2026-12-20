@@ -63,9 +63,16 @@ const base = {
   'react/jsx-runtime': jsx,
   '@tauri-apps/api/core': { isTauri: () => true },
   'lucide-react': Object.fromEntries(
-    ['Check', 'ChevronRight', 'QrCode', 'RefreshCw', 'UserPlus', 'LogOut', 'ArrowRight'].map(
-      (name) => [name, () => null]
-    )
+    [
+      'Check',
+      'ChevronRight',
+      'QrCode',
+      'RefreshCw',
+      'UserPlus',
+      'LogOut',
+      'PowerOff',
+      'ArrowRight'
+    ].map((name) => [name, () => null])
   ),
   '@/components/music/action-button': { ActionButton: button },
   '@/components/music/music-page': {
@@ -165,7 +172,7 @@ test('aggregate login switches adapters, discards old QR and poll responses, and
   })
 })
 
-test('add-account route generates login even when the adapter already has a selected account', async () => {
+test('logged-in platform shows the connected hint and does not start another login', async () => {
   await withDom(async (root) => {
     const requests = []
     const adapters = [
@@ -205,9 +212,9 @@ test('add-account route generates login even when the adapter already has a sele
       { setTimeout, clearTimeout }
     ).default
     await act(async () => root.render(React.createElement(Page)))
-    assert.equal(requests[0].source, 'other')
-    assert.equal(requests[0].request.operation, 'beginLogin')
-    assert.ok(document.querySelector('[alt="Other登录二维码"]'))
+    assert.equal(requests.length, 0)
+    assert.equal(document.querySelector('[alt="Other登录二维码"]'), null)
+    assert.match(document.body.textContent, /当前平台已登录/)
   })
 })
 
@@ -289,7 +296,7 @@ test('login switches source only after success and exposes a persisted-account s
     )
     assert.deepEqual(switches, [{ source: 'other', intent: 1 }])
     assert.match(document.querySelector('[role="alert"]').textContent, /登录成功，切换来源失败/)
-    assert.match(document.body.textContent, /使用此来源/)
+    assert.match(document.body.textContent, /当前平台已登录/)
   })
 })
 
@@ -379,9 +386,10 @@ test('account menu and signed-out trigger navigate to the aggregate page without
 })
 
 test('source-only adapter login manages its account without switching personal pages', async () => {
-  await withDom(async (root) => {
+  await withDom(async (root, dom) => {
     let switches = 0,
-      intents = 0
+      intents = 0,
+      changes = 0
     const timers = new Map()
     let timerId = 0
     const { AdapterLoginCard } = load(
@@ -405,7 +413,12 @@ test('source-only adapter login manages its account without switching personal p
                     type: 'challenge',
                     data: { key: 'qr', image: 'data:image/png;base64,dGVzdA==' }
                   }
-                : { type: 'progress', data: { code: 803, message: '登录成功' } },
+                : request.operation === 'logout'
+                  ? {
+                      type: 'logout',
+                      data: { localCleared: true, localError: null, remoteError: null }
+                    }
+                  : { type: 'progress', data: { code: 803, message: '登录成功' } },
             cancelLogin: async () => {}
           }
         }
@@ -428,10 +441,9 @@ test('source-only adapter login manages its account without switching personal p
       enabled: true,
       current: null
     }
+    const onChanged = () => changes++
     await act(async () =>
-      root.render(
-        React.createElement(AdapterLoginCard, { adapter, startLogin: true, onChanged() {} })
-      )
+      root.render(React.createElement(AdapterLoginCard, { adapter, onChanged }))
     )
     assert.equal(timers.size, 1)
     await act(async () => {
@@ -441,11 +453,18 @@ test('source-only adapter login manages its account without switching personal p
     assert.equal(switches, 0)
     adapter.current = { reference: { source: 'audio', id: 'user' }, displayName: 'User' }
     await act(async () =>
-      root.render(
-        React.createElement(AdapterLoginCard, { adapter, startLogin: false, onChanged() {} })
-      )
+      root.render(React.createElement(AdapterLoginCard, { adapter, onChanged }))
     )
     assert.doesNotMatch(document.body.textContent, /使用此来源/)
-    assert.match(document.body.textContent, /退出账号/)
+    assert.match(document.body.textContent, /当前平台已登录/)
+    const logout = [...document.querySelectorAll('button')].find(
+      (item) => item.getAttribute('aria-label') === '退出账号'
+    )
+    assert.ok(logout)
+    const changesBeforeLogout = changes
+    await act(async () =>
+      logout.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+    )
+    assert.equal(changes, changesBeforeLogout + 1)
   })
 })

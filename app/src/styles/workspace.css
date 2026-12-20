@@ -69,6 +69,11 @@
   padding: var(--music-page-top) var(--music-page-inline) var(--music-page-bottom);
   margin-top: -48px;
 }
+.music-page.account-login-page {
+  display: flex;
+  flex-direction: column;
+  overflow-y: hidden;
+}
 .search-empty {
   min-height: 300px;
   display: flex;
