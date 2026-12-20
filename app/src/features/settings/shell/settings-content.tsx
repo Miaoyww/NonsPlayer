@@ -8,6 +8,7 @@ import { AdaptersPage } from '../pages/adapters'
 import { PluginsPage } from '../pages/plugins'
 import { ShortcutsPage } from '../pages/shortcuts'
 import { AboutPage } from '../pages/about'
+import { NonsAccountPage } from '../pages/nons-account'
 import { NetworkServicePage } from '../network-service/network-service-page'
 import type { Theme } from '../appearance/use-theme'
 import type { SettingsSection } from './settings-sections'
@@ -25,6 +26,8 @@ export function SettingsContent({
   pluginId?: string
 }) {
   switch (section) {
+    case 'nons-account':
+      return <NonsAccountPage />
     case 'general':
       return <GeneralPage />
     case 'personalization':

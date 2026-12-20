@@ -76,3 +76,60 @@
   border-radius: 12px;
   font-size: 0.875rem;
 }
+.nons-account-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nons-account-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.nons-account-avatar {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+.nons-account-avatar > img,
+.nons-account-avatar > svg {
+  width: 100%;
+  height: 100%;
+}
+.nons-account-avatar > img {
+  object-fit: cover;
+}
+.nons-account-avatar > svg {
+  padding: 10px;
+}
+.nons-account-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nons-account-meta > svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}

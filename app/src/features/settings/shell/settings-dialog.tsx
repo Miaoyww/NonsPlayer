@@ -21,6 +21,7 @@ import { motion, useReducedMotion } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogTrigger } from '@/components/animate-ui/components/base/dialog'
 import { WorkspaceDialogPopup } from '@/components/workspace-dialog'
+import { NonsAccountCard } from '@/features/account/nons-account-card'
 import { useTheme } from '@/features/settings/appearance/use-theme'
 import { SettingsContent } from './settings-content'
 import { nativeCall } from '@/lib/player'
@@ -100,6 +101,7 @@ export function SettingsDialog({
     return () => window.removeEventListener('plugin-open-configuration', handler)
   }, [])
   const [section, setSection] = useState<
+    | 'nons-account'
     | 'general'
     | 'personalization'
     | 'playback'
@@ -202,13 +204,22 @@ export function SettingsDialog({
         description="个性化与全局设置"
         className="settings-dialog"
         navigationHeader={
-          <SettingsSearch
-            onSelect={(item) => {
-              setPluginId(undefined)
-              setSection(item.section)
-              setSearchTarget({ ...item, request: ++searchRequest.current })
-            }}
-          />
+          <div className="flex flex-col gap-3">
+            <NonsAccountCard
+              onClick={() => {
+                setPluginId(undefined)
+                setSearchTarget(undefined)
+                setSection('nons-account')
+              }}
+            />
+            <SettingsSearch
+              onSelect={(item) => {
+                setPluginId(undefined)
+                setSection(item.section)
+                setSearchTarget({ ...item, request: ++searchRequest.current })
+              }}
+            />
+          </div>
         }
         navigation={
           <>
@@ -349,27 +360,29 @@ export function SettingsDialog({
           </>
         }
         contentLabel={
-          section === 'general'
-            ? '常规设置'
-            : section === 'personalization'
-              ? '个性化设置'
-              : section === 'playback'
-                ? '播放设置'
-                : section === 'network-services'
-                  ? '网络与服务'
-                  : section === 'download'
-                    ? '下载设置'
-                    : section === 'lyrics'
-                      ? '歌词设置'
-                      : section === 'local-cache'
-                        ? '本地与缓存'
-                        : section === 'adapters'
-                          ? '适配器设置'
-                          : section === 'plugins'
-                            ? '插件设置'
-                            : section === 'shortcuts'
-                              ? '快捷键设置'
-                              : '关于 Nons'
+          section === 'nons-account'
+            ? 'Nons 账号'
+            : section === 'general'
+              ? '常规设置'
+              : section === 'personalization'
+                ? '个性化设置'
+                : section === 'playback'
+                  ? '播放设置'
+                  : section === 'network-services'
+                    ? '网络与服务'
+                    : section === 'download'
+                      ? '下载设置'
+                      : section === 'lyrics'
+                        ? '歌词设置'
+                        : section === 'local-cache'
+                          ? '本地与缓存'
+                          : section === 'adapters'
+                            ? '适配器设置'
+                            : section === 'plugins'
+                              ? '插件设置'
+                              : section === 'shortcuts'
+                                ? '快捷键设置'
+                                : '关于 Nons'
         }
       >
         <motion.div
