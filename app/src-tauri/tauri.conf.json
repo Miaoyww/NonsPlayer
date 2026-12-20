@@ -45,6 +45,11 @@
     "createUpdaterArtifacts": true
   },
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["nons"]
+      }
+    },
     "updater": {
       "endpoints": [
         "https://download.miaoyww.top/nons/releases/latest.json",

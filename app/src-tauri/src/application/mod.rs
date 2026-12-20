@@ -14,6 +14,7 @@ use tauri::{Manager, State};
 
 mod cover_export;
 mod extension_store;
+mod nons_account;
 mod telemetry;
 #[cfg(desktop)]
 mod updates;
@@ -934,6 +935,7 @@ pub fn run() {
         .plugin(tauri_plugin_android_fs::init());
     let app = builder
         .register_uri_scheme_protocol("plugin", plugins::protocol)
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1204,6 +1206,8 @@ pub fn run() {
                 saved_mvs,
             });
             #[cfg(desktop)]
+            nons_account::setup(app)?;
+            #[cfg(desktop)]
             let open_api = {
                 let backend = app.state::<Backend>();
                 Arc::new(crate::open_api::Manager::new(app.handle().clone(), &backend))
@@ -1264,6 +1268,8 @@ pub fn run() {
             crate::aggregate::sync::aggregate_sync_cancel,
             telemetry::telemetry_enabled,
             telemetry::set_telemetry_enabled,
+            nons_account::nons_account_session,
+            nons_account::nons_auth_start,
             #[cfg(desktop)]
             updates::update_status,
             #[cfg(desktop)]

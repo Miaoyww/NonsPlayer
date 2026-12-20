@@ -133,3 +133,9 @@
   height: 13px;
   flex: none;
 }
+.nons-account-page {
+  display: grid;
+  min-height: calc(85dvh - 5rem);
+  place-items: center;
+  padding-block: 1.5rem;
+}

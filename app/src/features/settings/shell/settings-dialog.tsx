@@ -387,6 +387,7 @@ export function SettingsDialog({
       >
         <motion.div
           key={section}
+          className="min-h-full"
           initial={{ opacity: reducedMotion ? 1 : 0, y: reducedMotion ? 0 : 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.2 }}

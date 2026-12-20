@@ -34,6 +34,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 tracing-error = "0.2"
 tauri = { version = "2", features = ["protocol-asset", "unstable"] }
+tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-clipboard-manager = "2"
 serde = { version = "1", features = ["derive", "rc"] }
@@ -97,7 +98,7 @@ cpal = { version = "0.18.2", default-features = false, features = ["pipewire", "
 notify-rust = "4.19"
 crossbeam-queue = "0.3.14"
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
-tauri-plugin-single-instance = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-updater = { version = "2.14.0", default-features = false, features = ["rustls-tls", "system-proxy"] }
