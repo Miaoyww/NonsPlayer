@@ -34,6 +34,11 @@ const groups: SearchGroup[] = [
     items: [['telemetry', '匿名使用统计', '遥测 隐私']]
   },
   {
+    section: 'general',
+    path: '常规设置 / 通知',
+    items: [['favorite-notification', '收藏通知', '收藏 取消收藏 系统通知 桌面通知 封面 歌曲']]
+  },
+  {
     section: 'personalization',
     path: '个性化设置 / 外观',
     items: [
@@ -226,6 +231,7 @@ const desktopOnly = new Set([
   'close-behavior',
   'autostart',
   'silent-startup',
+  'favorite-notification',
   'playback-bar',
   'taskbar-cover',
   'interface-density',

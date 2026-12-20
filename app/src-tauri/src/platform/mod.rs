@@ -13,3 +13,5 @@ pub(crate) mod main_webview;
 #[cfg(target_os = "android")]
 #[path = "android/main_webview.rs"]
 pub(crate) mod main_webview;
+#[cfg(desktop)]
+pub(crate) mod notifications;

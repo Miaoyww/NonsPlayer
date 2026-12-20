@@ -153,6 +153,14 @@ export function MusicWorkspace({
       stop?.()
     }
   }, [showNotice])
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const message = (event as CustomEvent<string>).detail
+      if (typeof message === 'string' && message) showNotice(message)
+    }
+    window.addEventListener('playback-notice', receive)
+    return () => window.removeEventListener('playback-notice', receive)
+  }, [showNotice])
   const [refresh, setRefresh] = useState(0)
   const [operationError, setOperationError] = useState<{ id: number; message: string }>()
   const onError = useCallback((cause: unknown) => {

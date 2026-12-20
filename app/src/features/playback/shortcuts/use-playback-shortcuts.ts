@@ -1,4 +1,4 @@
-import { favoriteId, onlineReference } from '@/features/music/references'
+import { favoriteId, favoriteNotificationMeta, onlineReference } from '@/features/music/references'
 import { useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { useAccount } from '@/features/account/account'
@@ -36,7 +36,7 @@ export function usePlaybackShortcuts(onError: (cause: unknown) => void) {
         currentAccount.favoriteStatus(id) !== 'unliked'
       )
         return
-      operation = currentAccount.toggleLike(id)
+      operation = currentAccount.toggleLike(id, favoriteNotificationMeta(current))
     } else
       operation = nativeCall('player_action', {
         action: name

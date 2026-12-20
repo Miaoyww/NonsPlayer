@@ -6,7 +6,7 @@ use crate::{
 use crate::platform::about;
 use crate::platform::main_webview;
 #[cfg(desktop)]
-use crate::platform::{autostart, desktop, desktop_lyrics};
+use crate::platform::{autostart, desktop, desktop_lyrics, notifications};
 use model::{AppResult, Lyrics, Track, TrackSource};
 use player::{Command, Player};
 use std::{path::PathBuf, sync::Arc};
@@ -1247,6 +1247,7 @@ pub fn run() {
                 }
                 desktop::setup(app)?;
                 main_webview::setup(app)?;
+                notifications::setup(app.handle());
             }
             Ok(())
         })
@@ -1321,6 +1322,12 @@ pub fn run() {
             main_webview::background_webview_release_enabled,
             #[cfg(desktop)]
             main_webview::set_background_webview_release,
+            #[cfg(desktop)]
+            notifications::favorite_notifications_enabled,
+            #[cfg(desktop)]
+            notifications::set_favorite_notifications_enabled,
+            #[cfg(desktop)]
+            notifications::favorite_notification,
             about::open_devtools,
             discovery_hitokoto,
             #[cfg(feature = "plugin-probe")]

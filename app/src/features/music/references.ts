@@ -11,6 +11,22 @@ export function favoriteId(
   const reference = onlineReference(track)
   return reference && reference.source === account?.source ? reference.id : undefined
 }
+export interface FavoriteNotificationMeta {
+  title: string
+  artist: string
+  cover?: string
+}
+export function favoriteNotificationMeta(track: Track): FavoriteNotificationMeta {
+  const cover = track.cover
+  return {
+    title: track.title,
+    artist: track.artist,
+    cover:
+      typeof cover === 'string'
+        ? cover || undefined
+        : cover?.normal || cover?.small || cover?.original || undefined
+  }
+}
 export function collectionReference(
   value: import('@/features/workspace/music-navigation').MusicCollection
 ): EntityRef {

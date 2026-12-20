@@ -1,6 +1,6 @@
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { Menu } from '@base-ui/react/menu'
-import { favoriteId, onlineReference } from '@/features/music/references'
+import { favoriteId, favoriteNotificationMeta, onlineReference } from '@/features/music/references'
 import { Copy, Ellipsis, FolderPlus, Heart, Link2Off, RefreshCw, Share2 } from 'lucide-react'
 import { ActionButton } from '@/components/music/action-button'
 import { songCopyName, useSongActions } from '@/components/music/song-actions'
@@ -94,7 +94,9 @@ export function NowPlayingMenu({
                             ? '收藏状态可能已过期'
                             : undefined
                   }
-                  onClick={() => actions.run(() => toggleLike(id))}
+                  onClick={() =>
+                    track && actions.run(() => toggleLike(id, favoriteNotificationMeta(track)))
+                  }
                 >
                   {status === 'unknown' ? (
                     <Ellipsis aria-hidden="true" />

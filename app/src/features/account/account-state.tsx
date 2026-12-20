@@ -11,7 +11,7 @@ import {
 } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { errorText } from '@/lib/player'
+import { errorText, nativeCall } from '@/lib/player'
 import { invalidateNativeCache } from '@/lib/runtime-cache'
 import {
   invalidateMusicLibrary,
@@ -20,6 +20,7 @@ import {
 } from '@/features/library/shared/library-api'
 import { musicClient } from '@/features/music/client'
 import { useMusicSources } from '@/features/music/use-music-sources'
+import type { FavoriteNotificationMeta } from '@/features/music/references'
 import type { AccountRecord, AccountRef } from '@/features/music/types'
 
 export interface AccountProfile {
@@ -66,7 +67,7 @@ interface AccountState {
   likesRevision: number
   pendingLikes: ReadonlySet<string>
   reloadLikes: () => void
-  toggleLike: (id: string) => Promise<void>
+  toggleLike: (id: string, notification?: FavoriteNotificationMeta) => Promise<void>
 }
 const AccountContext = createContext<ReadonlyMap<string, AccountState>>(new Map())
 const LIKES_TTL = 10 * 60 * 1000
@@ -105,6 +106,24 @@ function persistGlobalLikes(source: string, likedIds: ReadonlySet<string>, updat
   } catch (cause) {
     reportCaughtError('app/src/features/account/account-state.tsx', cause)
   }
+}
+
+function notifyFavorite(notification: FavoriteNotificationMeta, liked: boolean) {
+  const message = liked ? `已收藏「${notification.title}」` : `已取消收藏「${notification.title}」`
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof CustomEvent !== 'undefined'
+  )
+    window.dispatchEvent(new CustomEvent('playback-notice', { detail: message }))
+  if (!isTauri() || (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)))
+    return
+  void nativeCall('favorite_notification', {
+    title: notification.title,
+    artist: notification.artist,
+    cover: notification.cover ?? null,
+    liked
+  }).catch((cause) => reportCaughtError('account.favorite.notification', cause))
 }
 
 export function AccountProvider({ children }: { children: ReactNode }) {
@@ -442,7 +461,7 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
       stops.forEach((stop) => stop())
     }
   }, [source, reloadLikes])
-  async function toggleLike(id: string) {
+  async function toggleLike(id: string, notification?: FavoriteNotificationMeta) {
     if (
       !profile ||
       (!globalLikesReady.current && !liked.current.has(id) && !knownUnliked.current.has(id)) ||
@@ -472,6 +491,7 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
       if (globalLikesReady.current) persistGlobalLikes(source, next, lastSuccess.current)
       invalidateMusicLibrary()
       setLikesRevision((value) => value + 1)
+      if (notification) notifyFavorite(notification, nextLiked)
     } finally {
       pending.current.delete(id)
       setPendingLikes(new Set(pending.current))

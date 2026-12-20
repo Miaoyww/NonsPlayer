@@ -1,5 +1,5 @@
 import { Ellipsis, Heart } from 'lucide-react'
-import { favoriteId, onlineReference } from '@/features/music/references'
+import { favoriteId, favoriteNotificationMeta, onlineReference } from '@/features/music/references'
 import { isTauri } from '@tauri-apps/api/core'
 import type { Track } from '@/lib/player'
 import { Button } from '@/components/ui/button'
@@ -77,7 +77,8 @@ export function CurrentTrackLike({
         canToggleLike === false
       }
       onClick={() => {
-        if (songId !== undefined) void toggleLike(songId).catch(onError)
+        if (songId !== undefined && track)
+          void toggleLike(songId, favoriteNotificationMeta(track)).catch(onError)
       }}
     >
       {unknown ? <Ellipsis aria-hidden="true" /> : <Heart aria-hidden="true" />}

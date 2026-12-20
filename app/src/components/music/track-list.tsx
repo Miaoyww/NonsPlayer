@@ -3,7 +3,7 @@ import { errorNotices } from '@/features/playback/recovery/error-notices'
 import { useListFind } from './list-find'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Checkbox } from '@/components/ui/checkbox'
-import { favoriteId, onlineReference } from '@/features/music/references'
+import { favoriteId, favoriteNotificationMeta, onlineReference } from '@/features/music/references'
 import { Input } from '@/components/ui/input'
 import { TrackAlbum } from '@/components/music/music-links'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -781,13 +781,15 @@ export const TrackList = memo(function TrackList({
                             }
                             onClick={() => {
                               if (favorite !== undefined) {
-                                void toggleLike(favorite).catch((cause) => {
-                                  reportCaughtError(
-                                    'app/src/components/music/track-list.tsx:654',
-                                    cause
-                                  )
-                                  errorNotices.push(errorText(cause))
-                                })
+                                void toggleLike(favorite, favoriteNotificationMeta(track)).catch(
+                                  (cause) => {
+                                    reportCaughtError(
+                                      'app/src/components/music/track-list.tsx:654',
+                                      cause
+                                    )
+                                    errorNotices.push(errorText(cause))
+                                  }
+                                )
                               }
                             }}
                           >

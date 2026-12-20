@@ -1,6 +1,6 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { trackShareLink } from '@/features/music/share-links'
-import { favoriteId, onlineReference } from '@/features/music/references'
+import { favoriteId, favoriteNotificationMeta, onlineReference } from '@/features/music/references'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { PluginSongMenuItems } from '@/plugins/song-menu'
 import { AggregatePlaylistPicker } from '@/features/aggregate/aggregate-playlist-picker'
@@ -277,7 +277,8 @@ export function SongContextMenu({
                           : undefined
                 }
                 onClick={() => {
-                  if (id !== undefined) actions.run(() => toggleLike(id))
+                  if (id !== undefined)
+                    actions.run(() => toggleLike(id, favoriteNotificationMeta(track)))
                 }}
               >
                 {status === 'unknown' ? (

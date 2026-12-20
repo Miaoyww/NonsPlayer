@@ -94,6 +94,7 @@ amll-lyric = { version = "0.3", default-features = false, features = ["lrc", "qr
 ttml_processor = { path = "vendor/ttml_processor" }
 ffmpeg_audio = { git = "https://github.com/Miaoyww/ffmpeg-audio.git", branch = "main", default-features = false, features = ["http", "tracing"] }
 cpal = { version = "0.18.2", default-features = false, features = ["pipewire", "pulseaudio"] }
+notify-rust = "4.19"
 crossbeam-queue = "0.3.14"
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-single-instance = "2"
