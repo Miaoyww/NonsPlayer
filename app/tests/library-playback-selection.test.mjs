@@ -79,6 +79,11 @@ test('homepage allows a newer song selection while the previous collection is pr
       useMusicNavigation: () => ({ page: { view: 'library' }, navigate() {} })
     },
     '@/lib/use-paged-list': { usePagedList: () => ({ items: [], more: false, busy: false }) },
+    '@/features/music/change-events': { subscribeFavoriteChanges: () => () => {} },
+    '@/features/library/shared/library-favorite': {
+      applyFavoriteToSummary: (value) => value,
+      isFavoriteTrack: () => false
+    },
     '@/features/library/shared/library-api': {
       peekMusicLibrary: () => summary,
       peekLibraryCollections: () => undefined,

@@ -11,7 +11,7 @@ import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
 
-test('likes refresh the loaded playlist in the background without unmounting its song list', async () => {
+test('favorite changes update one loaded playlist row without refetching or unmounting the list', async () => {
   const source = readFileSync(
     new URL('../src/features/library/music-library/music-library.tsx', import.meta.url),
     'utf8'
@@ -47,15 +47,15 @@ test('likes refresh the loaded playlist in the background without unmounting its
     creatorId: '1',
     reference: { source: 'netease', kind: 'playlist', id: '1' }
   }
-  const summary = { profile, likedPlaylist: collection, likedTracks: [] }
+  const summary = { profile, likedPlaylist: { ...collection, trackCount: 3 }, likedTracks: [] }
   const confirmed = []
   const account = {
     profile,
-    likesRevision: 0,
     confirmLikedTracks: (tracks) => confirmed.push(tracks.map((track) => track.key))
   }
   const requests = []
   let mounts = 0
+  let favoriteListener
   Object.assign(modules, {
     '@/features/aggregate/aggregate-library': {
       useAggregateLibrary: () => ({ playlists: [] }),
@@ -129,6 +129,24 @@ test('likes refresh the loaded playlist in the background without unmounting its
   modules['@/features/library/music-library/reconcile-tracks'] = load(
     '../src/features/library/music-library/reconcile-tracks.ts'
   )
+  modules['@/features/library/shared/library-favorite'] = {
+    applyFavoriteToSummary: (value, change) => ({
+      ...value,
+      likedPlaylist: {
+        ...value.likedPlaylist,
+        trackCount: Math.max(0, value.likedPlaylist.trackCount + (change.liked ? 1 : -1))
+      }
+    }),
+    isFavoriteTrack: (track, reference) => track.key === reference.id
+  }
+  modules['@/features/music/change-events'] = {
+    subscribeFavoriteChanges: (listener) => {
+      favoriteListener = listener
+      return () => {
+        favoriteListener = undefined
+      }
+    }
+  }
   const library = load(null, source)
   const dom = new JSDOM('<div id="root"></div>')
   const previous = {
@@ -160,33 +178,36 @@ test('likes refresh the loaded playlist in the background without unmounting its
       'own liked-playlist pages publish positive evidence'
     )
     const list = document.getElementById('songs')
-    const rowA = document.querySelector('[data-key="a"]')
     const rowC = document.querySelector('[data-key="c"]')
     const input = document.querySelector('input')
     const propsKey = Object.keys(input).find((key) => key.startsWith('__reactProps'))
     await act(async () => input[propsKey].onChange({ target: { value: 'saved query' } }))
-    account.likesRevision++
-    await render()
+    await act(async () =>
+      favoriteListener({
+        source: 'netease',
+        track: { source: 'netease', kind: 'track', id: 'a' },
+        liked: false
+      })
+    )
     assert.equal(document.getElementById('songs'), list)
-    assert.equal(document.querySelectorAll('[data-key]').length, 3)
-    assert.equal(requests[2].offset, 0)
-    await act(async () => requests[2].resolve(page([{ key: 'new', title: 'New' }, { ...a }])))
-    assert.equal(document.querySelectorAll('[data-key]').length, 3)
-    assert.equal(requests[3].offset, 100)
-    await act(async () => requests[3].resolve(page([{ ...c }], false)))
     assert.deepEqual(
       [...document.querySelectorAll('[data-key]')].map((element) => element.dataset.key),
-      ['new', 'a', 'c']
+      ['b', 'c']
     )
-    assert.equal(document.querySelector('[data-key="a"]'), rowA)
+    assert.equal(document.querySelector('[data-key="a"]'), null)
     assert.equal(document.querySelector('[data-key="c"]'), rowC)
     assert.equal(document.querySelector('input').value, 'saved query')
     assert.equal(mounts, 1)
-    account.likesRevision++
-    await render()
-    await act(async () => requests[4].reject(new Error('offline')))
+    assert.equal(requests.length, 2)
+    await act(async () =>
+      favoriteListener({
+        source: 'netease',
+        track: { source: 'netease', kind: 'track', id: 'outside' },
+        liked: true
+      })
+    )
     assert.equal(document.getElementById('songs'), list)
-    assert.match(document.getElementById('more').textContent, /offline/)
+    assert.equal(requests.length, 2)
   } finally {
     await act(async () => root.unmount())
     dom.window.close()
@@ -239,6 +260,11 @@ test('playlist detail siblings have distinct keys and search state resets when s
     '@tauri-apps/api/core': { isTauri: () => false },
     '@/lib/player': { usePlayer: () => ({ index: null, queue: [] }) },
     '@/features/account/account': { useAccount: () => ({ profile: null }) },
+    '@/features/music/change-events': { subscribeFavoriteChanges: () => () => {} },
+    '@/features/library/shared/library-favorite': {
+      applyFavoriteToSummary: (value) => value,
+      isFavoriteTrack: () => false
+    },
     '@/features/library/collection/collection-actions': {
       useCollectionActions: () => ({ revision: 0 })
     },
@@ -366,6 +392,11 @@ test('library home limits the featured preview to twelve without changing the fa
     '@tauri-apps/api/core': { isTauri: () => true },
     '@/lib/player': { usePlayer: () => ({ index: null, queue: [] }) },
     '@/features/account/account': { useAccount: () => ({ profile, confirmLikedTracks() {} }) },
+    '@/features/music/change-events': { subscribeFavoriteChanges: () => () => {} },
+    '@/features/library/shared/library-favorite': {
+      applyFavoriteToSummary: (value) => value,
+      isFavoriteTrack: () => false
+    },
     '@/features/library/collection/collection-actions': {
       useCollectionActions: () => ({ revision: 0 }),
       CollectionContextMenu: placeholder

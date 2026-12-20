@@ -243,12 +243,16 @@ impl Favorites {
                     .adapters
                     .cache_identity(&reference.source)
                     .map_err(|e| e.to_string())?;
-                let _ = (app.emit("music-changed", &reference.source)).inspect_err(|error| {
-                    crate::infrastructure::diagnostics::warn("app.emit", error);
-                });
-                // Also refresh the legacy bundled-provider account UI through its existing API/cache.
-                let _ =
-                    (app.emit("media-favorite-changed", &reference.source)).inspect_err(|error| {
+                let _ = app
+                    .emit(
+                        "music-write",
+                        crate::music::events::MusicChange::SetFavorite {
+                            source: reference.source.clone(),
+                            track: reference.clone(),
+                            liked,
+                        },
+                    )
+                    .inspect_err(|error| {
                         crate::infrastructure::diagnostics::warn("app.emit", error);
                     });
                 self.publish(false);

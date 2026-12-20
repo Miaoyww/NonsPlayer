@@ -1,6 +1,6 @@
 import { nativeCall, scopedNativeCall } from '@/lib/player'
 import type { Track } from '@/lib/player'
-import { invalidateNativeCache } from '@/lib/runtime-cache'
+import { invalidateMusicWriteCache, invalidateNativeCache } from '@/lib/runtime-cache'
 import type {
   AccountPresentation,
   AccountRecord,
@@ -64,7 +64,7 @@ export const musicClient: MusicSourceClient & {
       source,
       request
     })
-    invalidateNativeCache(undefined, 'refresh', `musicClient.write.${request.operation}`)
+    invalidateMusicWriteCache({ source, ...request })
     return response
   },
   accounts: (source) => nativeCall('music_accounts', { source }),

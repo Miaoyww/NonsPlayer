@@ -132,6 +132,17 @@ for (const changedMetadata of [false, true])
             query('librarySummary', { profile: account.accountProfile(record), likedTracks: [] }),
           getLibraryCollections: () => query('libraryCollections', { items: [], more: false })
         },
+        '@/features/library/shared/library-preview': {
+          patchLibraryPreviewFavorite() {}
+        },
+        '@/features/library/shared/library-favorite': {
+          applyFavoriteToSummary: (value) => value,
+          isFavoriteTrack: () => false
+        },
+        '@/features/music/change-events': {
+          publishFavoriteChange() {},
+          subscribeFavoriteChanges: () => () => {}
+        },
         '@/features/aggregate/aggregate-library': {
           useAggregateLibrary: () => ({ playlists: [] }),
           useAggregateReplacement: () => () => undefined,

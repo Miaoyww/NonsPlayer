@@ -96,6 +96,26 @@ export function usePagedList<T, M = undefined>(
     [query, reconcile]
   )
   const loadMore = useCallback(() => load(), [load])
+  const update = useCallback(
+    (
+      updater: (
+        current: Pick<ListPage<T, M>, 'items' | 'more' | 'metadata'>
+      ) => Partial<Pick<ListPage<T, M>, 'items' | 'more' | 'metadata'>>
+    ) => {
+      setView((previous) => {
+        if (previous.query !== query) return previous
+        return {
+          ...previous,
+          ...updater({
+            items: previous.items,
+            more: previous.more,
+            metadata: previous.metadata
+          })
+        }
+      })
+    },
+    [query]
+  )
   useEffect(() => {
     const pages = request.current.query === query ? request.current.reloadPages : 1
     request.current = { query, offset: 0, busy: false, more: true, reloadPages: pages }
@@ -112,5 +132,5 @@ export function usePagedList<T, M = undefined>(
   }, [load, refreshKey])
   const current = view.query === query ? view : empty
   const { items, metadata, more, busy, error } = current
-  return { items, metadata, more, busy, error, loadMore }
+  return { items, metadata, more, busy, error, loadMore, update }
 }

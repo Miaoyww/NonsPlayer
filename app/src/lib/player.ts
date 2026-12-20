@@ -1,6 +1,7 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { clearLibraryPreviews } from '@/features/library/shared/library-preview'
 import { coverOriginal, type CoverInput } from '@/features/music/cover-image'
+import type { MusicWriteChange } from '@/features/music/change-events'
 import { ScopedMusicQueries } from '@/features/music/scoped-query'
 import { isAndroid } from '@/lib/platform'
 import { createPrivateFm } from '@/features/discovery/private-fm'
@@ -23,6 +24,7 @@ import {
   invalidateNativeCache,
   invalidateAggregateCache,
   invalidateCollectionCache,
+  invalidateMusicWriteCache,
   requestCache,
   requestKey
 } from '@/lib/runtime-cache'
@@ -274,7 +276,6 @@ export async function nativeCall<T>(command: string, args?: Record<string, unkno
     plugin_discover: ['extension_store_index'],
     adapter_install: ['extension_store_index'],
     adapter_uninstall: ['extension_store_index'],
-    music_write: ['music_query', 'music_read_track', 'music_queue_track', 'music_queue_tracks'],
     import_music: [
       'local_music',
       'local_entities',
@@ -448,6 +449,18 @@ export async function connectPlayer(options: { observerOnly?: boolean } = {}): P
       await listen('music-changed', () => {
         clearLibraryPreviews()
         invalidateNativeCache(undefined, 'event', 'music-changed')
+      })
+    )
+    listeners.push(
+      await listen<MusicWriteChange>('music-write', ({ payload }) => {
+        invalidateMusicWriteCache(payload)
+        if (
+          payload.operation === 'createPlaylist' ||
+          payload.operation === 'updatePlaylist' ||
+          payload.operation === 'deletePlaylist' ||
+          payload.operation === 'playlistTrack'
+        )
+          clearLibraryPreviews()
       })
     )
     listeners.push(

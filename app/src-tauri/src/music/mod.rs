@@ -7,6 +7,7 @@ pub mod accounts;
 pub(crate) mod adapter_install;
 pub(crate) mod bundled;
 pub mod collections;
+pub mod events;
 pub mod external;
 pub mod manager;
 pub(crate) mod provider_commands;

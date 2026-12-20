@@ -718,38 +718,113 @@ for (const operation of [
     assert.equal(requests.length, 3)
   })
 }
-for (const operation of [
-  'setFavorite',
-  'removePlaylistTrack',
-  'addPlaylistTrack',
-  'updatePlaylist',
-  'deletePlaylist',
-  'createPlaylist',
-  'dislike'
+for (const request of [
+  {
+    operation: 'setFavorite',
+    track: { source: 'qqmusic', kind: 'track', id: 'song' },
+    liked: true
+  },
+  {
+    operation: 'playlistTrack',
+    playlist: { source: 'qqmusic', kind: 'playlist', id: 'list' },
+    track: { source: 'qqmusic', kind: 'track', id: 'song' },
+    add: true
+  },
+  {
+    operation: 'updatePlaylist',
+    playlist: { source: 'qqmusic', kind: 'playlist', id: 'list' },
+    name: 'name',
+    description: ''
+  },
+  {
+    operation: 'deletePlaylist',
+    playlist: { source: 'qqmusic', kind: 'playlist', id: 'list' }
+  },
+  { operation: 'createPlaylist', name: 'name', private: false }
 ]) {
-  test(`uniform ${operation} invalidates reads only after a successful write`, async () => {
+  test(`${request.operation} invalidates affected library reads only after a successful write`, async () => {
     const { client, requests } = harness()
-    const request = { operation: 'librarySummary' }
-    const initial = client.query('qqmusic', request)
+    const query = { operation: 'librarySummary' }
+    const initial = client.query('qqmusic', query)
     await tick()
     const value = { type: 'summary', data: { marker: 'old' } }
     requests.at(-1).resolve(value)
     await initial
-    const failed = client.write('qqmusic', { operation })
+    const failed = client.write('qqmusic', request)
     const rejected = assert.rejects(failed, /offline/)
     await tick()
     requests.at(-1).reject(new Error('offline'))
     await rejected
-    assert.equal(await client.query('qqmusic', request), value)
-    const success = client.write('qqmusic', { operation })
+    assert.equal(await client.query('qqmusic', query), value)
+    const success = client.write('qqmusic', request)
     await tick()
     requests.at(-1).resolve({ type: 'write', data: null })
     await success
     const before = requests.length
-    const fresh = client.query('qqmusic', request)
+    const fresh = client.query('qqmusic', query)
     await tick()
     assert.equal(requests.length, before + 1)
     requests.at(-1).resolve({ type: 'summary', data: { marker: 'new' } })
     await fresh
   })
 }
+
+test('favorite writes preserve unrelated search and playlist query caches', async () => {
+  const { client, requests } = harness()
+  const search = {
+    operation: 'search',
+    keyword: 'query',
+    kind: 'track',
+    page: { cursor: null, limit: 50 }
+  }
+  const initial = client.query('qqmusic', search)
+  await tick()
+  const value = { type: 'tracks', data: { items: [], nextCursor: null, total: 0 } }
+  requests.at(-1).resolve(value)
+  await initial
+  const write = client.write('qqmusic', {
+    operation: 'setFavorite',
+    track: { source: 'qqmusic', kind: 'track', id: 'song' },
+    liked: true
+  })
+  await tick()
+  requests.at(-1).resolve({ type: 'write', data: null })
+  await write
+  assert.equal(await client.query('qqmusic', search), value)
+})
+
+test('playlist track writes invalidate only the target playlist', async () => {
+  const { client, requests } = harness()
+  const playlist = (id) => ({ source: 'qqmusic', kind: 'playlist', id })
+  const query = (id) => ({
+    operation: 'tracks',
+    entity: playlist(id),
+    page: { cursor: null, limit: 100 }
+  })
+  for (const id of ['one', 'two']) {
+    const read = client.query('qqmusic', query(id))
+    await tick()
+    requests.at(-1).resolve({ type: 'tracks', data: { items: [], nextCursor: null } })
+    await read
+  }
+  const write = client.write('qqmusic', {
+    operation: 'playlistTrack',
+    playlist: playlist('one'),
+    track: { source: 'qqmusic', kind: 'track', id: 'song' },
+    add: false
+  })
+  await tick()
+  requests.at(-1).resolve({ type: 'write', data: null })
+  await write
+  const before = requests.length
+  const untouched = client.query('qqmusic', query('two'))
+  await tick()
+  assert.equal(requests.length, before)
+  assert.equal(untouched instanceof Promise, true)
+  await untouched
+  const changed = client.query('qqmusic', query('one'))
+  await tick()
+  assert.equal(requests.length, before + 1)
+  requests.at(-1).resolve({ type: 'tracks', data: { items: [], nextCursor: null } })
+  await changed
+})

@@ -53,6 +53,8 @@ import {
   type LibraryTab,
   type PlaylistFilter
 } from '@/features/library/shared/library-api'
+import { applyFavoriteToSummary, isFavoriteTrack } from '@/features/library/shared/library-favorite'
+import { subscribeFavoriteChanges } from '@/features/music/change-events'
 import {
   reportCollectionDetailView,
   reportCollectionView
@@ -152,7 +154,6 @@ export default function MusicLibrary({
     profile,
     loading: accountLoading,
     error: accountError,
-    likesRevision,
     reloadLikes,
     confirmLikedTracks
   } = useAccount()
@@ -171,6 +172,11 @@ export default function MusicLibrary({
     summaryState?.profile.reference?.source === profile?.reference?.source
       ? summaryState
       : undefined
+  const summaryRef = useRef(summary)
+  const summaryVersion = useRef(0)
+  useEffect(() => {
+    summaryRef.current = summary
+  }, [summary])
   const [summaryBusy, setSummaryBusy] = useState(false)
   const [summaryError, setSummaryError] = useState<string>()
   const [tab, setTab] = useState<LibraryTab>('playlist')
@@ -195,9 +201,10 @@ export default function MusicLibrary({
     const current = cached ?? (summary?.profile.userId === account.id ? summary : undefined)
     setSummary(current)
     setSummaryBusy(!current)
+    const version = summaryVersion.current
     void getMusicLibrary(account.id)
       .then((value) => {
-        if (!disposed)
+        if (!disposed && version === summaryVersion.current)
           setSummary((previous) => ({
             ...value,
             likedTracks: reconcileTracks(previous?.likedTracks ?? [], value.likedTracks)
@@ -214,7 +221,7 @@ export default function MusicLibrary({
     return () => {
       disposed = true
     }
-  }, [account, refresh, likesRevision, collectionRevision, showingDetail])
+  }, [account, refresh, collectionRevision, showingDetail])
 
   const listLoader = useCallback(
     async (offset: number) => {
@@ -291,10 +298,52 @@ export default function MusicLibrary({
     !!collection && !!profile && showingDetail && isTauri(),
     {
       cacheKey: presentationKey('library-detail', account, collection?.reference ?? collection),
-      refreshKey: `${refresh}:${likesRevision}:${collectionRevision}`,
+      refreshKey: `${refresh}:${collectionRevision}`,
       reconcile: reconcileTracks
     }
   )
+  useEffect(() => {
+    if (!account) return
+    return subscribeFavoriteChanges((change) => {
+      if (change.source !== account.source) return
+      summaryVersion.current++
+      const previous = summaryRef.current
+      if (!previous || previous.profile.reference.source !== account.source) {
+        setRefresh((value) => value + 1)
+        return
+      }
+      const next = applyFavoriteToSummary(previous, change)
+      if (next !== previous) {
+        summaryRef.current = next
+        setSummary(next)
+      }
+      const likedPlaylist = previous.likedPlaylist?.reference
+      const current = collection?.reference
+      if (
+        !showingDetail ||
+        !current ||
+        !likedPlaylist ||
+        current.source !== likedPlaylist.source ||
+        current.kind !== likedPlaylist.kind ||
+        current.id !== likedPlaylist.id
+      )
+        return
+      detailList.update((value) => {
+        const present = value.items.some((track) => isFavoriteTrack(track, change.track))
+        if (change.liked === present) return {}
+        const total = value.metadata?.total
+        return {
+          items: change.liked
+            ? value.items
+            : value.items.filter((track) => !isFavoriteTrack(track, change.track)),
+          metadata:
+            value.metadata && typeof total === 'number'
+              ? { ...value.metadata, total: Math.max(0, total + (change.liked ? 1 : -1)) }
+              : value.metadata
+        }
+      })
+    })
+  }, [account, collection, detailList.update, showingDetail])
   const detail = {
     ...detailList.metadata,
     tracks: detailList.items,

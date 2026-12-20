@@ -23,7 +23,7 @@ export default function EntityPage(props: EntityPageProps) {
     let disposed = false
     const stops: (() => void)[] = []
     if (isTauri())
-      for (const event of ['music-account-changed', 'adapters-changed', 'music-changed']) {
+      for (const event of ['music-account-changed', 'adapters-changed']) {
         void listen<string>(event, ({ payload }) => {
           if (!disposed && payload === source) {
             invalidateNativeCache(['music_query'], 'event', event)

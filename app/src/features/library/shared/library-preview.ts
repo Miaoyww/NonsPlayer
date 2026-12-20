@@ -2,7 +2,9 @@ import { reportCaughtError } from '@/lib/diagnostics'
 // Last rendered metadata only. A live host account must be confirmed before looking it up.
 import { validCoverInput } from '@/features/music/cover-image'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
+import type { FavoriteChange } from '@/features/music/change-events'
 import type { LibrarySummary, CollectionPage } from './library-api'
+import { applyFavoriteToSummary } from './library-favorite'
 const key = 'nons-library-preview-v2'
 const limit = 128 * 1024
 const ttl = 24 * 60 * 60 * 1000
@@ -119,6 +121,13 @@ export function saveLibraryPreview(
     reportCaughtError('app/src/features/library/shared/library-preview.ts', cause)
 
     /* Quota/storage failure does not block rendering. */
+  }
+}
+export function patchLibraryPreviewFavorite(source: string, change: FavoriteChange) {
+  for (const entry of [...read()]) {
+    if (!entry.summary || entry.summary.profile.reference.source !== source) continue
+    const summary = applyFavoriteToSummary(entry.summary, change)
+    if (summary !== entry.summary) saveLibraryPreview(entry.userId, { summary })
   }
 }
 export function libraryPreviewCacheStatus() {

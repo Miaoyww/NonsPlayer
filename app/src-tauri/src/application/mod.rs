@@ -181,14 +181,11 @@ async fn music_write(
     app: tauri::AppHandle,
     backend: State<'_, Backend>,
 ) -> crate::music::MusicResult<crate::music::business::BusinessResponse> {
-    use tauri::Emitter;
     if !request.is_write() {
         return Err(crate::music::ErrorCode::InvalidData.into());
     }
     let response = backend.music.query(&source, &request, false).await?;
-    let _ = (app.emit("music-changed", &source)).inspect_err(|error| {
-        crate::infrastructure::diagnostics::warn("app.emit", error);
-    });
+    crate::music::events::emit_write(&app, &source, &request);
     Ok(response)
 }
 #[tauri::command]

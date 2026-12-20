@@ -400,3 +400,96 @@ export function invalidateNativeCache(
 export function presentationKey(...parts: unknown[]) {
   return `presentation:${JSON.stringify(parts)}`
 }
+
+interface MusicCacheEntity {
+  source: string
+  id: string
+}
+
+export interface MusicWriteCacheChange {
+  operation: string
+  source: string
+  track?: MusicCacheEntity
+  playlist?: MusicCacheEntity
+}
+
+const sameEntity = (value: unknown, target: MusicCacheEntity | undefined) => {
+  const entity = value as MusicCacheEntity | undefined
+  return !!target && entity?.source === target.source && entity?.id === target.id
+}
+
+export function invalidateMusicWriteCache(change: MusicWriteCacheChange) {
+  requestCache.invalidateMatching(
+    (key) => {
+      try {
+        if (key.startsWith('music_query:')) {
+          const args = JSON.parse(key.slice('music_query:'.length)) as {
+            source?: string
+            request?: {
+              operation?: string
+              kind?: string
+              entity?: MusicCacheEntity
+            }
+          }
+          if (args.source !== change.source || !args.request) return false
+          const operation = args.request.operation
+          if (change.operation === 'setFavorite')
+            return ['favorites', 'favoritesPage', 'librarySummary', 'libraryCollections'].includes(
+              operation ?? ''
+            )
+          if (change.operation === 'playlistTrack') {
+            if (operation === 'tracks' || operation === 'detail')
+              return sameEntity(args.request.entity, change.playlist)
+            return ['favorites', 'favoritesPage', 'librarySummary', 'libraryCollections'].includes(
+              operation ?? ''
+            )
+          }
+          if (change.operation === 'updatePlaylist' || change.operation === 'deletePlaylist')
+            return (
+              ((operation === 'tracks' || operation === 'detail') &&
+                sameEntity(args.request.entity, change.playlist)) ||
+              ['librarySummary', 'libraryCollections'].includes(operation ?? '')
+            )
+          if (change.operation === 'createPlaylist')
+            return ['librarySummary', 'libraryCollections'].includes(operation ?? '')
+          if (change.operation === 'dislike')
+            return operation === 'recommendedTracks' && args.request.kind === 'fm'
+          return false
+        }
+        if (key.startsWith('presentation:')) {
+          const parts = JSON.parse(key.slice('presentation:'.length))
+          if (!Array.isArray(parts)) return false
+          if (parts[0] === 'entity-tracks') {
+            const reference = parts[1] as MusicCacheEntity | undefined
+            if (reference?.source !== change.source) return false
+            if (change.operation === 'setFavorite') return true
+            return (
+              ['playlistTrack', 'updatePlaylist', 'deletePlaylist'].includes(change.operation) &&
+              sameEntity(reference, change.playlist)
+            )
+          }
+          if (parts[0] === 'library-detail') {
+            const account = parts[1] as { source?: string } | undefined
+            const collection = parts[2] as
+              { reference?: MusicCacheEntity; source?: string } | undefined
+            const source = account?.source ?? collection?.reference?.source ?? collection?.source
+            if (source !== change.source) return false
+            if (change.operation === 'setFavorite') return true
+            return (
+              ['playlistTrack', 'updatePlaylist', 'deletePlaylist'].includes(change.operation) &&
+              sameEntity(collection?.reference ?? collection, change.playlist)
+            )
+          }
+        }
+      } catch (cause) {
+        reportCaughtError('cache.invalidate.musicWriteKey', cause, {
+          level: 'warn',
+          includeDetails: false
+        })
+      }
+      return false
+    },
+    'event',
+    `music-write.${change.operation}`
+  )
+}

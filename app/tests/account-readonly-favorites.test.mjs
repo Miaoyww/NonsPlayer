@@ -66,12 +66,18 @@ async function readonlyFavoritesScenario(scenario = 'complete') {
       'react/jsx-runtime': jsx,
       '@tauri-apps/api/core': { isTauri: () => true },
       '@tauri-apps/api/event': { listen: async () => () => {} },
-      '@/lib/player': { errorText: String },
+      '@/lib/player': { errorText: String, nativeCall: async () => {} },
       '@/lib/runtime-cache': { invalidateNativeCache() {} },
       '@/features/library/shared/library-api': {
         invalidateMusicLibrary() {},
         resetAccountCache() {},
         setLibraryAccount() {}
+      },
+      '@/features/library/shared/library-preview': {
+        patchLibraryPreviewFavorite() {}
+      },
+      '@/features/music/change-events': {
+        publishFavoriteChange() {}
       },
       '@/features/music/use-music-sources': {
         useMusicSources: () => ({
@@ -249,12 +255,18 @@ test('page source selection preserves every platform account and routes favorite
           return () => handlers.delete(callback)
         }
       },
-      '@/lib/player': { errorText: String },
+      '@/lib/player': { errorText: String, nativeCall: async () => {} },
       '@/lib/runtime-cache': { invalidateNativeCache() {} },
       '@/features/library/shared/library-api': {
         invalidateMusicLibrary() {},
         resetAccountCache() {},
         setLibraryAccount() {}
+      },
+      '@/features/library/shared/library-preview': {
+        patchLibraryPreviewFavorite() {}
+      },
+      '@/features/music/change-events': {
+        publishFavoriteChange() {}
       },
       '@/features/music/use-music-sources': {
         useMusicSources: () => ({

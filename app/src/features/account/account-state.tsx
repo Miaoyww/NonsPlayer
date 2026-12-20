@@ -13,15 +13,17 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { errorText, nativeCall } from '@/lib/player'
 import { invalidateNativeCache } from '@/lib/runtime-cache'
+import { resetAccountCache, setLibraryAccount } from '@/features/library/shared/library-api'
+import { patchLibraryPreviewFavorite } from '@/features/library/shared/library-preview'
 import {
-  invalidateMusicLibrary,
-  resetAccountCache,
-  setLibraryAccount
-} from '@/features/library/shared/library-api'
+  publishFavoriteChange,
+  type FavoriteChange,
+  type MusicWriteChange
+} from '@/features/music/change-events'
 import { musicClient } from '@/features/music/client'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import type { FavoriteNotificationMeta } from '@/features/music/references'
-import type { AccountRecord, AccountRef } from '@/features/music/types'
+import type { AccountRecord, AccountRef, EntityRef } from '@/features/music/types'
 
 export interface AccountProfile {
   reference: AccountRef
@@ -64,7 +66,6 @@ interface AccountState {
   confirmLikedTracks: (tracks: readonly import('@/lib/player').Track[]) => void
   canToggleLike: boolean
   likesError?: string
-  likesRevision: number
   pendingLikes: ReadonlySet<string>
   reloadLikes: () => void
   toggleLike: (id: string, notification?: FavoriteNotificationMeta) => Promise<void>
@@ -185,12 +186,12 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
   const [likesRefreshing, setLikesRefreshing] = useState(false)
   const [likesStale, setLikesStale] = useState(true)
   const [likesError, setLikesError] = useState<string>()
-  const [likesRevision, setLikesRevision] = useState(0)
   const [likesRefresh, setLikesRefresh] = useState(0)
   const forceLikesRefresh = useRef(false)
   const generation = useRef(0),
     likesGeneration = useRef(0),
-    pending = useRef(new Set<string>())
+    pending = useRef(new Set<string>()),
+    pendingLiked = useRef(new Map<string, boolean>())
   const publishLikes = useCallback((next: Set<string>) => {
     liked.current = next
     setLikedIds(next)
@@ -441,26 +442,56 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
   useEffect(() => {
     if (!isTauri()) return
     let disposed = false
-    const stops: (() => void)[] = []
-    for (const event of ['media-favorite-changed', 'music-changed'])
-      void listen<string>(event, ({ payload }) => {
-        if (disposed || payload !== source) return
-        invalidateNativeCache(undefined, 'event', event)
-        invalidateMusicLibrary()
-        setLikesRevision((value) => value + 1)
+    let stop: (() => void) | undefined
+    void listen<MusicWriteChange>('music-write', ({ payload }) => {
+      if (disposed || payload.source !== source) return
+      if (payload.operation === 'setFavorite') {
+        const id = payload.track.id
+        if (
+          pendingLiked.current.get(id) === payload.liked ||
+          liked.current.has(id) === payload.liked
+        )
+          return
         favoriteEvents.current++
-        setLikesStale(true)
+        edits.current.set(id, { revision: ++editRevision.current, liked: payload.liked })
+        const next = new Set(liked.current)
+        if (payload.liked) {
+          next.add(id)
+          knownUnliked.current.delete(id)
+        } else {
+          next.delete(id)
+          knownUnliked.current.add(id)
+        }
+        publishLikes(next)
+        if (globalLikesReady.current) persistGlobalLikes(source, next, lastSuccess.current)
+        const change: FavoriteChange = {
+          source,
+          track: payload.track,
+          liked: payload.liked
+        }
+        publishFavoriteChange(change)
+        patchLibraryPreviewFavorite(source, change)
+        return
+      }
+      favoriteEvents.current++
+      setLikesStale(true)
+      if (
+        payload.operation === 'playlistTrack' ||
+        payload.operation === 'updatePlaylist' ||
+        payload.operation === 'deletePlaylist'
+      ) {
         if (activeRead.current) refreshQueued.current = true
         else reloadLikes()
-      }).then((value) => {
-        if (disposed) value()
-        else stops.push(value)
-      })
+      }
+    }).then((value) => {
+      if (disposed) value()
+      else stop = value
+    })
     return () => {
       disposed = true
-      stops.forEach((stop) => stop())
+      stop?.()
     }
-  }, [source, reloadLikes])
+  }, [source, publishLikes, reloadLikes])
   async function toggleLike(id: string, notification?: FavoriteNotificationMeta) {
     if (
       !profile ||
@@ -471,6 +502,7 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
       return
     const nextLiked = !liked.current.has(id)
     pending.current.add(id)
+    pendingLiked.current.set(id, nextLiked)
     setPendingLikes(new Set(pending.current))
     try {
       await musicClient.write(profile.reference.source, {
@@ -489,11 +521,17 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
       }
       publishLikes(next)
       if (globalLikesReady.current) persistGlobalLikes(source, next, lastSuccess.current)
-      invalidateMusicLibrary()
-      setLikesRevision((value) => value + 1)
+      const change: FavoriteChange = {
+        source,
+        track: { source, kind: 'track', id } satisfies EntityRef,
+        liked: nextLiked
+      }
+      publishFavoriteChange(change)
+      patchLibraryPreviewFavorite(source, change)
       if (notification) notifyFavorite(notification, nextLiked)
     } finally {
       pending.current.delete(id)
+      pendingLiked.current.delete(id)
       setPendingLikes(new Set(pending.current))
     }
   }
@@ -522,7 +560,6 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
               confirmLikedTracks,
               canToggleLike,
               likesError,
-              likesRevision,
               pendingLikes,
               reloadLikes,
               toggleLike
@@ -546,7 +583,6 @@ const unavailableAccount: AccountState = {
   favoriteStatus: () => 'unknown',
   confirmLikedTracks() {},
   canToggleLike: false,
-  likesRevision: 0,
   pendingLikes: new Set(),
   reloadLikes() {},
   async toggleLike() {}

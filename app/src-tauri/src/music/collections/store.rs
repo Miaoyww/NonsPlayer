@@ -222,6 +222,23 @@ impl Collections {
         .await
     }
 
+    pub async fn invalidate_entity(
+        &self,
+        source: identity::SourceId,
+        entity: &str,
+    ) -> MusicResult<()> {
+        let entity = entity.to_owned();
+        self.database(move |db| {
+            db.execute(
+                "UPDATE music_collection_snapshots SET active=0 WHERE source=?1 AND entity=?2",
+                rusqlite::params![source.as_str(), entity],
+            )
+            .map_err(failure)?;
+            Ok(())
+        })
+        .await
+    }
+
     pub(super) async fn promote(
         &self,
         key: Key,

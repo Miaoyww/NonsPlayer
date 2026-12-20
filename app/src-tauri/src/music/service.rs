@@ -48,12 +48,22 @@ impl MusicService {
         let response = self.adapters.business(source, request).await?;
         if request.is_write() {
             if let Some(collections) = &self.collections {
-                let _ = collections
-                    .invalidate_source(source.clone())
-                    .await
-                    .inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn("collection.invalidate", error)
-                    });
+                let invalidated = match request {
+                    super::business::BusinessRequest::PlaylistTrack { playlist, .. }
+                    | super::business::BusinessRequest::UpdatePlaylist { playlist, .. }
+                    | super::business::BusinessRequest::DeletePlaylist { playlist } => {
+                        collections
+                            .invalidate_entity(playlist.source.clone(), playlist.id.as_str())
+                            .await
+                    }
+                    super::business::BusinessRequest::SetFavorite { .. } => {
+                        collections.invalidate_source(source.clone()).await
+                    }
+                    _ => Ok(()),
+                };
+                let _ = invalidated.inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn("collection.invalidate", error)
+                });
             }
         }
         Ok(response)

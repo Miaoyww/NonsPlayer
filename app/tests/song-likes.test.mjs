@@ -21,7 +21,8 @@ function harness(snapshot = null, storage = new Map()) {
   const slots = [],
     requests = [],
     effects = [],
-    libraryRefreshes = []
+    libraryRefreshes = [],
+    favoriteChanges = []
   const events = new Map()
   const browserEvents = new Map()
   let now = 1_800_000_000_000
@@ -107,6 +108,14 @@ function harness(snapshot = null, storage = new Map()) {
         return Promise.resolve()
       }
     },
+    '@/features/library/shared/library-preview': {
+      patchLibraryPreviewFavorite() {}
+    },
+    '@/features/music/change-events': {
+      publishFavoriteChange(change) {
+        favoriteChanges.push(change)
+      }
+    },
     '@/lib/player': {
       errorText: String,
       nativeCall(command, args) {
@@ -156,6 +165,7 @@ function harness(snapshot = null, storage = new Map()) {
     requests,
     render,
     libraryRefreshes,
+    favoriteChanges,
     storage,
     focus: () => browserEvents.get('focus')?.(),
     visible: (visible) => {
@@ -202,8 +212,12 @@ test('likes update only after success and duplicate clicks issue one request', a
   await first
   assert.equal(app.render().likedIds.has('123'), false)
   assert.equal(app.render().pendingLikes.size, 0)
-  assert.equal(app.render().likesRevision, 1)
-  assert.deepEqual(app.libraryRefreshes, ['invalidate'])
+  assert.deepEqual(JSON.parse(JSON.stringify(app.favoriteChanges.at(-1))), {
+    source: 'netease',
+    track: { source: 'netease', kind: 'track', id: '123' },
+    liked: false
+  })
+  assert.deepEqual(app.libraryRefreshes, [])
 })
 
 test('failed writes preserve the liked state and release the button', async () => {
@@ -258,7 +272,7 @@ test('backend account changes keep global likes visible while revalidating', asy
   assert.equal(state.profile.userId, '2')
   assert.deepEqual([...state.likedIds], [])
   assert.equal(app.requests.filter((request) => request.command === 'music_query').length, 2)
-  assert.deepEqual(app.libraryRefreshes, ['invalidate'])
+  assert.deepEqual(app.libraryRefreshes, [])
 })
 
 test('global likes persist across provider recreation and account changes', async () => {
@@ -378,18 +392,33 @@ test('confirmed own-playlist members add only positive evidence and cannot undo 
   )
 })
 
-test('platform playlist writes refresh the shared favorite state through music-changed', async () => {
+test('backend favorite events update only the affected track without re-reading favorites', async () => {
   const app = await loggedIn()
-  app.emit('music-changed', 'qqmusic')
+  app.emit('music-write', {
+    operation: 'setFavorite',
+    source: 'qqmusic',
+    track: { source: 'qqmusic', kind: 'track', id: 'other' },
+    liked: false
+  })
+  app.emit('music-write', {
+    operation: 'setFavorite',
+    source: 'netease',
+    track: { source: 'netease', kind: 'track', id: '123' },
+    liked: false
+  })
   app.render()
   assert.equal(app.requests.length, 2)
-  app.emit('music-changed', 'netease')
-  app.render()
-  assert.equal(app.render().favoriteStatus('123'), 'liked')
-  app.requests[2].resolve(['new'])
-  await settle()
-  assert.equal(app.render().favoriteStatus('new'), 'liked')
   assert.equal(app.render().favoriteStatus('123'), 'unliked')
+  assert.equal(app.favoriteChanges.at(-1).track.id, '123')
+  app.emit('music-write', {
+    operation: 'setFavorite',
+    source: 'netease',
+    track: { source: 'netease', kind: 'track', id: 'new' },
+    liked: true
+  })
+  app.render()
+  assert.equal(app.render().favoriteStatus('new'), 'liked')
+  assert.equal(app.requests.length, 2)
 })
 
 test('hidden windows wait until visible before revalidating an expired snapshot', async () => {
@@ -429,7 +458,13 @@ test('write event bursts queue one replacement read and cannot publish an obsole
   app.render().reloadLikes()
   app.render()
   for (let index = 0; index < 5; index++) {
-    app.emit('music-changed', 'netease')
+    app.emit('music-write', {
+      operation: 'playlistTrack',
+      source: 'netease',
+      playlist: { source: 'netease', kind: 'playlist', id: 'liked' },
+      track: { source: 'netease', kind: 'track', id: 'new' },
+      add: true
+    })
     app.render()
   }
   assert.equal(app.requests.length, 3, 'an in-flight read is not restarted for every event')

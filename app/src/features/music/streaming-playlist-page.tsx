@@ -21,6 +21,7 @@ import { Trash2 } from 'lucide-react'
 import { isDesktop } from '@/lib/platform'
 import { musicCollection } from './entities'
 import { musicClient } from './client'
+import type { MusicWriteChange } from './change-events'
 
 interface StreamingPlaylistPageProps {
   collection: MusicCollection
@@ -31,11 +32,12 @@ interface StreamingPlaylistPageProps {
 export default function StreamingPlaylistPage(props: StreamingPlaylistPageProps) {
   const [revision, setRevision] = useState(0)
   const source = props.collection.reference!.source
+  const playlistId = props.collection.reference!.id
   useEffect(() => {
     let disposed = false
     const stops: (() => void)[] = []
     if (isTauri())
-      for (const event of ['music-account-changed', 'adapters-changed', 'music-changed']) {
+      for (const event of ['music-account-changed', 'adapters-changed']) {
         void listen<string>(event, ({ payload }) => {
           if (!disposed && payload === source) {
             invalidateNativeCache(['music_query'], 'event', event)
@@ -52,11 +54,32 @@ export default function StreamingPlaylistPage(props: StreamingPlaylistPageProps)
             if (!disposed) props.onError(cause)
           })
       }
+    if (isTauri())
+      void listen<MusicWriteChange>('music-write', ({ payload }) => {
+        if (
+          disposed ||
+          payload.source !== source ||
+          !('playlist' in payload) ||
+          payload.playlist.source !== source ||
+          payload.playlist.id !== playlistId
+        )
+          return
+        setRevision((value) => value + 1)
+      })
+        .then((stop) => {
+          if (disposed) stop()
+          else stops.push(stop)
+        })
+        .catch((cause) => {
+          reportCaughtError('app/src/features/music/streaming-playlist-page.tsx', cause)
+
+          if (!disposed) props.onError(cause)
+        })
     return () => {
       disposed = true
       stops.forEach((stop) => stop())
     }
-  }, [source, props.onError])
+  }, [source, playlistId, props.onError])
   return (
     <StreamingPlaylistContent
       key={`${JSON.stringify(props.collection.reference)}:${revision}`}

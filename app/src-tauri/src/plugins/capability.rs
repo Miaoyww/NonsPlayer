@@ -320,9 +320,7 @@ impl Context {
                     .map_err(|e| e.to_string())?;
                 self.check(None)?;
                 if request.is_write() {
-                    let _ = (self.app.emit("music-changed", &source)).inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn("self.app.emit", error);
-                    });
+                    crate::music::events::emit_write(&self.app, &source, &request);
                 }
                 serde_json::to_value(response).map_err(|e| e.to_string())?
             }

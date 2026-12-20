@@ -18,7 +18,6 @@ const events = [
   'music-source-preferences-changed',
   'adapters-changed',
   'music-account-changed',
-  'music-changed',
   'adapter-load-failed'
 ]
 export function createSourceStore(
