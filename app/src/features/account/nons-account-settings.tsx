@@ -22,7 +22,7 @@ import {
   setNonsDisplayProvider,
   useNonsAccount
 } from './nons-account-store'
-import { refreshNonsSync, useNonsAccountSync, type ListeningDay } from './nons-sync-store'
+import { useNonsAccountSync, type ListeningDay } from './nons-sync-store'
 import { NonsOAuthProviderIcon, type NonsAccountProvider } from './nons-oauth-provider'
 
 const providers: { id: NonsAccountProvider; label: string }[] = [
@@ -224,7 +224,7 @@ export function NonsAccountSettings() {
     setRefreshing(true)
     setLocalError('')
     try {
-      await Promise.all([refreshNonsAccount(), refreshNonsSync(), reloadPlaylists()])
+      await Promise.all([refreshNonsAccount(), reloadPlaylists()])
     } catch (cause) {
       reportCaughtError('app/src/features/account/nons-account-settings.tsx', cause)
       setLocalError(cause instanceof Error ? cause.message : String(cause))

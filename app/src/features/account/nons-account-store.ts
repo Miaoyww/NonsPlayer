@@ -116,14 +116,9 @@ export function NonsAccountProvider({ children }: { children: ReactNode }) {
       if (disposed) unlisten()
       else stop = unlisten
     })
-    const refreshOnFocus = () => {
-      if (snapshot.status !== 'loading') void refreshNonsAccount()
-    }
-    window.addEventListener('focus', refreshOnFocus)
     return () => {
       disposed = true
       stop?.()
-      window.removeEventListener('focus', refreshOnFocus)
     }
   }, [])
   return children

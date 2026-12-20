@@ -93,9 +93,6 @@ export function NonsSyncProvider({ children }: { children: ReactNode }) {
     let disposed = false
     let stop: (() => void) | undefined
     void refreshNonsSync()
-    const interval = window.setInterval(() => void refreshNonsSync(), 60_000)
-    const refreshOnFocus = () => void refreshNonsSync()
-    window.addEventListener('focus', refreshOnFocus)
     void listen<AccountSyncSnapshot>('account-sync-updated', ({ payload }) => {
       if (!disposed) applyNonsSyncSnapshot(payload)
     }).then((unlisten) => {
@@ -104,8 +101,6 @@ export function NonsSyncProvider({ children }: { children: ReactNode }) {
     })
     return () => {
       disposed = true
-      window.clearInterval(interval)
-      window.removeEventListener('focus', refreshOnFocus)
       stop?.()
     }
   }, [account.status])
