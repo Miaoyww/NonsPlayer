@@ -39,6 +39,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir app install --frozen-lockfile
 
+      - name: Check Tauri dependency versions
+        run: node scripts/check-tauri-versions.mjs
+
       - name: Test frontend
         run: pnpm --dir app test
 

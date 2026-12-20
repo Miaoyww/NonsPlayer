@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
+import { verifyTauriVersionAlignment } from './check-tauri-versions.mjs'
 
 export function windowsBundlePlan(args, platform = process.platform) {
   const separator = args.indexOf('--')
@@ -88,6 +89,7 @@ async function main() {
   const native = join(app, 'src-tauri')
   const env = { ...process.env }
   const args = process.argv.slice(2)
+  if (['build', 'bundle'].includes(args[0])) await verifyTauriVersionAlignment(root)
   const require = createRequire(join(app, 'package.json'))
   const cli = require.resolve('@tauri-apps/cli/tauri.js')
   const options = { cwd: app, env }

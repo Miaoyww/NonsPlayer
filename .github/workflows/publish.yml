@@ -67,6 +67,9 @@ jobs:
           pnpm --dir app install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Check Tauri dependency versions
+        run: node scripts/check-tauri-versions.mjs
+
       - name: Check formatting
         run: pnpm --dir app format:check
 
@@ -208,6 +211,9 @@ jobs:
         run: |
           pnpm --dir app install --frozen-lockfile
           npm ci --prefix packages/wasm-crypto --include=dev
+
+      - name: Check Tauri dependency versions
+        run: node scripts/check-tauri-versions.mjs
 
       - name: Build Linux AppImage and deb
         env:
