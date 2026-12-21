@@ -18,6 +18,7 @@ import { WelcomePage } from '@/features/onboarding/welcome-page'
 import { hasCompletedWelcome, openWelcomeEvent } from '@/features/onboarding/welcome-state'
 import { useEffect } from 'react'
 import { CloseBehaviorDialog } from '@/features/settings/general/close-behavior-dialog'
+import { GlobalSettingsScrim } from '@/features/settings/shell/global-settings-scrim'
 import { NonsAccountProvider } from '@/features/account/nons-account-store'
 import { NonsSyncProvider } from '@/features/account/nons-sync-store'
 
@@ -95,6 +96,7 @@ function App() {
                             </>
                           )}
                         </div>
+                        {isAndroid() && !welcomeOpen && <GlobalSettingsScrim />}
                       </DownloadProvider>
                     </PluginProvider>
                   </MusicNavigationProvider>

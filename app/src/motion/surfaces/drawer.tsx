@@ -13,8 +13,8 @@ export interface DrawerSurfaceProps {
   channel?: ProgressChannel
   /** Optional selector for a background layer that indents on the GPU compositor with progress. */
   linkedSelector?: string
-  /** Hold backdrop opacity steady while exiting into a pushed sub-page so the page scrim takes over seamlessly. */
-  keepBackdropOnExit?: boolean
+  /** Disable the built-in backdrop when an external global scrim owns it. */
+  disableBackdrop?: boolean
   /** Render the backdrop + drawer into `document.body` via a React portal. */
   portal?: boolean
   className?: string
@@ -36,7 +36,7 @@ export function DrawerSurface({
   open,
   channel,
   linkedSelector,
-  keepBackdropOnExit = false,
+  disableBackdrop = false,
   portal = false,
   className,
   backdropClassName,
@@ -58,7 +58,7 @@ export function DrawerSurface({
   const x = useTransform(progress, (p) =>
     side === 'left' ? `${(p - 1) * 100}%` : `${(1 - p) * 100}%`
   )
-  const backdropOpacity = useTransform(progress, (p) => (!openRef.current && keepBackdropOnExit ? 1 : p))
+  const backdropOpacity = useTransform(progress, (p) => p)
 
   useEffect(() => {
     const syncDom = (p: number) => {
@@ -169,16 +169,18 @@ export function DrawerSurface({
 
   const content = (
     <>
-      <motion.div
-        aria-hidden="true"
-        className={backdropClassName}
-        style={{
-          opacity: backdropOpacity,
-          pointerEvents: open ? 'auto' : 'none',
-          willChange: animating ? 'opacity' : undefined
-        }}
-        onClick={onClose}
-      />
+      {!disableBackdrop && (
+        <motion.div
+          aria-hidden="true"
+          className={backdropClassName}
+          style={{
+            opacity: backdropOpacity,
+            pointerEvents: open ? 'auto' : 'none',
+            willChange: animating ? 'opacity' : undefined
+          }}
+          onClick={onClose}
+        />
+      )}
       <motion.div
         ref={ref}
         role="dialog"

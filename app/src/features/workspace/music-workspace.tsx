@@ -544,7 +544,12 @@ export function MusicWorkspace({
                         style={{ zIndex: SURFACE_Z.pagerScrim }}
                         initial={false}
                         animate={{
-                          opacity: pagerVisible || motionMode === 'off' ? 0 : 0.16
+                          opacity:
+                            pagerVisible || motionMode === 'off'
+                              ? 0
+                              : view === 'settings'
+                                ? 0.38
+                                : 0.16
                         }}
                         transition={pagePushTransition(motionMode, direction === 'pop')}
                       />
