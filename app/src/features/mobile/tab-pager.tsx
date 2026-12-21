@@ -52,21 +52,13 @@ const EDGE_AXIS_RATIO = 1.0
 /** Ignore the first few pixels so a sloppy tap is not an axis decision. */
 const EDGE_AXIS_SLOP = 6
 
-function hasHorizontalScrollAncestor(target: EventTarget | null, boundary: HTMLElement): boolean {
+function hasSwipeIgnoreAncestor(target: EventTarget | null, boundary: HTMLElement): boolean {
   let current =
     target && typeof target === 'object' && 'hasAttribute' in target
       ? (target as HTMLElement)
       : null
   while (current && current !== boundary) {
     if (current.hasAttribute('data-swipe-ignore')) return true
-    if (
-      current.scrollWidth > current.clientWidth + 1 &&
-      typeof window !== 'undefined' &&
-      typeof window.getComputedStyle === 'function'
-    ) {
-      const overflowX = window.getComputedStyle(current).overflowX
-      if (overflowX === 'auto' || overflowX === 'scroll') return true
-    }
     current = current.parentElement
   }
   return false
@@ -109,8 +101,8 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
   tabQueriesRef.current = tabQueries
   const tabKey = tabs.map((tab) => tab.id).join(',')
 
-  // Mount only the active tab on initial render; mount sibling tabs lazily on
-  // first activation or when a horizontal swipe locks toward them.
+  // Mount only the active tab on cold start (T=0). Once the first screen settles,
+  // mount remaining tabs serially during idle time so swiping never reveals blank slots.
   const [mountedTabs, setMountedTabs] = useState<ReadonlySet<MobileTabId>>(() => {
     const initial = new Set<MobileTabId>()
     const current = tabs[activeIndex]
@@ -130,6 +122,36 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     const current = tabsRef.current[activeIndex]
     if (current) ensureTabMounted(current.id)
   }, [activeIndex, tabKey, ensureTabMounted])
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const pending = tabsRef.current.map((tab) => tab.id).filter((id) => !mountedTabs.has(id))
+    if (!pending.length) return
+    let cancelled = false
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number
+      cancelIdleCallback?: (handle: number) => void
+    }
+    let idleHandle: number | undefined
+    let timerHandle: number | undefined
+    const mountNext = () => {
+      if (cancelled) return
+      ensureTabMounted(pending[0])
+    }
+    if (typeof win.requestIdleCallback === 'function') {
+      idleHandle = win.requestIdleCallback(mountNext, { timeout: 300 })
+    } else {
+      timerHandle = window.setTimeout(mountNext, 300)
+    }
+    return () => {
+      cancelled = true
+      if (idleHandle !== undefined && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleHandle)
+      }
+      if (timerHandle !== undefined) {
+        window.clearTimeout(timerHandle)
+      }
+    }
+  }, [tabKey, mountedTabs, ensureTabMounted])
 
   // Remember the query of the tab that currently owns the global page.
   const globalView = navigation.page.view
@@ -327,10 +349,9 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
 
   // Rightward drag past the first page opens the settings sheet.
   //
-  // This cannot be detected from `scrollLeft`: Android WebView clamps the
-  // offset to the scrollable range, so it never goes negative and the
-  // overscroll never reaches a scroll listener. The touch stream is the only
-  // place where the finger's direction is still visible.
+  // Horizontal tab swiping itself is 100% owned by the browser's native scroll-snap
+  // compositor (zero JS scrollLeft writes, no dual-driver fighting). This listener
+  // ONLY handles pulling the settings drawer from page 0 when dragging right.
   useEffect(() => {
     const node = scroller.current
     if (!node || !visible) return
@@ -343,21 +364,16 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     let drawerWidth = 320
     let drawerStartX = 0
     let axis: 'x' | 'y' | null = null
-    let owner: 'none' | 'drawer' | 'tab' | 'native' = 'none'
     let ignored = false
     let dragging = false
-    let tabDragging = false
     let requested = false
     let travel = 0
-    let lastX = 0
-    let lastT = 0
-    let velocityX = 0
 
     const getDrawerWidth = () =>
       Math.min(320, (typeof window !== 'undefined' ? window.innerWidth : 320) * 0.84) || 320
 
     const onTouchStart = (event: TouchEvent) => {
-      if (hasHorizontalScrollAncestor(event.target, node)) {
+      if (hasSwipeIgnoreAncestor(event.target, node)) {
         ignored = true
         return
       }
@@ -367,33 +383,19 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       startX = touch.clientX
       startY = touch.clientY
       startT = event.timeStamp || Date.now()
-      lastX = touch.clientX
-      lastT = startT
-      velocityX = 0
+      startScrollLeft = node.scrollLeft
       scrollerWidth = node.clientWidth || 1
       const maxIndex = Math.max(0, tabsRef.current.length - 1)
-      gestureStartIndex = Math.max(0, Math.min(maxIndex, Math.round(node.scrollLeft / scrollerWidth)))
-      // Anchor to the nearest settled page so interrupted animations never cause dual motion.
-      startScrollLeft = gestureStartIndex * scrollerWidth
+      gestureStartIndex = Math.max(0, Math.min(maxIndex, Math.round(startScrollLeft / scrollerWidth)))
       drawerWidth = getDrawerWidth()
       drawerStartX = touch.clientX
       axis = null
-      owner = 'none'
       dragging = false
-      tabDragging = false
       requested = false
       travel = 0
-
-      // Release aligning guard on touch down so any finger gesture is immediately recognized
-      cancelScrollAnimation(node)
-      aligning.current = false
-      if (alignTimer.current !== null) {
-        window.clearTimeout(alignTimer.current)
-        alignTimer.current = null
-      }
     }
     const onTouchMove = (event: TouchEvent) => {
-      if (ignored || owner === 'native') return
+      if (ignored) return
       const touch = event.touches[0]
       if (!touch) return
       const dx = touch.clientX - startX
@@ -401,96 +403,67 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       if (!axis) {
         if (Math.abs(dx) < EDGE_AXIS_SLOP && Math.abs(dy) < EDGE_AXIS_SLOP) return
         axis = Math.abs(dx) >= Math.abs(dy) * EDGE_AXIS_RATIO ? 'x' : 'y'
-        if (axis === 'x') {
-          if (!event.cancelable) {
-            owner = 'native'
-            return
+        if (axis === 'x' && gestureStartIndex === 0 && dx > 0) {
+          // Do NOT bail out on !event.cancelable: at scrollLeft === 0 Chromium may
+          // mark touchmove non-cancelable after the initial slop while overscroll-behavior-x:
+          // contain already keeps the pager stationary.
+          cancelScrollAnimation(node)
+          aligning.current = false
+          if (alignTimer.current !== null) {
+            window.clearTimeout(alignTimer.current)
+            alignTimer.current = null
           }
-          // Strict single-gesture ownership: only a gesture starting on page 0 moving right
-          // may claim the settings drawer. Later pages can only swipe between tabs.
-          if (gestureStartIndex === 0 && dx > 0) {
-            owner = 'drawer'
-            dragging = true
-            drawerStartX = startX
-            travel = 0
-            if (node.scrollLeft !== 0) {
-              node.scrollLeft = 0
-              committed.current = 0
-            }
-          } else {
-            owner = 'tab'
-            tabDragging = true
-            const targetIndex = dx < 0 ? gestureStartIndex + 1 : gestureStartIndex - 1
-            const neighbor = tabsRef.current[targetIndex]
-            // Prefetch JS chunk only during drag; avoid React state updates mid-gesture.
-            if (neighbor) preloadTabRoot(neighbor.id)
+          dragging = true
+          drawerStartX = startX
+          travel = 0
+          if (node.scrollLeft !== 0) {
+            node.scrollLeft = 0
+            committed.current = 0
           }
         }
       }
 
-      if (axis === 'x') {
-        const now = event.timeStamp || Date.now()
-        const stepDt = now - lastT
-        if (stepDt > 0) velocityX = (touch.clientX - lastX) / stepDt
-        lastX = touch.clientX
-        lastT = now
+      if (!dragging) return
+      if (event.cancelable) event.preventDefault()
+      if (node.scrollLeft !== 0) node.scrollLeft = 0
+      const drawerDx = Math.max(0, touch.clientX - drawerStartX)
+      travel = Math.max(travel, drawerDx)
+      if (!isSettingsDrawerDragging()) {
+        setSettingsDrawerDragging(true)
       }
-
-      if (owner === 'drawer' && dragging) {
-        if (event.cancelable) event.preventDefault()
-        if (node.scrollLeft !== 0) node.scrollLeft = 0
-        const drawerDx = Math.max(0, touch.clientX - drawerStartX)
-        travel = Math.max(travel, drawerDx)
-        if (!isSettingsDrawerDragging()) {
-          setSettingsDrawerDragging(true)
-        }
+      if (!requested) {
+        requested = true
+        requestSettingsSheet()
+      }
+      const progress = Math.min(1, Math.max(0, drawerDx / drawerWidth))
+      settingsDrawerChannel.set(progress)
+    }
+    const finishDrawerDrag = (event: TouchEvent) => {
+      setSettingsDrawerDragging(false)
+      if (event.type === 'touchcancel') {
+        settingsDrawerChannel.set(0)
+        if (requested) dismissSettingsSheet?.()
+        return
+      }
+      const touch = event.changedTouches?.[0]
+      const endX = touch ? touch.clientX : drawerStartX + travel
+      const drawerDx = Math.max(0, endX - drawerStartX)
+      const dt = Math.max(1, (event.timeStamp || Date.now()) - startT)
+      const velocity = drawerDx / dt
+      const progress = Math.min(1, Math.max(0, drawerDx / drawerWidth))
+      const reachedThreshold = travel >= EDGE_TRIGGER_DISTANCE
+      const isFling = velocity >= 0.25 && drawerDx >= 16
+      const shouldOpen =
+        (reachedThreshold || isFling) && (progress >= 0.35 || isFling || travel >= 120)
+      if (shouldOpen) {
         if (!requested) {
           requested = true
           requestSettingsSheet()
         }
-        const progress = Math.min(1, Math.max(0, drawerDx / drawerWidth))
-        settingsDrawerChannel.set(progress)
-      } else if (owner === 'tab' && tabDragging) {
-        if (!event.cancelable) {
-          // Browser already owns native scroll; yield immediately to avoid dual driving.
-          owner = 'native'
-          tabDragging = false
-          node.style.scrollSnapType = ''
-          return
-        }
-        event.preventDefault()
-        node.style.scrollSnapType = 'none'
-        const maxScroll = Math.max(0, scrollerWidth * (tabsRef.current.length - 1))
-        node.scrollLeft = Math.max(0, Math.min(maxScroll, startScrollLeft - dx))
-      }
-    }
-    const finishTabDrag = (event: TouchEvent) => {
-      tabDragging = false
-      const touch = event.changedTouches?.[0]
-      const endX = touch ? touch.clientX : lastX
-      const totalDx = endX - startX
-      const totalDt = Math.max(1, (event.timeStamp || Date.now()) - startT)
-      const avgVx = totalDx / totalDt
-      const effectiveVx = Math.abs(velocityX) > Math.abs(avgVx) ? velocityX : avgVx
-      const maxIndex = Math.max(0, tabsRef.current.length - 1)
-      const startIndex = Math.max(
-        0,
-        Math.min(maxIndex, Math.round(startScrollLeft / scrollerWidth))
-      )
-      const targetIndex =
-        event.type === 'touchcancel'
-          ? Math.max(0, Math.min(maxIndex, Math.round(node.scrollLeft / scrollerWidth)))
-          : totalDx <= -scrollerWidth * 0.22 || (totalDx < -16 && effectiveVx <= -0.3)
-            ? Math.min(maxIndex, startIndex + 1)
-            : totalDx >= scrollerWidth * 0.22 || (totalDx > 16 && effectiveVx >= 0.3)
-              ? Math.max(0, startIndex - 1)
-              : startIndex
-      scrollToIndex(targetIndex, 'smooth')
-      committed.current = targetIndex
-      const targetTab = tabsRef.current[targetIndex]
-      if (targetTab) {
-        ensureTabMounted(targetTab.id)
-        navigateRef.current(targetTab.view, tabQueriesRef.current.get(targetTab.view) ?? '')
+        settingsDrawerChannel.set(1)
+      } else {
+        settingsDrawerChannel.set(0)
+        if (requested) dismissSettingsSheet?.()
       }
     }
     const onTouchEnd = (event: TouchEvent) => {
@@ -498,36 +471,8 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
         ignored = false
         return
       }
-      if (owner === 'drawer' && dragging) {
-        setSettingsDrawerDragging(false)
-        const touch = event.changedTouches?.[0]
-        const endX = touch ? touch.clientX : drawerStartX + travel
-        const drawerDx = Math.max(0, endX - drawerStartX)
-        const dt = Math.max(1, (event.timeStamp || Date.now()) - startT)
-        const velocity = drawerDx / dt
-        const progress = Math.min(1, Math.max(0, drawerDx / drawerWidth))
-        const reachedThreshold = travel >= EDGE_TRIGGER_DISTANCE
-        const isFling = velocity >= 0.25 && drawerDx >= 16
-        const shouldOpen =
-          (reachedThreshold || isFling) && (progress >= 0.35 || isFling || travel >= 120)
-        if (shouldOpen) {
-          if (!requested) {
-            requested = true
-            requestSettingsSheet()
-          }
-          settingsDrawerChannel.set(1)
-        } else {
-          settingsDrawerChannel.set(0)
-          if (requested) {
-            dismissSettingsSheet?.()
-          }
-        }
-      } else if (owner === 'tab' && tabDragging) {
-        finishTabDrag(event)
-      }
-      owner = 'none'
+      if (dragging) finishDrawerDrag(event)
       dragging = false
-      tabDragging = false
       requested = false
       travel = 0
     }
@@ -536,18 +481,8 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
         ignored = false
         return
       }
-      if (owner === 'drawer' && dragging) {
-        setSettingsDrawerDragging(false)
-        settingsDrawerChannel.set(0)
-        if (requested) {
-          dismissSettingsSheet?.()
-        }
-      } else if (owner === 'tab' && tabDragging) {
-        finishTabDrag(event)
-      }
-      owner = 'none'
+      if (dragging) finishDrawerDrag(event)
       dragging = false
-      tabDragging = false
       requested = false
       travel = 0
     }
@@ -564,7 +499,7 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
         setSettingsDrawerDragging(false)
       }
     }
-  }, [visible, scrollToIndex, ensureTabMounted])
+  }, [visible, cancelScrollAnimation])
 
   useEffect(
     () => () => {
