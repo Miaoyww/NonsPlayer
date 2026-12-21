@@ -84,12 +84,12 @@ function DialogPopup({
   from = 'top',
   initialFocus,
   finalFocus,
-  transition = { type: 'spring', stiffness: 150, damping: 25 },
+  transition = { type: 'spring', stiffness: 320, damping: 28 },
   ...props
 }: DialogPopupProps) {
-  const initialRotation = from === 'bottom' || from === 'left' ? '20deg' : '-20deg'
-  const isVertical = from === 'top' || from === 'bottom'
-  const rotateAxis = isVertical ? 'rotateX' : 'rotateY'
+  const reducedMotion = useReducedMotion()
+  const initialY = from === 'bottom' ? 16 : from === 'top' ? -12 : 0
+  const initialX = from === 'right' ? 16 : from === 'left' ? -16 : 0
 
   return (
     <DialogPrimitive.Popup
@@ -99,22 +99,10 @@ function DialogPopup({
         <motion.div
           key="dialog-popup"
           data-slot="dialog-popup"
-          initial={{
-            opacity: 0,
-            filter: 'blur(4px)',
-            transform: `perspective(500px) ${rotateAxis}(${initialRotation}) scale(0.8)`
-          }}
-          animate={{
-            opacity: 1,
-            filter: 'blur(0px)',
-            transform: `perspective(500px) ${rotateAxis}(0deg) scale(1)`
-          }}
-          exit={{
-            opacity: 0,
-            filter: 'blur(4px)',
-            transform: `perspective(500px) ${rotateAxis}(${initialRotation}) scale(0.8)`
-          }}
-          transition={transition}
+          initial={reducedMotion ? false : { opacity: 0, x: initialX, y: initialY, scale: 0.96 }}
+          animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+          exit={reducedMotion ? undefined : { opacity: 0, x: initialX, y: initialY, scale: 0.96 }}
+          transition={reducedMotion ? { duration: 0 } : transition}
           {...props}
         />
       }

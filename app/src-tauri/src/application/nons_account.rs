@@ -510,7 +510,6 @@ pub(crate) async fn nons_auth_set_display_provider(
     Ok(NonsAccountSession { user })
 }
 
-#[cfg(desktop)]
 pub(crate) fn setup(app: &tauri::App) -> AppResult<()> {
     use tauri_plugin_deep_link::DeepLinkExt;
 

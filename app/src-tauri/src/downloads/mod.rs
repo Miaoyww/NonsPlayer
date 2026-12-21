@@ -235,6 +235,34 @@ impl Downloads {
                 }
             }
         }
+        // Deduplicate historical tasks by (track.key, quality), keeping the highest-priority
+        // (and latest) record so stale duplicate failed/cancelled entries are cleared on startup.
+        let mut seen = HashSet::new();
+        let mut deduped = Vec::with_capacity(tasks.len());
+        let priority = |state: DownloadState| match state {
+            DownloadState::Running => 3,
+            DownloadState::Waiting => 2,
+            DownloadState::Completed => 1,
+            DownloadState::Failed | DownloadState::Cancelled => 0,
+        };
+        let mut best: HashMap<(String, String), (u8, usize)> = HashMap::new();
+        for (idx, task) in tasks.iter().enumerate() {
+            let key = (task.track.key.clone(), task.quality.clone());
+            let rank = (priority(task.state), idx);
+            match best.get(&key) {
+                Some(&existing) if existing >= rank => {}
+                _ => {
+                    best.insert(key, rank);
+                }
+            }
+        }
+        for (idx, task) in tasks.into_iter().enumerate() {
+            let key = (task.track.key.clone(), task.quality.clone());
+            if best.get(&key).is_some_and(|&(_, keep_idx)| keep_idx == idx) && seen.insert(key) {
+                deduped.push(task);
+            }
+        }
+        let mut tasks = deduped;
         prune_finished(&mut tasks, MAX_FINISHED_TASKS);
         self.state.lock().map_err(|_| "下载任务锁不可用")?.tasks = tasks;
         self.persist()
@@ -263,6 +291,82 @@ impl Downloads {
         result.task.ok_or_else(|| "没有可入队的下载任务".into())
     }
 
+    fn find_existing_local(
+        &self,
+        track: &Track,
+        directory: &Path,
+        filename_format: &str,
+    ) -> Option<String> {
+        let is_valid = |path: &str| -> Option<String> {
+            if crate::local::source::metadata(path).is_ok_and(|meta| meta.is_file()) {
+                return Some(path.to_owned());
+            }
+            let joined = directory.join(path);
+            if joined.is_file() {
+                return Some(
+                    joined
+                        .to_string_lossy()
+                        .trim_start_matches(r"\\?\")
+                        .to_owned(),
+                );
+            }
+            None
+        };
+        match self.store.download_local(&track.key) {
+            Ok(Some(local)) => {
+                if let Some(found) = is_valid(&local.path) {
+                    return Some(found);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("downloads.exists.download_local", &error);
+            }
+        }
+        if let Some(netease_id) = track.netease_id() {
+            match self.store.local_paths_by_netease_id(netease_id) {
+                Ok(paths) => {
+                    for path in paths {
+                        if let Some(found) = is_valid(&path) {
+                            return Some(found);
+                        }
+                    }
+                }
+                Err(error) => {
+                    crate::infrastructure::diagnostics::warn("downloads.exists.netease_id", &error);
+                }
+            }
+        }
+        match self
+            .store
+            .local_paths_by_title_artist(&track.title, &track.artist)
+        {
+            Ok(paths) => {
+                for path in paths {
+                    if let Some(found) = is_valid(&path) {
+                        return Some(found);
+                    }
+                }
+            }
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("downloads.exists.title_artist", &error);
+            }
+        }
+        let base = filename(track, filename_format);
+        for ext in ["flac", "mp3", "m4a", "ogg", "opus", "wav", "aac", "webm"] {
+            let candidate = directory.join(format!("{base}.{ext}"));
+            if candidate.is_file() {
+                return Some(
+                    candidate
+                        .to_string_lossy()
+                        .trim_start_matches(r"\\?\")
+                        .to_owned(),
+                );
+            }
+        }
+        None
+    }
+
     pub fn enqueue_many(
         self: &Arc<Self>,
         tracks: Vec<Track>,
@@ -279,7 +383,9 @@ impl Downloads {
 
         let mut active = HashMap::new();
         let mut completed = HashMap::new();
-        for task in state.tasks.iter().rev() {
+        let mut completed_by_key = HashMap::new();
+        let mut reusable = HashMap::new();
+        for (idx, task) in state.tasks.iter().enumerate().rev() {
             let identity = (task.track.key.clone(), task.quality.clone());
             if matches!(task.state, DownloadState::Waiting | DownloadState::Running) {
                 active.entry(identity).or_insert_with(|| task.clone());
@@ -287,9 +393,17 @@ impl Downloads {
                 && task
                     .path
                     .as_deref()
-                    .is_some_and(|path| directory.join(path).is_file())
+                    .is_some_and(|path| {
+                        crate::local::source::metadata(path).is_ok_and(|meta| meta.is_file())
+                            || directory.join(path).is_file()
+                    })
             {
                 completed.entry(identity).or_insert_with(|| task.clone());
+                completed_by_key
+                    .entry(task.track.key.clone())
+                    .or_insert_with(|| task.clone());
+            } else if matches!(task.state, DownloadState::Failed | DownloadState::Cancelled) {
+                reusable.entry(identity).or_insert(idx);
             }
         }
 
@@ -301,6 +415,7 @@ impl Downloads {
             .unwrap_or(0)
             .saturating_add(1);
         let mut accepted = Vec::new();
+        let mut reused_any = false;
         let mut results = Vec::with_capacity(tracks.len());
         for track in tracks {
             let track_key = track.key.clone();
@@ -336,11 +451,49 @@ impl Downloads {
                 });
                 continue;
             }
-            if let Some(existing) = completed.get(&identity) {
+            if let Some(existing) = completed
+                .get(&identity)
+                .or_else(|| completed_by_key.get(&track_key))
+            {
                 results.push(DownloadEnqueueResult {
                     track_key,
                     task: Some(existing.clone()),
                     reason: Some(DownloadSkipReason::AlreadyDownloaded),
+                    error: None,
+                });
+                continue;
+            }
+            if self
+                .find_existing_local(&track, &directory, &filename_format)
+                .is_some()
+            {
+                results.push(DownloadEnqueueResult {
+                    track_key,
+                    task: None,
+                    reason: Some(DownloadSkipReason::AlreadyDownloaded),
+                    error: None,
+                });
+                continue;
+            }
+            if let Some(idx) = reusable.remove(&identity) {
+                let task = &mut state.tasks[idx];
+                task.track = track;
+                task.state = DownloadState::Waiting;
+                task.filename_format = filename_format.clone();
+                task.actual_quality = None;
+                task.bytes = 0;
+                task.total = None;
+                task.path = None;
+                task.error = None;
+                task.warning = None;
+                task.completed_at = None;
+                let snapshot = task.clone();
+                reused_any = true;
+                active.insert(identity, snapshot.clone());
+                results.push(DownloadEnqueueResult {
+                    track_key,
+                    task: Some(snapshot),
+                    reason: None,
                     error: None,
                 });
                 continue;
@@ -370,7 +523,7 @@ impl Downloads {
                 error: None,
             });
         }
-        if accepted.is_empty() {
+        if accepted.is_empty() && !reused_any {
             drop(state);
             if pruned {
                 if let Err(error) = self.persist() {
@@ -433,6 +586,27 @@ impl Downloads {
         if !matches!(task.state, DownloadState::Failed | DownloadState::Cancelled) {
             return Ok(());
         }
+        let directory = self.current_directory().ok();
+        if let Some(dir) = directory.as_deref() {
+            if let Some(existing_path) =
+                self.find_existing_local(&task.track, dir, &task.filename_format)
+            {
+                let size = crate::local::source::metadata(&existing_path)
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                task.state = DownloadState::Completed;
+                task.bytes = size;
+                task.total = Some(size);
+                task.path = Some(existing_path);
+                task.error = None;
+                task.warning = Some("本地已存在相同歌曲，已跳过重复下载".into());
+                task.completed_at = Some(now_millis());
+                drop(state);
+                self.persist()?;
+                self.changed();
+                return Ok(());
+            }
+        }
         task.state = DownloadState::Waiting;
         task.bytes = 0;
         task.total = None;
@@ -448,16 +622,41 @@ impl Downloads {
         Ok(())
     }
 
-    pub fn remove(&self, id: u64) -> AppResult<()> {
-        let mut state = self.state.lock().map_err(|_| "下载任务锁不可用")?;
-        let Some(task) = state.tasks.iter().find(|task| task.id == id) else {
-            return Ok(());
+    pub fn remove(&self, id: u64, delete_file: bool) -> AppResult<()> {
+        let path = {
+            let mut state = self.state.lock().map_err(|_| "下载任务锁不可用")?;
+            let Some(task) = state.tasks.iter().find(|task| task.id == id) else {
+                return Ok(());
+            };
+            if matches!(task.state, DownloadState::Waiting | DownloadState::Running) {
+                return Err("请先取消正在进行的下载".into());
+            }
+            let path = if delete_file {
+                task.path.clone()
+            } else {
+                None
+            };
+            state.tasks.retain(|task| task.id != id);
+            path
         };
-        if matches!(task.state, DownloadState::Waiting | DownloadState::Running) {
-            return Err("请先取消正在进行的下载".into());
+        if let Some(raw_path) = path {
+            let resolved = download_path(&self.current_directory()?, Some(&raw_path))?;
+            if let Err(error) = std::fs::remove_file(&resolved) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(format!("删除本地文件失败：{error}"));
+                }
+            }
+            let display = display_path(&resolved);
+            if let Err(error) = self.store.delete_local_tracks_by_path(&display) {
+                crate::infrastructure::diagnostics::warn("downloads.remove.db_cleanup", &error);
+            }
+            let _ = self
+                .app
+                .emit("local-library-updated", serde_json::json!({"scanning": false}))
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn("downloads.remove.emit", error);
+                });
         }
-        state.tasks.retain(|task| task.id != id);
-        drop(state);
         self.persist()?;
         self.changed();
         Ok(())
@@ -680,6 +879,34 @@ impl Downloads {
         };
         if cancel.load(Ordering::Acquire) {
             return;
+        }
+        if let Ok(directory) = self.current_directory() {
+            if let Some(existing_path) =
+                self.find_existing_local(&track, &directory, &filename_format)
+            {
+                let size = crate::local::source::metadata(&existing_path)
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                let mut state = match self.state.lock() {
+                    Ok(state) => state,
+                    Err(_) => return,
+                };
+                if let Some(task) = state.tasks.iter_mut().find(|task| task.id == id) {
+                    task.state = DownloadState::Completed;
+                    task.bytes = size;
+                    task.total = Some(size);
+                    task.path = Some(existing_path);
+                    task.error = None;
+                    task.warning = Some("本地已存在相同歌曲，已跳过重复下载".into());
+                    task.completed_at = Some(now_millis());
+                }
+                drop(state);
+                if let Err(error) = self.persist() {
+                    crate::infrastructure::diagnostics::warn("downloads.persist.skip_existing", &error);
+                }
+                self.changed();
+                return;
+            }
         }
         let result = self
             .download(id, &track, &quality, &filename_format, &cancel)
@@ -1316,8 +1543,12 @@ pub fn downloads_retry(id: u64, backend: State<'_, Backend>) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn downloads_remove(id: u64, backend: State<'_, Backend>) -> AppResult<()> {
-    backend.downloads.remove(id)
+pub fn downloads_remove(
+    id: u64,
+    delete_file: Option<bool>,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
+    backend.downloads.remove(id, delete_file.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -1359,6 +1590,12 @@ pub fn open_download_directory(
     app: tauri::AppHandle,
     backend: State<'_, Backend>,
 ) -> AppResult<()> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, backend);
+        return Err("Android 端暂不支持直接打开下载目录".into());
+    }
+    #[cfg(not(target_os = "android"))]
     backend.downloads.open_directory(&app)
 }
 
@@ -1368,10 +1605,18 @@ pub fn downloads_reveal(
     app: tauri::AppHandle,
     backend: State<'_, Backend>,
 ) -> AppResult<()> {
-    let path = backend.downloads.reveal_path(id)?;
-    app.opener()
-        .reveal_item_in_dir(path)
-        .map_err(|error| error.to_string())
+    #[cfg(target_os = "android")]
+    {
+        let _ = (id, app, backend);
+        return Err("Android 端暂不支持在文件管理器中定位下载文件".into());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let path = backend.downloads.reveal_path(id)?;
+        app.opener()
+            .reveal_item_in_dir(path)
+            .map_err(|error| error.to_string())
+    }
 }
 
 #[cfg(test)]

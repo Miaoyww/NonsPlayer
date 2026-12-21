@@ -17,19 +17,30 @@ export function PersistentPlaybackBar({
   onLyrics,
   onQueue,
   onError,
-  notice
+  notice,
+  navVisible = true,
+  hidden = false
 }: {
   onLyrics: () => void
   onQueue: () => void
   onError: (error: unknown) => void
   notice?: PlaybackNoticeMessage
+  navVisible?: boolean
+  hidden?: boolean
 }) {
   const state = usePlayer('actualQuality', 'index', 'queue', 'status')
   const track = state.index === null ? undefined : state.queue[state.index]
   const mobile = isAndroid()
   if (mobile) {
     return (
-      <MobilePlaybackBar notice={notice} onLyrics={onLyrics} onQueue={onQueue} onError={onError} />
+      <MobilePlaybackBar
+        notice={notice}
+        navVisible={navVisible}
+        hidden={hidden}
+        onLyrics={onLyrics}
+        onQueue={onQueue}
+        onError={onError}
+      />
     )
   }
   const cover = (

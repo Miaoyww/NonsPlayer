@@ -1,3 +1,5 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { useMotionPolicy } from '@/motion'
 import { usePlayer } from '@/lib/player'
 import { useEffect, useState } from 'react'
 import { ErrorNoticeViewport } from '@/components/error-notice'
@@ -9,6 +11,7 @@ export interface PlaybackNoticeMessage {
 }
 
 export function PlaybackNotice({ notice }: { notice?: PlaybackNoticeMessage }) {
+  const { mode: motionMode, tokens } = useMotionPolicy()
   const { playbackSource, status, revision } = usePlayer('playbackSource', 'status', 'revision')
   const changed = playbackSource?.changed
     ? status === 'loading'
@@ -24,6 +27,7 @@ export function PlaybackNotice({ notice }: { notice?: PlaybackNoticeMessage }) {
     const timer = window.setTimeout(() => setSourceNotice(undefined), NOTICE_DURATION_MS)
     return () => window.clearTimeout(timer)
   }, [changed, revision, status])
+  const transition = tokens.noticeTransition
   return (
     <div
       data-playback-notices
@@ -32,21 +36,38 @@ export function PlaybackNotice({ notice }: { notice?: PlaybackNoticeMessage }) {
       aria-live="polite"
       aria-atomic="true"
     >
-      {notice && (
-        <p key={notice.id} className="playback-notice glass-surface">
-          {notice.message}
-        </p>
-      )}
+      <AnimatePresence mode="popLayout" initial={false}>
+        {notice && (
+          <motion.p
+            key={notice.id}
+            layout={motionMode !== 'off' ? 'position' : false}
+            className="playback-notice glass-surface"
+            initial={motionMode === 'off' ? false : { opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={motionMode === 'off' ? undefined : { opacity: 0, y: 8, scale: 0.96 }}
+            transition={transition}
+          >
+            {notice.message}
+          </motion.p>
+        )}
+      </AnimatePresence>
       <ErrorNoticeViewport />
-      {sourceNotice && (
-        <p
-          key={`${revision}:${sourceNotice}`}
-          className="playback-notice playback-source-notice glass-surface line-clamp-2"
-          title={sourceNotice}
-        >
-          {sourceNotice}
-        </p>
-      )}
+      <AnimatePresence mode="popLayout" initial={false}>
+        {sourceNotice && (
+          <motion.p
+            key={`${revision}:${sourceNotice}`}
+            layout={motionMode !== 'off' ? 'position' : false}
+            className="playback-notice playback-source-notice glass-surface line-clamp-2"
+            title={sourceNotice}
+            initial={motionMode === 'off' ? false : { opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={motionMode === 'off' ? undefined : { opacity: 0, y: 8, scale: 0.96 }}
+            transition={transition}
+          >
+            {sourceNotice}
+          </motion.p>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

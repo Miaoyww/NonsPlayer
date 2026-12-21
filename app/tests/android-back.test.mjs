@@ -10,7 +10,9 @@ function harness(android = true, intercept = false) {
   let cursor = 0,
     callback,
     removed = 0,
-    cleanup
+    cleanup,
+    exits = 0,
+    currentExitMessage
   const exports = {}
   runInNewContext(
     ts.transpileModule(
@@ -54,7 +56,13 @@ function harness(android = true, intercept = false) {
               }
             }
           },
-          '@/lib/platform': { isAndroid: () => android }
+          '@/lib/platform': { isAndroid: () => android },
+          '@/lib/app-exit': {
+            requestAppExit: async () => {
+              exits++
+              return currentExitMessage
+            }
+          }
         })[name]
     }
   )
@@ -76,6 +84,12 @@ function harness(android = true, intercept = false) {
     },
     get removed() {
       return removed
+    },
+    get exits() {
+      return exits
+    },
+    setExitMessage(message) {
+      currentExitMessage = message
     }
   }
 }
@@ -132,4 +146,34 @@ test('late Android registration is removed after unmount', async () => {
   await app.close()
   await mounting
   assert.equal(app.removed, 1)
+})
+
+test('a root-page press asks to exit instead of doing nothing', async () => {
+  const app = harness(),
+    notices = []
+  app.setExitMessage('再按一次返回键退出')
+  app.render({
+    nowPlaying: false,
+    // A root page reports false, which is what makes the back press reach the exit path.
+    back: () => false,
+    closePlayer() {},
+    onNotice: (message) => notices.push(message)
+  })
+  await app.mount()
+  app.press()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(app.exits, 1)
+  assert.deepEqual(notices, ['再按一次返回键退出'])
+  await app.close()
+})
+
+test('a consumed back press never reaches the exit path', async () => {
+  const app = harness()
+  app.render({ nowPlaying: false, back: () => true, closePlayer() {} })
+  await app.mount()
+  app.press()
+  await Promise.resolve()
+  assert.equal(app.exits, 0)
+  await app.close()
 })

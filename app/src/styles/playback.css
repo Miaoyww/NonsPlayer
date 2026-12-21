@@ -1028,6 +1028,7 @@ button.now-playing-tag:focus-visible {
 .persistent-playback[data-mobile-expanded] {
   width: calc(100% - 24px);
   bottom: calc(12px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+  transform: translateX(-50%);
 }
 .persistent-playback[data-mobile-expanded] .persistent-playback-surface {
   display: flex;
@@ -1083,20 +1084,30 @@ button.now-playing-tag:focus-visible {
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: conic-gradient(
-    var(--foreground) var(--playback-progress, 0%),
-    color-mix(in oklch, var(--foreground) 16%, transparent) 0
-  );
+  background: transparent;
   color: var(--foreground);
 }
-.mobile-playback-toggle::before {
+.mobile-playback-progress {
   position: absolute;
-  inset: 2px;
-  border-radius: inherit;
-  background: var(--background);
-  content: '';
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
 }
-.mobile-playback-toggle > svg {
+.mobile-playback-progress-track,
+.mobile-playback-progress-value {
+  fill: none;
+  stroke-width: 2;
+}
+.mobile-playback-progress-track {
+  stroke: color-mix(in oklch, var(--foreground) 16%, transparent);
+}
+.mobile-playback-progress-value {
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+.mobile-playback-toggle > svg:not(.mobile-playback-progress) {
   position: relative;
 }
 .mobile-playback-toggle:disabled {
@@ -1118,13 +1129,17 @@ button.now-playing-tag:focus-visible {
     80px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom))
   );
 }
-.music-workspace:has(.mobile-navigation) {
+.music-workspace[data-mobile-nav='visible'] {
   --mobile-playback-clearance: calc(
-    144px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom))
+    140px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom))
   );
 }
-.music-workspace:has(.mobile-navigation) .persistent-playback[data-mobile-expanded] {
-  bottom: calc(68px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+/* Tab roots always sit above the bottom nav when active; keeping their bottom
+   clearance fixed prevents a full relayout/repaint when pushing a detail page. */
+.music-workspace:has(.persistent-playback[data-mobile-expanded]) .tab-pager .music-page {
+  --music-page-bottom: calc(
+    140px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom))
+  );
 }
 .music-workspace:has(.persistent-playback[data-mobile-expanded='true']) {
   --mobile-playback-clearance: calc(

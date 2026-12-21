@@ -156,6 +156,7 @@ export default function AggregatePage({
   const { navigate } = useMusicNavigation()
   const { statuses } = useMusicSources()
   const [busy, setBusy] = useState(false)
+  const [playing, setPlaying] = useState(false)
   const [edit, setEdit] = useState<'rename' | 'delete' | 'unlink' | 'order'>()
   const [name, setName] = useState('')
   const [position, setPosition] = useState('1')
@@ -167,10 +168,10 @@ export default function AggregatePage({
         id,
         offset
       }),
-    [id, revision]
+    [id]
   )
-  const list = usePagedList(loader, 100, isTauri())
-  const trackItems = useMemo(() => list.items.map((member) => member.track), [list.items])
+  const list = usePagedList(loader, 100, isTauri(), { refreshKey: revision })
+  const tracks = useMemo(() => list.items.map((member) => member.track), [list.items])
   const loadMoreTracks = useCallback(async () => {
     const page = await list.loadMore()
     return page && { items: page.items.map((member) => member.track), more: page.more }
@@ -181,7 +182,7 @@ export default function AggregatePage({
     return included === true
   }, [currentKey, id, revision])
   const locate = usePlaylistLocate({
-    tracks: trackItems,
+    tracks,
     more: list.more,
     busy: list.busy,
     currentKey,
@@ -191,11 +192,22 @@ export default function AggregatePage({
     onNotice
   })
   const members = useMemo(() => new Map(list.items.map((m) => [m.track.key, m])), [list.items])
-  const selection = useTrackBatch(list.items.map((member) => member.track))
+  const selection = useTrackBatch(tracks)
   useEffect(() => {
     selection.exit()
   }, [id, revision])
   const toggleBatch = () => (selection.active ? selection.exit() : selection.enter())
+  async function playHeader() {
+    if (playing) return
+    setPlaying(true)
+    try {
+      await playAggregate(id)
+    } catch (cause) {
+      onError(cause)
+    } finally {
+      setPlaying(false)
+    }
+  }
   async function run(work: () => Promise<unknown>, message?: string) {
     if (busy) return
     setBusy(true)
@@ -287,8 +299,8 @@ export default function AggregatePage({
             playlist={playlist}
             batch={selection.active}
             onBatch={toggleBatch}
-            busy={busy}
-            onPlay={() => void run(() => playAggregate(id))}
+            busy={busy || playing}
+            onPlay={() => void playHeader()}
             onEdit={(operation) => {
               setName(playlist.name)
               setEdit(operation)
@@ -329,7 +341,7 @@ export default function AggregatePage({
           </BatchToolbar>
         )}
         <TrackList
-          tracks={trackItems}
+          tracks={tracks}
           busy={busy}
           currentKey={currentKey}
           locateKey={currentKey}
@@ -337,8 +349,8 @@ export default function AggregatePage({
           searchable={!selection.active}
           hasMore={list.more}
           selection={selection.active ? selection.selection : undefined}
-          onPlay={(_, tracks) => {
-            void run(() => playAggregate(id, tracks[_]?.key))
+          onPlay={(index, items) => {
+            void playAggregate(id, items[index]?.key).catch(onError)
           }}
           onRemove={removeFromAggregate}
           onRemoveFromSource={removeFromSource}

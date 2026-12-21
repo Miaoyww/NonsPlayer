@@ -5,7 +5,6 @@ import { ActionButton } from '@/components/music/action-button'
 import { songCopyName, useSongActions } from '@/components/music/song-actions'
 import { useDownloads } from '@/features/downloads/download-provider'
 import type { Track } from '@/lib/player'
-import { isDesktop } from '@/lib/platform'
 
 export function CurrentTrackMore({ track }: { track?: Track }) {
   const actions = useSongActions()
@@ -31,19 +30,17 @@ export function CurrentTrackMore({ track }: { track?: Track }) {
       <Menu.Portal>
         <Menu.Positioner className="z-[70]" side="bottom" align="end" sideOffset={6}>
           <Menu.Popup className="song-context-menu" aria-label="更多操作">
-            {isDesktop() && (
-              <Menu.Item
-                onClick={() =>
-                  actions.run(
-                    () => downloads.start(track!),
-                    (result) => (typeof result === 'string' ? result.slice(0, 512) : undefined)
-                  )
-                }
-              >
-                <Download aria-hidden="true" />
-                下载
-              </Menu.Item>
-            )}
+            <Menu.Item
+              onClick={() =>
+                actions.run(
+                  () => downloads.start(track!),
+                  (result) => (typeof result === 'string' ? result.slice(0, 512) : undefined)
+                )
+              }
+            >
+              <Download aria-hidden="true" />
+              下载
+            </Menu.Item>
             <Menu.SubmenuRoot>
               <Menu.SubmenuTrigger>
                 <Share2 aria-hidden="true" />

@@ -395,7 +395,7 @@ impl SavedMvs {
 
     fn enabled(&self) -> bool {
         match self.store.setting(SAVE_ENABLED_KEY) {
-            Ok(None) => true,
+            Ok(None) => !cfg!(target_os = "android"),
             Ok(Some(value)) => value != "false",
             Err(error) => {
                 crate::infrastructure::diagnostics::warn("mv.save.setting", error);

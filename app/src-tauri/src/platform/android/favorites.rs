@@ -41,7 +41,7 @@ impl Favorites {
             }),
         ))
         .inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("super::playback::call", error);
+            crate::infrastructure::diagnostics::warn("android.favorites.publish", error);
         });
     }
     async fn refresh(&mut self, backend: &crate::Backend) {
@@ -291,7 +291,7 @@ pub(super) fn initialize() -> tokio::sync::mpsc::Sender<Request> {
                     } else { Err("音乐服务尚未就绪".into()) };
                     let _ = (super::playback::call("mediaCommandResult", serde_json::json!({
                         "id": request.id, "error": result.err(),
-                    }))).inspect_err(|error| { crate::infrastructure::diagnostics::warn("super::playback::call", error); });
+                    }))).inspect_err(|error| { crate::infrastructure::diagnostics::warn("android.favorites.command_result", error); });
                 }
                 _ = interval.tick() => {
                     if let Some(backend) = app.try_state::<crate::Backend>() { favorites.refresh(&backend).await; }

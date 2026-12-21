@@ -61,3 +61,30 @@
 .music-credit-separator {
   opacity: 0.6;
 }
+
+.audio-lines-bar {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.audio-lines-icon[data-animate='true'] .audio-lines-bar {
+  animation-name: audio-line-scale;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+@keyframes audio-line-scale {
+  0%,
+  100% {
+    transform: scaleY(var(--bar-min, 1));
+  }
+  50% {
+    transform: scaleY(var(--bar-max, 1.5));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .audio-lines-icon[data-animate='true'] .audio-lines-bar {
+    animation: none;
+  }
+}

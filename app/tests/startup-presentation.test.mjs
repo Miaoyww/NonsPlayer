@@ -52,6 +52,32 @@ test('unresolved startup source renders the actual library shell instead of the 
     },
     './use-primary-music-page': { usePrimaryMusicPage: () => true },
     './use-android-back': { useAndroidBack() {} },
+    'motion/react': {
+      AnimatePresence: ({ children }) => children,
+      motion: new Proxy({}, { get: (_t, tag) => tag }),
+      useReducedMotion: () => false,
+      useIsPresent: () => true,
+      useInView: () => true
+    },
+    './page-error-boundary': { PageErrorBoundary: ({ children }) => children },
+    '@/motion': {
+      useMotionMode: () => 'full',
+      useMotionPolicy: () => ({ mode: 'full', tokens: { noticeTransition: { duration: 0 }, islandSpring: { duration: 0 } } }),
+      pagePushTransition: () => ({ duration: 0 }),
+      MOTION_EASE: { push: [0.22, 1, 0.36, 1], pop: [0.25, 0.9, 0.3, 1] },
+      SURFACE_Z: { pager: 0, pagerScrim: 5, pageBase: 10, pageExit: 20, floatingChrome: 40, drawerBackdrop: 50, drawer: 55, fullscreenPlayer: 60, dialog: 80, toast: 100 },
+      useOverlayLayer() {},
+      useGesture() {},
+      globalOverlayStack: { dismissTop: () => false },
+      OVERLAY_PRIORITY: { drawer: 20, pushPage: 30, sheet: 40, sheetPanel: 50, dialog: 60 }
+    },
+    '@/features/mobile/tab-pager': { TabPager: 'TabPager' },
+    '@/features/mobile/tab-root-slot': { TabRootSlot: 'TabRootSlot' },
+    '@/features/mobile/mobile-tabs': {
+      mobileTabOrder: [{ id: 'library', label: '音乐库', view: 'library' }],
+      swipeTargets: (tabs) => tabs.filter((tab) => tab.supported).map((tab) => tab.id),
+      useMobileTabs: () => ({ tabs: [], active: 'library' })
+    },
     '@/features/settings/shell/settings-sections': { settingsSections: [] },
     '@/features/music/use-music-sources': {
       useMusicSources: () => ({ statuses: [], loading: true, revision: 0, error: '' })

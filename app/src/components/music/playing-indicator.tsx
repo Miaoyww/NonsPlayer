@@ -1,5 +1,6 @@
 import { useRef } from 'react'
-import { useInView, useReducedMotion } from 'motion/react'
+import { useInView } from 'motion/react'
+import { useMotionPolicy } from '@/motion'
 import { AudioLines } from '@/components/animate-ui/icons/audio-lines'
 import { Spinner } from '@/components/ui/spinner'
 import { usePlayer } from '@/lib/player'
@@ -8,7 +9,8 @@ export function PlayingIndicator() {
   const { status } = usePlayer('status')
   const host = useRef<HTMLSpanElement>(null)
   const visible = useInView(host)
-  const reducedMotion = useReducedMotion()
+  const { mode } = useMotionPolicy()
+  const reducedMotion = mode === 'off'
   const playing = status === 'playing'
   const loading = status === 'loading' || status === 'buffering'
   const label = loading ? '正在加载' : playing ? '正在播放' : '当前曲目'

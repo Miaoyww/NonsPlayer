@@ -86,6 +86,7 @@ async function harness(t, { delayedImport = false } = {}) {
     'motion/react': { useReducedMotion: () => false },
     '@tauri-apps/api/core': { isTauri: () => true },
     '@/lib/diagnostics': { reportCaughtError: (...args) => errors.push(args) },
+    '@/lib/platform': { isAndroid: () => false },
     '@/lib/after-first-paint': {
       afterFirstPaint(work) {
         work()

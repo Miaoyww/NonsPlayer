@@ -1,4 +1,4 @@
-import { isAndroid, isDesktop, isWindows } from '@/lib/platform'
+import { isAndroid, isWindows } from '@/lib/platform'
 import { getShortcutStatus, shortcutActions } from '@/features/playback/shortcuts/shortcuts'
 import { getAutostartEnabled } from '@/features/settings/general/autostart-status'
 import type { SettingsSection } from './settings-sections'
@@ -238,7 +238,10 @@ const desktopOnly = new Set([
   'open-api-enabled',
   'open-api-docs',
   'open-api-port',
-  'open-api-lan'
+  'open-api-lan',
+  // A finger has no double click; the mobile list plays the row on a single tap.
+  'track-double-click-action',
+  'track-double-click-scope'
 ])
 const windowsOnly = new Set(['taskbar-cover'])
 
@@ -250,7 +253,6 @@ export function getSettingsSearchItems(): SettingsSearchItem[] {
     .filter(({ id }) => !isAndroid() || !desktopOnly.has(id))
     .filter(({ id }) => isWindows() || !windowsOnly.has(id))
     .filter(({ id }) => id !== 'silent-startup' || getAutostartEnabled())
-    .filter(({ section }) => isDesktop() || section !== 'download')
   if (getShortcutStatus().settings.enabled) {
     items.push(
       ...shortcutActions.map(([action, title]) => ({

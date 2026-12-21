@@ -309,3 +309,16 @@ test('desktop lyric settings restore valid storage and fall back for invalid val
   assert.equal(invalid.showDesktopLyricsDoubleLine, true)
   assert.equal(invalid.desktopLyricsSungColor, '#87afff')
 })
+
+test('lyric autoBlur defaults to true on desktop, false on Android, and respects saved values', () => {
+  assert.equal(load({}, { android: false }).useLyricsSettings().autoBlur, true)
+  assert.equal(load({}, { android: true }).useLyricsSettings().autoBlur, false)
+  assert.equal(
+    load({ 'nons-lyrics-auto-blur': 'true' }, { android: true }).useLyricsSettings().autoBlur,
+    true
+  )
+  assert.equal(
+    load({ 'nons-lyrics-auto-blur': 'false' }, { android: false }).useLyricsSettings().autoBlur,
+    false
+  )
+})

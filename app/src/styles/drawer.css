@@ -1,0 +1,39 @@
+/* Compositor-only drawer styling; transforms and opacity are owned exclusively
+   by DrawerSurface + createProgressChannel (no competing CSS transitions). */
+
+:root[data-platform='android'] .app-shell {
+  transform-origin: right center;
+}
+
+:root[data-platform='android'][data-drawer-active='true'] .app-shell {
+  border-radius: 16px;
+  will-change: transform;
+  user-select: none !important;
+}
+
+:root[data-platform='android'] .settings-sheet {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, 84vw);
+  background: var(--background);
+  border-right: 1px solid var(--border);
+  border-top-right-radius: 20px;
+  border-bottom-right-radius: 20px;
+  box-shadow: 2px 0 12px rgb(0 0 0 / 0.14);
+  contain: layout paint;
+  touch-action: pan-y;
+}
+
+:root[data-platform='android'] .settings-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background-color: rgb(0 0 0 / 0.38);
+  touch-action: none;
+  overscroll-behavior: none;
+}

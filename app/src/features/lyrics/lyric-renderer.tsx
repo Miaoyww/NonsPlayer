@@ -5,11 +5,10 @@ import { ContextMenu } from '@base-ui/react/context-menu'
 import { Copy } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { useReducedMotion } from 'motion/react'
+import { useMotionPolicy } from '@/motion'
 import { useSongActions } from '@/components/music/song-actions'
 import { currentPosition, nativeCall, useProgress } from '@/lib/player'
 import { useFontSettings } from '@/features/settings/appearance/use-font-settings'
-import { isAndroid } from '@/lib/platform'
 import { lyricLineText, lyricsText } from './lyric-copy'
 import { ManualLyricPlayer } from './manual-lyric-player'
 import { useLyricsSettings } from './use-lyrics-settings'
@@ -62,7 +61,8 @@ export default function LyricRenderer({
   const [renderer, setRenderer] = useState<LyricPlayerRef | null>(null)
   const retainRenderer = useCallback((value: LyricPlayerRef | null) => setRenderer(value), [])
   const [layoutVersion, setLayoutVersion] = useState(0)
-  const reduced = useReducedMotion()
+  const { mode } = useMotionPolicy()
+  const reduced = mode === 'off'
   const playing = progress.status === 'playing'
   const pausedPosition = playing ? 0 : progress.positionMs
   const lastFont = useRef<string | undefined>(undefined)
@@ -145,7 +145,7 @@ export default function LyricRenderer({
           onLyricLineClick={(event) => {
             const manualPlayer = renderer?.lyricPlayer as ManualLyricPlayer | undefined
             manualPlayer?.releaseManualScroll?.()
-            if (!isTauri() || isAndroid()) return
+            if (!isTauri()) return
             void nativeCall('player_seek', {
               positionMs: Math.max(0, event.line.getLine().startTime + offsetMs)
             }).catch(onError)

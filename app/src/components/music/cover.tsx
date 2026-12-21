@@ -59,6 +59,7 @@ export function Cover({
           src={source}
           alt=""
           loading={loading}
+          decoding="async"
           data-ready={ready}
           data-animate={!instant}
           className={`music-cover-image h-full w-full object-cover ${ready ? 'opacity-100' : 'opacity-0'}`}

@@ -1,12 +1,14 @@
-import { ChevronRight } from 'lucide-react'
+import { memo } from 'react'
+import { ChevronRight, Download } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { AccountAvatar } from '@/features/account/account-avatar'
 import { useAccountAdapters } from '@/features/account/use-account-adapters'
+import { useDownloads } from '@/features/downloads/download-provider'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { settingsSections } from './settings-sections'
-import { isAndroid, isDesktop } from '@/lib/platform'
+import { isAndroid } from '@/lib/platform'
 
-export function SettingsHome({
+export const SettingsHome = memo(function SettingsHome({
   onSelect
 }: {
   onSelect: (view: 'accounts' | 'settings', query?: string) => void
@@ -15,6 +17,10 @@ export function SettingsHome({
   const { adapters } = useAccountAdapters()
   const adapter = adapters.find((item) => item.descriptor.source === preferences?.current)
   const account = adapter?.current
+  const downloads = useDownloads()
+  const activeDownloads = downloads.tasks.filter(
+    (task) => task.state === 'waiting' || task.state === 'running'
+  ).length
   const card = ({ id, label, icon: Icon }: (typeof settingsSections)[number]) => (
     <Button
       key={id}
@@ -52,13 +58,24 @@ export function SettingsHome({
         <section className="settings-home-group" aria-label="一般设置">
           <h2 className="settings-home-heading">一般设置</h2>
           <nav aria-label="设置分类" className="mobile-settings-categories">
+            <Button
+              variant="secondary"
+              className="mobile-settings-category"
+              onClick={() => onSelect('settings', 'download-manager')}
+            >
+              <Download aria-hidden="true" />
+              <span className="flex-1 text-left">
+                下载管理{activeDownloads > 0 ? `（${activeDownloads}）` : ''}
+              </span>
+              <ChevronRight aria-hidden="true" />
+            </Button>
             {settingsSections
               .filter(
                 (item) =>
                   item.id !== 'plugins' &&
                   item.id !== 'about' &&
-                  !(isAndroid() && ['shortcuts', 'network-services'].includes(item.id)) &&
-                  (isDesktop() || item.id !== 'download')
+                  item.id !== 'download-manager' &&
+                  !(isAndroid() && ['shortcuts', 'network-services'].includes(item.id))
               )
               .map(card)}
           </nav>
@@ -69,4 +86,4 @@ export function SettingsHome({
       </nav>
     </div>
   )
-}
+})

@@ -4,7 +4,7 @@ import { SettingsContent } from './settings-content'
 import { settingsSections } from './settings-sections'
 import { useTheme } from '../appearance/use-theme'
 import { SettingsHome } from './settings-home'
-import { isAndroid, isDesktop } from '@/lib/platform'
+import { isAndroid } from '@/lib/platform'
 
 export default function SettingsPage() {
   const { page, navigate } = useMusicNavigation()
@@ -13,8 +13,7 @@ export default function SettingsPage() {
   const section = settingsSections.find(
     (item) =>
       item.id === sectionId &&
-      !(isAndroid() && ['shortcuts', 'network-services'].includes(item.id)) &&
-      (isDesktop() || item.id !== 'download')
+      !(isAndroid() && ['shortcuts', 'network-services'].includes(item.id))
   )
   return (
     <MusicPage

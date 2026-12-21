@@ -2,7 +2,7 @@ import { reportCaughtError } from '@/lib/diagnostics'
 import { useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { Combobox as Primitive } from '@base-ui/react/combobox'
-import { History, Search, Trash2, ArrowUpLeft } from 'lucide-react'
+import { History, Search, Trash2, ArrowUpLeft, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { ComboboxContent, ComboboxItem, ComboboxList } from '@/components/ui/combobox'
@@ -109,10 +109,12 @@ export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
             search(keyword)
           }}
         >
-          <Search className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <Input
             ref={input}
-            autoFocus
+            type="search"
+            inputMode="search"
+            enterKeyHint="search"
             data-global-music-search
             aria-label="搜索音乐"
             placeholder="歌曲、歌手、歌单或专辑"
@@ -123,19 +125,42 @@ export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
             onBlur={() => setFocused(false)}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
-            className="min-w-0 border-0 bg-transparent shadow-none"
+            className="mobile-search-input min-w-0 flex-1 border-0 bg-transparent px-0 shadow-none focus-visible:border-transparent focus-visible:ring-0"
           />
-          <Button type="submit" variant="secondary" disabled={!keyword.trim() || composing}>
-            搜索
-          </Button>
+          {keyword && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="mobile-search-clear"
+              aria-label="清空搜索"
+              onClick={() => {
+                setKeyword('')
+                setOpen(false)
+                if (page.view === 'search' && page.query) navigate('search', '')
+              }}
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          )}
+          {keyword.trim() && (
+            <Button
+              type="submit"
+              variant="ghost"
+              className="mobile-search-submit"
+              disabled={composing}
+            >
+              搜索
+            </Button>
+          )}
         </form>
         {showingHistory ? (
           <section className="mobile-search-history" aria-label="搜索记录">
-            <div className="flex items-center justify-between">
-              <h2 className="font-semibold">最近搜索</h2>
+            <div className="mb-2.5 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-muted-foreground">最近搜索</h2>
               <Button
                 variant="ghost"
-                size="icon-lg"
+                size="icon-sm"
                 aria-label="清空搜索记录"
                 disabled={!history.length}
                 onClick={() => {
@@ -149,7 +174,7 @@ export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
                   }
                 }}
               >
-                <Trash2 aria-hidden="true" />
+                <Trash2 className="size-4" aria-hidden="true" />
               </Button>
             </div>
             {history.length ? (
@@ -158,10 +183,10 @@ export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
                   <Button
                     key={value}
                     variant="secondary"
-                    className="max-w-full rounded-full"
+                    className="mobile-search-history-chip max-w-full rounded-full"
                     onClick={() => search(value)}
                   >
-                    <History aria-hidden="true" />
+                    <History className="size-3.5" aria-hidden="true" />
                     <span className="truncate">{value}</span>
                   </Button>
                 ))}
@@ -175,19 +200,21 @@ export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
         ) : focused && !composing && suggestions.length > 0 ? (
           <section className="mobile-search-suggestions" aria-label="搜索补完">
             <h2 className="mb-2 text-sm font-semibold text-muted-foreground">搜索建议</h2>
-            {suggestions.map((value) => (
-              <Button
-                key={value}
-                variant="ghost"
-                className="w-full justify-start"
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => search(value)}
-              >
-                <Search aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-left">{value}</span>
-                <ArrowUpLeft aria-hidden="true" />
-              </Button>
-            ))}
+            <div className="mobile-search-suggestions-list">
+              {suggestions.map((value) => (
+                <Button
+                  key={value}
+                  variant="ghost"
+                  className="mobile-search-suggestion-item w-full justify-start"
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => search(value)}
+                >
+                  <Search aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate text-left">{value}</span>
+                  <ArrowUpLeft aria-hidden="true" />
+                </Button>
+              ))}
+            </div>
           </section>
         ) : null}
       </div>

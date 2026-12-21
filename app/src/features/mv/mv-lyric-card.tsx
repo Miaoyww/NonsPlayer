@@ -1,6 +1,7 @@
 import { MorphingText } from '@animate-ui/react/primitives/texts/morphing'
 import type { LyricLine } from '@applemusic-like-lyrics/core'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
+import { useMotionPolicy } from '@/motion'
 import { useMemo } from 'react'
 import { lyricText } from '@/features/desktop-lyrics/lyric-display'
 import { currentPosition, useProgress } from '@/lib/player'
@@ -16,7 +17,8 @@ export function MvLyricCard({
   showTranslation: boolean
 }) {
   const progress = useProgress()
-  const reduced = useReducedMotion()
+  const { mode: motionMode } = useMotionPolicy()
+  const reduced = motionMode === 'off'
   const position =
     (progress.status === 'playing' ? currentPosition() : progress.positionMs) - offsetMs
   const line = useMemo(() => findLyricLine(lines, position), [lines, position])

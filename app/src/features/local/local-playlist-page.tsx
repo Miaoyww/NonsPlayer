@@ -70,10 +70,11 @@ export default function LocalPlaylistPage({
         keyword: '',
         offset
       }),
-    [id, refresh, revision]
+    [id]
   )
   const list = usePagedList<Track>(loader, 100, isTauri(), {
-    cacheKey: presentationKey('local-detail', 'playlist', id)
+    cacheKey: presentationKey('local-detail', 'playlist', id),
+    refreshKey: `${refresh}:${revision}`
   })
   const selection = useTrackBatch(list.items)
   const player = usePlayer('index', 'queue')

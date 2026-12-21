@@ -48,3 +48,12 @@ packages/music-web-provider/target/
 packages/wasm-crypto/target/
 
 .local/adapters/
+
+# Local build outputs and scratch
+Nons.exe
+*.apk
+*.zip
+release-packages/
+.dsh-acl-reports/
+/public/
+app/.local-main-block.txt

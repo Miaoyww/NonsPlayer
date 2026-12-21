@@ -7,8 +7,8 @@ import ts from 'typescript'
 function harness(android = true) {
   const slots = [],
     effects = [],
-    exports = {},
-    window = new EventTarget()
+    exports = {}
+  let overlayDismiss = null
   let cursor = 0
   runInNewContext(
     ts.transpileModule(
@@ -20,33 +20,39 @@ function harness(android = true) {
     ).outputText,
     {
       exports,
-      window,
       require: (name) =>
         name === '@/lib/platform'
           ? { isAndroid: () => android }
-          : {
-              useState(initial) {
-                const index = cursor++
-                if (!(index in slots)) slots[index] = initial
-                return [
-                  slots[index],
-                  (value) => {
-                    slots[index] = value
-                  }
-                ]
-              },
-              useEffect(fn, deps) {
-                const index = cursor++,
-                  old = slots[index]
-                if (!old || deps.some((value, i) => value !== old.deps[i])) {
-                  old?.cleanup?.()
-                  slots[index] = { deps }
-                  effects.push(() => {
-                    slots[index].cleanup = fn()
-                  })
+          : name === '@/motion'
+            ? {
+                OVERLAY_PRIORITY: { sheetPanel: 50 },
+                useOverlayLayer: ({ active, onDismiss }) => {
+                  overlayDismiss = active ? onDismiss : null
                 }
               }
-            }
+            : {
+                useState(initial) {
+                  const index = cursor++
+                  if (!(index in slots)) slots[index] = initial
+                  return [
+                    slots[index],
+                    (value) => {
+                      slots[index] = value
+                    }
+                  ]
+                },
+                useEffect(fn, deps) {
+                  const index = cursor++,
+                    old = slots[index]
+                  if (!old || deps.some((value, i) => value !== old.deps[i])) {
+                    old?.cleanup?.()
+                    slots[index] = { deps }
+                    effects.push(() => {
+                      slots[index].cleanup = fn()
+                    })
+                  }
+                }
+              }
     }
   )
   return {
@@ -57,11 +63,14 @@ function harness(android = true) {
       return state
     },
     back() {
-      const event = new Event('nons-android-back', { cancelable: true })
-      window.dispatchEvent(event)
-      return event.defaultPrevented
+      if (!overlayDismiss) return false
+      const fn = overlayDismiss
+      overlayDismiss = null
+      fn()
+      return true
     },
     close() {
+      overlayDismiss = null
       slots.forEach((slot) => slot?.cleanup?.())
     }
   }

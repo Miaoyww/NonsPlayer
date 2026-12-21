@@ -1,5 +1,5 @@
 import { AggregateLibraryProvider } from '@/features/aggregate/aggregate-library'
-import { MotionConfig } from 'motion/react'
+import { MotionPolicyProvider } from '@/motion'
 import { Titlebar } from '@/features/workspace/titlebar'
 import { AndroidTitlebar } from '@/features/workspace/android-titlebar'
 import { WelcomeTitlebar } from '@/features/onboarding/welcome-titlebar'
@@ -43,7 +43,7 @@ function App() {
   }
 
   return (
-    <MotionConfig reducedMotion="user">
+    <MotionPolicyProvider>
       <UpdateProvider>
         <CloseBehaviorDialog />
         {isAndroid() && <AndroidMediaLyrics />}
@@ -104,7 +104,7 @@ function App() {
           </NonsSyncProvider>
         </NonsAccountProvider>
       </UpdateProvider>
-    </MotionConfig>
+    </MotionPolicyProvider>
   )
 }
 

@@ -5,8 +5,10 @@ import { useMusicNavigation } from './music-navigation'
 export function usePrimaryMusicPage() {
   const { page } = useMusicNavigation()
   const { plugins } = usePlugins()
-  if (['library', 'discover', 'local', 'tools'].includes(page.view))
-    return !page.query && !page.collection
+  if (['library', 'local', 'search', 'tools'].includes(page.view))
+    return !page.collection
+  if (page.view === 'discover')
+    return !page.collection && page.query !== 'daily'
   if (page.view !== 'plugin') return false
   return plugins.some(
     (plugin) =>

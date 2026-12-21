@@ -5,11 +5,17 @@ import { runInNewContext } from './helpers/diagnostic-vm.mjs'
 import { test } from 'node:test'
 import ts from 'typescript'
 
-function harness({ statuses = [], current, page = { view: 'library' } } = {}) {
+function harness({ statuses = [], current, page = { view: 'library' }, mobile = false } = {}) {
   const navigated = []
   const jsx = (type, props) => ({ type, props })
   const modules = {
-    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
+    'lucide-react': {
+      Compass: 'compass',
+      HardDrive: 'hard-drive',
+      Library: 'library',
+      Search: 'search'
+    },
     '@/components/ui/button': { Button: 'button' },
     cn: { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/features/music/source-capabilities': sourceCapabilities,
@@ -31,7 +37,7 @@ function harness({ statuses = [], current, page = { view: 'library' } } = {}) {
     ).outputText,
     { exports, require: (name) => modules[name] }
   )
-  return { buttons: exports.MusicNavButtons(), navigated }
+  return { buttons: exports.MusicNavButtons({ mobile }), navigated }
 }
 
 const source = (capabilities) => ({

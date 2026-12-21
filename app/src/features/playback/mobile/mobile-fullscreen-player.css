@@ -4,6 +4,8 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* will-change is managed dynamically by DismissibleSheetSurface during active gestures. */
+  contain: layout paint;
   --mobile-player-gutter: 20px;
   background: transparent;
 }
@@ -281,4 +283,74 @@
   .mobile-fullscreen-header {
     animation: none;
   }
+}
+
+.mobile-fullscreen-header-slot {
+  z-index: 3;
+}
+.mobile-fullscreen-content {
+  z-index: 2;
+}
+.mobile-cover-top-actions {
+  position: absolute;
+  top: calc(12px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+  right: calc(8px + var(--nons-safe-area-right, env(safe-area-inset-right)));
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 4;
+}
+.mobile-mv-button,
+.mobile-cover-top-actions button {
+  width: 40px;
+  height: 44px;
+  flex-shrink: 0;
+  color: var(--foreground);
+}
+.mobile-mv-button[aria-pressed='true'] {
+  background: color-mix(in oklch, var(--foreground) 14%, transparent);
+}
+.mobile-fullscreen-player[data-mv-active='true'] .mobile-fullscreen-artwork,
+.mobile-fullscreen-player[data-mv-active='true'] .mobile-fullscreen-lyrics,
+.mobile-fullscreen-player[data-mv-open='true'] .mobile-fullscreen-artwork,
+.mobile-fullscreen-player[data-mv-open='true'] .mobile-fullscreen-lyrics {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+.mobile-fullscreen-player[data-mv-active='true'] .mobile-fullscreen-content {
+  background: linear-gradient(
+    to top,
+    rgb(0 0 0 / 74%) 0%,
+    rgb(0 0 0 / 34%) 36%,
+    rgb(0 0 0 / 8%) 62%,
+    transparent 100%
+  );
+}
+.mobile-mv-lyric-slot {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 72px;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.mobile-mv-lyric-slot .mv-lyric-overlay {
+  position: static;
+  padding-inline: 0;
+}
+.mobile-mv-panel-overlay {
+  position: absolute;
+  inset: 4px 0 8px;
+  z-index: 5;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 10%, transparent);
+  border-radius: 20px;
+  background: color-mix(in oklch, var(--background) 88%, transparent);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 28%);
 }

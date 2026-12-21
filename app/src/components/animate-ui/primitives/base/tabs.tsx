@@ -107,11 +107,10 @@ function TabsPanel({
             layout={layout}
             layoutDependency={value}
             initial={{
-              opacity: reducedMotion ? 1 : 0,
-              filter: reducedMotion ? 'blur(0px)' : 'blur(4px)'
+              opacity: reducedMotion ? 1 : 0
             }}
-            animate={{ opacity: 1, filter: 'blur(0px)' }}
-            exit={{ opacity: 0, filter: 'blur(4px)' }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             transition={reducedMotion ? { duration: 0 } : transition}
             {...props}
           />

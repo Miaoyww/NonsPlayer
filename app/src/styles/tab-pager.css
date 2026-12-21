@@ -1,0 +1,57 @@
+/* Native scroll-snap pager for the three Android tab roots.
+   The gesture runs on the browser compositor: fling momentum, rubber-banding and
+   snap are native, so JS never writes a transform per pointermove. */
+:root[data-platform='android'] .tab-pager {
+  display: flex;
+  /* The pager sits in a column flex container, so it takes the remaining height
+     rather than the full container height. */
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  /* Allow BOTH axes: nested page scrollers still work, and the compositor keeps
+     the horizontal axis for paging. `pan-y` here would forbid paging entirely. */
+  touch-action: pan-x pan-y;
+}
+:root[data-platform='android'] .tab-pager::-webkit-scrollbar {
+  display: none;
+}
+:root[data-platform='android'] .tab-pager[data-visible='false'] {
+  /* Keep the pager laid out behind the opaque detail page so push-pop parallax
+     transitions remain silky smooth without triggering a full relayout. */
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+:root[data-platform='android'] .tab-pager-slot {
+  /* The slot is the page's flex container: the page inside it (`flex: 1;
+     overflow-y: auto`) must be able to take the remaining height and scroll. */
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: clip;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  /* Each slot owns layout/paint containment so off-screen slots never invalidate siblings. */
+  contain: layout paint;
+}
+/* android.css sets pan-y on #music-content descendants. That would strip the
+   horizontal axis from every nested scroller inside a slot, so restore both axes
+   on the pager's own descendants. */
+:root[data-platform='android'] #music-content .tab-pager,
+:root[data-platform='android']
+  #music-content
+  .tab-pager
+  :is(.music-library, .relative.overflow-auto) {
+  touch-action: pan-x pan-y;
+}

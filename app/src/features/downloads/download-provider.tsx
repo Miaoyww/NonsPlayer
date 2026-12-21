@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { listen } from '@tauri-apps/api/event'
 import type { Track } from '@/lib/player'
 import { nativeCall } from '@/lib/player'
-import { isDesktop } from '@/lib/platform'
+import { isAndroid } from '@/lib/platform'
 import { DownloadDialog } from './download-dialog'
 
 export type DownloadState = 'waiting' | 'running' | 'completed' | 'failed' | 'cancelled'
@@ -47,10 +47,16 @@ const DownloadContext = createContext<DownloadContextValue | null>(null)
 
 export function DownloadProvider({ children }: { children: ReactNode }) {
   const [tasks, setTasks] = useState<DownloadTask[]>([])
-  const [open, setOpen] = useState(false)
+  const [open, setOpenState] = useState(false)
+  const setOpen = (next: boolean) => {
+    if (isAndroid() && next) {
+      window.dispatchEvent(new CustomEvent('nons-open-download-manager'))
+      return
+    }
+    setOpenState(next)
+  }
 
   useEffect(() => {
-    if (!isDesktop()) return
     let disposed = false
     const changed = listen<DownloadTask[]>('downloads-changed', ({ payload }) => {
       if (!disposed) setTasks(payload)
@@ -111,8 +117,9 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
   async function start(track: Track) {
     const [result] = await startMany([track])
     if (result?.error) throw new Error(result.error)
+    if (result?.reason === 'alreadyDownloaded') return '该歌曲已下载（本地已存在）'
     if (!result?.task) throw new Error('没有可加入的下载任务')
-    return result.reason === 'alreadyDownloaded' ? '该歌曲已下载' : `已加入下载：${track.title}`
+    return `已加入下载：${track.title}`
   }
 
   async function run(action: () => Promise<unknown>) {

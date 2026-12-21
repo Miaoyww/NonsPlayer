@@ -2,6 +2,7 @@ import { GeneralPage } from '../pages/general'
 import { PersonalizationPage } from '../pages/personalization'
 import { PlaybackPage } from '../pages/playback'
 import { DownloadPage } from '../pages/download'
+import { DownloadManagerContent } from '@/features/downloads/download-dialog'
 import { LyricsPage } from '../pages/lyrics'
 import { LocalCachePage } from '../pages/local-cache'
 import { AdaptersPage } from '../pages/adapters'
@@ -36,6 +37,8 @@ export function SettingsContent({
       return <PlaybackPage />
     case 'network-services':
       return <NetworkServicePage />
+    case 'download-manager':
+      return <DownloadManagerContent embedded />
     case 'download':
       return <DownloadPage />
     case 'lyrics':

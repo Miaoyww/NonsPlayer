@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button'
+import { Puzzle, Wrench } from 'lucide-react'
 import { cn } from 'cn'
 import { usePlugins } from '@/plugins/host'
 import { pluginPath } from '@/plugins/types'
@@ -30,7 +31,8 @@ export function MusicNavigationItems({ mobile = false }: { mobile?: boolean }) {
           aria-current={toolsSelected ? 'page' : undefined}
           onClick={() => navigate('tools')}
         >
-          工具
+          <Wrench className="mobile-navigation-icon" aria-hidden="true" />
+          <span className="mobile-navigation-label">工具</span>
         </Button>
       )}
       <MusicNavButtons mobile={mobile} />
@@ -55,6 +57,7 @@ export function MusicNavigationItems({ mobile = false }: { mobile?: boolean }) {
                   aria-current={selected ? 'page' : undefined}
                   onClick={() => navigate('plugin', path)}
                 >
+                  {mobile && <Puzzle className="mobile-navigation-icon" aria-hidden="true" />}
                   <span className="mobile-navigation-label">{item.label}</span>
                 </Button>
               )

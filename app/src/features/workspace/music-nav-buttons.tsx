@@ -1,21 +1,37 @@
 import { Button } from '@/components/ui/button'
+import { Compass, HardDrive, Library, Search } from 'lucide-react'
 import { cn } from 'cn'
 import { supportsMusicPage } from '@/features/music/source-capabilities'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { useMusicNavigation, type MusicView } from './music-navigation'
 
-const pages = [
+const mobileIcons = {
+  library: Library,
+  discover: Compass,
+  search: Search,
+  local: HardDrive
+} as const
+
+const desktopPages = [
   ['library', '音乐库'],
   ['discover', '发现'],
   ['local', '本地']
 ] as const
 
-function isSelected(view: MusicView, current: MusicView) {
+const mobilePages = [
+  ['library', '音乐库'],
+  ['discover', '发现'],
+  ['search', '搜索'],
+  ['local', '本地']
+] as const
+
+function isSelected(view: MusicView, current: MusicView, mobile = false) {
   return (
     current === view ||
     (view === 'library' &&
       (current === 'collection' || current === 'streaming-playlist' || current === 'accounts')) ||
-    (view === 'discover' && current === 'search') ||
+    (!mobile && view === 'discover' && current === 'search') ||
+    (view === 'search' && current === 'search') ||
     (view === 'local' && (current.startsWith('local-') || current === 'aggregate-playlist'))
   )
 }
@@ -26,9 +42,14 @@ export function MusicNavButtons({ mobile = false }: { mobile?: boolean } = {}) {
     (item) => item.descriptor.source === sources.preferences?.current && item.enabled
   )
   const { page, navigate } = useMusicNavigation()
+  const pages = mobile ? mobilePages : desktopPages
   return pages.map(([view, label]) => {
-    const supported = view === 'local' || supportsMusicPage(current?.descriptor, view)
-    const selected = isSelected(view, page.view)
+    const supported =
+      view === 'local' ||
+      view === 'search' ||
+      supportsMusicPage(current?.descriptor, view as 'library' | 'discover')
+    const selected = isSelected(view, page.view, mobile)
+    const Icon = mobileIcons[view]
     return (
       <Button
         key={view}
@@ -38,12 +59,20 @@ export function MusicNavButtons({ mobile = false }: { mobile?: boolean } = {}) {
         className={cn(
           'cursor-pointer',
           mobile && 'mobile-navigation-item',
-          selected && 'text-[var(--music-accent)] hover:text-[var(--music-accent)]'
+          mobile && selected && 'is-selected',
+          !mobile && selected && 'text-[var(--music-accent)] hover:text-[var(--music-accent)]'
         )}
         aria-current={selected ? 'page' : undefined}
         onClick={() => navigate(view)}
       >
-        {label}
+        {mobile ? (
+          <>
+            <Icon className="mobile-navigation-icon" aria-hidden="true" />
+            <span className="mobile-navigation-label">{label}</span>
+          </>
+        ) : (
+          label
+        )}
       </Button>
     )
   })

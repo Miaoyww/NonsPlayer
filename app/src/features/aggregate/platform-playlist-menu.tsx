@@ -4,7 +4,7 @@ import { Menu } from '@base-ui/react/menu'
 import { Ellipsis, GitBranch } from 'lucide-react'
 import { ActionButton } from '@/components/music/action-button'
 import { BatchMenuItem } from '@/components/music/batch-toolbar'
-import { collectionReference } from '@/features/music/references'
+import { optionalCollectionReference } from '@/features/music/references'
 import { musicClient } from '@/features/music/client'
 import { useMusicNavigation, type MusicCollection } from '@/features/workspace/music-navigation'
 import { derivePlaylist } from './playlist-targets'
@@ -34,14 +34,15 @@ export function PlatformPlaylistMenu({
   }, [])
   const { reload } = useAggregateLibrary()
   const { navigate } = useMusicNavigation()
-  const reference = collectionReference(collection)
+  const reference = optionalCollectionReference(collection)
   const eligible =
+    !!reference &&
     !!account &&
     account.source === reference.source &&
     collection.creatorId === account.id &&
     !collection.liked
   async function derive() {
-    if (!eligible || busy) return
+    if (!eligible || !reference || busy) return
     setBusy(true)
     try {
       const id = await derivePlaylist(reference)

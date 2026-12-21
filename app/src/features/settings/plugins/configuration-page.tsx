@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { errorText, nativeCall } from '@/lib/player'
 import { PluginPageHost } from '@/plugins/host'
+import { OVERLAY_PRIORITY, useOverlayLayer } from '@/motion'
 import { pluginPath, type PluginDescriptor } from '@/plugins/types'
 import type { PluginSettings } from '@/plugins/configuration-types'
 import { ConfigurationField } from './configuration-field'
@@ -29,6 +30,12 @@ export function PluginConfigurationPage({
   const current = useRef<PluginSettings | undefined>(undefined)
   const mounted = useRef(true)
   const tail = useRef(Promise.resolve())
+  useOverlayLayer({
+    id: `plugin-config:${plugin.manifest.id}`,
+    active: true,
+    priority: OVERLAY_PRIORITY.pushPage,
+    onDismiss: back
+  })
   const request = useCallback(
     (operation: string, args: unknown = {}) =>
       nativeCall<PluginSettings>('plugin_settings', {
