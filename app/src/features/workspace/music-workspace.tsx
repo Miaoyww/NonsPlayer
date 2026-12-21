@@ -519,7 +519,12 @@ export function MusicWorkspace({
                       className="relative flex min-h-0 flex-1 flex-col"
                       initial={false}
                       animate={{
-                        x: pagerVisible || motionMode === 'off' ? 0 : motionMode === 'low' ? '-12%' : '-26%'
+                        x:
+                          pagerVisible || view === 'settings' || motionMode === 'off'
+                            ? 0
+                            : motionMode === 'low'
+                              ? '-12%'
+                              : '-26%'
                       }}
                       transition={pagePushTransition(motionMode, direction === 'pop')}
                       style={{

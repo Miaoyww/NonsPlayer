@@ -13,6 +13,8 @@ export interface DrawerSurfaceProps {
   channel?: ProgressChannel
   /** Optional selector for a background layer that indents on the GPU compositor with progress. */
   linkedSelector?: string
+  /** Hold backdrop opacity steady while exiting into a pushed sub-page so the page scrim takes over seamlessly. */
+  keepBackdropOnExit?: boolean
   /** Render the backdrop + drawer into `document.body` via a React portal. */
   portal?: boolean
   className?: string
@@ -34,6 +36,7 @@ export function DrawerSurface({
   open,
   channel,
   linkedSelector,
+  keepBackdropOnExit = false,
   portal = false,
   className,
   backdropClassName,
@@ -55,7 +58,7 @@ export function DrawerSurface({
   const x = useTransform(progress, (p) =>
     side === 'left' ? `${(p - 1) * 100}%` : `${(1 - p) * 100}%`
   )
-  const backdropOpacity = useTransform(progress, (p) => p)
+  const backdropOpacity = useTransform(progress, (p) => (!openRef.current && keepBackdropOnExit ? 1 : p))
 
   useEffect(() => {
     const syncDom = (p: number) => {
@@ -132,6 +135,7 @@ export function DrawerSurface({
     target: ref,
     enabled: open && !hidden,
     axis: 'x',
+    ignoreSelector: '[data-swipe-ignore], input, textarea, [role="slider"]',
     onStart: () => {
       progress.stop()
       setAnimating(true)

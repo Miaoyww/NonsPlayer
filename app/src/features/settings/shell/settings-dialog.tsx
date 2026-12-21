@@ -57,9 +57,13 @@ export function SettingsDialog({
     sheetRequest > 0 &&
     sheetRequest > (getLastHandledSettingsSheetRequest?.() ?? sheetRequest)
   const [open, setOpen] = useState(initialOpen)
+  const [exitingToSubpage, setExitingToSubpage] = useState(false)
   if (initialOpen) {
     recordHandledSettingsSheetRequest?.(sheetRequest)
   }
+  useEffect(() => {
+    if (open) setExitingToSubpage(false)
+  }, [open])
   const [pluginId, setPluginId] = useState<string>()
   const [searchTarget, setSearchTarget] = useState<SettingsSearchTarget>()
   const searchRequest = useRef(0)
@@ -192,6 +196,7 @@ export function SettingsDialog({
           open={open}
           channel={settingsDrawerChannel}
           linkedSelector=".app-shell"
+          keepBackdropOnExit={exitingToSubpage}
           portal
           className="settings-sheet"
           backdropClassName="settings-sheet-backdrop"
@@ -215,6 +220,7 @@ export function SettingsDialog({
           <SettingsHome
             onSelect={(view, query) => {
               markOpenedFromDrawer()
+              setExitingToSubpage(true)
               setOpen(false)
               if (view === 'accounts') onOpenAccounts?.()
               else onOpenPage(query)
