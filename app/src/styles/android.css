@@ -522,8 +522,21 @@
   margin-inline: 0;
   padding-inline: 0;
 }
+.track-list[data-mobile='true'] .track-row {
+  height: 62px;
+}
 .track-list[data-mobile='true'] .track-identity-cell {
+  height: 62px;
+  padding-block: 0;
   padding-right: 0;
+  overflow: hidden;
+}
+.track-list[data-mobile='true'] .track-title,
+.track-list[data-mobile='true'] .track-identity-artist,
+.track-list[data-mobile='true'] .track-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .track-list[data-mobile='true'] .track-row td:first-child {
   padding-left: 12px;
