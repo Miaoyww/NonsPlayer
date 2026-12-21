@@ -354,3 +354,26 @@
   backdrop-filter: blur(24px);
   box-shadow: 0 12px 32px rgb(0 0 0 / 28%);
 }
+
+/* Ambient dim in lyrics mode: pure compositor opacity transitions. */
+.mobile-fullscreen-header-slot,
+.mobile-fullscreen-controls,
+.mobile-timeline-slot,
+.mobile-lyric-controls {
+  transition: opacity 180ms ease;
+}
+.mobile-fullscreen-player[data-lyrics-dimmed='true'] .mobile-fullscreen-header-slot,
+.mobile-fullscreen-player[data-lyrics-dimmed='true'] .mobile-fullscreen-controls,
+.mobile-fullscreen-player[data-lyrics-dimmed='true'] .mobile-timeline-slot,
+.mobile-fullscreen-player[data-lyrics-dimmed='true'] .mobile-lyric-controls {
+  opacity: 0.2;
+  transition: opacity 420ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-fullscreen-header-slot,
+  .mobile-fullscreen-controls,
+  .mobile-timeline-slot,
+  .mobile-lyric-controls {
+    transition: none !important;
+  }
+}

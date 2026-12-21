@@ -1,11 +1,11 @@
 import './mobile-fullscreen-player.css'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Captions, ChevronDown, Clapperboard, MessageSquareText } from 'lucide-react'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
 import { Spinner } from '@/components/ui/spinner'
 import { TrackArtists } from '@/components/music/music-links'
-import { OVERLAY_PRIORITY, useGesture, useOverlayLayer } from '@/motion'
+import { OVERLAY_PRIORITY, useGesture, useMotionPolicy, useOverlayLayer } from '@/motion'
 import { useMobileLyricsPage } from '@/features/lyrics/use-mobile-lyrics-page'
 import type { Track } from '@/lib/player'
 import { CurrentTrackLike } from '../now-playing/current-track-like'
@@ -65,8 +65,37 @@ export function MobileFullscreenPlayer({
 }) {
   const { lyricsPage, showLyricsPage, showOverview } = useMobileLyricsPage(present)
   const [lyricsVisited, setLyricsVisited] = useState(false)
+  const [lyricsDimmed, setLyricsDimmed] = useState(false)
+  const { mode: motionMode } = useMotionPolicy()
   const player = useRef<HTMLDivElement | null>(null)
   const mvMode = mvActive || mvOpen
+
+  // Ambient dim: fade surrounding chrome after 4.5s idle in lyrics view.
+  useEffect(() => {
+    const active = present && lyricsPage && !mvMode && motionMode !== 'off'
+    if (!active) {
+      setLyricsDimmed(false)
+      return
+    }
+    const node = player.current
+    if (!node) return
+    let timer = window.setTimeout(() => setLyricsDimmed(true), 4500)
+    const wake = () => {
+      setLyricsDimmed(false)
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setLyricsDimmed(true), 4500)
+    }
+    const options: AddEventListenerOptions = { capture: true, passive: true }
+    node.addEventListener('pointerdown', wake, options)
+    node.addEventListener('touchstart', wake, options)
+    node.addEventListener('click', wake, options)
+    return () => {
+      window.clearTimeout(timer)
+      node.removeEventListener('pointerdown', wake, options)
+      node.removeEventListener('touchstart', wake, options)
+      node.removeEventListener('click', wake, options)
+    }
+  }, [present, lyricsPage, mvMode, motionMode])
 
   // Horizontal cover <-> lyrics flip using the L1 GestureArena.
   // Vertical drag-to-dismiss is owned by the parent DismissibleSheetSurface on a single MotionValue.
@@ -160,6 +189,7 @@ export function MobileFullscreenPlayer({
       ref={player}
       className="mobile-fullscreen-player"
       data-mobile-view={lyricsPage ? 'lyrics' : 'overview'}
+      data-lyrics-dimmed={lyricsDimmed ? 'true' : 'false'}
       data-mv-active={mvActive ? 'true' : undefined}
       data-mv-open={mvOpen ? 'true' : undefined}
     >
@@ -174,6 +204,7 @@ export function MobileFullscreenPlayer({
               cover={track?.cover}
               size="small"
               loading="eager"
+              priority="high"
               className="mobile-header-cover"
             />
             <div className="mobile-header-identity">
@@ -207,6 +238,7 @@ export function MobileFullscreenPlayer({
               cover={track?.cover}
               size="original"
               loading="eager"
+              priority="high"
               className="mobile-fullscreen-cover rounded-xl shadow-2xl"
             />
           </div>
