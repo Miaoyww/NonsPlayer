@@ -17,7 +17,8 @@ function harness({ intersecting = true, tauri = true, cached = false, slot = nul
     '@/components/music/cover-queue': {
       enqueueCoverRequest(run) {
         return { promise: run(), cancel: () => {} }
-      }
+      },
+      isCoverRequestCancelled: () => false
     },
     '@/lib/after-first-paint': {
       afterFirstPaint(work) {

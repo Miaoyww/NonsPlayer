@@ -1,6 +1,10 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { afterFirstPaint } from '@/lib/after-first-paint'
-import { enqueueCoverRequest, type CoverPriority } from '@/components/music/cover-queue'
+import {
+  enqueueCoverRequest,
+  isCoverRequestCancelled,
+  type CoverPriority
+} from '@/components/music/cover-queue'
 import { coverCandidates, type CoverInput, type CoverSize } from '@/features/music/cover-image'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
@@ -114,6 +118,7 @@ export function useCoverImageSource(
               setLoaded({ identity, url, source, cached: true })
           })
           .catch((cause) => {
+            if (isCoverRequestCancelled(cause)) return
             reportCaughtError('app/src/components/music/use-cover-source.ts', cause)
 
             if (disposed || revision !== requestRevision.current) return

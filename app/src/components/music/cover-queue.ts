@@ -1,11 +1,23 @@
 export type CoverPriority = 'high' | 'normal'
 
+export class CoverRequestCancelledError extends Error {
+  constructor() {
+    super('Cover request cancelled')
+    this.name = 'CoverRequestCancelledError'
+  }
+}
+
+export function isCoverRequestCancelled(error: unknown): boolean {
+  return error instanceof CoverRequestCancelledError
+}
+
 interface QueueTask {
   run: () => Promise<string>
   resolve: (value: string) => void
   reject: (reason: unknown) => void
   cancelled: boolean
   started: boolean
+  settled: boolean
 }
 
 const MAX_CONCURRENT_COVERS = 5
@@ -22,21 +34,38 @@ function removeFromQueue(queue: QueueTask[], task: QueueTask): boolean {
   return true
 }
 
+function settleResolve(task: QueueTask, value: string) {
+  if (task.settled) return
+  task.settled = true
+  task.resolve(value)
+}
+
+function settleReject(task: QueueTask, reason: unknown) {
+  if (task.settled) return
+  task.settled = true
+  task.reject(reason)
+}
+
 function drainCoverQueue() {
   while (activeCount < MAX_CONCURRENT_COVERS) {
     const task = highQueue.shift() ?? normalQueue.pop()
     if (!task) break
-    if (task.cancelled) continue
+    if (task.cancelled) {
+      settleReject(task, new CoverRequestCancelledError())
+      continue
+    }
     task.started = true
     activeCount++
     task
       .run()
       .then(
         (value) => {
-          if (!task.cancelled) task.resolve(value)
+          if (task.cancelled) settleReject(task, new CoverRequestCancelledError())
+          else settleResolve(task, value)
         },
         (reason) => {
-          if (!task.cancelled) task.reject(reason)
+          if (task.cancelled) settleReject(task, new CoverRequestCancelledError())
+          else settleReject(task, reason)
         }
       )
       .finally(() => {
@@ -52,7 +81,7 @@ export function enqueueCoverRequest(
 ): { promise: Promise<string>; cancel: () => void } {
   let task!: QueueTask
   const promise = new Promise<string>((resolve, reject) => {
-    task = { run, resolve, reject, cancelled: false, started: false }
+    task = { run, resolve, reject, cancelled: false, started: false, settled: false }
   })
   if (priority === 'high') {
     highQueue.push(task)
@@ -70,6 +99,7 @@ export function enqueueCoverRequest(
           removeFromQueue(normalQueue, task)
         }
       }
+      settleReject(task, new CoverRequestCancelledError())
     }
   }
 }
