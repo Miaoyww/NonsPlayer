@@ -58,3 +58,5 @@ release-packages/
 /public/
 app/.local-main-block.txt
 /docs/adr/
+/docs/mobile-drawer-handoff.md
+/docs/mobile-touch-plan.md
