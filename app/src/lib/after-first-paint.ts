@@ -26,27 +26,3 @@ export function afterFirstPaint(work: () => void): () => void {
     window.clearTimeout(timeout)
   }
 }
-
-/**
- * Page-level transition gate: defers non-critical secondary widget mounting
- * until a push transition settles (with a +50ms fallback timer).
- * Primary data IPC must NOT be gated by this helper.
- */
-export function afterTransitionGate(work: () => void, durationMs: number): () => void {
-  if (durationMs <= 0 || typeof window === 'undefined') {
-    work()
-    return () => {}
-  }
-  let cancelled = false
-  const run = () => {
-    if (cancelled) return
-    cancelled = true
-    window.clearTimeout(timeout)
-    work()
-  }
-  const timeout = window.setTimeout(run, durationMs + 50)
-  return () => {
-    cancelled = true
-    window.clearTimeout(timeout)
-  }
-}

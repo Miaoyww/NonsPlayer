@@ -21,6 +21,51 @@ function sameRef(
   return a.source === b.source && a.kind === b.kind && a.id === b.id
 }
 
+function sameStringArray(a?: readonly string[], b?: readonly string[]): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function sameArtists(
+  a?: readonly { name: string; reference?: { source: string; kind: string; id: string } | null }[],
+  b?: readonly { name: string; reference?: { source: string; kind: string; id: string } | null }[]
+): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].name !== b[i].name || !sameRef(a[i].reference, b[i].reference)) return false
+  }
+  return true
+}
+
+function sameRefs(
+  a?: readonly { source: string; kind: string; id: string }[],
+  b?: readonly { source: string; kind: string; id: string }[]
+): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (!sameRef(a[i], b[i])) return false
+  }
+  return true
+}
+
+function sameLyricIdentifiers(
+  a?: readonly { kind: string; id: string }[],
+  b?: readonly { kind: string; id: string }[]
+): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].kind !== b[i].kind || a[i].id !== b[i].id) return false
+  }
+  return true
+}
+
 function sameSource(a: Track['source'], b: Track['source']): boolean {
   if (a === b) return true
   if (a.kind !== b.kind) return false
@@ -29,12 +74,17 @@ function sameSource(a: Track['source'], b: Track['source']): boolean {
     const bt = b.track
     return (
       sameRef(at.reference, bt.reference) &&
+      sameRef(at.albumReference, bt.albumReference) &&
       at.title === bt.title &&
       at.artist === bt.artist &&
       at.album === bt.album &&
       at.durationMs === bt.durationMs &&
       at.unavailableReason === bt.unavailableReason &&
-      sameCover(at.cover, bt.cover)
+      sameCover(at.cover, bt.cover) &&
+      sameStringArray(at.aliases, bt.aliases) &&
+      sameArtists(at.artists, bt.artists) &&
+      sameRefs(at.associations, bt.associations) &&
+      sameLyricIdentifiers(at.lyricIdentifiers, bt.lyricIdentifiers)
     )
   }
   if (a.kind === 'local' && b.kind === 'local') {
@@ -61,24 +111,12 @@ function sameTrack(a: Track, b: Track): boolean {
   ) {
     return false
   }
-  if (!sameCover(a.cover, b.cover) || !sameSource(a.source, b.source)) return false
-  if (a.aliases !== b.aliases) {
-    const aa = a.aliases
-    const ba = b.aliases
-    if (!aa || !ba || aa.length !== ba.length) return false
-    for (let i = 0; i < aa.length; i++) {
-      if (aa[i] !== ba[i]) return false
-    }
-  }
-  if (a.artists !== b.artists) {
-    const aa = a.artists
-    const ba = b.artists
-    if (!aa || !ba || aa.length !== ba.length) return false
-    for (let i = 0; i < aa.length; i++) {
-      if (aa[i].name !== ba[i].name || !sameRef(aa[i].reference, ba[i].reference)) return false
-    }
-  }
-  return true
+  return (
+    sameCover(a.cover, b.cover) &&
+    sameSource(a.source, b.source) &&
+    sameStringArray(a.aliases, b.aliases) &&
+    sameArtists(a.artists, b.artists)
+  )
 }
 
 // Preserve unchanged track objects, including repeated occurrences of a song.

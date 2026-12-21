@@ -60,6 +60,8 @@ const PRIMITIVE_ESTIMATE_BYTES = 8
 const OBJECT_BASE_ESTIMATE_BYTES = 64
 const OBJECT_FIELD_ESTIMATE_BYTES = 32
 
+// Lightweight O(keys) estimate to avoid synchronous JSON.stringify on hot writes.
+// Trade-off: deeply nested objects beyond one level may underestimate actual memory.
 function estimateValueSize(value: unknown): number {
   if (value === null || value === undefined) return PRIMITIVE_ESTIMATE_BYTES
   const type = typeof value

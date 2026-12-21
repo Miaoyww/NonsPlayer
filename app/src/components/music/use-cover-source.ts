@@ -54,7 +54,7 @@ export function useCoverImageSource(
   priority: CoverPriority = 'normal'
 ) {
   const candidates = useMemo(() => coverCandidates(cover, size), [cover, size])
-  const identity = useMemo(() => candidates.join('|'), [candidates])
+  const identity = useMemo(() => candidates.join('\0'), [candidates])
   const [attempt, setAttempt] = useState<{ identity: string; index: number }>()
   const index = attempt?.identity === identity ? attempt.index : 0
   const url = candidates[index] ?? ''
@@ -63,6 +63,8 @@ export function useCoverImageSource(
   const visible = enabled && !!url && (remote || showCovers)
   const [loaded, setLoaded] = useState<LoadedCover>()
   const [refresh, setRefresh] = useState(0)
+  // Note: `player.ts` stores `{ access, data }` entries in `coverCache` so live host
+  // authorization still validates on cache hints; `skipAnimation` still hits synchronously.
   const cachedEntry =
     remote && url && refresh === 0
       ? coverCache.peekFresh<unknown>(requestKey('runtime_cover', { url }))
