@@ -16,17 +16,14 @@ import {
 } from '@/features/settings/shell/settings-sheet-state'
 
 /**
- * Native scroll-snap pager for the Android tab roots.
+ * Pure GPU `translate3d` track pager for Android tab roots.
  *
- * Why this exists: the previous implementation wrote `transform` on every
- * `pointermove` from JS and, worse, destroyed and re-mounted the whole page in
- * the middle of the release animation. That is what made swiping feel stiff.
- * Here the browser's compositor owns the gesture — fling physics, rubber-banding
- * and the snap are all native. JS only maps route -> scroll position and back.
+ * Native horizontal scroll-snap is disabled so there is strictly one driver:
+ * button taps and finger-swipe releases both run the exact same 160ms
+ * easeOutQuart curve (adjacent) or 170ms directional entrance (cross-tab).
  *
- * Tab roots stay mounted (a keep-alive pager), so switching tabs never
- * re-renders or re-fetches a page and even fast cross-tab flings land on
- * already-rendered content.
+ * On cold start (T=0) only the active tab mounts; remaining tab slots mount
+ * serially during idle time so swiping never reveals blank frames.
  */
 
 export interface PagerTab {
@@ -52,6 +49,9 @@ const EDGE_AXIS_RATIO = 1.0
 /** Ignore the first few pixels so a sloppy tap is not an axis decision. */
 const EDGE_AXIS_SLOP = 6
 
+const ADJACENT_DURATION_MS = 160
+const JUMP_DURATION_MS = 170
+
 function hasSwipeIgnoreAncestor(target: EventTarget | null, boundary: HTMLElement): boolean {
   let current =
     target && typeof target === 'object' && 'hasAttribute' in target
@@ -65,37 +65,40 @@ function hasSwipeIgnoreAncestor(target: EventTarget | null, boundary: HTMLElemen
 }
 
 export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProps) {
-  const scroller = useRef<HTMLDivElement | null>(null)
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const trackRef = useRef<HTMLDivElement | null>(null)
   const navigation = useMusicNavigation()
-  // The navigation context is re-created on every provider render, so the
-  // callbacks are kept in refs to avoid re-binding the scroll listeners.
   const navigateRef = useRef(navigation.navigate)
   navigateRef.current = navigation.navigate
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
-  // Suppresses the scroll -> navigate feedback loop while we align by hand.
-  const aligning = useRef(false)
-  // The offset we are scrolling to. A scroll that lands far away from it was
-  // started by the user's finger, not by us.
-  const alignTarget = useRef(0)
-  const alignTimer = useRef<number | null>(null)
-  const scrollFrame = useRef<number | null>(null)
-  // The index the pager last committed itself. A route change to that index
-  // came from the user's own swipe, so it must not trigger another scroll.
+
+  const offsetRef = useRef(0)
+  const animFrameRef = useRef<number | null>(null)
+  const animTimerRef = useRef<number | null>(null)
   const committed = useRef(-1)
 
-  const cancelScrollAnimation = useCallback((node: HTMLElement | null) => {
-    if (scrollFrame.current !== null) {
-      window.cancelAnimationFrame(scrollFrame.current)
-      scrollFrame.current = null
-    }
-    if (node) {
-      node.style.scrollSnapType = ''
+  const applyOffset = useCallback((px: number) => {
+    offsetRef.current = px
+    const track = trackRef.current
+    if (track) {
+      track.style.transform = `translate3d(${px}px, 0, 0)`
     }
   }, [])
-  // The query is tab-local state: the discover sub-tab ("daily" / "square") and the
-  // local library's search keyword. The global history only holds one query, so the
-  // pager remembers it per tab and restores it when the user swipes back.
+
+  const cancelAnimation = useCallback(() => {
+    if (animFrameRef.current !== null) {
+      window.cancelAnimationFrame(animFrameRef.current)
+      animFrameRef.current = null
+    }
+    if (animTimerRef.current !== null) {
+      window.clearTimeout(animTimerRef.current)
+      animTimerRef.current = null
+    }
+    const track = trackRef.current
+    if (track) track.style.willChange = ''
+  }, [])
+
   const [tabQueries, setTabQueries] = useState<ReadonlyMap<MusicView, string>>(() => new Map())
   const tabQueriesRef = useRef(tabQueries)
   tabQueriesRef.current = tabQueries
@@ -153,7 +156,6 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     }
   }, [tabKey, mountedTabs, ensureTabMounted])
 
-  // Remember the query of the tab that currently owns the global page.
   const globalView = navigation.page.view
   const globalQuery = navigation.page.query
   useEffect(() => {
@@ -175,199 +177,128 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     })
   }, [globalView, globalQuery])
 
-  const scrollToIndex = useCallback(
-    (index: number, behavior: ScrollBehavior = 'auto') => {
-      const node = scroller.current
-      if (!node) return
-      const width = node.clientWidth
+  const animateToIndex = useCallback(
+    (index: number, behavior: 'auto' | 'smooth' = 'auto') => {
+      const viewport = viewportRef.current
+      const track = trackRef.current
+      if (!viewport || !track) return
+      const width = viewport.clientWidth
       if (!width) return
-      const target = width * index
-      cancelScrollAnimation(node)
-      // Already there: do not touch the scroll position at all. Setting it would
-      // arm the alignment guard and swallow the user's next swipe.
-      if (Math.abs(node.scrollLeft - target) <= 1) {
+      const target = -width * index
+      cancelAnimation()
+      if (Math.abs(offsetRef.current - target) <= 1) {
+        applyOffset(target)
         committed.current = index
-        aligning.current = false
         return
-      }
-      if (alignTimer.current !== null) {
-        window.clearTimeout(alignTimer.current)
-        alignTimer.current = null
       }
       const reducedMotion =
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches
       const hasRaf = typeof window.requestAnimationFrame === 'function'
-      aligning.current = true
-      alignTarget.current = target
-
       if (behavior !== 'smooth' || reducedMotion || !hasRaf) {
-        node.scrollTo({ left: target, behavior: 'auto' })
+        applyOffset(target)
         committed.current = index
-        // `scrollend` is not available in every Android WebView, so a timer is a
-        // reliable fallback to release the guard even when the event never fires.
-        alignTimer.current = window.setTimeout(() => {
-          aligning.current = false
-          alignTimer.current = null
-        }, 80)
         return
       }
 
-      // Snappy easeOutQuart curve replacing WebView's sluggish ~500ms+ smooth scroll.
-      const startLeft = node.scrollLeft
-      const distance = target - startLeft
+      const startOffset = offsetRef.current
+      const distance = target - startOffset
       const pages = Math.max(1, Math.round(Math.abs(distance) / width))
       if (pages > 1) {
-        // Non-adjacent jump: skip intermediate slots completely and animate only
-        // the destination slot with a directional GPU-composited entrance.
-        node.style.scrollSnapType = 'none'
-        node.scrollLeft = target
-        const direction = distance > 0 ? 1 : -1
-        const slot = node.children.item(index) as HTMLElement | null
+        applyOffset(target)
+        const direction = distance < 0 ? 1 : -1
+        const slot = track.children.item(index) as HTMLElement | null
         if (slot && typeof slot.animate === 'function') {
           slot.animate(
             [
               { transform: `translate3d(${direction * 18}px, 0, 0)`, opacity: 0.45 },
               { transform: 'translate3d(0, 0, 0)', opacity: 1 }
             ],
-            { duration: 170, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+            { duration: JUMP_DURATION_MS, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
           )
         }
-        alignTimer.current = window.setTimeout(() => {
-          alignTimer.current = null
-          node.style.scrollSnapType = ''
-          committed.current = index
-          aligning.current = false
-        }, 170)
+        committed.current = index
+        animTimerRef.current = window.setTimeout(() => {
+          animTimerRef.current = null
+        }, JUMP_DURATION_MS)
         return
       }
-      const duration = 160
+
+      track.style.willChange = 'transform'
       const nowFn = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
       const startTime = nowFn()
-      node.style.scrollSnapType = 'none'
-
       const step = () => {
-        const current = nowFn()
-        const progress = Math.min(1, Math.max(0, (current - startTime) / duration))
+        const progress = Math.min(1, Math.max(0, (nowFn() - startTime) / ADJACENT_DURATION_MS))
         const eased = 1 - Math.pow(1 - progress, 4)
-        node.scrollLeft = startLeft + distance * eased
+        applyOffset(startOffset + distance * eased)
         if (progress < 1) {
-          scrollFrame.current = window.requestAnimationFrame(step)
+          animFrameRef.current = window.requestAnimationFrame(step)
         } else {
-          scrollFrame.current = null
-          node.scrollLeft = target
-          node.style.scrollSnapType = ''
+          animFrameRef.current = null
+          track.style.willChange = ''
+          applyOffset(target)
           committed.current = index
-          aligning.current = false
         }
       }
-      scrollFrame.current = window.requestAnimationFrame(step)
+      animFrameRef.current = window.requestAnimationFrame(step)
     },
-    [cancelScrollAnimation]
+    [applyOffset, cancelAnimation]
   )
 
-  // Route -> scroll. `useLayoutEffect` so the pager already sits at the right
-  // offset on the first frame it becomes visible (no jump away from slot 0).
+  // Route -> track offset.
   useLayoutEffect(() => {
     if (!visible) return
-    // The change came from our own scroll commit: the pager is already there.
     if (committed.current === activeIndex) return
-    const node = scroller.current
-    const width = node?.clientWidth ?? 0
+    const viewport = viewportRef.current
+    const width = viewport?.clientWidth ?? 0
     if (!width) {
-      // The pager was just taken out of `display: none`; the viewport width is
-      // not available yet, so retry once the next frame has laid it out.
       const frame = window.requestAnimationFrame(() => {
         if (committed.current === activeIndex) return
-        const retry = scroller.current
+        const retry = viewportRef.current
         if (!retry || !retry.clientWidth) return
-        const offset = retry.clientWidth * activeIndex
-        const behaviour: ScrollBehavior =
-          committed.current !== -1 && Math.abs(retry.scrollLeft - offset) > 1 ? 'smooth' : 'auto'
-        scrollToIndex(activeIndex, behaviour)
+        animateToIndex(activeIndex, committed.current !== -1 ? 'smooth' : 'auto')
       })
       return () => window.cancelAnimationFrame(frame)
     }
-    const target = width * activeIndex
-    const behaviour: ScrollBehavior =
-      committed.current !== -1 && node && Math.abs(node.scrollLeft - target) > 1 ? 'smooth' : 'auto'
-    scrollToIndex(activeIndex, behaviour)
-  }, [activeIndex, visible, tabs.length, tabKey, scrollToIndex])
+    const target = -width * activeIndex
+    const behaviour: 'auto' | 'smooth' =
+      committed.current !== -1 && Math.abs(offsetRef.current - target) > 1 ? 'smooth' : 'auto'
+    animateToIndex(activeIndex, behaviour)
+  }, [activeIndex, visible, tabs.length, tabKey, animateToIndex])
 
-  // Scroll -> route. Fires once the snap has settled.
+  // Keep offset aligned when viewport width changes (e.g. rotation / split-screen).
   useEffect(() => {
-    const node = scroller.current
-    if (!node || !visible) return
-    let settleTimer: number | null = null
-    const commit = () => {
-      if (settleTimer !== null) {
-        window.clearTimeout(settleTimer)
-        settleTimer = null
-      }
-      if (aligning.current) return
-      const width = node.clientWidth
-      if (!width) return
-      const index = Math.max(
-        0,
-        Math.min(tabsRef.current.length - 1, Math.round(node.scrollLeft / width))
-      )
-      const target = tabsRef.current[index]
-      if (!target) return
-      committed.current = index
-      // Restore the query this tab had before, so the discover sub-tab and the
-      // local search keyword survive a swipe to another tab and back.
-      navigateRef.current(target.view, tabQueriesRef.current.get(target.view) ?? '')
-    }
-    const onScrollEnd = () => commit()
-    const onScroll = () => {
-      if (aligning.current) {
-        // A finger that took over moves the page away from our target. The
-        // alignment guard must yield, otherwise the swipe is swallowed.
-        const width = node.clientWidth || 1
-        if (Math.abs(node.scrollLeft - alignTarget.current) > width / 2) {
-          aligning.current = false
-          if (alignTimer.current !== null) {
-            window.clearTimeout(alignTimer.current)
-            alignTimer.current = null
-          }
-        } else {
-          return
-        }
-      }
-      // Debounced fallback for WebViews without `scrollend`.
-      if (settleTimer !== null) window.clearTimeout(settleTimer)
-      settleTimer = window.setTimeout(commit, 50)
-    }
-    node.addEventListener('scroll', onScroll, { passive: true })
-    node.addEventListener('scrollend', onScrollEnd)
-    return () => {
-      node.removeEventListener('scroll', onScroll)
-      node.removeEventListener('scrollend', onScrollEnd)
-      if (settleTimer !== null) window.clearTimeout(settleTimer)
-    }
-  }, [visible])
+    const viewport = viewportRef.current
+    if (!viewport || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      const width = viewport.clientWidth
+      if (!width || committed.current < 0) return
+      applyOffset(-width * committed.current)
+    })
+    observer.observe(viewport)
+    return () => observer.disconnect()
+  }, [applyOffset])
 
-  // Rightward drag past the first page opens the settings sheet.
-  //
-  // Horizontal tab swiping itself is 100% owned by the browser's native scroll-snap
-  // compositor (zero JS scrollLeft writes, no dual-driver fighting). This listener
-  // ONLY handles pulling the settings drawer from page 0 when dragging right.
+  // Single unified touch handler for both tab track dragging and page-0 settings drawer drag.
   useEffect(() => {
-    const node = scroller.current
+    const node = viewportRef.current
     if (!node || !visible) return
     let startX = 0
     let startY = 0
     let startT = 0
-    let startScrollLeft = 0
+    let startOffset = 0
     let gestureStartIndex = 0
-    let scrollerWidth = 1
+    let viewportWidth = 1
     let drawerWidth = 320
     let drawerStartX = 0
     let axis: 'x' | 'y' | null = null
+    let owner: 'none' | 'drawer' | 'tab' = 'none'
     let ignored = false
-    let dragging = false
     let requested = false
     let travel = 0
+    let lastX = 0
+    let lastT = 0
+    let velocityX = 0
 
     const getDrawerWidth = () =>
       Math.min(320, (typeof window !== 'undefined' ? window.innerWidth : 320) * 0.84) || 320
@@ -383,17 +314,22 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       startX = touch.clientX
       startY = touch.clientY
       startT = event.timeStamp || Date.now()
-      startScrollLeft = node.scrollLeft
-      scrollerWidth = node.clientWidth || 1
+      lastX = touch.clientX
+      lastT = startT
+      velocityX = 0
+      viewportWidth = node.clientWidth || 1
       const maxIndex = Math.max(0, tabsRef.current.length - 1)
-      gestureStartIndex = Math.max(0, Math.min(maxIndex, Math.round(startScrollLeft / scrollerWidth)))
+      gestureStartIndex = Math.max(0, Math.min(maxIndex, Math.round(-offsetRef.current / viewportWidth)))
+      startOffset = -gestureStartIndex * viewportWidth
       drawerWidth = getDrawerWidth()
       drawerStartX = touch.clientX
       axis = null
-      dragging = false
+      owner = 'none'
       requested = false
       travel = 0
+      cancelAnimation()
     }
+
     const onTouchMove = (event: TouchEvent) => {
       if (ignored) return
       const touch = event.touches[0]
@@ -403,132 +339,153 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       if (!axis) {
         if (Math.abs(dx) < EDGE_AXIS_SLOP && Math.abs(dy) < EDGE_AXIS_SLOP) return
         axis = Math.abs(dx) >= Math.abs(dy) * EDGE_AXIS_RATIO ? 'x' : 'y'
-        if (axis === 'x' && gestureStartIndex === 0 && dx > 0) {
-          // Do NOT bail out on !event.cancelable: at scrollLeft === 0 Chromium may
-          // mark touchmove non-cancelable after the initial slop while overscroll-behavior-x:
-          // contain already keeps the pager stationary.
-          cancelScrollAnimation(node)
-          aligning.current = false
-          if (alignTimer.current !== null) {
-            window.clearTimeout(alignTimer.current)
-            alignTimer.current = null
-          }
-          dragging = true
-          drawerStartX = startX
-          travel = 0
-          if (node.scrollLeft !== 0) {
-            node.scrollLeft = 0
-            committed.current = 0
+        if (axis === 'x') {
+          if (gestureStartIndex === 0 && dx > 0) {
+            owner = 'drawer'
+            drawerStartX = startX
+            travel = 0
+          } else {
+            owner = 'tab'
+            const track = trackRef.current
+            if (track) track.style.willChange = 'transform'
           }
         }
       }
 
-      if (!dragging) return
-      if (event.cancelable) event.preventDefault()
-      if (node.scrollLeft !== 0) node.scrollLeft = 0
-      const drawerDx = Math.max(0, touch.clientX - drawerStartX)
-      travel = Math.max(travel, drawerDx)
-      if (!isSettingsDrawerDragging()) {
-        setSettingsDrawerDragging(true)
+      if (axis === 'x') {
+        const now = event.timeStamp || Date.now()
+        const dt = now - lastT
+        if (dt > 0) velocityX = (touch.clientX - lastX) / dt
+        lastX = touch.clientX
+        lastT = now
       }
-      if (!requested) {
-        requested = true
-        requestSettingsSheet()
-      }
-      const progress = Math.min(1, Math.max(0, drawerDx / drawerWidth))
-      settingsDrawerChannel.set(progress)
-    }
-    const finishDrawerDrag = (event: TouchEvent) => {
-      setSettingsDrawerDragging(false)
-      if (event.type === 'touchcancel') {
-        settingsDrawerChannel.set(0)
-        if (requested) dismissSettingsSheet?.()
-        return
-      }
-      const touch = event.changedTouches?.[0]
-      const endX = touch ? touch.clientX : drawerStartX + travel
-      const drawerDx = Math.max(0, endX - drawerStartX)
-      const dt = Math.max(1, (event.timeStamp || Date.now()) - startT)
-      const velocity = drawerDx / dt
-      const progress = Math.min(1, Math.max(0, drawerDx / drawerWidth))
-      const reachedThreshold = travel >= EDGE_TRIGGER_DISTANCE
-      const isFling = velocity >= 0.25 && drawerDx >= 16
-      const shouldOpen =
-        (reachedThreshold || isFling) && (progress >= 0.35 || isFling || travel >= 120)
-      if (shouldOpen) {
+
+      if (owner === 'drawer') {
+        if (event.cancelable) event.preventDefault()
+        const drawerDx = Math.max(0, touch.clientX - drawerStartX)
+        travel = Math.max(travel, drawerDx)
+        if (!isSettingsDrawerDragging()) setSettingsDrawerDragging(true)
         if (!requested) {
           requested = true
           requestSettingsSheet()
         }
-        settingsDrawerChannel.set(1)
-      } else {
-        settingsDrawerChannel.set(0)
-        if (requested) dismissSettingsSheet?.()
+        settingsDrawerChannel.set(Math.min(1, Math.max(0, drawerDx / drawerWidth)))
+      } else if (owner === 'tab') {
+        if (event.cancelable) event.preventDefault()
+        const maxIndex = Math.max(0, tabsRef.current.length - 1)
+        const minOffset = -viewportWidth * maxIndex
+        const nextOffset = startOffset + dx
+        // Slight rubber-band beyond the last tab edge; hard clamp at 0 on the left.
+        const clamped =
+          nextOffset > 0
+            ? 0
+            : nextOffset < minOffset
+              ? minOffset + (nextOffset - minOffset) * 0.25
+              : nextOffset
+        applyOffset(clamped)
       }
     }
-    const onTouchEnd = (event: TouchEvent) => {
+
+    const finishGesture = (event: TouchEvent) => {
       if (ignored) {
         ignored = false
         return
       }
-      if (dragging) finishDrawerDrag(event)
-      dragging = false
-      requested = false
-      travel = 0
-    }
-    const onTouchCancel = (event: TouchEvent) => {
-      if (ignored) {
-        ignored = false
-        return
+      if (owner === 'drawer') {
+        setSettingsDrawerDragging(false)
+        if (event.type === 'touchcancel') {
+          settingsDrawerChannel.set(0)
+          if (requested) dismissSettingsSheet?.()
+        } else {
+          const touch = event.changedTouches?.[0]
+          const endX = touch ? touch.clientX : drawerStartX + travel
+          const drawerDx = Math.max(0, endX - drawerStartX)
+          const dt = Math.max(1, (event.timeStamp || Date.now()) - startT)
+          const velocity = drawerDx / dt
+          const progress = Math.min(1, Math.max(0, drawerDx / drawerWidth))
+          const reachedThreshold = travel >= EDGE_TRIGGER_DISTANCE
+          const isFling = velocity >= 0.25 && drawerDx >= 16
+          const shouldOpen =
+            (reachedThreshold || isFling) && (progress >= 0.35 || isFling || travel >= 120)
+          if (shouldOpen) {
+            if (!requested) {
+              requested = true
+              requestSettingsSheet()
+            }
+            settingsDrawerChannel.set(1)
+          } else {
+            settingsDrawerChannel.set(0)
+            if (requested) dismissSettingsSheet?.()
+          }
+        }
+      } else if (owner === 'tab') {
+        const touch = event.changedTouches?.[0]
+        const endX = touch ? touch.clientX : lastX
+        const totalDx = endX - startX
+        const totalDt = Math.max(1, (event.timeStamp || Date.now()) - startT)
+        const avgVx = totalDx / totalDt
+        const effectiveVx = Math.abs(velocityX) > Math.abs(avgVx) ? velocityX : avgVx
+        const maxIndex = Math.max(0, tabsRef.current.length - 1)
+        const targetIndex =
+          event.type === 'touchcancel'
+            ? gestureStartIndex
+            : totalDx <= -viewportWidth * 0.22 || (totalDx < -16 && effectiveVx <= -0.3)
+              ? Math.min(maxIndex, gestureStartIndex + 1)
+              : totalDx >= viewportWidth * 0.22 || (totalDx > 16 && effectiveVx >= 0.3)
+                ? Math.max(0, gestureStartIndex - 1)
+                : gestureStartIndex
+        animateToIndex(targetIndex, 'smooth')
+        committed.current = targetIndex
+        const targetTab = tabsRef.current[targetIndex]
+        if (targetTab) {
+          ensureTabMounted(targetTab.id)
+          navigateRef.current(targetTab.view, tabQueriesRef.current.get(targetTab.view) ?? '')
+        }
       }
-      if (dragging) finishDrawerDrag(event)
-      dragging = false
+      owner = 'none'
       requested = false
       travel = 0
     }
+
     node.addEventListener('touchstart', onTouchStart, { passive: true })
     node.addEventListener('touchmove', onTouchMove, { passive: false })
-    node.addEventListener('touchend', onTouchEnd, { passive: true })
-    node.addEventListener('touchcancel', onTouchCancel, { passive: true })
+    node.addEventListener('touchend', finishGesture, { passive: true })
+    node.addEventListener('touchcancel', finishGesture, { passive: true })
     return () => {
       node.removeEventListener('touchstart', onTouchStart)
       node.removeEventListener('touchmove', onTouchMove)
-      node.removeEventListener('touchend', onTouchEnd)
-      node.removeEventListener('touchcancel', onTouchCancel)
-      if (dragging && requested) {
+      node.removeEventListener('touchend', finishGesture)
+      node.removeEventListener('touchcancel', finishGesture)
+      if (owner === 'drawer' && requested) {
         setSettingsDrawerDragging(false)
       }
     }
-  }, [visible, cancelScrollAnimation])
+  }, [visible, applyOffset, cancelAnimation, animateToIndex, ensureTabMounted])
 
-  useEffect(
-    () => () => {
-      cancelScrollAnimation(scroller.current)
-      if (alignTimer.current !== null) window.clearTimeout(alignTimer.current)
-    },
-    [cancelScrollAnimation]
-  )
+  useEffect(() => () => cancelAnimation(), [cancelAnimation])
 
   return (
     <div
-      ref={scroller}
+      ref={viewportRef}
       className="tab-pager"
       data-visible={visible ? 'true' : 'false'}
       role="group"
       aria-label="标签页"
     >
-      {tabs.map((tab, index) => {
-        const shouldMount = index === activeIndex || mountedTabs.has(tab.id)
-        return (
-          <div className="tab-pager-slot" key={tab.id} aria-hidden={index !== activeIndex}>
-            {shouldMount && (
-              <ScopedMusicPage view={tab.view} query={tabQueries.get(tab.view)}>
-                {renderTab(tab.id, tab.view)}
-              </ScopedMusicPage>
-            )}
-          </div>
-        )
-      })}
+      <div ref={trackRef} className="tab-pager-track">
+        {tabs.map((tab, index) => {
+          const shouldMount = index === activeIndex || mountedTabs.has(tab.id)
+          return (
+            <div className="tab-pager-slot" key={tab.id} aria-hidden={index !== activeIndex}>
+              {shouldMount && (
+                <ScopedMusicPage view={tab.view} query={tabQueries.get(tab.view)}>
+                  {renderTab(tab.id, tab.view)}
+                </ScopedMusicPage>
+              )}
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
