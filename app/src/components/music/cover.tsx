@@ -2,17 +2,24 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Music2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useCoverImageSource } from '@/components/music/use-cover-source'
+import type { CoverPriority } from '@/components/music/cover-queue'
 
 export function Cover({
   cover,
   className = '',
   loading = 'lazy',
-  size = 'normal'
+  size = 'normal',
+  priority = 'normal',
+  width,
+  height
 }: {
   cover?: import('@/features/music/types').CoverInput
   className?: string
   loading?: 'eager' | 'lazy'
   size?: import('@/features/music/types').CoverSize
+  priority?: CoverPriority
+  width?: number
+  height?: number
 }) {
   const host = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
@@ -33,7 +40,12 @@ export function Cover({
   const [completeSource, setCompleteSource] = useState<string>()
   const [readySource, setReadySource] = useState<string>()
   const enabled = loading === 'eager' || visible
-  const { source, onError, pending, skipAnimation } = useCoverImageSource(cover, enabled, size)
+  const { source, onError, pending, skipAnimation } = useCoverImageSource(
+    cover,
+    enabled,
+    size,
+    priority
+  )
   const instant = skipAnimation || (!!source && completeSource === source)
   const ready = readySource === source || instant
   const pendingImage = pending || (!!source && readySource !== source) || (!!cover && !enabled)
@@ -58,6 +70,8 @@ export function Cover({
           }}
           src={source}
           alt=""
+          width={width}
+          height={height}
           loading={loading}
           decoding="async"
           data-ready={ready}

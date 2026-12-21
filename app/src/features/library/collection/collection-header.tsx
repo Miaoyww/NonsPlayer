@@ -48,6 +48,7 @@ export function CollectionHeader({
       {cover ?? (
         <Cover
           size="large"
+          priority="high"
           cover={collection.cover}
           className={`library-detail-cover ${collection.kind === 'artist' ? 'rounded-full' : 'rounded-xl'}`}
         />

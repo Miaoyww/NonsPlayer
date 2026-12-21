@@ -144,6 +144,7 @@ export function MobilePlaybackBar({
               <Cover
                 size="small"
                 loading="eager"
+                priority="high"
                 cover={track?.cover}
                 className="mobile-playback-cover shrink-0"
               />

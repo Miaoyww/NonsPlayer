@@ -14,6 +14,11 @@ function harness({ intersecting = true, tauri = true, cached = false, slot = nul
     subscribers = new Map()
   let cursor = 0
   const modules = {
+    '@/components/music/cover-queue': {
+      enqueueCoverRequest(run) {
+        return { promise: run(), cancel: () => {} }
+      }
+    },
     '@/lib/after-first-paint': {
       afterFirstPaint(work) {
         work()
@@ -38,6 +43,9 @@ function harness({ intersecting = true, tauri = true, cached = false, slot = nul
       }
     },
     react: {
+      useMemo(fn) {
+        return fn()
+      },
       useState(initial) {
         const i = cursor++
         if (!(i in slots)) slots[i] = initial
