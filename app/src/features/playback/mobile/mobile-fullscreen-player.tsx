@@ -87,13 +87,9 @@ export function MobileFullscreenPlayer({
     }
     const options: AddEventListenerOptions = { capture: true, passive: true }
     node.addEventListener('pointerdown', wake, options)
-    node.addEventListener('touchstart', wake, options)
-    node.addEventListener('click', wake, options)
     return () => {
       window.clearTimeout(timer)
       node.removeEventListener('pointerdown', wake, options)
-      node.removeEventListener('touchstart', wake, options)
-      node.removeEventListener('click', wake, options)
     }
   }, [present, lyricsPage, mvMode, motionMode])
 
