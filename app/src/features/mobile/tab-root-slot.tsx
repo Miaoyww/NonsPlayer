@@ -23,14 +23,50 @@ const SearchPage = lazy(loadSearchPage)
 const MobileMusicLibrary = lazy(loadMobileMusicLibrary)
 const MusicLibrary = lazy(loadMusicLibrary)
 
-let preloaded = false
+const tabLoaders = {
+  library: loadMobileMusicLibrary,
+  discover: loadDiscovery,
+  search: loadSearchPage,
+  local: loadLocalPage
+} as const
+
+const preloadedTabs = new Set<string>()
+export function preloadTabRoot(id: string) {
+  if (preloadedTabs.has(id)) return
+  const loader = tabLoaders[id as keyof typeof tabLoaders]
+  if (!loader) return
+  preloadedTabs.add(id)
+  void loader().catch((error) => reportCaughtError(`tab_root.preload.${id}`, error))
+}
+
+let preheating = false
 function preloadMobileTabRoots() {
-  if (preloaded) return
-  preloaded = true
-  void loadMobileMusicLibrary().catch((error) => reportCaughtError('tab_root.preload.library', error))
-  void loadDiscovery().catch((error) => reportCaughtError('tab_root.preload.discovery', error))
-  void loadSearchPage().catch((error) => reportCaughtError('tab_root.preload.search', error))
-  void loadLocalPage().catch((error) => reportCaughtError('tab_root.preload.local', error))
+  if (preheating || typeof window === 'undefined') return
+  preheating = true
+  const order: (keyof typeof tabLoaders)[] = ['library', 'discover', 'search', 'local']
+  let cursor = 0
+  const scheduleIdle = (fn: () => void) => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number
+    }
+    if (typeof win.requestIdleCallback === 'function') {
+      win.requestIdleCallback(fn, { timeout: 400 })
+    } else {
+      window.setTimeout(fn, 120)
+    }
+  }
+  const step = () => {
+    while (cursor < order.length && preloadedTabs.has(order[cursor])) cursor++
+    if (cursor >= order.length) return
+    const id = order[cursor++]
+    preloadedTabs.add(id)
+    void tabLoaders[id]()
+      .catch((error) => reportCaughtError(`tab_root.preload.${id}`, error))
+      .finally(() => {
+        if (cursor < order.length) scheduleIdle(step)
+      })
+  }
+  scheduleIdle(step)
 }
 
 /**

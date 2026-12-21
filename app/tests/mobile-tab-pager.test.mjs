@@ -49,6 +49,9 @@ function loadPager(win, state = {}) {
   const modules = {
     react: React,
     'react/jsx-runtime': jsxRuntime,
+    '@/features/mobile/tab-root-slot': {
+      preloadTabRoot: () => {}
+    },
     '@/features/mobile/mobile-tabs': {
       mobileTabOrder: TABS.map((tab) => ({ ...tab, label: tab.id }))
     },

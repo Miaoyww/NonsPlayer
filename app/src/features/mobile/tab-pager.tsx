@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { MobileTabId } from '@/features/mobile/mobile-tabs'
+import { preloadTabRoot } from '@/features/mobile/tab-root-slot'
 import {
   ScopedMusicPage,
   useMusicNavigation,
@@ -87,6 +88,28 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
   const tabQueriesRef = useRef(tabQueries)
   tabQueriesRef.current = tabQueries
   const tabKey = tabs.map((tab) => tab.id).join(',')
+
+  // Mount only the active tab on initial render; mount sibling tabs lazily on
+  // first activation or when a horizontal swipe locks toward them.
+  const [mountedTabs, setMountedTabs] = useState<ReadonlySet<MobileTabId>>(() => {
+    const initial = new Set<MobileTabId>()
+    const current = tabs[activeIndex]
+    if (current) initial.add(current.id)
+    return initial
+  })
+  const ensureTabMounted = useCallback((id: MobileTabId) => {
+    preloadTabRoot(id)
+    setMountedTabs((previous) => {
+      if (previous.has(id)) return previous
+      const next = new Set(previous)
+      next.add(id)
+      return next
+    })
+  }, [])
+  useEffect(() => {
+    const current = tabs[activeIndex]
+    if (current) ensureTabMounted(current.id)
+  }, [activeIndex, tabs, ensureTabMounted])
 
   // Remember the query of the tab that currently owns the global page.
   const globalView = navigation.page.view
@@ -345,6 +368,12 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       if (!axis) {
         if (Math.abs(dx) < EDGE_AXIS_SLOP && Math.abs(dy) < EDGE_AXIS_SLOP) return
         axis = Math.abs(dx) >= Math.abs(dy) * EDGE_AXIS_RATIO ? 'x' : 'y'
+        if (axis === 'x') {
+          const currentIndex = Math.round(startScrollLeft / scrollerWidth)
+          const targetIndex = dx < 0 ? currentIndex + 1 : currentIndex - 1
+          const neighbor = tabsRef.current[targetIndex]
+          if (neighbor) ensureTabMounted(neighbor.id)
+        }
       }
 
       if (axis === 'x') {
@@ -487,7 +516,7 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
         setSettingsDrawerDragging(false)
       }
     }
-  }, [visible, scrollToIndex])
+  }, [visible, scrollToIndex, ensureTabMounted])
 
   useEffect(
     () => () => {
@@ -505,13 +534,18 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       role="group"
       aria-label="标签页"
     >
-      {tabs.map((tab, index) => (
-        <div className="tab-pager-slot" key={tab.id} aria-hidden={index !== activeIndex}>
-          <ScopedMusicPage view={tab.view} query={tabQueries.get(tab.view)}>
-            {renderTab(tab.id, tab.view)}
-          </ScopedMusicPage>
-        </div>
-      ))}
+      {tabs.map((tab, index) => {
+        const shouldMount = index === activeIndex || mountedTabs.has(tab.id)
+        return (
+          <div className="tab-pager-slot" key={tab.id} aria-hidden={index !== activeIndex}>
+            {shouldMount && (
+              <ScopedMusicPage view={tab.view} query={tabQueries.get(tab.view)}>
+                {renderTab(tab.id, tab.view)}
+              </ScopedMusicPage>
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }

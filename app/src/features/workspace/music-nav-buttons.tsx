@@ -3,6 +3,7 @@ import { Compass, HardDrive, Library, Search } from 'lucide-react'
 import { cn } from 'cn'
 import { supportsMusicPage } from '@/features/music/source-capabilities'
 import { useMusicSources } from '@/features/music/use-music-sources'
+import { preloadTabRoot } from '@/features/mobile/tab-root-slot'
 import { useMusicNavigation, type MusicView } from './music-navigation'
 
 const mobileIcons = {
@@ -63,6 +64,9 @@ export function MusicNavButtons({ mobile = false }: { mobile?: boolean } = {}) {
           !mobile && selected && 'text-[var(--music-accent)] hover:text-[var(--music-accent)]'
         )}
         aria-current={selected ? 'page' : undefined}
+        onPointerDown={() => {
+          if (mobile && supported) preloadTabRoot(view)
+        }}
         onClick={() => navigate(view)}
       >
         {mobile ? (
