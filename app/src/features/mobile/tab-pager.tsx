@@ -107,9 +107,9 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     })
   }, [])
   useEffect(() => {
-    const current = tabs[activeIndex]
+    const current = tabsRef.current[activeIndex]
     if (current) ensureTabMounted(current.id)
-  }, [activeIndex, tabs, ensureTabMounted])
+  }, [activeIndex, tabKey, ensureTabMounted])
 
   // Remember the query of the tab that currently owns the global page.
   const globalView = navigation.page.view
@@ -372,7 +372,8 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
           const currentIndex = Math.round(startScrollLeft / scrollerWidth)
           const targetIndex = dx < 0 ? currentIndex + 1 : currentIndex - 1
           const neighbor = tabsRef.current[targetIndex]
-          if (neighbor) ensureTabMounted(neighbor.id)
+          // Prefetch JS chunk only during drag; avoid React state updates mid-gesture.
+          if (neighbor) preloadTabRoot(neighbor.id)
         }
       }
 
@@ -452,6 +453,7 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       committed.current = targetIndex
       const targetTab = tabsRef.current[targetIndex]
       if (targetTab) {
+        ensureTabMounted(targetTab.id)
         navigateRef.current(targetTab.view, tabQueriesRef.current.get(targetTab.view) ?? '')
       }
     }

@@ -40,7 +40,8 @@ export function preloadTabRoot(id: string) {
 }
 
 let preheating = false
-function preloadMobileTabRoots() {
+function preloadMobileTabRoots(activeId?: string) {
+  if (activeId) preloadedTabs.add(activeId)
   if (preheating || typeof window === 'undefined') return
   preheating = true
   const order: (keyof typeof tabLoaders)[] = ['library', 'discover', 'search', 'local']
@@ -95,8 +96,8 @@ export const TabRootSlot = memo(function TabRootSlot({
   onImport: () => void
 }) {
   useEffect(() => {
-    if (isAndroid()) preloadMobileTabRoots()
-  }, [])
+    if (isAndroid()) preloadMobileTabRoots(v)
+  }, [v])
   const { page, navigate } = useMusicNavigation()
   const sources = useMusicSources()
   const currentSource = sources.preferences?.current
