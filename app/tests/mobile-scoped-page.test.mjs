@@ -95,9 +95,9 @@ async function observeScoped(target) {
 }
 
 test('a scoped slot keeps the query of its own tab', async () => {
-  const page = await observeScoped({ view: 'discover', query: 'daily' })
+  const page = await observeScoped({ view: 'discover', query: 'square' })
   assert.equal(page.view, 'discover')
-  assert.equal(page.query, 'daily')
+  assert.equal(page.query, 'square')
 })
 
 test('a scoped slot drops a foreign tab query', async () => {

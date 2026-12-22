@@ -132,6 +132,82 @@ const defaultMotionModule = {
   FloatingChromeSurface: ({ children }) => children
 }
 
+const MOTION_PROPS = new Set([
+  'initial',
+  'animate',
+  'exit',
+  'transition',
+  'variants',
+  'layout',
+  'layoutId',
+  'whileTap',
+  'whileHover',
+  'whileFocus',
+  'whileDrag',
+  'whileInView',
+  'custom',
+  'onAnimationComplete'
+])
+
+function createMotionReactStub(reactModule) {
+  const createElement = reactModule?.createElement
+  const motion = new Proxy(
+    {},
+    {
+      get(_target, tag) {
+        if (typeof tag !== 'string') return undefined
+        return function MotionStub(props) {
+          const domProps = {}
+          for (const [key, value] of Object.entries(props ?? {})) {
+            if (!MOTION_PROPS.has(key)) domProps[key] = value
+          }
+          if (createElement) return createElement(tag, domProps)
+          return { type: tag, props: domProps }
+        }
+      }
+    }
+  )
+  return {
+    AnimatePresence: ({ children }) => children,
+    MotionConfig: ({ children }) => children,
+    motion,
+    useReducedMotion: () => false,
+    useIsPresent: () => true,
+    useMotionValue: (initial) => {
+      let current = initial
+      const listeners = new Set()
+      return {
+        get: () => current,
+        set: (next) => {
+          current = next
+          for (const fn of listeners) fn(current)
+        },
+        jump: (next) => {
+          current = next
+          for (const fn of listeners) fn(current)
+        },
+        stop: () => {},
+        on: (_event, fn) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        }
+      }
+    },
+    useTransform: (source, fn) => ({
+      get: () => fn(source?.get?.() ?? 0),
+      set: () => {},
+      jump: () => {},
+      stop: () => {},
+      on: () => () => {}
+    }),
+    animate: (_val, target, options) => {
+      _val?.jump?.(target)
+      options?.onComplete?.()
+      return { stop: () => {} }
+    }
+  }
+}
+
 // Most component tests inject IPC stubs. Keep diagnostics observable without a live Tauri runtime.
 export function runInNewContext(code, context = {}, options) {
   const original = context.require
@@ -143,6 +219,21 @@ export function runInNewContext(code, context = {}, options) {
       ...context,
       diagnosticErrors: diagnostics,
       require(name) {
+        if (name === 'motion/react') {
+          let injected
+          try {
+            injected = original?.(name)
+          } catch {
+            // Strict loaders may reject motion/react when tests don't explicitly stub it.
+          }
+          let reactMod
+          try {
+            reactMod = original?.('react')
+          } catch {
+            // Optional when running pure JSX object stubs.
+          }
+          return { ...createMotionReactStub(reactMod), ...injected }
+        }
         if (name === '@/motion') {
           let injected
           try {
