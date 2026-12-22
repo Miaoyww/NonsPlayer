@@ -341,7 +341,62 @@ function LocalSearchResults({
   )
 }
 
+interface LocalSearchFormProps {
+  mobile: boolean
+  value: string
+  hasQuery: boolean
+  onChange: (value: string) => void
+  onSubmit: () => void
+  onClear: () => void
+}
+
+function LocalSearchForm({
+  mobile,
+  value,
+  hasQuery,
+  onChange,
+  onSubmit,
+  onClear
+}: LocalSearchFormProps) {
+  return (
+    <form
+      className="local-search"
+      onSubmit={(event) => {
+        event.preventDefault()
+        onSubmit()
+      }}
+    >
+      {mobile && <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+      <Input
+        type={mobile ? 'search' : undefined}
+        inputMode={mobile ? 'search' : undefined}
+        enterKeyHint={mobile ? 'search' : undefined}
+        aria-label="搜索本地音乐、艺术家或专辑"
+        placeholder={mobile ? '搜索本地音乐' : '搜索音乐、艺术家、专辑'}
+        value={value}
+        maxLength={100}
+        onChange={(event) => onChange(event.target.value)}
+        className={mobile ? 'local-search-input min-w-0 flex-1' : undefined}
+      />
+      {(mobile ? value || hasQuery : hasQuery) && (
+        <ActionButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className={mobile ? 'mobile-search-clear' : undefined}
+          aria-label="清除本地搜索"
+          onClick={onClear}
+        >
+          <X className={mobile ? 'size-4' : undefined} aria-hidden="true" />
+        </ActionButton>
+      )}
+      {!mobile && <Search aria-hidden="true" />}
+    </form>
+  )
+}
+
 export default function LocalPage({ refresh, importing, onImport, onError, onNotice }: Props) {
+  const mobile = isAndroid()
   const { page, navigate } = useMusicNavigation()
   const [kind, setKind] = useState<Kind>('song')
   const [input, setInput] = useState(page.query)
@@ -432,6 +487,33 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
     }
   }
   const version = refresh + revision
+  const submitSearch = () => navigate('local', input.trim())
+  const clearSearch = () => {
+    setInput('')
+    if (page.query) navigate('local')
+  }
+  const categoryTools = !page.query ? (
+    <>
+      {kind === 'artist' && <ArtistAvatarCompletionButton onError={onError} onNotice={onNotice} />}
+      {kind === 'playlist' && (
+        <>
+          <ActionButton
+            variant="outline"
+            disabled={!isTauri()}
+            onClick={() => {
+              setName('')
+              setCreating(true)
+            }}
+          >
+            <Plus aria-hidden="true" />
+            创建歌单
+          </ActionButton>
+          <CreateAggregatePlaylist variant="outline" onError={onError} />
+        </>
+      )}
+    </>
+  ) : null
+  const showMobileTools = !page.query && (kind === 'artist' || kind === 'playlist')
   return (
     <ArtistAvatarActionsProvider onError={onError} onNotice={onNotice}>
       <MusicPage aria-label="本地音乐" className="local-page">
@@ -539,44 +621,19 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
             <MusicPageHeader title="本地音乐">
               <p>熟悉的收藏，随时聆听。</p>
             </MusicPageHeader>
-            <div className="local-folder-actions">
-              <FolderManager onImport={onImport} importing={importing} />
-              <form
-                className="local-search"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  navigate('local', input.trim())
-                }}
-              >
-                <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <Input
-                  type="search"
-                  inputMode="search"
-                  enterKeyHint="search"
-                  aria-label="搜索本地音乐、艺术家或专辑"
-                  placeholder="搜索本地音乐"
+            {mobile && (
+              <div className="local-folder-actions">
+                <FolderManager onImport={onImport} importing={importing} />
+                <LocalSearchForm
+                  mobile
                   value={input}
-                  maxLength={100}
-                  onChange={(event) => setInput(event.target.value)}
-                  className="local-search-input min-w-0 flex-1"
+                  hasQuery={Boolean(page.query)}
+                  onChange={setInput}
+                  onSubmit={submitSearch}
+                  onClear={clearSearch}
                 />
-                {(input || page.query) && (
-                  <ActionButton
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="mobile-search-clear"
-                    aria-label="清除本地搜索"
-                    onClick={() => {
-                      setInput('')
-                      if (page.query) navigate('local')
-                    }}
-                  >
-                    <X className="size-4" aria-hidden="true" />
-                  </ActionButton>
-                )}
-              </form>
-            </div>
+              </div>
+            )}
             <MusicTabs
               className="gap-0"
               value={kind}
@@ -585,7 +642,10 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
                 if (page.query) navigate('local')
               }}
             >
-              <div className="local-tabs-row" data-kind={page.query ? 'search' : kind}>
+              <div
+                className="local-tabs-row"
+                data-kind={mobile ? (page.query ? 'search' : kind) : undefined}
+              >
                 <TabsList className="music-tabs" aria-label="本地音乐分类">
                   {categories.map(({ value, label, icon: Icon }) => (
                     <TabsTab key={value} value={value}>
@@ -594,27 +654,30 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
                     </TabsTab>
                   ))}
                 </TabsList>
-                {!page.query && (kind === 'artist' || kind === 'playlist') && (
+                {!mobile && (
+                  <LocalSearchForm
+                    mobile={false}
+                    value={input}
+                    hasQuery={Boolean(page.query)}
+                    onChange={setInput}
+                    onSubmit={submitSearch}
+                    onClear={clearSearch}
+                  />
+                )}
+                {mobile ? (
+                  showMobileTools && <div className="local-tabs-tools">{categoryTools}</div>
+                ) : (
                   <div className="local-tabs-tools">
-                    {kind === 'artist' && (
-                      <ArtistAvatarCompletionButton onError={onError} onNotice={onNotice} />
-                    )}
-                    {kind === 'playlist' && (
-                      <>
-                        <ActionButton
-                          variant="outline"
-                          disabled={!isTauri()}
-                          onClick={() => {
-                            setName('')
-                            setCreating(true)
-                          }}
-                        >
-                          <Plus aria-hidden="true" />
-                          创建歌单
-                        </ActionButton>
-                        <CreateAggregatePlaylist variant="outline" onError={onError} />
-                      </>
-                    )}
+                    {categoryTools}
+                    <ActionButton
+                      variant="ghost"
+                      disabled={importing || !isTauri()}
+                      onClick={onImport}
+                    >
+                      <Plus aria-hidden="true" />
+                      打开文件
+                    </ActionButton>
+                    <FolderManager />
                   </div>
                 )}
               </div>
