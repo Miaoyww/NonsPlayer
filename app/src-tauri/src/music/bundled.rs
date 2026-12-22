@@ -16,7 +16,9 @@ struct ComponentPackage {
     version: Option<String>,
     descriptor: Option<SourceDescriptor>,
     resource_provider: Option<super::provider::ResourceProviderDescriptor>,
+    #[serde(default)]
     settings: Option<super::settings::AdapterSettingsDefinition>,
+    #[serde(default)]
     connection_methods: Vec<LoginMethod>,
     permissions: super::external::host::Permissions,
 }
