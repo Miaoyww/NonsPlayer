@@ -98,14 +98,10 @@ pub(crate) fn prepare_components(
         if let Some(settings) = &package.settings {
             settings.validate().map_err(|e| e.to_string())?;
         }
-        super::adapter_install::validate_authors(&package.authors)?;
-        if package
-            .repository
-            .as_deref()
-            .is_some_and(|repository| !super::adapter_install::valid_public_link(repository))
-        {
-            return Err("随包适配器仓库地址无效".into());
-        }
+        super::adapter_install::validate_adapter_metadata(
+            &package.authors,
+            package.repository.as_deref(),
+        )?;
         if !LoginMethod::validate_all(&package.connection_methods) {
             return Err("随包适配器连接方式无效".into());
         }
@@ -362,7 +358,7 @@ mod tests {
         let packages = directory.path().join("packages");
         let package = packages.join("fixture");
         std::fs::create_dir_all(&package).unwrap();
-        std::fs::write(package.join("manifest.json"), serde_json::to_vec(&serde_json::json!({ "descriptor": descriptor, "permissions": { "system": false, "state": false, "credentials": false } })).unwrap()).unwrap();
+        std::fs::write(package.join("manifest.json"), serde_json::to_vec(&serde_json::json!({ "authors": [{ "name": "Fixture" }], "repository": "https://example.com/fixture", "descriptor": descriptor, "permissions": { "system": false, "state": false, "credentials": false } })).unwrap()).unwrap();
         let prepared = prepare_components(&packages, &music.adapters).unwrap();
         let pending = settings
             .list()

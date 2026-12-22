@@ -65,6 +65,19 @@ pub(crate) fn validate_authors(authors: &[AdapterAuthor]) -> AppResult<()> {
     }
     Ok(())
 }
+pub(crate) fn validate_adapter_metadata(
+    authors: &[AdapterAuthor],
+    repository: Option<&str>,
+) -> AppResult<()> {
+    validate_authors(authors)?;
+    if authors.is_empty() {
+        return Err("适配器必须声明作者".into());
+    }
+    if !repository.is_some_and(valid_public_link) {
+        return Err("适配器必须声明公开的 HTTP(S) 仓库地址".into());
+    }
+    Ok(())
+}
 pub(crate) fn valid_public_link(link: &str) -> bool {
     link.len() <= 2048
         && url::Url::parse(link)
@@ -763,14 +776,7 @@ fn read_package_manifest(directory: &Path) -> AppResult<Package> {
     if let Some(settings) = &package.settings {
         settings.validate().map_err(|_| "适配器设置声明无效")?;
     }
-    validate_authors(&package.authors)?;
-    if package
-        .repository
-        .as_deref()
-        .is_some_and(|repository| !valid_public_link(repository))
-    {
-        return Err("适配器仓库地址无效".into());
-    }
+    validate_adapter_metadata(&package.authors, package.repository.as_deref())?;
     if !super::adapter::LoginMethod::validate_all(&package.connection_methods) {
         return Err("适配器连接方式无效".into());
     }
@@ -1105,6 +1111,17 @@ mod tests {
         assert!(!valid_public_link(
             "git@github.com:Miaoyww/nsa-subsonic.git"
         ));
+        let authors = [AdapterAuthor {
+            name: "Miaoyww".into(),
+            link: None,
+        }];
+        validate_adapter_metadata(&authors, Some("https://github.com/Miaoyww/nsa-subsonic"))
+            .unwrap();
+        assert!(
+            validate_adapter_metadata(&[], Some("https://github.com/Miaoyww/nsa-subsonic"))
+                .is_err()
+        );
+        assert!(validate_adapter_metadata(&authors, None).is_err());
     }
 
     #[test]
@@ -1173,6 +1190,8 @@ mod tests {
             package.join("manifest.json"),
             serde_json::json!({
                 "version": "1.0.0",
+                "authors": [{ "name": "Fixture" }],
+                "repository": "https://example.com/fixture",
                 "resourceProvider": {
                     "id": "fixture",
                     "displayName": "Fixture",
@@ -1230,6 +1249,8 @@ mod tests {
         fs::create_dir(&package).unwrap();
         fs::write(package.join("manifest.json"), serde_json::json!({
             "version": "1.0.0",
+            "authors": [{ "name": "Fixture" }],
+            "repository": "https://example.com/fixture",
             "resourceProvider": { "id": "fixture", "displayName": "Fixture", "contractVersion": crate::music::CONTRACT_VERSION,
                 "platforms": ["netease"], "searchPlatforms": [] },
             "permissions": { "system": false,
@@ -1408,6 +1429,8 @@ mod tests {
         fs::create_dir(&old).unwrap();
         let mut manifest = serde_json::json!({
             "version": "1.0.0",
+            "authors": [{ "name": "Fixture" }],
+            "repository": "https://example.com/fixture",
             "descriptor": {
                 "source": "fixture-radio", "displayName": "外部测试来源",
                 "description": "验证通用音源能力的测试平台",
@@ -1548,6 +1571,8 @@ mod tests {
         let path = package.join("manifest.json");
         let mut manifest = serde_json::json!({
             "version": "1.0.0",
+            "authors": [{ "name": "Fixture" }],
+            "repository": "https://example.com/fixture",
             "resourceProvider": {
                 "id": "fixture", "displayName": "Fixture", "contractVersion": 1,
                 "platforms": ["netease"], "searchPlatforms": []

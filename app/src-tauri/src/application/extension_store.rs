@@ -280,6 +280,39 @@ fn text<'a>(fields: &'a Map<String, Value>, key: &str, limit: usize) -> AppResul
         .filter(|s| !s.trim().is_empty() && s.len() <= limit && !s.chars().any(char::is_control))
         .ok_or_else(|| format!("商店字段无效：{key}"))
 }
+fn validate_repository(fields: &Map<String, Value>) -> AppResult<()> {
+    let repository =
+        text(fields, "repository", 2048).map_err(|_| "商店条目必须声明公开的 HTTP(S) 代码仓库")?;
+    let url = Url::parse(repository).map_err(|_| "商店代码仓库地址无效")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url
+            .path_segments()
+            .is_some_and(|mut segments| segments.any(|segment| !segment.is_empty()))
+    {
+        return Err("商店代码仓库地址无效".into());
+    }
+    Ok(())
+}
+fn validate_store_authors(fields: &Map<String, Value>) -> AppResult<()> {
+    let authors: Vec<crate::music::adapter_install::AdapterAuthor> = serde_json::from_value(
+        fields
+            .get("authors")
+            .cloned()
+            .ok_or("适配器商店条目必须声明作者")?,
+    )
+    .map_err(|_| "适配器商店条目作者信息无效")?;
+    if authors.is_empty() {
+        return Err("适配器商店条目必须声明作者".into());
+    }
+    crate::music::adapter_install::validate_authors(&authors)
+        .map_err(|_| "适配器商店条目作者信息无效")?;
+    Ok(())
+}
 fn strings(value: &Value) -> AppResult<()> {
     let values = value.as_array().ok_or("商店字段必须是文本列表")?;
     if values.len() > 128
@@ -326,6 +359,7 @@ fn parse_catalog(bytes: &[u8]) -> AppResult<Catalog> {
             }
             text(&fields, "name", 512)?;
             Version::parse(text(&fields, "version", 128)?).map_err(|_| "商店版本号无效")?;
+            validate_repository(&fields)?;
             for flag in ["blocked", "deprecated", "unavailable"] {
                 if fields.get(flag).and_then(Value::as_bool).is_none() {
                     return Err(format!("商店状态无效：{flag}"));
@@ -350,6 +384,7 @@ fn parse_catalog(bytes: &[u8]) -> AppResult<Catalog> {
                 }
                 strings(fields.get("permissions").ok_or("插件缺少权限声明")?)?;
             } else {
+                validate_store_authors(&fields)?;
                 match fields.get("distribution").and_then(Value::as_str) {
                     Some("source") => (),
                     Some("component") => {
@@ -1423,6 +1458,7 @@ mod tests {
     fn adapter() -> Value {
         let mut value = plugin();
         value["kind"] = json!("adapter");
+        value["authors"] = json!([{"name": "Miaoyww"}]);
         value["distribution"] = json!("component");
         value["contractVersion"] = json!(crate::music::CONTRACT_VERSION);
         value["platforms"] = json!(["netease", "qqmusic"]);
@@ -1493,6 +1529,30 @@ mod tests {
         let mut invalid = plugin();
         invalid["engines"]["pluginApi"] = json!("invalid");
         assert!(catalog(vec![invalid], vec![]).is_err());
+        for repository in [
+            None,
+            Some(json!("")),
+            Some(json!("file:///repo")),
+            Some(json!("https://github.com")),
+        ] {
+            let mut invalid = plugin();
+            match repository {
+                Some(value) => invalid["repository"] = value,
+                None => {
+                    invalid.as_object_mut().unwrap().remove("repository");
+                }
+            }
+            assert!(catalog(vec![invalid], vec![]).is_err());
+        }
+        let mut missing_authors = adapter();
+        missing_authors.as_object_mut().unwrap().remove("authors");
+        assert!(catalog(vec![], vec![missing_authors]).is_err());
+        let mut missing_adapter_repo = adapter();
+        missing_adapter_repo
+            .as_object_mut()
+            .unwrap()
+            .remove("repository");
+        assert!(catalog(vec![], vec![missing_adapter_repo]).is_err());
         assert!(catalog(vec![plugin(); MAX_ENTRIES + 1], vec![]).is_err());
     }
 
