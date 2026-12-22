@@ -9,6 +9,12 @@ import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-she
 import { usePlaylistLocate } from '@/features/library/playlist/use-playlist-locate'
 import { PlatformPlaylistMenu } from '@/features/aggregate/platform-playlist-menu'
 import { playLibraryCollection } from '@/features/library/shared/library-api'
+import {
+  reportCollectionDetailView,
+  reportTracksComplete,
+  reportTracksFailed,
+  reportTracksRequest
+} from '@/features/library/shared/library-diagnostics'
 import { onlineReference } from '@/features/music/references'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { TrackList } from '@/components/music/track-list'
@@ -108,7 +114,7 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
   const selection = useTrackBatch(tracks)
   const { statuses } = useMusicSources()
   const active = useRef(false)
-  const query = useRef({ cursor: null as string | null, more: true, busy: false })
+  const query = useRef({ cursor: null as string | null, more: true, busy: false, loaded: 0 })
   const writable = statuses.some(
     (status) =>
       status.enabled &&
@@ -172,6 +178,8 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
     const state = query.current
     if (!active.current || state.busy || !state.more) return
     state.busy = true
+    const offset = state.cursor === null ? 0 : state.loaded
+    reportTracksRequest(reference.source, reference.kind, offset)
     const revision = requestCache.revision
     setBusy(!cached || tracks.length > 0)
     setError(undefined)
@@ -199,9 +207,19 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
       state.cursor = response.data.nextCursor
       if (response.data.total !== null) setTotal(response.data.total)
       state.more = state.cursor !== null
+      state.loaded = offset + response.data.items.length
+      reportTracksComplete(
+        reference.source,
+        reference.kind,
+        offset,
+        next.length,
+        response.data.total ?? response.data.items.length,
+        state.more
+      )
       return { items: next, more: state.more }
     } catch (cause) {
       reportCaughtError('app/src/features/music/streaming-playlist-page.tsx', cause)
+      reportTracksFailed(reference.source, reference.kind, offset, cause)
 
       if (query.current === state && active.current) {
         if (
@@ -224,7 +242,7 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
   }, [reference])
   useEffect(() => {
     active.current = true
-    const state = { cursor: null, more: true, busy: false }
+    const state = { cursor: null, more: true, busy: false, loaded: 0 }
     query.current = state
     if (isTauri()) {
       void load()
@@ -248,6 +266,34 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
       query.current = { ...state }
     }
   }, [load, reference, onError])
+  const detailMore = query.current.more
+  const detailTotal = total || detail.trackCount
+  const detailKind = detail.kind
+  const detailLiked = !!detail.liked
+  const hasProfile = !!profile
+  useEffect(() => {
+    reportCollectionDetailView({
+      source: reference.source,
+      profile: hasProfile,
+      kind: detailKind,
+      liked: detailLiked,
+      loadedItems: tracks.length,
+      total: detailTotal,
+      more: detailMore,
+      busy,
+      error: !!error
+    })
+  }, [
+    reference.source,
+    hasProfile,
+    detailKind,
+    detailLiked,
+    tracks.length,
+    detailTotal,
+    detailMore,
+    busy,
+    error
+  ])
   const toggleBatch = () => (selection.active ? selection.exit() : selection.enter())
   const containsCurrent = useCallback(async () => {
     const currentReference = current ? onlineReference(current) : null

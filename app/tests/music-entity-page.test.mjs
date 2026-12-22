@@ -27,6 +27,7 @@ test('uniform details retain cursor and rows on failure, reload only their own s
   const downloadBatches = []
   const derivations = []
   const navigation = []
+  const diagnostics = []
   let table
   const modules = {
     '@/lib/runtime-cache': createRuntimeCache(),
@@ -248,6 +249,15 @@ test('uniform details retain cursor and rows on failure, reload only their own s
         return false
       }
     },
+    '@/features/library/shared/library-diagnostics': {
+      reportTracksRequest: (source, kind, offset) =>
+        diagnostics.push({ probe: 'request', source, kind, offset }),
+      reportTracksComplete: (source, kind, offset, items, total, more) =>
+        diagnostics.push({ probe: 'complete', source, kind, offset, items, total, more }),
+      reportTracksFailed: (source, kind, offset, cause) =>
+        diagnostics.push({ probe: 'failed', source, kind, offset, cause }),
+      reportCollectionDetailView: (value) => diagnostics.push({ probe: 'view', ...value })
+    },
     '@/features/library/artist/artist-page': {
       __esModule: true,
       default: () => React.createElement('p', {}, '歌手完整详情')
@@ -328,6 +338,28 @@ test('uniform details retain cursor and rows on failure, reload only their own s
     assert.equal(document.querySelector('img')?.getAttribute('src'), 'cover-fixture.jpg')
     assert.match(document.body.textContent, /by 歌单创建者/)
     assert.match(document.body.textContent, /200 首/)
+    assert.deepEqual(diagnostics.filter((entry) => entry.probe === 'request')[0], {
+      probe: 'request',
+      source: 'qqmusic',
+      kind: 'playlist',
+      offset: 0
+    })
+    assert.deepEqual(diagnostics.filter((entry) => entry.probe === 'complete')[0], {
+      probe: 'complete',
+      source: 'qqmusic',
+      kind: 'playlist',
+      offset: 0,
+      items: 1,
+      total: 1,
+      more: true
+    })
+    const detailView = diagnostics.filter((entry) => entry.probe === 'view').at(-1)
+    assert.equal(detailView.profile, true)
+    assert.equal(detailView.kind, 'playlist')
+    assert.equal(detailView.loadedItems, 1)
+    assert.equal(detailView.more, true)
+    assert.equal(detailView.busy, false)
+    assert.equal(detailView.error, false)
     const menu = document.querySelector('header [aria-label="歌单菜单"]')
     assert.ok(menu, 'reference-based playlist detail must show the shared menu beside Play')
     assert.ok(menu.closest('.library-detail-actions'))
@@ -351,10 +383,18 @@ test('uniform details retain cursor and rows on failure, reload only their own s
     assert.equal(pending[2].request.page.cursor, 'opaque:next')
     await act(async () => pending[2].reject(new Error('network failed')))
     assert.equal(document.getElementById('tracks').textContent, 'qqmusic:one')
+    assert.equal(
+      diagnostics.some((entry) => entry.probe === 'failed' && entry.offset === 1),
+      true
+    )
     await click()
     assert.equal(pending[3].request.page.cursor, 'opaque:next')
     await act(async () => pending[3].resolve(page('two', null)))
     assert.equal(document.getElementById('tracks').textContent, 'qqmusic:one,qqmusic:two')
+    const completed = diagnostics.filter((entry) => entry.probe === 'complete').at(-1)
+    assert.equal(completed.offset, 1)
+    assert.equal(completed.more, false)
+    assert.equal(diagnostics.filter((entry) => entry.probe === 'view').at(-1).loadedItems, 2)
     await act(async () => table.onAppend({ key: 'qqmusic:two' }))
     assert.equal(calls[0][0], 'append_queue')
     await act(async () => events.get('music-account-changed')({ payload: 'netease' }))
