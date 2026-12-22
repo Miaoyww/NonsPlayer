@@ -634,7 +634,16 @@ impl Store {
             .map_err(|e| e.to_string())?;
         let path = value
             .as_deref()
-            .and_then(|json| serde_json::from_str::<Track>(json).ok())
+            .and_then(|json| {
+                serde_json::from_str::<Track>(json)
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "storage.delete_local_track.decode_track",
+                            error,
+                        );
+                    })
+                    .ok()
+            })
             .and_then(|track| match track.source {
                 crate::model::TrackSource::Local { path, .. } => Some(path),
                 _ => None,
@@ -696,12 +705,20 @@ impl Store {
             let mut matched = Vec::new();
             for row in rows {
                 let (key, value) = row.map_err(|e| e.to_string())?;
-                if let Ok(track) = serde_json::from_str::<Track>(&value) {
-                    if let crate::model::TrackSource::Local { path, cue: None, .. } = track.source {
-                        let normalized = path.trim_start_matches(r"\\?\").replace('\\', "/");
-                        if normalized == normalized_target || path == target_path {
-                            matched.push(key);
+                match serde_json::from_str::<Track>(&value) {
+                    Ok(track) => {
+                        if let crate::model::TrackSource::Local { path, cue: None, .. } = track.source {
+                            let normalized = path.trim_start_matches(r"\\?\").replace('\\', "/");
+                            if normalized == normalized_target || path == target_path {
+                                matched.push(key);
+                            }
                         }
+                    }
+                    Err(error) => {
+                        crate::infrastructure::diagnostics::warn(
+                            "storage.delete_local_tracks_by_path.decode_track",
+                            &error,
+                        );
                     }
                 }
             }
@@ -807,11 +824,36 @@ impl Store {
             })
             .map_err(|_| "曲库锁不可用")?;
         let mut linked_paths = std::collections::HashSet::<String>::new();
-        if let Ok(mut stmt) = db.prepare("SELECT path FROM download_local_tracks") {
-            if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
-                for row in rows.flatten() {
-                    linked_paths.insert(row.trim_start_matches(r"\\?\").replace('\\', "/"));
+        match db.prepare("SELECT path FROM download_local_tracks") {
+            Ok(mut stmt) => match stmt.query_map([], |row| row.get::<_, String>(0)) {
+                Ok(rows) => {
+                    for row in rows {
+                        match row {
+                            Ok(path) => {
+                                linked_paths
+                                    .insert(path.trim_start_matches(r"\\?\").replace('\\', "/"));
+                            }
+                            Err(error) => {
+                                crate::infrastructure::diagnostics::warn(
+                                    "storage.local_dedupe.linked_path_row",
+                                    &error,
+                                );
+                            }
+                        }
+                    }
                 }
+                Err(error) => {
+                    crate::infrastructure::diagnostics::warn(
+                        "storage.local_dedupe.linked_paths_query",
+                        &error,
+                    );
+                }
+            },
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn(
+                    "storage.local_dedupe.linked_paths_prepare",
+                    &error,
+                );
             }
         }
         let mut stmt = db
@@ -829,11 +871,19 @@ impl Store {
         let mut items = Vec::new();
         for row in rows {
             let (key, value) = row.map_err(|e| e.to_string())?;
-            if let Ok(track) = serde_json::from_str::<Track>(&value) {
-                if let crate::model::TrackSource::Local { ref path, cue: None, .. } = track.source {
-                    let norm = path.trim_start_matches(r"\\?\").replace('\\', "/");
-                    let linked = linked_paths.contains(&norm);
-                    items.push((key, track, linked));
+            match serde_json::from_str::<Track>(&value) {
+                Ok(track) => {
+                    if let crate::model::TrackSource::Local { ref path, cue: None, .. } = track.source {
+                        let norm = path.trim_start_matches(r"\\?\").replace('\\', "/");
+                        let linked = linked_paths.contains(&norm);
+                        items.push((key, track, linked));
+                    }
+                }
+                Err(error) => {
+                    crate::infrastructure::diagnostics::warn(
+                        "storage.local_dedupe.decode_track",
+                        &error,
+                    );
                 }
             }
         }

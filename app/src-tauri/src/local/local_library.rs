@@ -106,7 +106,12 @@ pub fn information(file: &lofty::file::TaggedFile, path: &str) -> LocalInformati
             .and_then(|t| t.get_string(ItemKey::AlbumArtist))
             .filter(|s| !s.trim().is_empty())
             .map(str::to_string),
-        file_size: super::source::metadata(path).map(|m| m.len()).unwrap_or(0),
+        file_size: super::source::metadata(path)
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("local.information.metadata", error);
+            })
+            .map(|m| m.len())
+            .unwrap_or(0),
         format: std::path::Path::new(path)
             .extension()
             .unwrap_or_default()
@@ -905,7 +910,11 @@ fn collect_duplicate_plans(store: &Store) -> AppResult<(Vec<Vec<DedupeEntry>>, u
         }
         let norm_artist = track.artist.trim().to_lowercase();
         let is_saf = crate::local::source::is_document(&path);
-        let meta = crate::local::source::metadata(&path).ok();
+        let meta = crate::local::source::metadata(&path)
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("local.dedupe.metadata", error);
+            })
+            .ok();
         let exists = meta.as_ref().is_some_and(|m| m.is_file());
         let size = meta.map(|m| m.len()).unwrap_or(0);
         groups

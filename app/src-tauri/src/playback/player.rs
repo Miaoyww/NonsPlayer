@@ -331,7 +331,16 @@ impl Player {
         restored.playback_options = stored_options(&store, restored.playback_options)?;
         restored.device_id = store
             .setting("webAudioDevice")?
-            .and_then(|value| serde_json::from_str(&value).ok())
+            .and_then(|value| {
+                serde_json::from_str(&value)
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "playback.restore.decode_web_audio_device",
+                            error,
+                        );
+                    })
+                    .ok()
+            })
             .flatten();
         let snapshot = Arc::new(RwLock::new(Publication::new(restored)));
         let shared = Arc::clone(&snapshot);

@@ -885,11 +885,23 @@ impl Downloads {
                 self.find_existing_local(&track, &directory, &filename_format)
             {
                 let size = crate::local::source::metadata(&existing_path)
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "downloads.skip_existing.metadata",
+                            error,
+                        );
+                    })
                     .map(|m| m.len())
                     .unwrap_or(0);
                 let mut state = match self.state.lock() {
                     Ok(state) => state,
-                    Err(_) => return,
+                    Err(error) => {
+                        crate::infrastructure::diagnostics::warn(
+                            "downloads.skip_existing.lock",
+                            &error,
+                        );
+                        return;
+                    }
                 };
                 if let Some(task) = state.tasks.iter_mut().find(|task| task.id == id) {
                     task.state = DownloadState::Completed;
@@ -914,7 +926,10 @@ impl Downloads {
         let cancelled = cancel.load(Ordering::Acquire);
         let mut state = match self.state.lock() {
             Ok(state) => state,
-            Err(_) => return,
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("downloads.finish.lock", &error);
+                return;
+            }
         };
         let Some(task) = state.tasks.iter_mut().find(|task| task.id == id) else {
             return;
@@ -984,14 +999,24 @@ impl Downloads {
         let (bytes, total) = match downloaded {
             Ok(value) => value,
             Err(error) => {
-                let _ = tokio::fs::remove_file(&temporary).await;
+                if let Err(remove_error) = tokio::fs::remove_file(&temporary).await {
+                    crate::infrastructure::diagnostics::warn(
+                        "downloads.cleanup_temp.download_failed",
+                        &remove_error,
+                    );
+                }
                 return Err(error);
             }
         };
         let format = match audio_format(&temporary).await {
             Ok(format) => format,
             Err(error) => {
-                let _ = tokio::fs::remove_file(&temporary).await;
+                if let Err(remove_error) = tokio::fs::remove_file(&temporary).await {
+                    crate::infrastructure::diagnostics::warn(
+                        "downloads.cleanup_temp.format_failed",
+                        &remove_error,
+                    );
+                }
                 return Err(error);
             }
         };
@@ -999,12 +1024,22 @@ impl Downloads {
         let cover_warning = match self.write_tags(&temporary, track, cover.clone()).await {
             Ok(warning) => warning,
             Err(error) => {
-                let _ = tokio::fs::remove_file(&temporary).await;
+                if let Err(remove_error) = tokio::fs::remove_file(&temporary).await {
+                    crate::infrastructure::diagnostics::warn(
+                        "downloads.cleanup_temp.tags_failed",
+                        &remove_error,
+                    );
+                }
                 return Err(error);
             }
         };
         if let Err(error) = self.check_identity(&source, &identity) {
-            let _ = tokio::fs::remove_file(&temporary).await;
+            if let Err(remove_error) = tokio::fs::remove_file(&temporary).await {
+                crate::infrastructure::diagnostics::warn(
+                    "downloads.cleanup_temp.identity_changed",
+                    &remove_error,
+                );
+            }
             return Err(error);
         }
         let path = match self
@@ -1013,7 +1048,12 @@ impl Downloads {
         {
             Ok(path) => path,
             Err(error) => {
-                let _ = tokio::fs::remove_file(&temporary).await;
+                if let Err(remove_error) = tokio::fs::remove_file(&temporary).await {
+                    crate::infrastructure::diagnostics::warn(
+                        "downloads.cleanup_temp.publish_failed",
+                        &remove_error,
+                    );
+                }
                 return Err(error);
             }
         };
