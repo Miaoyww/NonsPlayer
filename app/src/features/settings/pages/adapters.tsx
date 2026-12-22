@@ -553,16 +553,16 @@ export function AdaptersPage() {
                     {row.settings && !row.provider && (
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="icon-sm"
                         disabled={busy || pending}
                         aria-expanded={settingsSource === row.key}
                         aria-label={`设置${row.name}`}
+                        title="设置"
                         onClick={() =>
                           setSettingsSource(settingsSource === row.key ? undefined : row.key)
                         }
                       >
                         <Settings2 aria-hidden="true" />
-                        设置
                       </Button>
                     )}
                     {!row.provider && (
