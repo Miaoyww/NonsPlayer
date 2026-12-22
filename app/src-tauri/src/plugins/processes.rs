@@ -653,8 +653,9 @@ mod native {
             let tasks = Mutex::new(BTreeMap::new());
             let result = start(&tasks,"$p=Start-Process -WindowStyle Hidden -FilePath ($env:SystemRoot+'\\System32\\WindowsPowerShell\\v1.0\\powershell.exe') -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 120' -PassThru; [Console]::Out.Write($p.Id)");
             let id = result["id"].as_u64().unwrap();
-            let mut pid = None;
-            for _ in 0..400 {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let mut stdout = Vec::new();
+            let pid = loop {
                 let page = call(
                     &tasks,
                     "test",
@@ -664,21 +665,49 @@ mod native {
                     &json!({"id":id,"stream":"stdout"}),
                 )
                 .unwrap();
-                pid = String::from_utf8(STANDARD.decode(page["data"].as_str().unwrap()).unwrap())
-                    .unwrap()
-                    .parse::<u32>()
-                    .ok();
-                if pid.is_some() {
-                    break;
+                stdout = STANDARD
+                    .decode(page["data"].as_str().unwrap_or_default())
+                    .unwrap_or_default();
+                if let Some(pid) = String::from_utf8_lossy(&stdout).trim().parse::<u32>().ok() {
+                    break pid;
+                }
+                if Instant::now() >= deadline {
+                    let stderr = call(
+                        &tasks,
+                        "test",
+                        1,
+                        &AtomicBool::new(true),
+                        "process.read",
+                        &json!({"id":id,"stream":"stderr"}),
+                    )
+                    .ok()
+                    .and_then(|page| page["data"].as_str().map(str::to_owned))
+                    .and_then(|data| STANDARD.decode(data).ok())
+                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                    .unwrap_or_default();
+                    let process_state = call(
+                        &tasks,
+                        "test",
+                        1,
+                        &AtomicBool::new(true),
+                        "process.get",
+                        &json!({"id":id}),
+                    )
+                    .map(|state| state.to_string())
+                    .unwrap_or_else(|error| format!("<error: {error}>"));
+                    panic!(
+                        "timed out waiting for descendant PID; stdout={:?}, stderr={stderr:?}, process.get={process_state}",
+                        String::from_utf8_lossy(&stdout)
+                    );
                 }
                 std::thread::sleep(Duration::from_millis(25));
-            }
+            };
             let child = unsafe {
                 owned(
                     OpenProcess(
                         PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
                         false,
-                        pid.unwrap(),
+                        pid,
                     )
                     .unwrap(),
                 )

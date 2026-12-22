@@ -280,6 +280,8 @@ pub(super) fn initialize() -> tokio::sync::mpsc::Sender<Request> {
             return;
         };
         let mut favorites = Favorites::default();
+        #[allow(clippy::disallowed_methods)]
+        // Android favorites polling intentionally runs an immediate initial refresh on startup.
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {

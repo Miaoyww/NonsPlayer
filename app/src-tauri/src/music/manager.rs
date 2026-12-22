@@ -50,7 +50,7 @@ impl Entry {
         operation: &'static str,
     ) -> MusicResult<SemaphorePermit<'a>> {
         self.check(context)?;
-        let mut checks = tokio::time::interval(Duration::from_millis(10));
+        let mut checks = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_millis(10), Duration::from_millis(10));
         loop {
             tokio::select! {
                 biased;
@@ -500,7 +500,7 @@ impl AdapterManager {
     ) -> MusicResult<T> {
         entry.check(context)?;
         tokio::pin!(future);
-        let mut checks = tokio::time::interval(Duration::from_millis(10));
+        let mut checks = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_millis(10), Duration::from_millis(10));
         loop {
             tokio::select! {
                 biased;

@@ -450,6 +450,10 @@ impl Context {
     }
 }
 
+fn should_drop_stale_event(raw: &str, snapshot_sequence: u64) -> bool {
+    event_sequence(raw).is_some_and(|sequence| sequence <= snapshot_sequence)
+}
+
 fn event_sequence(value: &str) -> Option<u64> {
     serde_json::from_str::<serde_json::Value>(value)
         .ok()?
@@ -576,7 +580,7 @@ async fn socket_loop(
         }
     }
 
-    let mut heartbeat = tokio::time::interval(HEARTBEAT);
+    let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
     let mut last_pong = Instant::now();
     loop {
         tokio::select! {
@@ -589,9 +593,7 @@ async fn socket_loop(
             item = events.recv() => {
                 match item {
                     Ok(item) => {
-                        if event_sequence(&item)
-                            .is_some_and(|sequence| sequence <= snapshot_sequence)
-                        {
+                        if should_drop_stale_event(&item, snapshot_sequence) {
                             continue;
                         }
                         if !send_or_stop(
@@ -951,6 +953,44 @@ mod tests {
         server.await.unwrap();
     }
 
+    async fn next_text_frame<S>(socket: &mut S) -> String
+    where
+        S: futures_util::Stream<Item = Result<ClientMessage, tokio_tungstenite::tungstenite::Error>>
+            + Unpin,
+    {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match socket.next().await.unwrap().unwrap() {
+                    ClientMessage::Text(text) => return text.to_string(),
+                    ClientMessage::Ping(_) | ClientMessage::Pong(_) => continue,
+                    other => panic!("unexpected websocket frame: {other:?}"),
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for websocket text frame")
+    }
+
+    #[test]
+    fn stale_event_sequence_filter_is_deterministic() {
+        let stale = event(
+            "player.progress",
+            &serde_json::json!({"sequence": 1, "positionMs": 10}),
+        )
+        .unwrap();
+        let fresh = event(
+            "player.progress",
+            &serde_json::json!({"sequence": 2, "positionMs": 20}),
+        )
+        .unwrap();
+        let unsequenced = event("ready", &serde_json::json!({"ok": true})).unwrap();
+
+        assert!(should_drop_stale_event(&stale, 1));
+        assert!(should_drop_stale_event(&stale, 5));
+        assert!(!should_drop_stale_event(&fresh, 1));
+        assert!(!should_drop_stale_event(&unsequenced, 10));
+    }
+
     #[tokio::test]
     async fn websocket_snapshot_filters_old_sequences_and_stop_closes_connections() {
         let provider = Arc::new(MockProvider::new());
@@ -968,18 +1008,10 @@ mod tests {
             &serde_json::json!({"sequence": 2, "positionMs": 2}),
         );
         for expected in ["ready", "player.queue", "player.state", "player.progress"] {
-            let text = socket
-                .next()
-                .await
-                .unwrap()
-                .unwrap()
-                .to_text()
-                .unwrap()
-                .to_owned();
+            let text = next_text_frame(&mut socket).await;
             assert!(text.contains(expected), "{text}");
         }
-        let next = socket.next().await.unwrap().unwrap();
-        let text = next.to_text().unwrap();
+        let text = next_text_frame(&mut socket).await;
         assert!(text.contains("\"positionMs\":2"), "{text}");
         assert!(!text.contains("\"positionMs\":1"));
         assert_eq!(context.connections(), 1);

@@ -389,7 +389,7 @@ impl Collections {
             refresh,
             diagnostic,
         ));
-        let mut checks = tokio::time::interval(Duration::from_millis(10));
+        let mut checks = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_millis(10), Duration::from_millis(10));
         loop {
             tokio::select! {
                 biased;

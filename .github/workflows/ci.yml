@@ -92,7 +92,11 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.95.0'
+          components: clippy
           targets: wasm32-unknown-unknown
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -117,5 +121,8 @@ jobs:
       - name: Build WASM test fixtures
         run: pnpm --dir app plugins:fixtures
 
+      - name: Enforce clippy disallowed-methods across all targets
+        run: cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets --locked -- -D clippy::disallowed_methods
+
       - name: Test native library
-        run: cargo test --manifest-path app/src-tauri/Cargo.toml --lib --locked
+        run: cargo nextest run --manifest-path app/src-tauri/Cargo.toml --lib --locked --profile ci
