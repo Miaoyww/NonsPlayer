@@ -31,6 +31,8 @@ const PROVIDER_ENABLED_PREFIX: &str = "resourceProviderEnabledV1:";
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Package {
     pub(crate) version: Option<String>,
+    #[serde(default)]
+    pub(crate) authors: Vec<AdapterAuthor>,
     pub(crate) descriptor: Option<super::adapter::SourceDescriptor>,
     pub(crate) resource_provider: Option<ResourceProviderDescriptor>,
     #[serde(default)]
@@ -38,6 +40,30 @@ pub(crate) struct Package {
     #[serde(default)]
     pub(crate) connection_methods: Vec<super::adapter::LoginMethod>,
     pub(crate) permissions: Permissions,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AdapterAuthor {
+    pub(crate) name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) link: Option<String>,
+}
+pub(crate) fn validate_authors(authors: &[AdapterAuthor]) -> AppResult<()> {
+    if authors.len() > 8
+        || authors.iter().any(|author| {
+            author.name.trim().is_empty()
+                || author.name.chars().count() > 128
+                || author.link.as_ref().is_some_and(|link| {
+                    link.len() > 2048
+                        || !url::Url::parse(link)
+                            .map(|url| matches!(url.scheme(), "http" | "https"))
+                            .unwrap_or(false)
+                })
+        })
+    {
+        return Err("适配器作者信息无效".into());
+    }
+    Ok(())
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +88,7 @@ pub(crate) struct AdapterPackageInfo {
     pub id: SourceId,
     pub name: String,
     pub description: Option<String>,
+    pub authors: Vec<AdapterAuthor>,
     pub version: String,
     pub kind: String,
     pub permissions: PermissionView,
@@ -496,6 +523,7 @@ impl AdapterInstaller {
                     .as_ref()
                     .and_then(|d| d.description.clone())
             }),
+            authors: info.package.authors.clone(),
             version,
             kind: if info.package.descriptor.is_some() {
                 "adapter"
@@ -727,6 +755,7 @@ fn read_package_manifest(directory: &Path) -> AppResult<Package> {
     if let Some(settings) = &package.settings {
         settings.validate().map_err(|_| "适配器设置声明无效")?;
     }
+    validate_authors(&package.authors)?;
     if !super::adapter::LoginMethod::validate_all(&package.connection_methods) {
         return Err("适配器连接方式无效".into());
     }
@@ -1029,6 +1058,34 @@ mod tests {
             safe_relative("assets/icon.png").unwrap(),
             PathBuf::from("assets/icon.png")
         );
+    }
+
+    #[test]
+    fn adapter_authors_are_bounded_and_use_public_links() {
+        validate_authors(&[AdapterAuthor {
+            name: "Miaoyww".into(),
+            link: Some("https://github.com/Miaoyww".into()),
+        }])
+        .unwrap();
+        assert!(validate_authors(&[AdapterAuthor {
+            name: " ".into(),
+            link: None,
+        }])
+        .is_err());
+        assert!(validate_authors(&[AdapterAuthor {
+            name: "Miaoyww".into(),
+            link: Some("file:///tmp/author".into()),
+        }])
+        .is_err());
+        assert!(validate_authors(
+            &(0..9)
+                .map(|index| AdapterAuthor {
+                    name: format!("Author {index}"),
+                    link: None,
+                })
+                .collect::<Vec<_>>()
+        )
+        .is_err());
     }
 
     #[test]

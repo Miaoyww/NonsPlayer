@@ -24,7 +24,6 @@ import {
   ExtensionListToolbar
 } from '../extensions/extension-list'
 import { Switch } from '@/components/ui/switch'
-import { useAccountAdapters } from '@/features/account/use-account-adapters'
 import type { ResourceProviderStatus } from '@/features/music/resource-providers'
 import { sourceLabel } from '@/features/music/source-label'
 import type { AdapterSettingsDefinition, SourceDescriptor } from '@/features/music/types'
@@ -65,6 +64,7 @@ interface AdapterPackagePreview {
   id: string
   name: string
   description?: string
+  authors?: { name: string; link?: string }[]
   version: string
   kind: 'adapter' | 'provider'
   permissions: AdapterPermissions
@@ -115,7 +115,6 @@ function permissionLabels(permissions: AdapterPermissions) {
 export function AdaptersPage() {
   const [storeBusy, setStoreBusy] = useState(false)
   const storeRunning = useRef(false)
-  const accounts = useAccountAdapters()
   const [settingsSource, setSettingsSource] = useState<string>()
   const [adapters, setAdapters] = useState<AdapterStatus[]>([])
   const [providers, setProviders] = useState<ResourceProviderStatus[]>([])
@@ -422,7 +421,6 @@ export function AdaptersPage() {
         </div>
       )}
       {loading && <TextSkeleton />}
-      {accounts.error && <ErrorNotice error={accounts.error} />}
       <ExtensionTabs
         noun="适配器"
         value={tab}
@@ -515,9 +513,10 @@ export function AdaptersPage() {
           {filtered.map((row) => {
             const { enabled, loading: pending, loadError } = row
             const installed = installedPackages.find((item) => item.id === row.id)
-            const account = !row.provider
-              ? accounts.adapters.find((item) => item.descriptor.source === row.id)
-              : undefined
+            const authors = installed?.authors
+              ?.map((author) => author.name.trim())
+              .filter(Boolean)
+              .join('、')
             return (
               <div key={row.key} className="min-w-0 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -536,7 +535,7 @@ export function AdaptersPage() {
                     </div>
                     <p className="mt-1 break-words text-xs text-muted-foreground">
                       {row.id}
-                      {account?.current ? ` · ${account.current.displayName}` : ''}
+                      {authors ? ` · ${authors}` : ''}
                       {row.platforms.length
                         ? ` · 支持平台：${row.platforms
                             .map((platform) =>
