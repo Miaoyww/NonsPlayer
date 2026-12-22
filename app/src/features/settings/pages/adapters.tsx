@@ -6,7 +6,9 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
+import { openUrl } from '@tauri-apps/plugin-opener'
 import { Blocks, RotateCw, Settings2, Trash2 } from 'lucide-react'
+import githubIcon from '@/assets/icons/github.svg'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -517,6 +519,9 @@ export function AdaptersPage() {
               ?.map((author) => author.name.trim())
               .filter(Boolean)
               .join('、')
+            const githubLink = installed?.authors?.find((author) =>
+              author.link ? /^https:\/\/github\.com\//i.test(author.link) : false
+            )?.link
             return (
               <div key={row.key} className="min-w-0 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -535,7 +540,6 @@ export function AdaptersPage() {
                     </div>
                     <p className="mt-1 break-words text-xs text-muted-foreground">
                       {row.id}
-                      {authors ? ` · ${authors}` : ''}
                       {row.platforms.length
                         ? ` · 支持平台：${row.platforms
                             .map((platform) =>
@@ -600,26 +604,54 @@ export function AdaptersPage() {
                     />
                   </div>
                 </div>
-                {installed && (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    已安装版本 {installed.version}
-                    {installed.authorized ? '' : ' · 待授权'}
-                  </p>
-                )}
                 {row.description && (
                   <p className="mt-1.5 whitespace-pre-line text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]">
                     {row.description}
                   </p>
                 )}
-                <div className="mt-3 flex flex-wrap gap-1.5" aria-label="支持的能力">
-                  {row.capabilities.map((capability) => (
-                    <span
-                      key={capability}
-                      className="rounded-md bg-muted/60 px-2 py-1 text-xs text-muted-foreground"
-                    >
-                      {capabilityLabels[capability] ?? capability}
-                    </span>
-                  ))}
+                <div className="mt-3 flex items-end justify-between gap-3">
+                  <div className="flex flex-wrap gap-1.5" aria-label="支持的能力">
+                    {row.capabilities.map((capability) => (
+                      <span
+                        key={capability}
+                        className="rounded-md bg-muted/60 px-2 py-1 text-xs text-muted-foreground"
+                      >
+                        {capabilityLabels[capability] ?? capability}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="ml-auto flex shrink-0 items-center gap-2">
+                    {installed && (
+                      <span className="text-xs text-muted-foreground">
+                        v{installed.version}
+                        {installed.authorized ? '' : ' · 待授权'}
+                      </span>
+                    )}
+                    {authors && <span className="text-xs text-muted-foreground">{authors}</span>}
+                    {githubLink && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="rounded-lg text-muted-foreground"
+                        aria-label={`打开${authors || row.name}的 GitHub`}
+                        title={githubLink}
+                        onClick={() =>
+                          void openUrl(githubLink).catch((cause) =>
+                            reportCaughtError('app/src/features/settings/pages/adapters.tsx', cause)
+                          )
+                        }
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="size-4 shrink-0 bg-current"
+                          style={{
+                            mask: `url("${githubIcon}") center / contain no-repeat`,
+                            WebkitMask: `url("${githubIcon}") center / contain no-repeat`
+                          }}
+                        />
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 {pending && (
                   <p role="status" className="mt-2 text-xs text-muted-foreground">
