@@ -127,10 +127,6 @@ export function LyricsPage() {
                 {Math.round(fontScale * 100)}%
               </output>
             </div>
-            <div className="flex justify-between text-xs text-muted-foreground">
-              <span>小</span>
-              <span>大</span>
-            </div>
             <Button
               variant="ghost"
               size="sm"
@@ -195,10 +191,6 @@ export function LyricsPage() {
                 {backgroundSpeed.toFixed(1)}
               </output>
             </div>
-            <div className="flex justify-between text-xs text-muted-foreground">
-              <span>静止</span>
-              <span>快</span>
-            </div>
             <Button
               variant="ghost"
               size="sm"
@@ -248,10 +240,6 @@ export function LyricsPage() {
               >
                 {Math.round(desktopLyricsFontScale * 100)}%
               </output>
-            </div>
-            <div className="flex justify-between text-xs text-muted-foreground">
-              <span>小</span>
-              <span>大</span>
             </div>
             <Button
               variant="ghost"

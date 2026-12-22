@@ -33,10 +33,6 @@ export function LyricFontWeightControl({
           {value}
         </output>
       </div>
-      <div className="flex justify-between text-xs text-muted-foreground">
-        <span>细</span>
-        <span>粗</span>
-      </div>
       <Button
         variant="ghost"
         size="sm"
