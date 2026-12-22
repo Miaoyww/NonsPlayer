@@ -59,6 +59,7 @@ const SongActionsContext = createContext<{
   collectGroup: (tracks: Track[]) => void
   details: (track: Track) => void
   edit: (track: Track) => void
+  confirmDeleteLocal: (track: Track) => void
   run: (
     operation: () => void | Promise<unknown>,
     notice?: string | ((result: unknown) => string | undefined)
@@ -89,6 +90,8 @@ export function SongActionsProvider({
   const [collectGroup, setCollectGroup] = useState<Track[]>()
   const [track, setTrack] = useState<Track>()
   const [editTrack, setEditTrack] = useState<Track>()
+  const [deleteTrack, setDeleteTrack] = useState<Track>()
+  const [deleting, setDeleting] = useState(false)
   const copying = useRef(false)
   function run(
     operation: () => void | Promise<unknown>,
@@ -128,6 +131,7 @@ export function SongActionsProvider({
         collectGroup: setCollectGroup,
         details: setTrack,
         edit: setEditTrack,
+        confirmDeleteLocal: setDeleteTrack,
         run,
         copy: (text) => {
           void copy(text)
@@ -169,6 +173,56 @@ export function SongActionsProvider({
             onNotice(`已更新「${updated.title}」的标签。`)
           }}
         />
+      )}
+      {deleteTrack && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !deleting) setDeleteTrack(undefined)
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>删除本地文件</DialogTitle>
+              <DialogDescription>
+                「{deleteTrack.title}」{deleteTrack.artist ? `（${deleteTrack.artist}）` : ''}
+                ：此操作将永久删除磁盘上的本地音频文件并从本地曲库移除，无法恢复。
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex justify-end gap-2">
+              <ActionButton
+                variant="outline"
+                disabled={deleting}
+                onClick={() => setDeleteTrack(undefined)}
+              >
+                取消
+              </ActionButton>
+              <ActionButton
+                variant="destructive"
+                disabled={deleting}
+                onClick={() => {
+                  if (deleting) return
+                  const target = deleteTrack
+                  setDeleting(true)
+                  void nativeCall('delete_local_track', { key: target.key })
+                    .then(() => {
+                      setDeleteTrack(undefined)
+                      onNotice('已删除本地文件。')
+                    })
+                    .catch((cause) => {
+                      reportCaughtError('app/src/components/music/song-actions.tsx', cause)
+                      onError(cause)
+                    })
+                    .finally(() => {
+                      setDeleting(false)
+                    })
+                }}
+              >
+                确认删除
+              </ActionButton>
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
     </SongActionsContext.Provider>
   )
@@ -323,22 +377,15 @@ function SongMenuItems({
             <Info aria-hidden="true" />
             更多信息
           </Part.Item>
-          {!unavailable &&
-            !track.source.cue &&
-            !track.source.path.startsWith('nons-saf') && (
-              <Part.Item
-                className="song-menu-remove"
-                onClick={() =>
-                  actions.run(
-                    () => nativeCall('delete_local_track', { key: track.key }),
-                    '已删除本地文件。'
-                  )
-                }
-              >
-                <Trash2 aria-hidden="true" />
-                删除本地文件
-              </Part.Item>
-            )}
+          {!unavailable && !track.source.cue && !track.source.path.startsWith('nons-saf') && (
+            <Part.Item
+              className="song-menu-remove"
+              onClick={() => actions.confirmDeleteLocal(track)}
+            >
+              <Trash2 aria-hidden="true" />
+              删除本地文件
+            </Part.Item>
+          )}
         </>
       ) : (
         <Part.SubmenuRoot>

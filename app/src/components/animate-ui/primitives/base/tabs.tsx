@@ -18,6 +18,7 @@ import {
   type HighlightItemProps
 } from '@/components/animate-ui/primitives/effects/highlight'
 import { getStrictContext } from '@/lib/get-strict-context'
+import { isAndroid } from '@/lib/platform'
 import { useControlledState } from '@/hooks/use-controlled-state'
 import {
   AutoHeight,
@@ -97,6 +98,7 @@ function TabsPanel({
   transition = { duration: 0.5, ease: 'easeInOut' },
   ...props
 }: TabsPanelProps) {
+  const mobile = isAndroid()
   const reducedMotion = useReducedMotion()
   return (
     <AnimatePresence mode="wait">
@@ -106,11 +108,16 @@ function TabsPanel({
             data-slot="tabs-panel"
             layout={layout}
             layoutDependency={value}
-            initial={{
-              opacity: reducedMotion ? 1 : 0
-            }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+            initial={
+              mobile
+                ? { opacity: reducedMotion ? 1 : 0 }
+                : {
+                    opacity: reducedMotion ? 1 : 0,
+                    filter: reducedMotion ? 'blur(0px)' : 'blur(4px)'
+                  }
+            }
+            animate={mobile ? { opacity: 1 } : { opacity: 1, filter: 'blur(0px)' }}
+            exit={mobile ? { opacity: 0 } : { opacity: 0, filter: 'blur(4px)' }}
             transition={reducedMotion ? { duration: 0 } : transition}
             {...props}
           />

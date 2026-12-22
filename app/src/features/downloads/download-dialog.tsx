@@ -11,13 +11,19 @@ import {
   DialogDescription,
   DialogTitle
 } from '@/components/animate-ui/components/base/dialog'
+import {
+  Dialog as ConfirmDialog,
+  DialogContent as ConfirmDialogContent,
+  DialogDescription as ConfirmDialogDescription,
+  DialogHeader as ConfirmDialogHeader,
+  DialogTitle as ConfirmDialogTitle
+} from '@/components/ui/dialog'
 import { WorkspaceDialogShell } from '@/components/workspace-dialog'
 import {
   CheckCircle2,
   CircleAlert,
   FolderOpen,
   LoaderCircle,
-  Pause,
   RotateCw,
   Trash2,
   X
@@ -33,7 +39,7 @@ const labels: Record<DownloadState, string> = {
   running: '下载中',
   completed: '已完成',
   failed: '下载失败',
-  cancelled: '已暂停'
+  cancelled: '已取消'
 }
 
 const qualityLabels: Record<string, string> = {
@@ -69,141 +75,176 @@ function TaskList({
   tasks,
   empty,
   busy,
-  run
+  run,
+  onRequestDeleteFile
 }: {
   tasks: DownloadTask[]
   empty: string
   busy: boolean
   run: (key: number | string, action: () => Promise<unknown>) => void
+  onRequestDeleteFile: (task: DownloadTask) => void
 }) {
+  const mobile = isAndroid()
   const { mode: motionMode } = useMotionPolicy()
   if (!tasks.length) {
     return <p className="py-12 text-center text-sm text-muted-foreground">{empty}</p>
   }
-  return (
-    <div className="flex flex-col gap-2">
-      <AnimatePresence initial={false}>
-      {tasks.map((task) => (
-        <motion.article
-          key={task.id}
-          layout={motionMode !== 'off' ? 'position' : false}
-          initial={motionMode === 'off' ? false : { opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={motionMode === 'off' ? undefined : { opacity: 0, x: -24 }}
-          transition={{ duration: motionMode === 'off' ? 0 : 0.18, ease: MOTION_EASE.push }}
-          className={cn(
-            'download-task-card w-full overflow-hidden rounded-2xl border border-border/70 bg-muted/20',
-            task.state === 'completed' ? 'p-3' : 'p-3.5'
-          )}
-        >
-          <div className="flex w-full min-w-0 flex-col gap-2">
-            <div className="flex w-full min-w-0 items-center gap-2">
-              <div className="min-w-0 flex-1 overflow-hidden">
-                <TrackIdentity track={task.track} />
-              </div>
-              <div className="flex shrink-0 items-center gap-0.5">
-              {task.state === 'completed' && !isAndroid() && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={busy}
-                  aria-label={`在文件夹中显示 ${task.track.title}`}
-                  title="在文件夹中显示"
-                  onClick={() => void run(task.id, () => downloadsReveal(task.id))}
-                >
-                  <FolderOpen aria-hidden="true" />
-                </Button>
-              )}
-              {(task.state === 'running' || task.state === 'waiting') && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={busy}
-                  aria-label={`暂停下载 ${task.track.title}`}
-                  title="暂停下载"
-                  onClick={() => void run(task.id, () => downloadsCancel(task.id))}
-                >
-                  <Pause aria-hidden="true" />
-                </Button>
-              )}
-              {(task.state === 'failed' || task.state === 'cancelled') && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={busy}
-                  aria-label={`重试下载 ${task.track.title}`}
-                  title="重试下载"
-                  onClick={() => void run(task.id, () => downloadsRetry(task.id))}
-                >
-                  <RotateCw aria-hidden="true" />
-                </Button>
-              )}
-              {task.state === 'completed' && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={busy}
-                  aria-label={`删除本地文件 ${task.track.title}`}
-                  title="删除本地文件并移除记录"
-                  onClick={() => void run(task.id, () => downloadsRemove(task.id, true))}
-                >
-                  <Trash2 className="text-destructive" aria-hidden="true" />
-                </Button>
-              )}
-              {['completed', 'failed', 'cancelled'].includes(task.state) && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={busy}
-                  aria-label={`移除下载记录 ${task.track.title}`}
-                  title="移除记录"
-                  onClick={() => void run(task.id, () => downloadsRemove(task.id))}
-                >
-                  {task.state === 'completed' ? (
-                    <X aria-hidden="true" />
-                  ) : (
-                    <Trash2 aria-hidden="true" />
-                  )}
-                </Button>
-              )}
+  const renderTask = (task: DownloadTask) => {
+    const progressNode =
+      task.state === 'running' || task.state === 'waiting' ? (
+        <div className={cn('flex min-w-0 flex-col gap-1.5', !mobile && 'w-44 shrink-0')}>
+          <Progress value={percent(task)} aria-label={`${task.track.title} 下载进度`} />
+          <p className="flex justify-between text-xs tabular-nums text-muted-foreground">
+            <span>
+              {bytesText(task.bytes)}
+              {task.total ? ` / ${bytesText(task.total)}` : ''}
+            </span>
+            <span>
+              {task.actualQuality
+                ? (qualityLabels[task.actualQuality] ?? task.actualQuality)
+                : (qualityLabels[task.quality] ?? task.quality)}
+            </span>
+          </p>
+        </div>
+      ) : null
+    const statusIcon =
+      task.state === 'running' || task.state === 'waiting' ? (
+        <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
+      ) : task.state === 'completed' ? (
+        <CheckCircle2 className="size-3.5 shrink-0 text-[var(--music-accent)]" aria-hidden />
+      ) : (
+        <CircleAlert className="size-3.5 shrink-0 text-destructive" aria-hidden />
+      )
+    const actionsNode = (
+      <div className="flex shrink-0 items-center gap-0.5">
+        {task.state === 'completed' && !mobile && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={busy}
+            aria-label={`在文件夹中显示 ${task.track.title}`}
+            title="在文件夹中显示"
+            onClick={() => void run(task.id, () => downloadsReveal(task.id))}
+          >
+            <FolderOpen aria-hidden="true" />
+          </Button>
+        )}
+        {(task.state === 'running' || task.state === 'waiting') && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={busy}
+            aria-label={`取消下载 ${task.track.title}`}
+            title="取消下载"
+            onClick={() => void run(task.id, () => downloadsCancel(task.id))}
+          >
+            <X aria-hidden="true" />
+          </Button>
+        )}
+        {(task.state === 'failed' || task.state === 'cancelled') && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={busy}
+            aria-label={`重试下载 ${task.track.title}`}
+            title="重试下载"
+            onClick={() => void run(task.id, () => downloadsRetry(task.id))}
+          >
+            <RotateCw aria-hidden="true" />
+          </Button>
+        )}
+        {task.state === 'completed' && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={busy}
+            aria-label={`删除本地文件 ${task.track.title}`}
+            title="删除本地文件并移除记录"
+            onClick={() => onRequestDeleteFile(task)}
+          >
+            <Trash2 className="text-destructive" aria-hidden="true" />
+          </Button>
+        )}
+        {['completed', 'failed', 'cancelled'].includes(task.state) && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={busy}
+            aria-label={`移除下载记录 ${task.track.title}`}
+            title="移除记录"
+            onClick={() => void run(task.id, () => downloadsRemove(task.id))}
+          >
+            {task.state === 'completed' ? <X aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
+          </Button>
+        )}
+      </div>
+    )
+    const cardClass = cn(
+      'download-task-card w-full overflow-hidden rounded-2xl border border-border/70 bg-muted/20',
+      task.state === 'completed' ? 'p-3' : 'p-3.5'
+    )
+    if (!mobile) {
+      return (
+        <article key={task.id} className={cardClass}>
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <TrackIdentity track={task.track} />
             </div>
+            {progressNode}
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              {statusIcon}
+              <span>{labels[task.state]}</span>
             </div>
-            {task.state === 'running' || task.state === 'waiting' ? (
-              <div className="flex min-w-0 flex-col gap-1.5">
-                <Progress value={percent(task)} aria-label={`${task.track.title} 下载进度`} />
-                <p className="flex justify-between text-xs tabular-nums text-muted-foreground">
-                  <span>
-                    {bytesText(task.bytes)}
-                    {task.total ? ` / ${bytesText(task.total)}` : ''}
-                  </span>
-                  <span>
-                    {task.actualQuality
-                      ? (qualityLabels[task.actualQuality] ?? task.actualQuality)
-                      : (qualityLabels[task.quality] ?? task.quality)}
-                  </span>
-                </p>
-              </div>
-            ) : null}
+            {actionsNode}
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            {task.state === 'running' || task.state === 'waiting' ? (
-              <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
-            ) : task.state === 'completed' ? (
-              <CheckCircle2 className="size-3.5 shrink-0 text-[var(--music-accent)]" aria-hidden />
-            ) : (
-              <CircleAlert className="size-3.5 shrink-0 text-destructive" aria-hidden />
-            )}
-            <span>{labels[task.state]}</span>
-            {task.error && <span className="break-all text-destructive">· {task.error}</span>}
-          </div>
+          {task.error && <p className="mt-2 break-all text-xs text-destructive">{task.error}</p>}
           {task.warning && (
             <p className="mt-1 break-all text-xs text-amber-600 dark:text-amber-400">
               {task.warning}
             </p>
           )}
-        </motion.article>
-      ))}
-      </AnimatePresence>
+        </article>
+      )
+    }
+    return (
+      <motion.article
+        key={task.id}
+        layout={motionMode !== 'off' ? 'position' : false}
+        initial={motionMode === 'off' ? false : { opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={motionMode === 'off' ? undefined : { opacity: 0, x: -24 }}
+        transition={{ duration: motionMode === 'off' ? 0 : 0.18, ease: MOTION_EASE.push }}
+        className={cardClass}
+      >
+        <div className="flex w-full min-w-0 flex-col gap-2">
+          <div className="flex w-full min-w-0 items-center gap-2">
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <TrackIdentity track={task.track} />
+            </div>
+            {actionsNode}
+          </div>
+          {progressNode}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          {statusIcon}
+          <span>{labels[task.state]}</span>
+          {task.error && <span className="break-all text-destructive">· {task.error}</span>}
+        </div>
+        {task.warning && (
+          <p className="mt-1 break-all text-xs text-amber-600 dark:text-amber-400">
+            {task.warning}
+          </p>
+        )}
+      </motion.article>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {mobile ? (
+        <AnimatePresence initial={false}>{tasks.map(renderTask)}</AnimatePresence>
+      ) : (
+        tasks.map(renderTask)
+      )}
     </div>
   )
 }
@@ -219,11 +260,12 @@ export function DownloadManagerContent({ embedded = false }: { embedded?: boolea
   const [busy, setBusy] = useState<number | string>()
   const [error, setError] = useState<string>()
   const [directory, setDirectory] = useState<string>()
+  const [confirmDeleteTask, setConfirmDeleteTask] = useState<DownloadTask>()
   const tasks = sorted(downloads.tasks)
   const activeTasks = tasks.filter((task) => task.state !== 'completed')
   const completedTasks = tasks.filter((task) => task.state === 'completed')
   const finished = tasks.some((task) => ['completed', 'failed', 'cancelled'].includes(task.state))
-  const pausable = tasks.filter((task) => task.state === 'running' || task.state === 'waiting')
+  const cancellable = tasks.filter((task) => task.state === 'running' || task.state === 'waiting')
   const retryable = tasks.filter((task) => task.state === 'failed' || task.state === 'cancelled')
 
   useEffect(() => {
@@ -256,7 +298,12 @@ export function DownloadManagerContent({ embedded = false }: { embedded?: boolea
     }
   }
   return (
-    <div className={cn('flex min-h-0 w-full flex-col', embedded ? 'gap-4' : 'h-full overflow-hidden p-4 sm:p-10')}>
+    <div
+      className={cn(
+        'flex min-h-0 w-full flex-col',
+        embedded ? 'gap-4' : 'h-full overflow-hidden p-4 sm:p-10'
+      )}
+    >
       {!embedded && (
         <header className="shrink-0 pr-10">
           <DialogTitle className="text-xl font-bold">下载管理</DialogTitle>
@@ -315,6 +362,7 @@ export function DownloadManagerContent({ embedded = false }: { embedded?: boolea
             }
             busy={busy !== undefined}
             run={run}
+            onRequestDeleteFile={setConfirmDeleteTask}
           />
         </TabsContent>
         <TabsContent value="completed" className={cn('min-h-0 pr-1', !embedded && 'overflow-auto')}>
@@ -323,25 +371,26 @@ export function DownloadManagerContent({ embedded = false }: { embedded?: boolea
             empty="还没有已下载的歌曲。"
             busy={busy !== undefined}
             run={run}
+            onRequestDeleteFile={setConfirmDeleteTask}
           />
         </TabsContent>
       </Tabs>
-      {(pausable.length > 0 || retryable.length > 0 || finished || !embedded) && (
+      {(cancellable.length > 0 || retryable.length > 0 || finished || !embedded) && (
         <div className="mt-2 flex shrink-0 flex-wrap justify-end gap-2">
-          {pausable.length > 0 && (
+          {cancellable.length > 0 && (
             <Button
               variant="outline"
               disabled={busy !== undefined}
               onClick={() =>
-                void run('pause-all', async () => {
-                  for (const task of pausable) {
+                void run('cancel-all', async () => {
+                  for (const task of cancellable) {
                     await downloadsCancel(task.id)
                   }
                 })
               }
             >
-              <Pause className="size-4" aria-hidden="true" />
-              全部暂停（{pausable.length}）
+              <X className="size-4" aria-hidden="true" />
+              全部取消（{cancellable.length}）
             </Button>
           )}
           {retryable.length > 0 && (
@@ -376,6 +425,45 @@ export function DownloadManagerContent({ embedded = false }: { embedded?: boolea
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={!!confirmDeleteTask}
+        onOpenChange={(open) => {
+          if (!open && busy === undefined) setConfirmDeleteTask(undefined)
+        }}
+      >
+        <ConfirmDialogContent>
+          <ConfirmDialogHeader>
+            <ConfirmDialogTitle>删除本地文件</ConfirmDialogTitle>
+            <ConfirmDialogDescription>
+              确定要删除「{confirmDeleteTask?.track.title}
+              」吗？将永久删除本地音频文件并移除该条下载记录，此操作无法撤销。
+            </ConfirmDialogDescription>
+          </ConfirmDialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              disabled={busy !== undefined}
+              onClick={() => setConfirmDeleteTask(undefined)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={busy !== undefined || !confirmDeleteTask}
+              onClick={() => {
+                if (!confirmDeleteTask) return
+                const target = confirmDeleteTask
+                void run(target.id, async () => {
+                  await downloadsRemove(target.id, true)
+                  setConfirmDeleteTask(undefined)
+                })
+              }}
+            >
+              确认删除
+            </Button>
+          </div>
+        </ConfirmDialogContent>
+      </ConfirmDialog>
     </div>
   )
 }
