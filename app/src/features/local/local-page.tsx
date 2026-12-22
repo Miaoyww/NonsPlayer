@@ -539,13 +539,6 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
             <MusicPageHeader title="本地音乐">
               <p>熟悉的收藏，随时聆听。</p>
             </MusicPageHeader>
-            <div className="local-folder-actions">
-              <ActionButton variant="ghost" disabled={importing || !isTauri()} onClick={onImport}>
-                <Plus aria-hidden="true" />
-                打开文件
-              </ActionButton>
-              <FolderManager />
-            </div>
             <MusicTabs
               className="gap-0"
               value={kind}
@@ -563,6 +556,35 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
                     </TabsTab>
                   ))}
                 </TabsList>
+                <form
+                  className="local-search"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    navigate('local', input.trim())
+                  }}
+                >
+                  <Input
+                    aria-label="搜索本地音乐、艺术家或专辑"
+                    placeholder="搜索音乐、艺术家、专辑"
+                    value={input}
+                    maxLength={100}
+                    onChange={(event) => setInput(event.target.value)}
+                  />
+                  {page.query && (
+                    <ActionButton
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="清除本地搜索"
+                      onClick={() => {
+                        setInput('')
+                        navigate('local')
+                      }}
+                    >
+                      <X aria-hidden="true" />
+                    </ActionButton>
+                  )}
+                  <Search aria-hidden="true" />
+                </form>
                 <div className="local-tabs-tools">
                   {!page.query && kind === 'artist' && (
                     <ArtistAvatarCompletionButton onError={onError} onNotice={onNotice} />
@@ -583,35 +605,15 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
                       <CreateAggregatePlaylist variant="outline" onError={onError} />
                     </>
                   )}
-                  <form
-                    className="local-search"
-                    onSubmit={(event) => {
-                      event.preventDefault()
-                      navigate('local', input.trim())
-                    }}
+                  <ActionButton
+                    variant="ghost"
+                    disabled={importing || !isTauri()}
+                    onClick={onImport}
                   >
-                    <Input
-                      aria-label="搜索本地音乐、艺术家或专辑"
-                      placeholder="搜索音乐、艺术家、专辑"
-                      value={input}
-                      maxLength={100}
-                      onChange={(event) => setInput(event.target.value)}
-                    />
-                    {page.query && (
-                      <ActionButton
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="清除本地搜索"
-                        onClick={() => {
-                          setInput('')
-                          navigate('local')
-                        }}
-                      >
-                        <X aria-hidden="true" />
-                      </ActionButton>
-                    )}
-                    <Search aria-hidden="true" />
-                  </form>
+                    <Plus aria-hidden="true" />
+                    打开文件
+                  </ActionButton>
+                  <FolderManager />
                 </div>
               </div>
               {page.query ? (

@@ -126,9 +126,6 @@
   gap: 16px;
   margin-bottom: 20px;
 }
-:where(.music-workspace[data-density='compact']) .local-folder-actions {
-  margin-bottom: 16px;
-}
 :where(.music-workspace[data-density='compact']) .music-tabs {
   height: 40px;
 }
@@ -268,9 +265,6 @@
 :where(.music-workspace[data-density='mobile']) .local-tabs-row {
   gap: 20px;
   margin-bottom: 22px;
-}
-:where(.music-workspace[data-density='mobile']) .local-folder-actions {
-  margin-bottom: 18px;
 }
 :where(.music-workspace[data-density='mobile']) .music-tabs {
   height: 42px;
