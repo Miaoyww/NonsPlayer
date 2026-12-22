@@ -1,3 +1,5 @@
+import { motion } from 'motion/react'
+import { MOTION_EASE, useMotionPolicy } from '@/motion'
 import { Menu } from '@base-ui/react/menu'
 import {
   ArrowLeftRight,
@@ -9,7 +11,6 @@ import {
   ListEnd
 } from 'lucide-react'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { isDesktop } from '@/lib/platform'
 import { nativeCall, type Track } from '@/lib/player'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { useDownloads } from '@/features/downloads/download-provider'
@@ -130,6 +131,7 @@ export function BatchToolbar({
   onDone: () => void
   children?: ReactNode
 }) {
+  const { mode: motionMode } = useMotionPolicy()
   const actions = useSongActions()
   const [queueing, setQueueing] = useState(false)
   const disabled = busy || !tracks.length
@@ -146,7 +148,14 @@ export function BatchToolbar({
     }, `已将 ${tracks.length} 首歌曲添加到播放列表。`)
   }
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-2" role="toolbar" aria-label="批量操作">
+    <motion.div
+      className="mb-4 flex flex-wrap items-center gap-2"
+      role="toolbar"
+      aria-label="批量操作"
+      initial={motionMode === 'off' ? false : { opacity: 0, y: -8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: motionMode === 'off' ? 0 : 0.2, ease: MOTION_EASE.push }}
+    >
       <span className="mr-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
         <ListChecks aria-hidden="true" className="size-4" />
         已选 {tracks.length} 首
@@ -172,7 +181,7 @@ export function BatchToolbar({
         <Check aria-hidden="true" />
         完成
       </ActionButton>
-    </div>
+    </motion.div>
   )
 }
 
@@ -190,7 +199,6 @@ export function BatchDownloadButton({
   const downloads = useDownloads()
   const [busy, setBusy] = useState(false)
   const items = tracks.filter((track) => track.source.kind === 'online')
-  if (!isDesktop()) return null
   const run = async () => {
     if (!items.length || busy) return
     setBusy(true)
@@ -215,7 +223,7 @@ export function BatchDownloadButton({
       const skippedText = skipped ? `，跳过 ${skipped} 首重复` : ''
       const failedText = failed ? `，${failed} 首失败` : ''
       onNotice?.(`已加入下载 ${queued} 首${skippedText}${failedText}。`)
-      onComplete()
+      if (failed === 0) onComplete()
     } catch (cause) {
       reportCaughtError('app/src/components/music/batch-toolbar.tsx', cause)
       onError(cause)

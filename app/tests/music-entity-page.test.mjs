@@ -39,6 +39,7 @@ test('uniform details retain cursor and rows on failure, reload only their own s
     },
     '@/features/music/references': {
       collectionReference: (item) => item.reference,
+      optionalCollectionReference: (item) => item.reference,
       onlineReference: (track) =>
         track.source.kind === 'online' ? track.source.track.reference : null
     },

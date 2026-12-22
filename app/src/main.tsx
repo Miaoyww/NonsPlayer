@@ -47,7 +47,19 @@ if (!import.meta.env.DEV) {
 }
 
 // Let custom menus handle the event first, then suppress the WebView default menu.
+// Text fields keep the native menu so long-press can still paste and select.
+// Kept free of TS-only syntax: the release-shortcut test evaluates this region as plain JS.
 window.addEventListener('contextmenu', (event) => {
+  const target = event.target
+  const closest = target && 'closest' in target ? target.closest : undefined
+  if (
+    typeof closest === 'function' &&
+    closest.call(
+      target,
+      'input, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
+    )
+  )
+    return
   event.preventDefault()
 })
 

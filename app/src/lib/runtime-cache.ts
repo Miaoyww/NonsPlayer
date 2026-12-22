@@ -55,6 +55,34 @@ export class CacheInvalidatedError extends Error {
   }
 }
 
+const ARRAY_ITEM_ESTIMATE_BYTES = 512
+const PRIMITIVE_ESTIMATE_BYTES = 8
+const OBJECT_BASE_ESTIMATE_BYTES = 64
+const OBJECT_FIELD_ESTIMATE_BYTES = 32
+
+// Lightweight O(keys) estimate to avoid synchronous JSON.stringify on hot writes.
+// Trade-off: deeply nested objects beyond one level may underestimate actual memory.
+function estimateValueSize(value: unknown): number {
+  if (value === null || value === undefined) return PRIMITIVE_ESTIMATE_BYTES
+  const type = typeof value
+  if (type === 'string') return 4 + (value as string).length * 2
+  if (type === 'number' || type === 'boolean') return PRIMITIVE_ESTIMATE_BYTES
+  if (Array.isArray(value)) return value.length * ARRAY_ITEM_ESTIMATE_BYTES
+  if (type === 'object') {
+    const record = value as Record<string, unknown>
+    let bytes = OBJECT_BASE_ESTIMATE_BYTES
+    for (const key in record) {
+      if (!Object.prototype.hasOwnProperty.call(record, key)) continue
+      const field = record[key]
+      if (typeof field === 'string') bytes += field.length * 2 + OBJECT_FIELD_ESTIMATE_BYTES
+      else if (Array.isArray(field)) bytes += field.length * ARRAY_ITEM_ESTIMATE_BYTES
+      else bytes += OBJECT_FIELD_ESTIMATE_BYTES
+    }
+    return bytes
+  }
+  return PRIMITIVE_ESTIMATE_BYTES
+}
+
 // LRUCache owns capacity and TTL. RuntimeCache owns reader coalescing so an
 // in-flight loader remains shared after its LRU slot is evicted.
 export class RuntimeCache {
@@ -65,7 +93,7 @@ export class RuntimeCache {
   constructor(
     maxBytes = RUNTIME_MAX_BYTES,
     ttl = RUNTIME_TTL,
-    sizeOf: (value: unknown) => number = (value) => (JSON.stringify(value)?.length ?? 0) * 2,
+    sizeOf: (value: unknown) => number = estimateValueSize,
     maxEntries = RUNTIME_MAX_ENTRIES
   ) {
     this.cache = new LRUCache<string, Entry, Loader>({

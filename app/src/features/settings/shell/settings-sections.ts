@@ -45,6 +45,12 @@ export const settingsSections = [
     icon: Globe2
   },
   {
+    id: 'download-manager',
+    label: '下载管理',
+    description: '查看和管理歌曲下载任务。',
+    icon: Download
+  },
+  {
     id: 'download',
     label: '下载设置',
     description: '设置下载音质、MV 保存与保存目录。',

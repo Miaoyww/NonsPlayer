@@ -48,7 +48,14 @@
     "deep-link": {
       "desktop": {
         "schemes": ["nons"]
-      }
+      },
+      "mobile": [
+        {
+          "scheme": ["nons"],
+          "host": "auth",
+          "pathPrefix": ["/callback"]
+        }
+      ]
     },
     "updater": {
       "endpoints": [

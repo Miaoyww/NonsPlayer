@@ -28,6 +28,7 @@ import { usePlugins } from '@/plugins/host'
 import { isAndroid } from '@/lib/platform'
 import { usePrimaryMusicPage } from './use-primary-music-page'
 import { MusicNavigationItems } from './music-navigation-items'
+import { globalOverlayStack } from '@/motion'
 import { setPanelHidden, usePanelHidden } from '@/features/lyrics/panel-visibility'
 
 export function Titlebar({
@@ -210,11 +211,7 @@ export function Titlebar({
                   title="返回音乐"
                   onMouseDown={(event) => event.stopPropagation()}
                   onClick={() => {
-                    if (isAndroid()) {
-                      const event = new Event('nons-android-back', { cancelable: true })
-                      window.dispatchEvent(event)
-                      if (event.defaultPrevented) return
-                    }
+                    if (isAndroid() && globalOverlayStack.dismissTop()) return
                     onBack?.()
                   }}
                 >

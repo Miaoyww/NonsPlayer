@@ -1,6 +1,176 @@
 /* The Android trial reuses the workspace with a touch-sized two-row header. */
 :root[data-platform='android'] {
   --mobile-topbar-height: 44px;
+  /* WebView paints a grey flash on every tap, and long-press selects text instead of
+     reaching our long-press handlers; both are wrong for an application surface. */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+:root[data-motion-mode='off'] *,
+:root[data-motion-mode='off'] *::before,
+:root[data-motion-mode='off'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Hard viewport lock on mobile WebView: never allow document-level scrolling,
+   overscroll bounce, or native window scrollbars. The app shell owns all geometry. */
+:root[data-platform='android'],
+:root[data-platform='android'] body,
+:root[data-platform='android'] #root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  position: fixed;
+  inset: 0;
+  scrollbar-width: none !important;
+}
+
+:root[data-platform='android']::-webkit-scrollbar,
+:root[data-platform='android'] body::-webkit-scrollbar,
+:root[data-platform='android'] #root::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+:root[data-platform='android']
+  :is(
+    button,
+    [role='button'],
+    [role='menuitem'],
+    .track-row,
+    .queue-track-card,
+    .library-cover-open,
+    .library-cover-play
+  ) {
+  -webkit-user-select: none;
+  user-select: none;
+  /* Kill the 300ms double-tap-to-zoom wait without disabling ordinary single taps. */
+  touch-action: manipulation;
+}
+/* Keep the native scroll chain inside the app instead of bouncing the page behind it. */
+:root[data-platform='android'] :is(#music-content, .music-library) {
+  overscroll-behavior-y: contain;
+}
+
+/* Long press is no longer the only way into the song menu, and a finger needs a real
+   hit area. The desktop layout keeps its denser 36px rows. */
+:root[data-platform='android'] .song-context-menu {
+  min-width: 220px;
+}
+:root[data-platform='android'] .song-context-menu [role='menuitem'] {
+  min-height: 48px;
+  padding: 12px;
+  font-size: 15px;
+}
+:root[data-platform='android'] .song-context-menu svg {
+  width: 20px;
+  height: 20px;
+}
+:root[data-platform='android'] .track-menu-cell {
+  width: 48px;
+  padding: 0 4px 0 0;
+}
+:root[data-platform='android'] .track-menu-button {
+  width: 44px;
+  height: 44px;
+}
+/* A 13px native checkbox is unusable with a finger; the label carries the hit area. */
+:root[data-platform='android'] .track-select-hit {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-inline: auto;
+  cursor: pointer;
+}
+:root[data-platform='android'] .track-select-hit input {
+  width: 20px;
+  height: 20px;
+}
+
+/* Horizontal tab paging. `pan-y` is what lets our pointermove handler claim the
+   horizontal axis: without it the WebView would cancel the gesture and scroll instead.
+   Vertical scrolling inside the page keeps working because the axis stays available.
+   touch-action is resolved as the intersection along the chain from the touch target
+   up to its scroll container; since `.music-library` (overflow-y: auto) IS that
+   container, the chain stops there and an outer `#music-content` rule never joins in.
+   Use descendant selectors so every nesting level is covered. */
+:root[data-platform='android'] #music-content,
+:root[data-platform='android'] #music-content :is(.music-library, .relative.overflow-auto) {
+  touch-action: pan-y;
+}
+:root[data-platform='android'] #music-content[data-swiping='true'] {
+  /* Transitions are disabled inline while the finger is down. */
+  contain: paint;
+}
+
+/* Finger-sized hit areas without changing the visual design: the playback bar keeps
+   its 36px circles but the surrounding tap zone grows to 44px. */
+:root[data-platform='android'] :is(.mobile-playback-toggle, .mobile-playback-queue) {
+  position: relative;
+}
+:root[data-platform='android'] :is(.mobile-playback-toggle, .mobile-playback-queue)::after {
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  content: '';
+}
+:root[data-platform='android'] .mobile-playback-queue::after {
+  inset: -4px -2px;
+}
+
+/* Cover "play" affordances are hover-only on desktop; a finger never hovers. */
+:root[data-platform='android'] :is(.track-cover-play, .queue-track-cover-play) {
+  opacity: 1;
+}
+
+/* The song menu is the only way to reach per-row actions on touch, so its items
+   and the tab strips must clear 44px. */
+:root[data-platform='android'] .mobile-navigation-item {
+  min-height: 48px;
+}
+:root[data-platform='android'] .library-tab {
+  min-height: 44px;
+}
+:root[data-platform='android'] :is(.sort-button, .track-sequence-header) {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* The soft keyboard resizes the viewport (interactive-widget=resizes-content), so a
+   centred dialog must cap its height and scroll instead of hiding controls behind it. */
+:root[data-platform='android'] :is([data-slot='dialog-content'], [role='dialog'][data-slot]) {
+  max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Touch platforms have no persistent scrollbar affordance. `workspace.css` turns the
+   page scrollbar back on with `scrollbar-width: auto` plus a 10px `::-webkit-scrollbar`
+   inside `@supports`, so both have to be overridden here — `scrollbar-width: none`
+   alone loses to the `@supports` branch. Use descendant selectors so nested page
+   scrollers are covered at every depth. */
+:root[data-platform='android'] #music-content,
+:root[data-platform='android']
+  #music-content
+  :is(.music-library, .relative.overflow-auto, .track-table-container) {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  scrollbar-color: transparent transparent;
+}
+:root[data-platform='android'] #music-content::-webkit-scrollbar,
+:root[data-platform='android']
+  #music-content
+  :is(.music-library, .relative.overflow-auto, .track-table-container)::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 :root[data-platform='android'] .titlebar {
   position: relative;
@@ -10,6 +180,56 @@
   flex-shrink: 0;
   padding-top: var(--nons-safe-area-top, env(safe-area-inset-top));
   background: var(--background);
+}
+.android-titlebar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--mobile-topbar-height);
+  padding-left: calc(16px + var(--nons-safe-area-left, env(safe-area-inset-left)));
+  padding-right: calc(4px + var(--nons-safe-area-right, env(safe-area-inset-right)));
+}
+.android-titlebar-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.android-titlebar-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+.android-titlebar-actions button {
+  width: 44px;
+  height: 44px;
+  outline: none !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+:root[data-platform='android'] .android-titlebar-actions button:focus,
+:root[data-platform='android'] .android-titlebar-actions button:focus-visible,
+:root[data-platform='android'] .android-titlebar-actions button[data-popup-open],
+:root[data-platform='android'] .android-titlebar-actions button[aria-expanded='true'] {
+  outline: none !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+  background-color: transparent !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-shadow: 0 0 #0000 !important;
+}
+@media (hover: none) {
+  :root[data-platform='android'] .android-titlebar-actions button:hover:not(:active) {
+    background-color: transparent !important;
+    color: inherit !important;
+  }
 }
 :root[data-platform='android'] .music-workspace {
   padding-top: 0;
@@ -79,20 +299,23 @@
 }
 .mobile-navigation {
   position: absolute;
-  inset-inline: 0;
-  bottom: 0;
+  left: calc(12px + var(--nons-safe-area-left, env(safe-area-inset-left)));
+  right: calc(12px + var(--nons-safe-area-right, env(safe-area-inset-right)));
+  bottom: calc(4px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
   z-index: 30;
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: calc(56px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
-  padding: 4px calc(12px + var(--nons-safe-area-right, 0px))
-    calc(4px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)))
-    calc(12px + var(--nons-safe-area-left, 0px));
-  border-top: 1px solid color-mix(in oklch, var(--foreground) 7%, transparent);
-  background: color-mix(in oklch, var(--background) 94%, transparent);
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
+  max-width: 440px;
+  margin-inline: auto;
+  min-height: 58px;
+  padding: 4px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 8%, transparent);
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--background) 72%, transparent);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -101,24 +324,55 @@
 }
 .mobile-navigation-item {
   position: relative;
-  flex: 1 0 72px;
-  min-width: 72px;
-  height: 48px;
-  padding-inline: 8px;
-  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex: 1 1 0;
+  min-width: 64px;
+  height: 50px;
+  padding: 4px 10px;
+  border-radius: 999px;
   color: var(--muted-foreground);
-  font-size: 16px;
+  font-size: 11px;
+  line-height: 1.15;
   font-weight: 500;
   white-space: nowrap;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 120ms ease;
+}
+.mobile-navigation-item:hover {
+  background: transparent;
+}
+.mobile-navigation-item:active {
+  transform: scale(0.96);
 }
 .mobile-navigation-item.is-selected,
 .mobile-navigation-item[aria-current='page'] {
+  background: color-mix(in oklch, var(--foreground) 8%, transparent);
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
+}
+.mobile-navigation-item.is-selected:hover,
+.mobile-navigation-item[aria-current='page']:hover {
+  background: color-mix(in oklch, var(--foreground) 8%, transparent);
+  color: var(--foreground);
+}
+.mobile-navigation-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  stroke-width: 1.9;
 }
 .mobile-navigation-label {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 1.15;
 }
 :root[data-platform='android'] .titlebar > div:last-child {
   grid-row: 1;
@@ -136,15 +390,16 @@
 :root[data-platform='android'] .titlebar[data-subpage='true'] {
   display: none;
 }
+:root[data-platform='android'] .glass-surface {
+  box-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+}
 .mobile-page-header {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
-  min-height: calc(
-    var(--mobile-topbar-height) + var(--nons-safe-area-top, env(safe-area-inset-top))
-  );
-  padding-top: var(--nons-safe-area-top, env(safe-area-inset-top));
+  min-height: var(--mobile-topbar-height);
+  padding-top: 0;
   padding-bottom: 0;
   padding-left: calc(16px + var(--nons-safe-area-left, env(safe-area-inset-left)));
   padding-right: calc(16px + var(--nons-safe-area-right, env(safe-area-inset-right)));
@@ -267,11 +522,44 @@
   margin-inline: 0;
   padding-inline: 0;
 }
+.track-list[data-mobile='true'] .track-row {
+  height: 62px;
+}
 .track-list[data-mobile='true'] .track-identity-cell {
+  height: 62px;
+  padding-block: 0;
   padding-right: 0;
+  overflow: hidden;
+}
+.track-list[data-mobile='true'] .track-title,
+.track-list[data-mobile='true'] .track-identity-artist,
+.track-list[data-mobile='true'] .track-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .track-list[data-mobile='true'] .track-row td:first-child {
   padding-left: 12px;
+}
+:root[data-platform='android'] .track-row,
+:root[data-platform='android'] .track-row td {
+  transition: none;
+}
+:root[data-platform='android'] .track-row:hover,
+:root[data-platform='android'] .track-row:focus-within {
+  z-index: auto;
+  box-shadow: none;
+}
+:root[data-platform='android'] .track-row:not([data-current='true']):hover td,
+:root[data-platform='android'] .track-row:not([data-current='true']):focus-within td {
+  background: transparent;
+}
+:root[data-platform='android'] .track-row:not([data-current='true']):hover .track-title,
+:root[data-platform='android'] .track-row:not([data-current='true']):focus-within .track-title {
+  color: inherit;
+}
+:root[data-platform='android'] .track-row:not([data-current='true']):active td {
+  background: color-mix(in oklch, var(--foreground) 5%, transparent);
 }
 :root[data-platform='android'] .queue-page-header {
   display: grid;
@@ -472,27 +760,240 @@
   display: none;
 }
 .mobile-search-entry {
-  margin-bottom: 24px;
+  margin-bottom: 18px;
 }
 .mobile-search-form {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--muted);
+  height: 46px;
+  padding: 4px 6px 4px 16px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 8%, transparent);
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--foreground) 6%, transparent);
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
 }
+.mobile-search-form:focus-within {
+  border-color: color-mix(in oklch, var(--foreground) 20%, transparent);
+  background: color-mix(in oklch, var(--foreground) 8%, transparent);
+}
+:root[data-platform='android'] .local-tabs-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+:root[data-platform='android'] .local-tabs-row .music-tabs {
+  display: flex;
+  width: 100%;
+  height: 44px;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 10%, transparent);
+  background: color-mix(in oklch, var(--foreground) 7%, transparent);
+}
+:root[data-platform='android'] .local-tabs-row .music-tabs [data-slot='tabs-highlight-item'] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+:root[data-platform='android']
+  .local-tabs-row
+  .music-tabs
+  :is([data-slot='tabs-highlight'], [data-slot='motion-highlight']) {
+  border-radius: 9999px !important;
+}
+:root[data-platform='android'] .local-tabs-row .music-tabs [data-slot='tabs-tab'] {
+  width: 100%;
+  height: 100%;
+  padding: 0 8px;
+  gap: 4px;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: color-mix(in oklch, var(--foreground) 68%, transparent);
+}
+:root[data-platform='android'] .local-tabs-row .music-tabs [data-slot='tabs-tab'] > svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+:root[data-platform='android'] .local-tabs-row .music-tabs [data-slot='tabs-tab'][data-active] {
+  color: var(--foreground);
+  font-weight: 600;
+}
+:root[data-platform='android'] .local-folder-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+:root[data-platform='android'] .local-folder-actions > button {
+  height: 40px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  border-radius: 9999px;
+}
+:root[data-platform='android'] .local-tabs-tools {
+  width: 100%;
+  margin-left: 0;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+:root[data-platform='android'] .local-tabs-row[data-kind='song'] {
+  margin-bottom: 10px;
+}
+:root[data-platform='android'] .local-tabs-row[data-kind='search'] {
+  margin-bottom: 0;
+}
+:root[data-platform='android'] .local-tabs-row[data-kind='search'] .music-tabs {
+  display: none;
+}
+:root[data-platform='android'] .local-search {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 6px 0 14px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 8%, transparent);
+  border-radius: 9999px;
+  background: color-mix(in oklch, var(--foreground) 6%, transparent);
+  color: var(--muted-foreground);
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+:root[data-platform='android'] .local-search:focus-within {
+  border-color: color-mix(in oklch, var(--foreground) 20%, transparent);
+  background: color-mix(in oklch, var(--foreground) 8%, transparent);
+}
+:root[data-platform='android'] .local-search-input,
+:root[data-platform='android'] .local-search input {
+  height: 100%;
+  min-height: 30px;
+  padding-inline: 2px 0;
+  padding-block: 4px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--foreground);
+}
+:root[data-platform='android'] .local-search input:focus-visible {
+  border-color: transparent;
+  box-shadow: none;
+  outline: none;
+}
+:root[data-platform='android'] .local-search input::-webkit-search-cancel-button,
+:root[data-platform='android'] .mobile-search-form input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+:root[data-platform='android'] .local-search-results {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+:root[data-platform='android'] .local-search-nav {
+  position: static;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  height: 44px;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 10%, transparent);
+  background: color-mix(in oklch, var(--foreground) 7%, transparent);
+}
+:root[data-platform='android'] .local-search-nav [data-slot='tabs-highlight-item'] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+:root[data-platform='android']
+  .local-search-nav
+  :is([data-slot='tabs-highlight'], [data-slot='motion-highlight']) {
+  border-radius: 9999px !important;
+}
+:root[data-platform='android'] .local-search-nav [data-slot='tabs-tab'] {
+  width: 100%;
+  height: 100%;
+  justify-content: center;
+  padding: 0 8px;
+  gap: 4px;
+  border-radius: 9999px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+:root[data-platform='android'] .local-search-nav [data-slot='tabs-tab'] > svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.mobile-search-input,
 .mobile-search-form input {
-  font-size: 1rem;
-  height: 48px;
+  height: 100%;
+  min-height: 34px;
+  padding-block: 4px;
+  padding-inline: 2px 0;
+  font-size: 15px;
+  line-height: 1.4;
 }
-.mobile-search-entry button {
-  min-height: 48px;
+.mobile-search-clear {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+}
+.mobile-search-submit {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 13px;
+  font-weight: 600;
+}
+.mobile-search-submit:hover {
+  background: color-mix(in oklch, var(--foreground) 88%, transparent);
+  color: var(--background);
 }
 .mobile-search-history,
 .mobile-search-suggestions {
-  margin-top: 20px;
+  margin-top: 16px;
+}
+.mobile-search-history-chip {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 6%, transparent);
+  background: color-mix(in oklch, var(--foreground) 5%, transparent);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+}
+.mobile-search-suggestions-list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 7%, transparent);
+  border-radius: 18px;
+  background: color-mix(in oklch, var(--foreground) 4%, transparent);
+}
+.mobile-search-suggestion-item {
+  min-height: 44px;
+  border-radius: 12px;
 }
 :root[data-platform='android'] .titlebar-search-slot {
   min-width: 0;
@@ -524,4 +1025,16 @@
 }
 :root[data-platform='android'] .settings-dialog section {
   padding: 20px 16px;
+}
+
+:root[data-platform='android'] .nons-account-playlists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  overflow-x: visible;
+}
+:root[data-platform='android'] .nons-account-playlists > * {
+  width: auto;
+  min-width: 0;
+  flex: initial;
 }

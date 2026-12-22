@@ -120,47 +120,86 @@ pub fn local_mv(
     inspect(&app, Path::new(&link.path), link.offset_ms, true).map(Some)
 }
 
+fn default_bilibili_mv_link(
+    track: &crate::model::Track,
+) -> Option<crate::infrastructure::storage::MvLink> {
+    let crate::model::TrackSource::Online { track: online } = &track.source else {
+        return None;
+    };
+    if online.reference.source.as_str() != "bilibili" {
+        return None;
+    }
+    let mv_id = online.reference.id.as_str().trim();
+    if mv_id.is_empty() {
+        return None;
+    }
+    let title = if track.title.trim().is_empty() {
+        mv_id.to_owned()
+    } else {
+        track.title.clone()
+    };
+    Some(crate::infrastructure::storage::MvLink {
+        source: "bilibili".into(),
+        mv_id: mv_id.to_owned(),
+        title,
+        offset_ms: 0,
+    })
+}
+
+fn available_mv_binding(
+    backend: &Backend,
+    link: crate::infrastructure::storage::MvLink,
+) -> AppResult<Option<MvBinding>> {
+    let source = crate::music::identity::SourceId::try_from(link.source.clone())
+        .map_err(|error| error.to_string())?;
+    let saved = backend
+        .saved_mvs
+        .saved_path(&source, &link.mv_id)?
+        .is_some();
+    let source_available = backend
+        .music
+        .adapters
+        .mv_sources()
+        .map_err(|error| error.to_string())?
+        .iter()
+        .any(|descriptor| descriptor.source == source);
+    if saved || source_available {
+        return Ok(Some(MvBinding {
+            source: link.source,
+            id: link.mv_id,
+            title: link.title,
+            offset_ms: link.offset_ms,
+            local: None,
+        }));
+    }
+    Ok(None)
+}
+
 #[tauri::command]
 pub fn track_mv(
     key: String,
     app: tauri::AppHandle,
     backend: State<'_, Backend>,
 ) -> AppResult<Option<MvBinding>> {
-    backend.store.track(&key)?;
+    let track = backend.store.track(&key)?;
     if let Some(link) = backend.store.mv_link(&key)? {
-        let source = crate::music::identity::SourceId::try_from(link.source.clone())
-            .map_err(|error| error.to_string())?;
-        let saved = backend
-            .saved_mvs
-            .saved_path(&source, &link.mv_id)?
-            .is_some();
-        let source_available = backend
-            .music
-            .adapters
-            .mv_sources()
-            .map_err(|error| error.to_string())?
-            .iter()
-            .any(|descriptor| descriptor.source == source);
-        if saved || source_available {
-            return Ok(Some(MvBinding {
-                source: link.source,
-                id: link.mv_id,
-                title: link.title,
-                offset_ms: link.offset_ms,
-                local: None,
-            }));
+        if let Some(binding) = available_mv_binding(&backend, link)? {
+            return Ok(Some(binding));
         }
     }
-    let Some(link) = backend.store.local_mv_link(&key)? else {
+    if let Some(link) = backend.store.local_mv_link(&key)? {
+        return Ok(Some(MvBinding {
+            source: "local".into(),
+            id: String::new(),
+            title: String::new(),
+            offset_ms: link.offset_ms,
+            local: Some(inspect(&app, Path::new(&link.path), link.offset_ms, true)?),
+        }));
+    }
+    let Some(link) = default_bilibili_mv_link(&track) else {
         return Ok(None);
     };
-    Ok(Some(MvBinding {
-        source: "local".into(),
-        id: String::new(),
-        title: String::new(),
-        offset_ms: link.offset_ms,
-        local: Some(inspect(&app, Path::new(&link.path), link.offset_ms, true)?),
-    }))
+    available_mv_binding(&backend, link)
 }
 
 #[tauri::command]
@@ -295,8 +334,12 @@ pub async fn bind_mv(
 
 #[tauri::command]
 pub async fn resolve_track_mv(key: String, backend: State<'_, Backend>) -> AppResult<ResolvedMv> {
-    backend.store.track(&key)?;
-    let link = backend.store.mv_link(&key)?.ok_or("当前歌曲未绑定 MV")?;
+    let track = backend.store.track(&key)?;
+    let link = backend
+        .store
+        .mv_link(&key)?
+        .or_else(|| default_bilibili_mv_link(&track))
+        .ok_or("当前歌曲未绑定 MV")?;
     let source = link
         .source
         .try_into()
@@ -339,11 +382,18 @@ pub fn unlink_mv_binding(key: String, backend: State<'_, Backend>) -> AppResult<
 
 #[tauri::command]
 pub fn set_mv_offset(key: String, offset_ms: i64, backend: State<'_, Backend>) -> AppResult<()> {
-    backend.store.track(&key)?;
+    let track = backend.store.track(&key)?;
     if !(-MAX_OFFSET_MS..=MAX_OFFSET_MS).contains(&offset_ms) {
         return Err("MV 偏移须在 ±10 分钟之间".into());
     }
     if backend.store.mv_link(&key)?.is_some() {
+        backend.store.set_mv_offset(&key, offset_ms)
+    } else if backend.store.local_mv_link(&key)?.is_some() {
+        backend.store.set_local_mv_offset(&key, offset_ms)
+    } else if let Some(link) = default_bilibili_mv_link(&track) {
+        backend
+            .store
+            .link_mv(&key, &link.source, &link.mv_id, &link.title)?;
         backend.store.set_mv_offset(&key, offset_ms)
     } else {
         backend.store.set_local_mv_offset(&key, offset_ms)
@@ -530,5 +580,65 @@ mod tests {
         assert_eq!(store.mv_link("track-a").unwrap().unwrap().offset_ms, -300);
         store.unlink_mv("track-a").unwrap();
         assert!(store.mv_link("track-a").unwrap().is_none());
+    }
+
+    #[test]
+    fn default_bilibili_mv_link_matches_bilibili_online_tracks_only() {
+        use crate::model::{Track, TrackSource};
+        use nons_music_adapter_sdk::{
+            cover::CoverImage,
+            identity::{EntityKind, EntityRef, MusicTrack},
+        };
+
+        let make_online = |source: &str, id: &str, title: &str| {
+            let reference = EntityRef {
+                source: source.to_string().try_into().unwrap(),
+                kind: EntityKind::Track,
+                id: id.to_string().try_into().unwrap(),
+            };
+            Track::from_music(MusicTrack {
+                reference,
+                title: title.into(),
+                aliases: vec![],
+                artist: "UP主".into(),
+                artists: vec![],
+                album_reference: None,
+                album: "".into(),
+                duration_ms: 120_000,
+                cover: CoverImage::default(),
+                associations: vec![],
+                lyric_identifiers: vec![],
+                unavailable_reason: None,
+            })
+            .unwrap()
+        };
+
+        let bili_track = make_online("bilibili", "BV1xx411c7mD", "B站测试曲");
+        let link =
+            default_bilibili_mv_link(&bili_track).expect("Bilibili track must provide default MV");
+        assert_eq!(link.source, "bilibili");
+        assert_eq!(link.mv_id, "BV1xx411c7mD");
+        assert_eq!(link.title, "B站测试曲");
+        assert_eq!(link.offset_ms, 0);
+
+        let netease_track = make_online("netease", "123456", "网易云曲目");
+        assert!(default_bilibili_mv_link(&netease_track).is_none());
+
+        let local_track = Track {
+            key: "local:a".into(),
+            title: "本地歌曲".into(),
+            aliases: vec![],
+            artist: "歌手".into(),
+            artists: vec![],
+            album: "".into(),
+            duration_ms: 60_000,
+            cover: CoverImage::default(),
+            source: TrackSource::Local {
+                path: "a.mp3".into(),
+                netease_id: None,
+                cue: None,
+            },
+        };
+        assert!(default_bilibili_mv_link(&local_track).is_none());
     }
 }

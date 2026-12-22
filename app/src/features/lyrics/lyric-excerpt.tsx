@@ -1,6 +1,6 @@
 import { reportCaughtError } from '@/lib/diagnostics'
-import { TextSkeleton } from '@/components/music/loading'
 import { ErrorNotice } from '@/components/error-notice'
+import { TextSkeleton } from '@/components/music/loading'
 import { useLocalPreferences } from '@/features/local/use-local-preferences'
 import { useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'

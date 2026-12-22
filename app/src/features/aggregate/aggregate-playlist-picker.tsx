@@ -112,7 +112,8 @@ function PlaylistPickerRow({
       try {
         contains = await check(row)
         setState({ status: 'ready', contains })
-      } catch {
+      } catch (cause) {
+        reportCaughtError('app/src/features/aggregate/aggregate-playlist-picker.tsx', cause)
         setState({ status: 'error' })
       }
     }

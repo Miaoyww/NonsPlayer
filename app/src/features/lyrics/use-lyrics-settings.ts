@@ -79,7 +79,7 @@ let offsetRequest = 0
 let offsetPending = 0
 let offsetEventVersion = 0
 let offsetSave: Promise<void> = Promise.resolve()
-let autoBlur = readBoolean(blurStorageKey, true)
+let autoBlur = readBoolean(blurStorageKey, !isAndroid())
 let fontWeight = readNumber(
   weightStorageKey,
   defaultLyricsFontWeight,

@@ -84,8 +84,16 @@ async function harness(t, { delayedImport = false } = {}) {
     react: React,
     'react/jsx-runtime': jsx,
     'motion/react': { useReducedMotion: () => false },
+    '@/motion': { useMotionPolicy: () => ({ mode: 'full', tokens: { baseMs: 180 } }) },
     '@tauri-apps/api/core': { isTauri: () => true },
     '@/lib/diagnostics': { reportCaughtError: (...args) => errors.push(args) },
+    '@/lib/platform': { isAndroid: () => false },
+    '@/components/music/cover-queue': {
+      enqueueCoverRequest(run) {
+        return { promise: run(), cancel: () => {} }
+      },
+      isCoverRequestCancelled: () => false
+    },
     '@/lib/after-first-paint': {
       afterFirstPaint(work) {
         work()

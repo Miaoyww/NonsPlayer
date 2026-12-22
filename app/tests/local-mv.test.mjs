@@ -363,3 +363,20 @@ test('a save event for another MV keeps the current source', async () => {
   })
   assert.equal(harness.current.selection.url, 'http://127.0.0.1/mv')
 })
+
+test('unlinking a default bilibili MV opens the selector on next toggle instead of auto-entering mv', async () => {
+  const binding = {
+    source: 'bilibili',
+    id: 'BV1xx411c7mD',
+    title: 'B站对应视频',
+    offsetMs: 0
+  }
+  const harness = await hookHarness(binding, null)
+  assert.equal(await harness.toggle(), 'mv')
+  assert.equal(harness.current.mode, 'mv')
+  assert.equal(harness.current.linked, true)
+  assert.equal(await harness.unlink(), true)
+  assert.equal(harness.current.mode, 'lyrics')
+  assert.equal(harness.current.linked, false)
+  assert.equal(await harness.toggle(), 'select')
+})

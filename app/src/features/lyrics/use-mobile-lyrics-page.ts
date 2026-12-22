@@ -1,3 +1,4 @@
+import { OVERLAY_PRIORITY, useOverlayLayer } from '@/motion'
 import { useEffect, useState } from 'react'
 import { isAndroid } from '@/lib/platform'
 
@@ -7,15 +8,12 @@ export function useMobileLyricsPage(present: boolean) {
   useEffect(() => {
     if (!present) setLyricsPage(false)
   }, [present])
-  useEffect(() => {
-    if (!mobile || !lyricsPage || !present) return
-    const back = (event: Event) => {
-      event.preventDefault()
-      setLyricsPage(false)
-    }
-    window.addEventListener('nons-android-back', back)
-    return () => window.removeEventListener('nons-android-back', back)
-  }, [mobile, lyricsPage, present])
+  useOverlayLayer({
+    id: 'mobile-lyrics-page',
+    active: mobile && lyricsPage && present,
+    priority: OVERLAY_PRIORITY.sheetPanel,
+    onDismiss: () => setLyricsPage(false)
+  })
   return {
     mobile,
     lyricsPage,

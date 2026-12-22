@@ -31,9 +31,10 @@ interface StreamingPlaylistPageProps {
 
 export default function StreamingPlaylistPage(props: StreamingPlaylistPageProps) {
   const [revision, setRevision] = useState(0)
-  const source = props.collection.reference!.source
-  const playlistId = props.collection.reference!.id
+  const source = props.collection.reference?.source
+  const playlistId = props.collection.reference?.id
   useEffect(() => {
+    if (!source || !playlistId) return
     let disposed = false
     const stops: (() => void)[] = []
     if (isTauri())

@@ -1,18 +1,22 @@
 import { reportCaughtError } from '@/lib/diagnostics'
+import { isAndroid } from '@/lib/platform'
 import { useSyncExternalStore } from 'react'
 
 const storageKey = 'nons-glass-effect'
 const listeners = new Set<() => void>()
-let enabled = true
+let enabled = !isAndroid()
 
 function readEnabled() {
   try {
-    return localStorage.getItem(storageKey) !== 'off'
+    const stored = localStorage.getItem(storageKey)
+    if (stored === 'on') return true
+    if (stored === 'off') return false
+    return !isAndroid()
   } catch (cause) {
     reportCaughtError('app/src/features/settings/appearance/use-glass-effect.ts', cause)
 
     /* Storage is optional. */
-    return true
+    return !isAndroid()
   }
 }
 

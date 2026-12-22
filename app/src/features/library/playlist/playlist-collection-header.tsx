@@ -35,6 +35,7 @@ export function PlaylistCollectionHeader(props: Props) {
         {cover ?? (
           <Cover
             size="large"
+            priority="high"
             cover={collection.cover}
             className="library-detail-cover rounded-xl"
           />

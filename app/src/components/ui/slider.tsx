@@ -35,7 +35,7 @@ function Slider({
       thumbAlignment="edge"
       {...props}
     >
-      <SliderPrimitive.Control className="relative flex min-h-6 w-full touch-none items-center select-none data-disabled:opacity-50 data-vertical:h-full data-vertical:w-auto data-vertical:flex-col">
+      <SliderPrimitive.Control className="relative flex min-h-6 w-full touch-none items-center select-none data-disabled:opacity-50 data-vertical:h-full data-vertical:w-auto data-vertical:min-w-8 data-vertical:flex-col data-vertical:justify-center">
         <SliderPrimitive.Track
           data-slot="slider-track"
           style={{ backgroundColor: 'rgb(160 160 160 / 45%)' }}
@@ -66,7 +66,10 @@ function Slider({
             data-slot="slider-thumb"
             key={index}
             index={index}
-            className="block size-4 shrink-0 rounded-4xl border opacity-0 shadow-sm ring-ring/50 transition-[opacity,box-shadow] select-none group-hover/slider:opacity-100 data-dragging:opacity-100 focus-within:opacity-100 focus-within:ring-4 hover:ring-4 focus-visible:ring-4 focus-visible:outline-hidden disabled:pointer-events-none motion-reduce:transition-none"
+            className={cn(
+              'block size-4 shrink-0 rounded-4xl border opacity-0 shadow-sm ring-ring/50 transition-[opacity,box-shadow] select-none group-hover/slider:opacity-100 data-dragging:opacity-100 focus-within:opacity-100 focus-within:ring-4 hover:ring-4 focus-visible:ring-4 focus-visible:outline-hidden disabled:pointer-events-none motion-reduce:transition-none',
+              thumbProps?.className
+            )}
             style={{ borderColor: rangeColor, backgroundColor: rangeColor }}
           />
         ))}

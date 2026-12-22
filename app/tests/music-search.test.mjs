@@ -60,7 +60,13 @@ function harness(saved = '[]', storageUnavailable = false, pageMode = false) {
     },
     react,
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    'lucide-react': { Search: 'icon', History: 'history-icon' },
+    'lucide-react': {
+      Search: 'icon',
+      History: 'history-icon',
+      Trash2: 'trash-icon',
+      ArrowUpLeft: 'arrow-icon',
+      X: 'x-icon'
+    },
     '@tauri-apps/api/core': { isTauri: () => true },
     '@base-ui/react/combobox': { Combobox: { Root: 'combo', Input: 'input' } },
     '@/components/ui/button': { Button: 'button' },
@@ -173,7 +179,7 @@ test('mobile completion is bounded to ten and stale requests cannot replace curr
   h.tick()
   h.requests[1].resolve(Array.from({ length: 15 }, (_, index) => `new ${index}`))
   await settle()
-  const suggestions = () => h.render().props.children[1].props.children[1]
+  const suggestions = () => h.render().props.children[1].props.children[1].props.children
   assert.equal(suggestions().length, 10)
   h.requests[0].resolve(['old result'])
   await settle()
@@ -396,4 +402,10 @@ test('blur drops in-flight suggestions and prevents the popup from reopening', a
   await settle()
   assert.equal(h.render().props.open, false)
   assert.equal(h.render().props.items.length, 0)
+})
+
+test('mobile page search input does not autoFocus on entry', () => {
+  const h = harness('[]', false, true)
+  const searchInput = h.input()
+  assert.equal(searchInput.props.autoFocus, undefined)
 })

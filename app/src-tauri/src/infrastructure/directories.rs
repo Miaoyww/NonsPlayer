@@ -96,6 +96,12 @@ pub(crate) fn download_directory<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     fallback: &Path,
 ) -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        return fallback.join("downloads");
+    }
+    #[cfg(not(target_os = "android"))]
     app.path()
         .audio_dir()
         .ok()

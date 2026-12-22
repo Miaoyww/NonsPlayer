@@ -1,4 +1,4 @@
-use crate::model::{AppResult, ListeningStatistics, Lyrics, PlayerSnapshot, Track};
+use crate::model::{AppResult, ListeningStatistics, Lyrics, PlayerSnapshot, Track, TrackLoudness};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
     path::Path,
@@ -126,6 +126,13 @@ impl Store {
             CREATE TABLE IF NOT EXISTS mv_links (track_key TEXT PRIMARY KEY, source TEXT NOT NULL, mv_id TEXT NOT NULL, title TEXT NOT NULL, offset_ms INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS saved_mvs (source TEXT NOT NULL, mv_id TEXT NOT NULL, path TEXT NOT NULL, bytes INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(source,mv_id));
             CREATE TABLE IF NOT EXISTS download_local_tracks (track_key TEXT PRIMARY KEY, path TEXT NOT NULL, quality TEXT, updated_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS track_loudness (
+                track_key TEXT PRIMARY KEY,
+                integrated_lufs REAL NOT NULL,
+                true_peak REAL NOT NULL,
+                source TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS song_cache (key TEXT PRIMARY KEY, path TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS song_cache_accessed ON song_cache(accessed);
             CREATE INDEX IF NOT EXISTS local_audio_path ON tracks(json_extract(value,'$.source.path')) WHERE source='local';
@@ -550,6 +557,337 @@ impl Store {
             )
             .optional()
             .map_err(|e| e.to_string())
+    }
+
+    pub fn track_loudness(&self, track_key: &str) -> AppResult<Option<TrackLoudness>> {
+        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
+        let row: Option<(f64, f64)> = db
+            .query_row(
+                "SELECT integrated_lufs, true_peak FROM track_loudness WHERE track_key=?1 AND source IN ('replaygain', 'measured_v2')",
+                [track_key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(row.and_then(|(lufs, peak)| {
+            TrackLoudness {
+                integrated_lufs: lufs as f32,
+                true_peak: peak as f32,
+            }
+            .sanitized()
+        }))
+    }
+
+    pub fn save_track_loudness(
+        &self,
+        track_key: &str,
+        loudness: TrackLoudness,
+        source: &str,
+    ) -> AppResult<()> {
+        let Some(loudness) = loudness.sanitized() else {
+            return Ok(());
+        };
+        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
+        db.execute(
+            "INSERT INTO track_loudness(track_key, integrated_lufs, true_peak, source, updated_at)
+             VALUES(?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(track_key) DO UPDATE SET
+                integrated_lufs = excluded.integrated_lufs,
+                true_peak = excluded.true_peak,
+                source = excluded.source,
+                updated_at = excluded.updated_at",
+            params![
+                track_key,
+                f64::from(loudness.integrated_lufs),
+                f64::from(loudness.true_peak),
+                source,
+                now_seconds(),
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn clear_track_loudness(&self) -> AppResult<()> {
+        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
+        db.execute("DELETE FROM track_loudness", [])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_local_track(&self, key: &str) -> AppResult<Option<String>> {
+        let mut db = self
+            .0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("storage.delete_local_track.lock", error);
+            })
+            .map_err(|_| "曲库锁不可用")?;
+        let tx = db.transaction().map_err(|e| e.to_string())?;
+        let value: Option<String> = tx
+            .query_row(
+                "SELECT value FROM tracks WHERE key=?1 AND source='local'",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let path = value
+            .as_deref()
+            .and_then(|json| {
+                serde_json::from_str::<Track>(json)
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "storage.delete_local_track.decode_track",
+                            error,
+                        );
+                    })
+                    .ok()
+            })
+            .and_then(|track| match track.source {
+                crate::model::TrackSource::Local { path, .. } => Some(path),
+                _ => None,
+            });
+        for table in [
+            "local_members",
+            "local_origins",
+            "local_file_stats",
+            "local_metadata",
+            "local_cover_state",
+            "local_playlist_tracks",
+        ] {
+            tx.execute(&format!("DELETE FROM {table} WHERE key=?1"), [key])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.execute("DELETE FROM tracks WHERE key=?1 AND source='local'", [key])
+            .map_err(|e| e.to_string())?;
+        if let Some(ref p) = path {
+            let normalized = p.trim_start_matches(r"\\?\").replace('\\', "/");
+            tx.execute(
+                "DELETE FROM download_local_tracks WHERE replace(path, '\\', '/')=?1 OR path=?2",
+                params![normalized, p],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.execute(
+            "DELETE FROM local_entities WHERE kind IN ('artist','album') AND NOT EXISTS (
+                SELECT 1 FROM local_members m WHERE m.kind=local_entities.kind AND m.id=local_entities.id
+            )",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        crate::local::local_library::refresh_albums(&tx)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+
+    pub fn delete_local_tracks_by_path(&self, target_path: &str) -> AppResult<usize> {
+        let normalized_target = target_path.trim_start_matches(r"\\?\").replace('\\', "/");
+        let keys: Vec<String> = {
+            let db = self
+                .0
+                .lock()
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn(
+                        "storage.delete_local_tracks_by_path.lock",
+                        error,
+                    );
+                })
+                .map_err(|_| "曲库锁不可用")?;
+            let mut stmt = db
+                .prepare("SELECT key, value FROM tracks WHERE source='local'")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut matched = Vec::new();
+            for row in rows {
+                let (key, value) = row.map_err(|e| e.to_string())?;
+                match serde_json::from_str::<Track>(&value) {
+                    Ok(track) => {
+                        if let crate::model::TrackSource::Local { path, cue: None, .. } = track.source {
+                            let normalized = path.trim_start_matches(r"\\?\").replace('\\', "/");
+                            if normalized == normalized_target || path == target_path {
+                                matched.push(key);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        crate::infrastructure::diagnostics::warn(
+                            "storage.delete_local_tracks_by_path.decode_track",
+                            &error,
+                        );
+                    }
+                }
+            }
+            matched
+        };
+        let mut deleted = 0;
+        for key in keys {
+            if self.delete_local_track(&key)?.is_some() {
+                deleted += 1;
+            }
+        }
+        let db = self
+            .0
+            .lock()
+            .map_err(|_| "曲库锁不可用")?;
+        db.execute(
+            "DELETE FROM download_local_tracks WHERE replace(path, '\\', '/')=?1 OR path=?2",
+            params![normalized_target, target_path],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(deleted)
+    }
+
+    pub fn local_paths_by_netease_id(&self, netease_id: u64) -> AppResult<Vec<String>> {
+        let db = self
+            .0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("storage.local_match.lock", error);
+            })
+            .map_err(|_| "曲库锁不可用")?;
+        let mut statement = db
+            .prepare_cached(
+                "SELECT json_extract(value, '$.source.path') FROM visible_local_tracks
+                 WHERE source='local'
+                   AND json_extract(value, '$.source.kind')='local'
+                   AND json_extract(value, '$.source.neteaseId')=?1
+                 ORDER BY key
+                 LIMIT 8",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map([netease_id as i64], |row| row.get::<_, Option<String>>(0))
+            .map_err(|e| e.to_string())?;
+        let mut paths = Vec::new();
+        for row in rows {
+            if let Some(path) = row.map_err(|e| e.to_string())? {
+                if !path.is_empty() {
+                    paths.push(path);
+                }
+            }
+        }
+        Ok(paths)
+    }
+
+    pub fn local_paths_by_title_artist(&self, title: &str, artist: &str) -> AppResult<Vec<String>> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(Vec::new());
+        }
+        let artist = artist.trim();
+        let db = self
+            .0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn(
+                    "storage.local_match_title.lock",
+                    error,
+                );
+            })
+            .map_err(|_| "曲库锁不可用")?;
+        let mut statement = db
+            .prepare_cached(
+                "SELECT json_extract(value, '$.source.path') FROM visible_local_tracks
+                 WHERE source='local'
+                   AND json_extract(value, '$.source.kind')='local'
+                   AND lower(trim(title))=lower(trim(?1))
+                   AND lower(trim(artist))=lower(trim(?2))
+                 ORDER BY key
+                 LIMIT 8",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map(params![title, artist], |row| row.get::<_, Option<String>>(0))
+            .map_err(|e| e.to_string())?;
+        let mut paths = Vec::new();
+        for row in rows {
+            if let Some(path) = row.map_err(|e| e.to_string())? {
+                if !path.is_empty() {
+                    paths.push(path);
+                }
+            }
+        }
+        Ok(paths)
+    }
+
+    pub fn local_tracks_for_dedupe(&self) -> AppResult<Vec<(String, Track, bool)>> {
+        let db = self
+            .0
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("storage.local_dedupe.lock", error);
+            })
+            .map_err(|_| "曲库锁不可用")?;
+        let mut linked_paths = std::collections::HashSet::<String>::new();
+        match db.prepare("SELECT path FROM download_local_tracks") {
+            Ok(mut stmt) => match stmt.query_map([], |row| row.get::<_, String>(0)) {
+                Ok(rows) => {
+                    for row in rows {
+                        match row {
+                            Ok(path) => {
+                                linked_paths
+                                    .insert(path.trim_start_matches(r"\\?\").replace('\\', "/"));
+                            }
+                            Err(error) => {
+                                crate::infrastructure::diagnostics::warn(
+                                    "storage.local_dedupe.linked_path_row",
+                                    &error,
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    crate::infrastructure::diagnostics::warn(
+                        "storage.local_dedupe.linked_paths_query",
+                        &error,
+                    );
+                }
+            },
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn(
+                    "storage.local_dedupe.linked_paths_prepare",
+                    &error,
+                );
+            }
+        }
+        let mut stmt = db
+            .prepare(
+                "SELECT key, value FROM visible_local_tracks
+                 WHERE source='local' AND json_extract(value, '$.source.kind')='local'
+                 ORDER BY key",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut items = Vec::new();
+        for row in rows {
+            let (key, value) = row.map_err(|e| e.to_string())?;
+            match serde_json::from_str::<Track>(&value) {
+                Ok(track) => {
+                    if let crate::model::TrackSource::Local { ref path, cue: None, .. } = track.source {
+                        let norm = path.trim_start_matches(r"\\?\").replace('\\', "/");
+                        let linked = linked_paths.contains(&norm);
+                        items.push((key, track, linked));
+                    }
+                }
+                Err(error) => {
+                    crate::infrastructure::diagnostics::warn(
+                        "storage.local_dedupe.decode_track",
+                        &error,
+                    );
+                }
+            }
+        }
+        Ok(items)
     }
 
     pub fn local_tracks(&self, search: &str, offset: u32) -> AppResult<Vec<Track>> {

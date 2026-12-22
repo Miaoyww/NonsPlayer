@@ -16,6 +16,8 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { errorText, nativeCall } from '@/lib/player'
+import { isAndroid } from '@/lib/platform'
+import { useDownloads } from '@/features/downloads/download-provider'
 
 const qualities = [
   { value: 'standard', label: '标准' },
@@ -43,6 +45,7 @@ interface MvSaveSettings {
 }
 
 export function DownloadPage() {
+  const downloads = useDownloads()
   const [settings, setSettings] = useState<DownloadSettings>()
   const [mvSettings, setMvSettings] = useState<MvSaveSettings>()
   const [busy, setBusy] = useState(false)
@@ -179,22 +182,34 @@ export function DownloadPage() {
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button
             variant="outline"
-            size="icon-sm"
-            disabled={busy || !isTauri()}
-            aria-label="打开下载目录"
-            title="打开下载目录"
-            onClick={() => void openDirectory()}
-          >
-            <FolderOpen aria-hidden="true" />
-          </Button>
-          <Button
-            variant="outline"
             size="sm"
-            disabled={busy || !isTauri() || !settings}
-            onClick={() => void chooseDirectory()}
+            disabled={!isTauri()}
+            onClick={() => downloads.setOpen(true)}
           >
-            选择位置
+            打开下载管理
           </Button>
+          {!isAndroid() && (
+            <>
+              <Button
+                variant="outline"
+                size="icon-sm"
+                disabled={busy || !isTauri()}
+                aria-label="打开下载目录"
+                title="打开下载目录"
+                onClick={() => void openDirectory()}
+              >
+                <FolderOpen aria-hidden="true" />
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || !isTauri() || !settings}
+                onClick={() => void chooseDirectory()}
+              >
+                选择位置
+              </Button>
+            </>
+          )}
         </div>
       </SettingsCard>
       <SettingsCard
@@ -262,7 +277,7 @@ export function DownloadPage() {
         >
           <label className="flex items-center gap-2 text-sm">
             <Switch
-              checked={mvSettings?.enabled ?? true}
+              checked={mvSettings?.enabled ?? !isAndroid()}
               disabled={busy || !isTauri() || !mvSettings}
               onCheckedChange={(checked) => void updateMvSaving(checked)}
             />

@@ -1,7 +1,12 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { afterFirstPaint } from '@/lib/after-first-paint'
+import {
+  enqueueCoverRequest,
+  isCoverRequestCancelled,
+  type CoverPriority
+} from '@/components/music/cover-queue'
 import { coverCandidates, type CoverInput, type CoverSize } from '@/features/music/cover-image'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { coverSource, nativeCall } from '@/lib/player'
 import { coverCache, requestKey } from '@/lib/runtime-cache'
@@ -27,8 +32,13 @@ function recoverOnlineCover(url: string, failedSource: string) {
   return recovery
 }
 
-export function useCoverSource(cover?: CoverInput, enabled = true, size: CoverSize = 'normal') {
-  return useCoverImageSource(cover, enabled, size).source
+export function useCoverSource(
+  cover?: CoverInput,
+  enabled = true,
+  size: CoverSize = 'normal',
+  priority: CoverPriority = 'normal'
+) {
+  return useCoverImageSource(cover, enabled, size, priority).source
 }
 interface LoadedCover {
   identity: string
@@ -40,24 +50,32 @@ interface LoadedCover {
 export function useCoverImageSource(
   cover?: CoverInput,
   enabled = true,
-  size: CoverSize = 'normal'
+  size: CoverSize = 'normal',
+  priority: CoverPriority = 'normal'
 ) {
-  const candidates = coverCandidates(cover, size)
-  const identity = JSON.stringify(candidates)
+  const candidates = useMemo(() => coverCandidates(cover, size), [cover, size])
+  const identity = useMemo(() => candidates.join('\0'), [candidates])
   const [attempt, setAttempt] = useState<{ identity: string; index: number }>()
   const index = attempt?.identity === identity ? attempt.index : 0
   const url = candidates[index] ?? ''
   const { showCovers } = useLocalOptions()
   const remote = /^https?:\/\//.test(url)
   const visible = enabled && !!url && (remote || showCovers)
+  const [loaded, setLoaded] = useState<LoadedCover>()
+  const [refresh, setRefresh] = useState(0)
+  // Note: `player.ts` always stores `{ access, data }` entries and validates host
+  // authorization on every `runtime_cover` call, so we cannot bypass IPC with raw data.
+  // We keep `cachedEntry !== undefined` purely as a hint to skip the loading skeleton.
+  const cachedEntry =
+    remote && url && refresh === 0
+      ? coverCache.peekFresh<unknown>(requestKey('runtime_cover', { url }))
+      : undefined
   const animation = useRef<{ url: string; cached: boolean } | undefined>(undefined)
   if (animation.current?.url !== url)
     animation.current = {
       url,
-      cached: remote && coverCache.peekFresh(requestKey('runtime_cover', { url })) !== undefined
+      cached: cachedEntry !== undefined
     }
-  const [loaded, setLoaded] = useState<LoadedCover>()
-  const [refresh, setRefresh] = useState(0)
   const requestRevision = useRef(0)
   const localRecovery = useRef<
     { identity: string; url: string; status?: 'pending' | 'done' } | undefined
@@ -78,7 +96,8 @@ export function useCoverImageSource(
     if (!remote || !isTauri()) return
     let disposed = false
     const revision = requestRevision.current
-    let cancel: (() => void) | undefined
+    let cancelPaint: (() => void) | undefined
+    let cancelQueue: (() => void) | undefined
     const subscription = subscribeOnlineCover(url, () => {
       localRecovery.current = { identity, url }
       requestRevision.current++
@@ -86,27 +105,40 @@ export function useCoverImageSource(
     })
     void subscription.ready.then(() => {
       if (disposed || revision !== requestRevision.current) return
-      cancel = afterFirstPaint(() => {
-        void nativeCall<string>('runtime_cover', { url })
+      const dispatch = () => {
+        if (disposed || revision !== requestRevision.current) return
+        const request = enqueueCoverRequest(
+          () => nativeCall<string>('runtime_cover', { url }),
+          priority
+        )
+        cancelQueue = request.cancel
+        void request.promise
           .then((source) => {
             if (!disposed && revision === requestRevision.current)
               setLoaded({ identity, url, source, cached: true })
           })
           .catch((cause) => {
+            if (isCoverRequestCancelled(cause)) return
             reportCaughtError('app/src/components/music/use-cover-source.ts', cause)
 
             if (disposed || revision !== requestRevision.current) return
             if (index + 1 < candidates.length) setAttempt({ identity, index: index + 1 })
             else setLoaded({ identity, url, source: undefined, cached: false })
           })
-      })
+      }
+      if (priority === 'high') {
+        dispatch()
+      } else {
+        cancelPaint = afterFirstPaint(dispatch)
+      }
     })
     return () => {
       disposed = true
-      cancel?.()
+      cancelPaint?.()
+      cancelQueue?.()
       subscription.stop()
     }
-  }, [identity, url, index, visible, remote, refresh])
+  }, [identity, url, index, visible, remote, refresh, priority, candidates.length])
   const current = loaded?.identity === identity && loaded.url === url ? loaded : undefined
   const source = !visible
     ? undefined
@@ -183,6 +215,7 @@ export function useCoverImageSource(
     else setLoaded({ identity, url, source: undefined, cached: false })
   }
   return {
+    identity,
     source,
     onError,
     skipAnimation: animation.current.cached,

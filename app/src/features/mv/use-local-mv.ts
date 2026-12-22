@@ -60,6 +60,7 @@ export function useLocalMv(trackKey: string | undefined, onError: (message: stri
   const [busy, setBusy] = useState(false)
   const generation = useRef(0)
   const picking = useRef(false)
+  const defaultSuppressed = useRef(false)
   const offsetWrite = useRef(0)
   const currentTrack = useRef(trackKey)
   currentTrack.current = trackKey
@@ -68,6 +69,7 @@ export function useLocalMv(trackKey: string | undefined, onError: (message: stri
     generation.current++
     offsetWrite.current++
     picking.current = false
+    defaultSuppressed.current = false
     setBusy(false)
     setMode('lyrics')
     setSelection(undefined)
@@ -157,6 +159,11 @@ export function useLocalMv(trackKey: string | undefined, onError: (message: stri
       setMode('lyrics')
       return 'lyrics'
     }
+    if (defaultSuppressed.current) {
+      defaultSuppressed.current = false
+      setLinked(false)
+      return 'select'
+    }
     const serial = ++generation.current
     picking.current = true
     setBusy(true)
@@ -221,6 +228,7 @@ export function useLocalMv(trackKey: string | undefined, onError: (message: stri
           title
         })
         if (serial !== generation.current) return false
+        defaultSuppressed.current = false
         return (await activate(binding)) === 'mv'
       } catch (cause) {
         if (serial === generation.current) onError(errorText(cause))
@@ -251,6 +259,7 @@ export function useLocalMv(trackKey: string | undefined, onError: (message: stri
         path: selection.localPath
       })
       if (serial !== generation.current) return false
+      defaultSuppressed.current = false
       setLinked(true)
       setSelection({
         ...selection,
@@ -304,6 +313,7 @@ export function useLocalMv(trackKey: string | undefined, onError: (message: stri
       await nativeCall('unlink_mv_binding', { key: trackKey })
       if (serial !== generation.current) return false
       offsetWrite.current++
+      defaultSuppressed.current = true
       setSelection(undefined)
       setLinked(false)
       setMode('lyrics')

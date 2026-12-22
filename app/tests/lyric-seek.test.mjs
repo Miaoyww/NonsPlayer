@@ -142,10 +142,14 @@ test('browser preview does not invoke native seek', () => {
   assert.equal(control.calls.length, 0)
 })
 
-test('Android lyric taps never seek native playback', () => {
+test('Android lyric taps seek native playback like desktop', () => {
+  // Tapping a lyric line is the touch equivalent of clicking it; the fullscreen
+  // player no longer swallows taps on the renderer.
   const control = lyricControl({ android: true })
   control.click(75250)
-  assert.equal(control.calls.length, 0)
+  assert.equal(control.calls.length, 1)
+  assert.equal(control.calls[0].command, 'player_seek')
+  assert.equal(control.calls[0].positionMs, 75250)
 })
 
 test('right-clicking a lyric line opens a copy menu with its visible text', () => {

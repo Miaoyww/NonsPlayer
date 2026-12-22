@@ -5,14 +5,21 @@ import { test } from 'node:test'
 import { runInNewContext } from './helpers/diagnostic-vm.mjs'
 import ts from 'typescript'
 
-function harness({ intersecting = true, tauri = true, cached = false } = {}) {
+function harness({ intersecting = true, tauri = true, cached = false, slot = null } = {}) {
   const slots = [],
     effects = [],
     requests = [],
     deleted = [],
+    observerOptions = [],
     subscribers = new Map()
   let cursor = 0
   const modules = {
+    '@/components/music/cover-queue': {
+      enqueueCoverRequest(run) {
+        return { promise: run(), cancel: () => {} }
+      },
+      isCoverRequestCancelled: () => false
+    },
     '@/lib/after-first-paint': {
       afterFirstPaint(work) {
         work()
@@ -37,6 +44,9 @@ function harness({ intersecting = true, tauri = true, cached = false } = {}) {
       }
     },
     react: {
+      useMemo(fn) {
+        return fn()
+      },
       useState(initial) {
         const i = cursor++
         if (!(i in slots)) slots[i] = initial
@@ -49,7 +59,12 @@ function harness({ intersecting = true, tauri = true, cached = false } = {}) {
       },
       useRef(initial) {
         const i = cursor++
-        return (slots[i] ??= { current: initial ?? {} })
+        return (slots[i] ??= {
+          current:
+            initial === null
+              ? { closest: (selector) => (selector === '.tab-pager-slot' ? slot : null) }
+              : (initial ?? {})
+        })
       },
       useEffect(fn, deps) {
         const i = cursor++,
@@ -108,7 +123,8 @@ function harness({ intersecting = true, tauri = true, cached = false } = {}) {
     exports: components,
     require: (name) => modules[name],
     IntersectionObserver: class {
-      constructor(callback) {
+      constructor(callback, options) {
+        observerOptions.push(options)
         this.callback = callback
       }
       observe() {
@@ -120,6 +136,7 @@ function harness({ intersecting = true, tauri = true, cached = false } = {}) {
   return {
     requests,
     deleted,
+    observerOptions,
     updated(url) {
       subscribers.get(url)?.()
     },
@@ -531,4 +548,20 @@ test('local repair failures stop and late repairs cannot replace another cover o
   assert.equal(h.render(second).source, undefined)
   assert.equal(h.render(second).pending, false)
   assert.equal(h.requests.length, 3)
+})
+
+test('lazy covers use viewport IntersectionObserver and preserve loading=lazy with async decoding', async () => {
+  const slot = { id: 'slot-discover' }
+  const h = harness({ slot })
+  h.renderCover(cover, true)
+  h.renderCover(cover, true)
+  assert.equal(h.observerOptions.length, 1)
+  assert.equal(h.observerOptions[0].root, undefined)
+  assert.equal(h.observerOptions[0].rootMargin, '200px')
+  assert.equal(h.requests.length, 1)
+  h.requests[0].resolve('asset://cache/ready.jpg')
+  await settle()
+  const image = h.renderCover(cover, false)
+  assert.equal(image.props.loading, 'lazy')
+  assert.equal(image.props.decoding, 'async')
 })

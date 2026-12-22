@@ -1,5 +1,5 @@
 import { reportCaughtError } from '@/lib/diagnostics'
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { cloneElement, useEffect, useRef, useState, type ReactElement } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
@@ -17,7 +17,7 @@ import {
   X,
   Menu
 } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogTrigger } from '@/components/animate-ui/components/base/dialog'
 import { WorkspaceDialogPopup } from '@/components/workspace-dialog'
@@ -26,17 +26,19 @@ import { useTheme } from '@/features/settings/appearance/use-theme'
 import { SettingsContent } from './settings-content'
 import { nativeCall } from '@/lib/player'
 import { isDesktop } from '@/lib/platform'
-import {
-  Sheet,
-  SheetTrigger,
-  SheetContent,
-  SheetTitle,
-  SheetDescription,
-  SheetClose
-} from '@/components/ui/sheet'
 import { SettingsHome } from './settings-home'
+import {
+  getLastHandledSettingsSheetRequest,
+  recordHandledSettingsSheetRequest,
+  resetSettingsDrawer,
+  settingsDrawerChannel,
+  useSettingsSheetRequest,
+  useSettingsSheetDismiss,
+  markOpenedFromDrawer
+} from './settings-sheet-state'
 import { SettingsSearch } from './settings-search'
 import { SettingsSearchDestination, type SettingsSearchTarget } from './settings-search-destination'
+import { DrawerSurface, useMotionPolicy } from '@/motion'
 
 export function SettingsDialog({
   onOpenPage,
@@ -49,7 +51,15 @@ export function SettingsDialog({
 } = {}) {
   const openPage = useRef(onOpenPage)
   openPage.current = onOpenPage
-  const [open, setOpen] = useState(false)
+  const sheetRequest = useSettingsSheetRequest()
+  const initialOpen =
+    Boolean(onOpenPage) &&
+    sheetRequest > 0 &&
+    sheetRequest > (getLastHandledSettingsSheetRequest?.() ?? sheetRequest)
+  const [open, setOpen] = useState(initialOpen)
+  if (initialOpen) {
+    recordHandledSettingsSheetRequest?.(sheetRequest)
+  }
   const [pluginId, setPluginId] = useState<string>()
   const [searchTarget, setSearchTarget] = useState<SettingsSearchTarget>()
   const searchRequest = useRef(0)
@@ -106,6 +116,7 @@ export function SettingsDialog({
     | 'personalization'
     | 'playback'
     | 'network-services'
+    | 'download-manager'
     | 'download'
     | 'lyrics'
     | 'local-cache'
@@ -115,57 +126,103 @@ export function SettingsDialog({
     | 'about'
   >('general')
   const [theme, setTheme] = useTheme()
-  const reducedMotion = useReducedMotion()
+  const { mode: motionMode } = useMotionPolicy()
+  const reducedMotion = motionMode === 'off'
+  // A workspace swipe on the first tab opens this sheet; the state lives outside so the
+  // gesture does not have to thread a callback through the header. The request is a
+  // monotonic counter, so closing the sheet (by swipe, X, or back) never leaves the
+  // store stuck open and every new right-swipe is a fresh request.
+  const handledRequest = useRef(
+    initialOpen ? sheetRequest : (getLastHandledSettingsSheetRequest?.() ?? sheetRequest)
+  )
   useEffect(() => {
-    if (!open || !onOpenPage) return
-    const close = (event: Event) => {
-      event.preventDefault()
-      setOpen(false)
+    // Only a NEW request from the swipe may open the sheet. `onOpenPage` is an inline
+    // arrow and changes identity on every render, so leaving it in the dependency list
+    // (or just checking `sheetRequest !== 0`) re-opens the sheet on any unrelated
+    // re-render — including the navigate triggered by a tab swipe.
+    if (!openPage.current) return
+    if (sheetRequest === handledRequest.current) return
+    handledRequest.current = sheetRequest
+    recordHandledSettingsSheetRequest?.(sheetRequest)
+    setOpen(true)
+  }, [sheetRequest])
+  const sheetDismiss = typeof useSettingsSheetDismiss === 'function' ? useSettingsSheetDismiss() : 0
+  const handledDismiss = useRef(sheetDismiss)
+  useEffect(() => {
+    if (!openPage.current) return
+    if (sheetDismiss === handledDismiss.current) return
+    handledDismiss.current = sheetDismiss
+    setOpen(false)
+  }, [sheetDismiss])
+  const isMobileSheet = Boolean(onOpenPage)
+  useEffect(() => {
+    if (!isMobileSheet) return
+    return () => {
+      resetSettingsDrawer?.()
     }
-    window.addEventListener('nons-android-back', close)
-    return () => window.removeEventListener('nons-android-back', close)
-  }, [open, onOpenPage])
+  }, [isMobileSheet])
 
   if (onOpenPage)
     return (
-      <Sheet open={open} onOpenChange={setOpen}>
+      <>
         {trigger ? (
-          <SheetTrigger render={trigger} />
-        ) : (
-          <SheetTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-lg"
-                aria-label="打开菜单"
-                className="titlebar-settings"
-              />
+          cloneElement(trigger as ReactElement<{ onClick?: (event: unknown) => void }>, {
+            onClick: (event: unknown) => {
+              ;(trigger.props as { onClick?: (e: unknown) => void })?.onClick?.(event)
+              setOpen(true)
             }
+          })
+        ) : (
+          <Button
+            variant="ghost"
+            size="icon-lg"
+            aria-label="打开菜单"
+            className="titlebar-settings"
+            tabIndex={-1}
+            onClick={(event) => {
+              event.currentTarget.blur()
+              setOpen(true)
+            }}
           >
             <Menu aria-hidden="true" />
-          </SheetTrigger>
+          </Button>
         )}
-        <SheetContent>
+        <DrawerSurface
+          id="settings-drawer"
+          open={open}
+          channel={settingsDrawerChannel}
+          linkedSelector=".app-shell"
+          disableBackdrop
+          portal
+          className="settings-sheet"
+          backdropClassName="settings-sheet-backdrop"
+          ariaLabel="设置"
+          onClose={() => setOpen(false)}
+        >
           <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-4 pt-6">
             <div>
-              <SheetTitle className="text-xl font-bold">设置</SheetTitle>
-              <SheetDescription className="mt-1 text-sm text-muted-foreground">
-                个性化与全局设置
-              </SheetDescription>
+              <h2 className="text-xl font-bold">设置</h2>
+              <p className="mt-1 text-sm text-muted-foreground">个性化与全局设置</p>
             </div>
-            <SheetClose render={<Button variant="ghost" size="icon-lg" aria-label="关闭菜单" />}>
+            <Button
+              variant="ghost"
+              size="icon-lg"
+              aria-label="关闭菜单"
+              onClick={() => setOpen(false)}
+            >
               <X aria-hidden="true" />
-            </SheetClose>
+            </Button>
           </div>
           <SettingsHome
             onSelect={(view, query) => {
+              markOpenedFromDrawer()
               setOpen(false)
               if (view === 'accounts') onOpenAccounts?.()
               else onOpenPage(query)
             }}
           />
-        </SheetContent>
-      </Sheet>
+        </DrawerSurface>
+      </>
     )
 
   return (

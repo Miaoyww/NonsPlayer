@@ -35,7 +35,7 @@ import { Cover } from '@/components/music/cover'
 import { PlayingIndicator } from '@/components/music/playing-indicator'
 import { useAccount } from '@/features/account/account'
 import { useTrackColumnSizing } from './track-column-sizing'
-import { SongContextMenu, useSongActions } from '@/components/music/song-actions'
+import { SongContextMenu, SongMenuButton, useSongActions } from '@/components/music/song-actions'
 import { TrackIdentity, TrackSourceLabel } from '@/components/music/track-identity'
 import type { ReactNode } from 'react'
 import { useInterfaceDensity } from '@/features/settings/appearance/use-interface-density'
@@ -44,6 +44,8 @@ import { isTauri } from '@tauri-apps/api/core'
 import { playTrackOnDoubleClick } from '@/features/playback/track/track-double-click'
 
 type SortKey = 'default' | 'title' | 'artist' | 'album' | 'duration'
+
+const EMPTY_EXTRA_COLUMNS: NonNullable<Props['extraColumns']> = []
 
 function SortHeader({
   label,
@@ -123,6 +125,305 @@ interface Props {
   showHeader?: boolean
 }
 
+type AccountSnapshot = ReturnType<ReturnType<typeof useAccount>['getAccount']>
+
+interface TrackRowProps {
+  track: Track
+  index: number
+  rowIndex: number
+  rowKey: string
+  offset: number
+  mobile: boolean
+  cardMode: ReturnType<typeof useInterfaceDensity>[0]
+  busy: boolean
+  current: boolean
+  showLikes: boolean
+  showDuration: boolean
+  selection?: Props['selection']
+  account: AccountSnapshot
+  extraColumns: NonNullable<Props['extraColumns']>
+  renderSource?: Props['renderSource']
+  hasRemove: boolean
+  hasRemoveFromSource: boolean
+  removeLabel?: string
+  removeFromSourceLabel?: string
+  hasAppend: boolean
+  measureRow?: (node: HTMLTableRowElement | null) => void
+  onPlayIndex: (playIndex: number) => void
+  onDoubleClickIndex: (playIndex: number) => void
+  onMenuOpenChange: (open: boolean) => void
+  onRemoveTrack?: (track: Track, index: number) => void | Promise<unknown>
+  onRemoveTrackFromSource?: (track: Track, index: number) => void | Promise<unknown>
+  onAppendTrack?: (track: Track) => void
+  isRowClickSuppressed: () => boolean
+}
+
+const TrackRow = memo(function TrackRow({
+  track,
+  index,
+  rowIndex,
+  offset,
+  mobile,
+  cardMode,
+  busy,
+  current,
+  showLikes,
+  showDuration,
+  selection,
+  account,
+  extraColumns,
+  renderSource,
+  hasRemove,
+  hasRemoveFromSource,
+  removeLabel,
+  removeFromSourceLabel,
+  hasAppend,
+  measureRow,
+  onPlayIndex,
+  onDoubleClickIndex,
+  onMenuOpenChange,
+  onRemoveTrack,
+  onRemoveTrackFromSource,
+  onAppendTrack,
+  isRowClickSuppressed
+}: TrackRowProps) {
+  const {
+    profile,
+    favoriteStatus,
+    likesRefreshing,
+    likesStale,
+    likesError,
+    pendingLikes,
+    toggleLike,
+    canToggleLike
+  } = account
+  const favorite = favoriteId(track, profile?.reference)
+  const favoriteState = favorite === undefined ? 'unknown' : favoriteStatus(favorite)
+  const coverSize = cardMode === 'compact' ? 36 : mobile || cardMode === 'mobile' ? 40 : 44
+  const handlePlay = useCallback(() => onPlayIndex(rowIndex), [onPlayIndex, rowIndex])
+  const handleRemove = useMemo(
+    () => (hasRemove && onRemoveTrack ? () => onRemoveTrack(track, index) : undefined),
+    [hasRemove, onRemoveTrack, track, index]
+  )
+  const handleRemoveFromSource = useMemo(
+    () =>
+      hasRemoveFromSource && onRemoveTrackFromSource
+        ? () => onRemoveTrackFromSource(track, index)
+        : undefined,
+    [hasRemoveFromSource, onRemoveTrackFromSource, track, index]
+  )
+  const handleDoubleClick = useCallback(
+    (event: React.MouseEvent<HTMLTableRowElement>) => {
+      if (mobile) return
+      const control = (event.target as HTMLElement).closest(
+        'button, a, input, select, textarea, [role="button"], [role="checkbox"]'
+      )
+      if (event.button !== 0 || (control && control !== event.currentTarget)) return
+      event.preventDefault()
+      onDoubleClickIndex(rowIndex)
+    },
+    [mobile, onDoubleClickIndex, rowIndex]
+  )
+  const handleClick = useCallback(
+    (event: React.MouseEvent<HTMLTableRowElement>) => {
+      if (
+        (event.target as HTMLElement).closest(
+          'button, a, input, [role="button"], [role="checkbox"]'
+        )
+      )
+        return
+      if (isRowClickSuppressed()) return
+      // On a finger a tap means "play this row from this list"; the
+      // double-click queue semantics stay desktop-only.
+      if (mobile) onPlayIndex(rowIndex)
+    },
+    [isRowClickSuppressed, mobile, onPlayIndex, rowIndex]
+  )
+  const handleKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLTableRowElement>) => {
+      if (event.target !== event.currentTarget) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        onDoubleClickIndex(rowIndex)
+      }
+    },
+    [onDoubleClickIndex, rowIndex]
+  )
+  const handleToggleLike = useCallback(() => {
+    if (favorite !== undefined) {
+      void toggleLike(favorite, favoriteNotificationMeta(track)).catch((cause) => {
+        reportCaughtError('app/src/components/music/track-list.tsx:toggleLike', cause)
+        errorNotices.push(errorText(cause))
+      })
+    }
+  }, [favorite, toggleLike, track])
+
+  return (
+    <SongContextMenu
+      track={track}
+      onOpenChange={onMenuOpenChange}
+      onPlay={handlePlay}
+      busy={busy}
+      onRemove={handleRemove}
+      onRemoveFromSource={handleRemoveFromSource}
+      removeLabel={removeLabel}
+      removeFromSourceLabel={removeFromSourceLabel}
+      render={
+        <tr
+          ref={measureRow}
+          data-index={rowIndex}
+          onDoubleClick={handleDoubleClick}
+          onClick={handleClick}
+          onKeyDown={handleKeyDown}
+          className="track-row group"
+          data-current={current}
+          aria-current={current ? 'true' : undefined}
+        />
+      }
+    >
+      {(!mobile || selection) && (
+        <td className="text-center tabular-nums text-muted-foreground">
+          {selection ? (
+            <Checkbox
+              aria-label={`选择 ${track.title}`}
+              className="mx-auto"
+              disabled={busy}
+              checked={selection.keys.has(track.key)}
+              onClick={(event) => event.stopPropagation()}
+              onCheckedChange={(checked) => selection.onToggle(track.key, checked)}
+            />
+          ) : current ? (
+            <PlayingIndicator />
+          ) : (
+            offset + rowIndex + 1
+          )}
+        </td>
+      )}
+      <td className="track-identity-cell pr-4">
+        <TrackIdentity
+          track={track}
+          mode={cardMode}
+          cover={
+            <button
+              type="button"
+              className="track-cover"
+              disabled={busy}
+              aria-label={`播放 ${track.title}`}
+              onClick={handlePlay}
+            >
+              <Cover
+                size="small"
+                cover={track.cover}
+                width={coverSize}
+                height={coverSize}
+                className="track-identity-cover"
+              />
+              <span className="track-cover-play">
+                <Play aria-hidden="true" />
+              </span>
+            </button>
+          }
+        />
+      </td>
+      {!mobile && (
+        <td className="pr-4 text-muted-foreground" title={track.album}>
+          <div className="track-album-text">
+            <TrackAlbum track={track} />
+          </div>
+        </td>
+      )}
+      <td className="pr-3">
+        {renderSource ? renderSource(track) : <TrackSourceLabel track={track} />}
+      </td>
+      {showLikes && (
+        <td>
+          {favorite !== undefined && (
+            <ActionButton
+              variant="ghost"
+              size="icon-sm"
+              className="track-like"
+              data-liked={favoriteState === 'liked'}
+              aria-pressed={favoriteState === 'unknown' ? undefined : favoriteState === 'liked'}
+              aria-busy={pendingLikes.has(favorite) || likesRefreshing}
+              disabled={
+                busy ||
+                !profile ||
+                favoriteState === 'unknown' ||
+                pendingLikes.has(favorite) ||
+                canToggleLike === false
+              }
+              aria-label={
+                favoriteState === 'unknown'
+                  ? `收藏状态待确认 ${track.title}`
+                  : `${favoriteState === 'liked' ? '取消喜欢' : '喜欢'} ${track.title}`
+              }
+              title={
+                !profile
+                  ? '登录后收藏歌曲'
+                  : favoriteState === 'unknown' && likesRefreshing
+                    ? '正在读取收藏状态'
+                    : likesError
+                      ? `${favoriteState === 'unknown' ? '收藏状态待确认；' : ''}收藏状态读取失败：${likesError}；可在歌曲菜单重新读取。`
+                      : favoriteState === 'unknown'
+                        ? '收藏状态待确认，可在歌曲菜单重新读取。'
+                        : likesStale
+                          ? '收藏状态可能已过期，可在歌曲菜单重新读取。'
+                          : canToggleLike === false
+                            ? '收藏状态（此来源仅支持读取）'
+                            : '喜欢 / 取消喜欢'
+              }
+              onClick={handleToggleLike}
+            >
+              {favoriteState === 'unknown' ? (
+                <Ellipsis aria-hidden="true" />
+              ) : (
+                <Heart aria-hidden="true" />
+              )}
+            </ActionButton>
+          )}
+        </td>
+      )}
+      {showDuration && (
+        <td className="tabular-nums text-muted-foreground">
+          {track.durationMs > 0 ? formatTime(track.durationMs) : '—'}
+        </td>
+      )}
+      {extraColumns.map((column) => (
+        <td key={column.label} className="tabular-nums text-muted-foreground">
+          {column.render(track, index)}
+        </td>
+      ))}
+      {hasAppend && onAppendTrack && (
+        <td>
+          <ActionButton
+            variant="ghost"
+            size="icon-sm"
+            disabled={busy}
+            aria-label={`下一首播放 ${track.title}`}
+            title="下一首播放"
+            onClick={() => onAppendTrack(track)}
+          >
+            <ListPlus aria-hidden="true" />
+          </ActionButton>
+        </td>
+      )}
+      {mobile && (
+        <td className="track-menu-cell">
+          <SongMenuButton
+            track={track}
+            busy={busy}
+            onPlay={handlePlay}
+            onRemove={handleRemove}
+            removeLabel={removeLabel}
+            onRemoveFromSource={handleRemoveFromSource}
+            removeFromSourceLabel={removeFromSourceLabel}
+          />
+        </td>
+      )}
+    </SongContextMenu>
+  )
+})
+
 export const TrackList = memo(function TrackList({
   tracks,
   loading = false,
@@ -143,7 +444,7 @@ export const TrackList = memo(function TrackList({
   canRemove,
   canRemoveFromSource,
   removeFromSourceLabel,
-  extraColumns = [],
+  extraColumns = EMPTY_EXTRA_COLUMNS,
   selection,
   sortable = false,
   searchable = false,
@@ -232,24 +533,49 @@ export const TrackList = memo(function TrackList({
   useEffect(() => {
     selection?.onVisibleChange?.(visibleTracks.map((track) => track.key))
   }, [selection, visibleTracks])
-  const doubleClickPlay = (index: number) => {
-    if (busy || !isTauri() || doubleClickBusy.current) return
-    const track = visibleTracks[index]
-    if (!track) return
-    if (doubleClickMode === 'primary') {
-      onPlay(index, visibleTracks)
-      return
-    }
-    doubleClickBusy.current = true
-    songActions.run(
-      () =>
-        playTrackOnDoubleClick(track, { tracks: visibleTracks, index }).finally(() => {
-          doubleClickBusy.current = false
-        }),
-      (message) => (typeof message === 'string' ? message : undefined)
-    )
-  }
+  const visibleTracksRef = useRef(visibleTracks)
+  visibleTracksRef.current = visibleTracks
+  const doubleClickPlay = useCallback(
+    (index: number) => {
+      if (busy || !isTauri() || doubleClickBusy.current) return
+      const currentTracks = visibleTracksRef.current
+      const track = currentTracks[index]
+      if (!track) return
+      if (doubleClickMode === 'primary') {
+        onPlay(index, currentTracks)
+        return
+      }
+      doubleClickBusy.current = true
+      songActions.run(
+        () =>
+          playTrackOnDoubleClick(track, { tracks: currentTracks, index }).finally(() => {
+            doubleClickBusy.current = false
+          }),
+        (message) => (typeof message === 'string' ? message : undefined)
+      )
+    },
+    [busy, doubleClickMode, onPlay, songActions]
+  )
+  const onPlayIndex = useCallback(
+    (playIndex: number) => onPlay(playIndex, visibleTracksRef.current),
+    [onPlay]
+  )
   const [cardMode] = useInterfaceDensity()
+  // A long press opens the song menu but the browser still delivers a click on release.
+  // Suppress clicks inside a short window instead of a boolean flag, so the next genuine
+  // tap after the menu closes is never swallowed.
+  const suppressClickUntil = useRef(0)
+  const suppressRowClick = useCallback(() => {
+    // Date.now keeps this working in the plain-JS test sandbox, which has no performance.
+    suppressClickUntil.current = Date.now() + 400
+  }, [])
+  const handleMenuOpenChange = useCallback(
+    (open: boolean) => {
+      if (open) suppressRowClick()
+    },
+    [suppressRowClick]
+  )
+  const rowClickSuppressed = useCallback(() => Date.now() < suppressClickUntil.current, [])
   const { getAccount, likesError, reloadLikes } = useAccount()
   useEffect(() => {
     if (likesError) errorNotices.push(likesError, [{ label: '重试收藏状态', run: reloadLikes }])
@@ -263,26 +589,38 @@ export const TrackList = memo(function TrackList({
       body.current
         ? scrollParent(body.current.closest<HTMLElement>('.track-table-container')!)
         : null,
-    estimateSize: () => (cardMode === 'compact' ? 52 : cardMode === 'mobile' ? 62 : 72),
+    estimateSize: () => (mobile ? 66 : cardMode === 'compact' ? 52 : cardMode === 'mobile' ? 62 : 72),
     scrollMargin,
-    overscan: 8,
+    overscan: mobile ? 3 : 8,
     getItemKey,
-    measureElement: (element) => element.getBoundingClientRect().height + 4
+    measureElement: mobile ? undefined : (element) => element.getBoundingClientRect().height + 4
   })
+  const measureRow = useCallback(
+    (node: HTMLTableRowElement | null) => {
+      if (!node || mobile) return
+      node.dataset.measuredMode = cardMode
+      virtualizer.measureElement(node)
+    },
+    [mobile, cardMode, virtualizer]
+  )
   useLayoutEffect(() => {
+    if (mobile) return
     virtualizer.measure()
     body.current?.querySelectorAll<HTMLTableRowElement>('tr[data-index]').forEach((row) => {
+      row.dataset.measuredMode = cardMode
       virtualizer.measureElement(row)
     })
-  }, [cardMode, virtualizer])
+  }, [mobile, cardMode, virtualizer])
   useLayoutEffect(() => {
     const element = body.current
     const parent = element && scrollParent(element.closest<HTMLElement>('.track-table-container')!)
     if (!element || !parent) return
-    const measure = () =>
-      setScrollMargin(
+    const measure = () => {
+      const next = Math.round(
         element.getBoundingClientRect().top - parent.getBoundingClientRect().top + parent.scrollTop
       )
+      setScrollMargin((prev) => (Math.abs(prev - next) >= 1 ? next : prev))
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(parent)
@@ -342,23 +680,31 @@ export const TrackList = memo(function TrackList({
   }, [findTarget])
   const showLikes =
     !mobile && (likesColumn ?? tracks.some((track) => onlineReference(track) !== null))
+  const hasSelection = Boolean(selection)
+  const hasAppend = Boolean(onAppend)
+  const extraColumnKey = extraColumns.map((column) => column.label).join('\0')
+  const extraColumnLabels = useMemo(
+    () => (extraColumnKey ? extraColumnKey.split('\0') : []),
+    [extraColumnKey]
+  )
   const sizingSpecs = useMemo(
     () => [
-      ...(!mobile || selection ? [{ id: 'index', label: '序号', size: 48, minSize: 36 }] : []),
+      ...(!mobile || hasSelection ? [{ id: 'index', label: '序号', size: 48, minSize: 36 }] : []),
       { id: 'title', label: '标题', size: 480, minSize: mobile ? 0 : 180 },
       ...(!mobile ? [{ id: 'album', label: '专辑', size: 200, minSize: 100 }] : []),
       { id: 'source', label: '来源', size: mobile ? 80 : 104, minSize: 64 },
       ...(showLikes ? [{ id: 'likes', label: '喜欢', size: 48, minSize: 40 }] : []),
       ...(showDuration ? [{ id: 'duration', label: '时长', size: 80, minSize: 64 }] : []),
-      ...extraColumns.map((column, index) => ({
+      ...extraColumnLabels.map((label, index) => ({
         id: `extra-${index}`,
-        label: column.label,
+        label,
         size: 112,
         minSize: 64
       })),
-      ...(onAppend ? [{ id: 'append', label: '加入队列', size: 48, minSize: 40 }] : [])
+      ...(hasAppend ? [{ id: 'append', label: '加入队列', size: 48, minSize: 40 }] : []),
+      ...(mobile ? [{ id: 'menu', label: '操作', size: 48, minSize: 48 }] : [])
     ],
-    [mobile, selection, showLikes, showDuration, extraColumns, onAppend]
+    [mobile, hasSelection, showLikes, showDuration, extraColumnLabels, hasAppend]
   )
   const columnSizing = useTrackColumnSizing(sizingSpecs)
   const columns =
@@ -366,7 +712,8 @@ export const TrackList = memo(function TrackList({
     Number(showDuration) +
     extraColumns.length +
     Number(showLikes) +
-    Number(!!onAppend)
+    Number(!!onAppend) +
+    Number(mobile)
   const rows = virtualizer.getVirtualItems()
   const top = rows.length ? Math.max(0, rows[0].start - scrollMargin) : 0
   const bottom = rows.length
@@ -551,6 +898,11 @@ export const TrackList = memo(function TrackList({
                     <span className="sr-only">加入队列</span>
                   </th>
                 )}
+                {mobile && (
+                  <th scope="col">
+                    <span className="sr-only">操作</span>
+                  </th>
+                )}
               </tr>
             </thead>
           )}
@@ -604,6 +956,7 @@ export const TrackList = memo(function TrackList({
                       <Skeleton className="mx-auto size-4" />
                     </td>
                   )}
+                  {mobile && <td className="track-menu-cell" />}
                 </tr>
               ))}
             {top > 0 && (
@@ -615,218 +968,46 @@ export const TrackList = memo(function TrackList({
               rows.map((row) => {
                 const entry = entries[row.index]
                 const { index, track, rowKey } = entry
-                const playIndex = entries.indexOf(entry)
                 const account = getAccount(onlineReference(track)?.source ?? '')
-                const {
-                  profile,
-                  favoriteStatus,
-                  likesRefreshing,
-                  likesStale,
-                  likesError,
-                  pendingLikes,
-                  toggleLike,
-                  canToggleLike
-                } = account
-                const favorite = favoriteId(track, profile?.reference)
-                const favoriteState = favorite === undefined ? 'unknown' : favoriteStatus(favorite)
                 const current = isCurrentTrack
                   ? isCurrentTrack(track)
                   : currentIndex === undefined
                     ? track.key === currentKey
                     : index === currentIndex
                 return (
-                  <SongContextMenu
+                  <TrackRow
                     key={rowKey}
                     track={track}
-                    onPlay={() => onPlay(playIndex, visibleTracks)}
+                    index={index}
+                    rowIndex={row.index}
+                    rowKey={rowKey}
+                    offset={offset}
+                    mobile={mobile}
+                    cardMode={cardMode}
                     busy={busy}
-                    onRemove={
-                      onRemove && canRemove?.(track) !== false
-                        ? () => onRemove(track, index)
-                        : undefined
-                    }
-                    onRemoveFromSource={
+                    current={current}
+                    showLikes={showLikes}
+                    showDuration={showDuration}
+                    selection={selection}
+                    account={account}
+                    extraColumns={extraColumns}
+                    renderSource={renderSource}
+                    hasRemove={Boolean(onRemove && canRemove?.(track) !== false)}
+                    hasRemoveFromSource={Boolean(
                       onRemoveFromSource && canRemoveFromSource?.(track) !== false
-                        ? () => onRemoveFromSource(track, index)
-                        : undefined
-                    }
+                    )}
                     removeLabel={removeLabel}
                     removeFromSourceLabel={removeFromSourceLabel}
-                    render={
-                      <tr
-                        ref={virtualizer.measureElement}
-                        data-index={row.index}
-                        onDoubleClick={(event) => {
-                          if (mobile) return
-                          const control = (event.target as HTMLElement).closest(
-                            'button, a, input, select, textarea, [role="button"], [role="checkbox"]'
-                          )
-                          if (event.button !== 0 || (control && control !== event.currentTarget))
-                            return
-                          event.preventDefault()
-                          doubleClickPlay(playIndex)
-                        }}
-                        onClick={(event) => {
-                          if (
-                            (event.target as HTMLElement).closest(
-                              'button, a, input, [role="button"], [role="checkbox"]'
-                            )
-                          )
-                            return
-                          if (mobile) doubleClickPlay(playIndex)
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.target !== event.currentTarget) return
-                          if (event.key === 'Enter') {
-                            event.preventDefault()
-                            doubleClickPlay(playIndex)
-                          }
-                        }}
-                        className="track-row group"
-                        data-current={current}
-                        aria-current={current ? 'true' : undefined}
-                      />
-                    }
-                  >
-                    {(!mobile || selection) && (
-                      <td className="text-center tabular-nums text-muted-foreground">
-                        {selection ? (
-                          <Checkbox
-                            aria-label={`选择 ${track.title}`}
-                            className="mx-auto"
-                            disabled={busy}
-                            checked={selection.keys.has(track.key)}
-                            onClick={(event) => event.stopPropagation()}
-                            onCheckedChange={(checked) => selection.onToggle(track.key, checked)}
-                          />
-                        ) : current ? (
-                          <PlayingIndicator />
-                        ) : (
-                          offset + row.index + 1
-                        )}
-                      </td>
-                    )}
-                    <td className="track-identity-cell pr-4">
-                      <TrackIdentity
-                        track={track}
-                        mode={cardMode}
-                        cover={
-                          <button
-                            type="button"
-                            className="track-cover"
-                            disabled={busy}
-                            aria-label={`播放 ${track.title}`}
-                            onClick={() => onPlay(playIndex, visibleTracks)}
-                          >
-                            <Cover
-                              size="small"
-                              cover={track.cover}
-                              className="track-identity-cover"
-                            />
-                            <span className="track-cover-play">
-                              <Play aria-hidden="true" />
-                            </span>
-                          </button>
-                        }
-                      />
-                    </td>
-                    {!mobile && (
-                      <td className="pr-4 text-muted-foreground" title={track.album}>
-                        <div className="track-album-text">
-                          <TrackAlbum track={track} />
-                        </div>
-                      </td>
-                    )}
-                    <td className="pr-3">
-                      {renderSource ? renderSource(track) : <TrackSourceLabel track={track} />}
-                    </td>
-                    {showLikes && (
-                      <td>
-                        {favorite !== undefined && (
-                          <ActionButton
-                            variant="ghost"
-                            size="icon-sm"
-                            className="track-like"
-                            data-liked={favoriteState === 'liked'}
-                            aria-pressed={
-                              favoriteState === 'unknown' ? undefined : favoriteState === 'liked'
-                            }
-                            aria-busy={pendingLikes.has(favorite) || likesRefreshing}
-                            disabled={
-                              busy ||
-                              !profile ||
-                              favoriteState === 'unknown' ||
-                              pendingLikes.has(favorite) ||
-                              canToggleLike === false
-                            }
-                            aria-label={
-                              favoriteState === 'unknown'
-                                ? `收藏状态待确认 ${track.title}`
-                                : `${favoriteState === 'liked' ? '取消喜欢' : '喜欢'} ${track.title}`
-                            }
-                            title={
-                              !profile
-                                ? '登录后收藏歌曲'
-                                : favoriteState === 'unknown' && likesRefreshing
-                                  ? '正在读取收藏状态'
-                                  : likesError
-                                    ? `${favoriteState === 'unknown' ? '收藏状态待确认；' : ''}收藏状态读取失败：${likesError}；可在歌曲菜单重新读取。`
-                                    : favoriteState === 'unknown'
-                                      ? '收藏状态待确认，可在歌曲菜单重新读取。'
-                                      : likesStale
-                                        ? '收藏状态可能已过期，可在歌曲菜单重新读取。'
-                                        : canToggleLike === false
-                                          ? '收藏状态（此来源仅支持读取）'
-                                          : '喜欢 / 取消喜欢'
-                            }
-                            onClick={() => {
-                              if (favorite !== undefined) {
-                                void toggleLike(favorite, favoriteNotificationMeta(track)).catch(
-                                  (cause) => {
-                                    reportCaughtError(
-                                      'app/src/components/music/track-list.tsx:654',
-                                      cause
-                                    )
-                                    errorNotices.push(errorText(cause))
-                                  }
-                                )
-                              }
-                            }}
-                          >
-                            {favoriteState === 'unknown' ? (
-                              <Ellipsis aria-hidden="true" />
-                            ) : (
-                              <Heart aria-hidden="true" />
-                            )}
-                          </ActionButton>
-                        )}
-                      </td>
-                    )}
-                    {showDuration && (
-                      <td className="tabular-nums text-muted-foreground">
-                        {track.durationMs > 0 ? formatTime(track.durationMs) : '—'}
-                      </td>
-                    )}
-                    {extraColumns.map((column) => (
-                      <td key={column.label} className="tabular-nums text-muted-foreground">
-                        {column.render(track, index)}
-                      </td>
-                    ))}
-                    {onAppend && (
-                      <td>
-                        <ActionButton
-                          variant="ghost"
-                          size="icon-sm"
-                          disabled={busy}
-                          aria-label={`下一首播放 ${track.title}`}
-                          title="下一首播放"
-                          onClick={() => onAppend(track)}
-                        >
-                          <ListPlus aria-hidden="true" />
-                        </ActionButton>
-                      </td>
-                    )}
-                  </SongContextMenu>
+                    hasAppend={hasAppend}
+                    measureRow={mobile ? undefined : measureRow}
+                    onPlayIndex={onPlayIndex}
+                    onDoubleClickIndex={doubleClickPlay}
+                    onMenuOpenChange={handleMenuOpenChange}
+                    onRemoveTrack={onRemove}
+                    onRemoveTrackFromSource={onRemoveFromSource}
+                    onAppendTrack={onAppend}
+                    isRowClickSuppressed={rowClickSuppressed}
+                  />
                 )
               })}
             {bottom > 0 && (

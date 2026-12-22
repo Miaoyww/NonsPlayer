@@ -14,6 +14,19 @@ function harness(writeText = async () => {}, { linked = null, onlineError } = {}
     notices = []
   let cursor = 0
   const jsx = (type, props) => (typeof type === 'function' ? type(props) : { type, props })
+  const menuParts = Object.fromEntries(
+    [
+      'Root',
+      'Trigger',
+      'Portal',
+      'Positioner',
+      'Popup',
+      'Item',
+      'Separator',
+      'SubmenuRoot',
+      'SubmenuTrigger'
+    ].map((key) => [key, key])
+  )
   const modules = {
     '@/features/music/queries': {
       readTrackInformation: async () => {
@@ -73,7 +86,8 @@ function harness(writeText = async () => {}, { linked = null, onlineError } = {}
         copied.push(value)
       }
     },
-    '@base-ui/react/context-menu': { ContextMenu: {} },
+    '@base-ui/react/context-menu': { ContextMenu: menuParts },
+    '@base-ui/react/menu': { Menu: menuParts },
     'lucide-react': {},
     '@/plugins/song-menu': { PluginSongMenuItems: () => null },
     '@/features/downloads/download-provider': {

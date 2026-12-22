@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { X } from 'lucide-react'
-import { useReducedMotion } from 'motion/react'
+import { useMotionPolicy } from '@/motion'
 import { Button } from '@/components/ui/button'
 import {
   DialogClose,
@@ -20,7 +20,8 @@ export function WorkspaceDialogShell({
   className?: string
   children: ReactNode
 }) {
-  const reducedMotion = useReducedMotion()
+  const { mode } = useMotionPolicy()
+  const reducedMotion = mode === 'off'
   return (
     <DialogPopup
       showCloseButton={false}

@@ -6,7 +6,9 @@ import type { LyricLine } from '@applemusic-like-lyrics/core'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { isTauri } from '@tauri-apps/api/core'
-import { motion, useIsPresent, useReducedMotion } from 'motion/react'
+import { DismissibleSheetSurface } from '@/motion'
+import { motion, useIsPresent } from 'motion/react'
+import { useMotionPolicy } from '@/motion'
 import {
   AudioLines,
   Captions,
@@ -103,7 +105,8 @@ export default function LyricsView({
   onClose: () => void
   onExitComplete?: () => void
 }) {
-  const reduced = useReducedMotion()
+  const { mode: motionMode } = useMotionPolicy()
+  const reduced = motionMode === 'off'
   const present = useIsPresent()
   const isPresent = open && present
   const openRef = useRef(isPresent)
@@ -167,7 +170,7 @@ export default function LyricsView({
   const [error, setError] = useState<string>()
   const playbackError = error
   const mv = useLocalMv(track?.key, setError)
-  const mvActive = !mobile && mv.mode === 'mv' && !!mv.selection?.url
+  const mvActive = mv.mode === 'mv' && !!mv.selection?.url
   const showMv = mvActive && (open || !hidden)
   const [showTranslation, setShowTranslation] = useState(true)
   const [showPronunciation, setShowPronunciation] = useState(true)
@@ -331,7 +334,15 @@ export default function LyricsView({
       } catch (cause) {
         reportCaughtError('app/src/features/lyrics/lyrics-view.tsx', cause)
 
-        if (isCurrent() && !(cause instanceof EmptyLyricsError)) setError(errorText(cause))
+        if (isCurrent() && !(cause instanceof EmptyLyricsError)) {
+          const message = errorText(cause)
+          const isBackgroundNetwork =
+            !refresh &&
+            (message === '音乐请求失败，请检查网络后重试' ||
+              message === '音乐请求超时，请重试' ||
+              message === '音乐来源繁忙，请稍后重试')
+          if (!isBackgroundNetwork) setError(message)
+        }
       } finally {
         if (isCurrent()) setLoading(false)
       }
@@ -559,6 +570,99 @@ export default function LyricsView({
       retainWhenInactive
     />
   )
+  const mvStageNode =
+    showMv && mv.selection ? (
+      <LocalMvStage
+        key={mv.selection.url}
+        source={mv.selection.url}
+        active={isPresent}
+        offsetMs={mv.selection?.offsetMs ?? 0}
+        onError={(cause) => setError(errorText(cause))}
+      />
+    ) : undefined
+  const mvPanelNode = track ? (
+    <MvPanel
+      trackKey={track.key}
+      defaultQuery={[track.title, track.artist].filter(Boolean).join(' ')}
+      selection={mv.selection}
+      linked={mv.linked}
+      busy={mv.busy}
+      onError={setError}
+      onChoose={() => void mv.choose()}
+      onApply={() => {
+        void mv.apply().then((applied) => {
+          if (applied) setPanelPage('lyrics')
+        })
+      }}
+      onBind={(source, id, title) => {
+        return mv.bindRemote(source, id, title).then((applied) => {
+          if (applied) setPanelPage('lyrics')
+          return applied
+        })
+      }}
+      onCancel={() => setPanelPage('lyrics')}
+    />
+  ) : undefined
+  const mvAlignmentNode = mvActive ? (
+    <MvAlignmentPopover
+      offsetMs={mv.selection?.offsetMs ?? 0}
+      onChange={(value) => void mv.setOffset(value)}
+    />
+  ) : undefined
+  const mvLyricCardNode =
+    mvActive && showMvLyrics ? (
+      <MvLyricCard
+        lines={lines}
+        offsetMs={offsetMs}
+        showTranslation={showTranslation && hasTranslation}
+      />
+    ) : undefined
+  const sheetIgnoreSelector =
+    '[data-swipe-ignore], input, textarea, button, a, [role="slider"], [role="button"], .mobile-fullscreen-controls, .mobile-timeline-slot, .mobile-lyric-controls, .now-playing-lyrics'
+  if (mobile) {
+    return (
+      <DismissibleSheetSurface
+        id="fullscreen-player"
+        open={open}
+        className="nons-lyrics now-playing fixed inset-0 z-[40] flex flex-col pt-12"
+        ariaLabel="正在播放"
+        ignoreSelector={sheetIgnoreSelector}
+        onClose={onClose}
+        onEnterComplete={() => setEntered(true)}
+        onExitComplete={onExitComplete}
+      >
+        <MobileFullscreenPlayer
+          background={albumBackground}
+          track={track}
+          present={isPresent}
+          loading={loading}
+          onRefresh={() => void requestLyrics(true)}
+          onClose={onClose}
+          onError={(cause) => setError(errorText(cause))}
+          renderLyrics={renderLyrics}
+          lyricControls={lyricControls}
+          mvActive={mvActive}
+          mvOpen={mvPage}
+          mvLinked={mv.linked}
+          mvBusy={mv.busy}
+          onMvMenuOpen={() => void mv.refreshBinding()}
+          onUnlinkMv={() => void mv.unlink()}
+          onToggleMv={() => void activateMv()}
+          onCloseMvPanel={() => setPanelPage('lyrics')}
+          mvStage={mvStageNode}
+          mvPanel={mvPanelNode}
+          mvAlignment={mvAlignmentNode}
+          showMvLyrics={showMvLyrics}
+          onToggleMvLyrics={() => setShowMvLyrics((value) => !value)}
+          mvLyricCard={mvLyricCardNode}
+        />
+        <div className="fullscreen-playback-notice">
+          <ErrorNotice error={playbackError} />
+          <PlaybackNotice notice={notice} />
+        </div>
+      </DismissibleSheetSurface>
+    )
+  }
   return (
     <motion.section
       className="nons-lyrics now-playing absolute inset-0 z-[5] flex flex-col pt-12"
@@ -599,18 +703,24 @@ export default function LyricsView({
           onError={(cause) => setError(errorText(cause))}
           renderLyrics={renderLyrics}
           lyricControls={lyricControls}
+          mvActive={mvActive}
+          mvOpen={mvPage}
+          mvLinked={mv.linked}
+          mvBusy={mv.busy}
+          onMvMenuOpen={() => void mv.refreshBinding()}
+          onUnlinkMv={() => void mv.unlink()}
+          onToggleMv={() => void activateMv()}
+          onCloseMvPanel={() => setPanelPage('lyrics')}
+          mvStage={mvStageNode}
+          mvPanel={mvPanelNode}
+          mvAlignment={mvAlignmentNode}
+          showMvLyrics={showMvLyrics}
+          onToggleMvLyrics={() => setShowMvLyrics((value) => !value)}
+          mvLyricCard={mvLyricCardNode}
         />
       ) : (
         <>
-          {showMv && mv.selection && (
-            <LocalMvStage
-              key={mv.selection.url}
-              source={mv.selection.url}
-              active={isPresent}
-              offsetMs={mv.selection?.offsetMs ?? 0}
-              onError={(cause) => setError(errorText(cause))}
-            />
-          )}
+          {mvStageNode}
           <div
             className="now-playing-content"
             data-mv-active={mvActive}
@@ -742,29 +852,7 @@ export default function LyricsView({
                         },
                         {
                           value: 'mv',
-                          content: (
-                            <MvPanel
-                              trackKey={track.key}
-                              defaultQuery={[track.title, track.artist].filter(Boolean).join(' ')}
-                              selection={mv.selection}
-                              linked={mv.linked}
-                              busy={mv.busy}
-                              onError={setError}
-                              onChoose={() => void mv.choose()}
-                              onApply={() => {
-                                void mv.apply().then((applied) => {
-                                  if (applied) setPanelPage('lyrics')
-                                })
-                              }}
-                              onBind={(source, id, title) => {
-                                return mv.bindRemote(source, id, title).then((applied) => {
-                                  if (applied) setPanelPage('lyrics')
-                                  return applied
-                                })
-                              }}
-                              onCancel={() => setPanelPage('lyrics')}
-                            />
-                          )
+                          content: mvPanelNode
                         },
                         ...pluginPanelPages.map((page) => ({
                           value: `plugin:${page.pluginId}:${page.viewId}`,
@@ -787,12 +875,7 @@ export default function LyricsView({
           </div>
           <div className="fullscreen-display-controls" data-mode={mvActive ? 'mv' : 'lyrics'}>
             {!mvActive && panelPage === 'lyrics' && lyricControls}
-            {mvActive && (
-              <MvAlignmentPopover
-                offsetMs={mv.selection?.offsetMs ?? 0}
-                onChange={(value) => void mv.setOffset(value)}
-              />
-            )}
+            {mvAlignmentNode}
             {mvActive && (
               <ActionButton
                 variant="ghost"
@@ -838,13 +921,7 @@ export default function LyricsView({
               onChange={(value) => void saveOffset(value)}
             />
           )}
-          {mvActive && showMvLyrics && (
-            <MvLyricCard
-              lines={lines}
-              offsetMs={offsetMs}
-              showTranslation={showTranslation && hasTranslation}
-            />
-          )}
+          {mvLyricCardNode}
           <FullscreenPlaybackBar
             onQueuePanel={() => {
               setPanelHidden(false)

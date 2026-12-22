@@ -3,6 +3,27 @@
 pub use nons_music_adapter_sdk::queue::{Lyrics, MusicCredit, Track, TrackSource, MAX_LYRIC_BYTES};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// Sanitized loudness metadata cached for local tracks.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackLoudness {
+    pub integrated_lufs: f32,
+    pub true_peak: f32,
+}
+
+impl TrackLoudness {
+    pub fn sanitized(self) -> Option<Self> {
+        if !self.integrated_lufs.is_finite() || !self.true_peak.is_finite() {
+            return None;
+        }
+        Some(Self {
+            integrated_lufs: self.integrated_lufs.clamp(-60.0, 0.0),
+            true_peak: self.true_peak.clamp(0.01, 4.0),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum PlaybackStatus {

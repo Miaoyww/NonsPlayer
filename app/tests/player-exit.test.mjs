@@ -20,6 +20,30 @@ function load(path, modules, storage) {
     require(name) {
       if (name === '@/features/playback/recovery/playback-recovery')
         return { PlaybackRecovery: 'PlaybackRecovery' }
+      if (name === '@/motion')
+        return {
+          MotionPolicyProvider: 'MotionPolicyProvider',
+          DismissibleSheetSurface: 'DismissibleSheetSurface',
+          FloatingChromeSurface: 'FloatingChromeSurface',
+          useMotionMode: () => 'full',
+          useMotionPolicy: () => ({ mode: 'full', tokens: { noticeTransition: { duration: 0 }, islandSpring: { duration: 0 } } }),
+          pagePushTransition: () => ({ duration: 0 }),
+          MOTION_EASE: { push: [0.22, 1, 0.36, 1], pop: [0.25, 0.9, 0.3, 1] },
+          SURFACE_Z: { pager: 0, pagerScrim: 5, pageBase: 10, pageExit: 20, floatingChrome: 40, drawerBackdrop: 50, drawer: 55, fullscreenPlayer: 60, dialog: 80, toast: 100 },
+          useOverlayLayer() {},
+          useGesture() {},
+          globalOverlayStack: { dismissTop: () => false },
+          OVERLAY_PRIORITY: { drawer: 20, pushPage: 30, sheet: 40, sheetPanel: 50, dialog: 60 }
+        }
+      if (name === 'motion/react')
+        return {
+          AnimatePresence: ({ children }) => children,
+          motion: new Proxy({}, { get: (_t, tag) => tag }),
+          useReducedMotion: () => false,
+          useIsPresent: () => true,
+          useInView: () => true
+        }
+      if (name === './page-error-boundary') return { PageErrorBoundary: ({ children }) => children }
       if (name === '@/components/error-notice') return errorNoticeModule
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
       return modules[name] ?? {}
@@ -57,6 +81,9 @@ function harness(initialMode = 'collapsible', storage) {
       '@/features/downloads/download-provider': { DownloadProvider: 'DownloadProvider' },
       '@/features/settings/general/close-behavior-dialog': {
         CloseBehaviorDialog: 'CloseBehaviorDialog'
+      },
+      '@/features/settings/shell/global-settings-scrim': {
+        GlobalSettingsScrim: 'GlobalSettingsScrim'
       },
       '@/features/workspace/use-android-window-layout': { useAndroidWindowLayout() {} },
       '@/features/lyrics/android-media-lyrics': { AndroidMediaLyrics: 'AndroidMediaLyrics' },
@@ -99,6 +126,8 @@ function harness(initialMode = 'collapsible', storage) {
         MusicNavigationProvider: 'MusicNavigationProvider'
       },
       '@/features/account/account': { AccountProvider: 'AccountProvider' },
+      '@/features/account/nons-account-store': { NonsAccountProvider: 'NonsAccountProvider' },
+      '@/features/account/nons-sync-store': { NonsSyncProvider: 'NonsSyncProvider' },
       '@/plugins/host': { PluginProvider: 'PluginProvider', PluginSlot: 'PluginSlot' }
     },
     storage
@@ -123,10 +152,23 @@ function harness(initialMode = 'collapsible', storage) {
     './use-primary-music-page': { usePrimaryMusicPage: () => true },
     './mobile-page-header': { MobilePageHeader: 'MobilePageHeader' },
     './mobile-navigation': { MobileNavigation: 'MobileNavigation' },
+    '@/features/mobile/tab-pager': { TabPager: 'TabPager' },
+    '@/features/mobile/tab-root-slot': { TabRootSlot: 'TabRootSlot' },
+    '@/features/mobile/mobile-tabs': {
+      mobileTabOrder: [{ id: 'library', label: '音乐库', view: 'library' }],
+      swipeTargets: (tabs) => tabs.filter((tab) => tab.supported).map((tab) => tab.id),
+      useMobileTabs: () => ({ tabs: [], active: 'library' })
+    },
     '@/components/music/track-search-context': {
       TrackSearchContext: { Provider: 'TrackSearchContext' }
     },
     '@/features/settings/shell/settings-sections': { settingsSections: [] },
+    '@/features/settings/shell/settings-sheet-state': {
+      requestSettingsSheet() {},
+      isOpenedFromDrawer: () => false,
+      clearOpenedFromDrawer() {},
+      hasPendingSettingsSheetRequest: () => false
+    },
     '@/lib/platform': { isAndroid: () => false },
     '@/components/music/loading': {
       MusicPageSkeleton: 'MusicPageSkeleton',

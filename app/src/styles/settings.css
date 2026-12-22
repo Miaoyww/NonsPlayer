@@ -57,6 +57,13 @@
   padding-left: var(--nons-safe-area-left, env(safe-area-inset-left));
   padding-right: var(--nons-safe-area-right, env(safe-area-inset-right));
 }
+/* The sheet lives in a Portal above #music-content, so its own scroll container has
+   to opt into pan-y for the right-to-left dismiss gesture to reach the pointer
+   listener. Without this the WebView claims the gesture and cancels pointermove. */
+:root[data-platform='android'] .settings-sheet,
+:root[data-platform='android'] .settings-home-scroll {
+  touch-action: pan-y;
+}
 .settings-home-group + .settings-home-group {
   margin-top: 24px;
 }
@@ -76,6 +83,7 @@
   border-radius: 12px;
   font-size: 0.875rem;
 }
+/* Drawer motion is owned by DrawerSurface + createProgressChannel in @/motion. */
 .nons-account-card {
   display: flex;
   align-items: center;

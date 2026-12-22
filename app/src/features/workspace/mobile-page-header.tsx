@@ -1,5 +1,6 @@
 import { ChevronLeft, Search, X } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
+import { MOTION_EASE, useMotionPolicy } from '@/motion'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -20,7 +21,7 @@ export function MobilePageHeader({
     onChange: (value: string) => void
   }
 }) {
-  const reduced = useReducedMotion()
+  const { mode, tokens } = useMotionPolicy()
   return (
     <header className="mobile-page-header">
       <AnimatePresence initial={false} mode="wait">
@@ -28,10 +29,10 @@ export function MobilePageHeader({
           <motion.div
             key="search"
             className="mobile-collection-search-row"
-            initial={{ opacity: 0, clipPath: reduced ? 'inset(0)' : 'inset(0 0 0 100%)' }}
-            animate={{ opacity: 1, clipPath: 'inset(0)' }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: reduced ? 0 : 0.22, ease: 'easeOut' }}
+            initial={mode === 'off' ? false : { opacity: 0, x: 16 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={mode === 'off' ? undefined : { opacity: 0, x: 12 }}
+            transition={{ duration: tokens.baseMs / 1000, ease: MOTION_EASE.push }}
           >
             <div className="mobile-collection-search-field">
               <Search className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -70,10 +71,10 @@ export function MobilePageHeader({
           <motion.div
             key="title"
             className="mobile-page-title-row"
-            initial={{ opacity: 0 }}
+            initial={mode === 'off' ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: reduced ? 0 : 0.12 }}
+            exit={mode === 'off' ? undefined : { opacity: 0 }}
+            transition={{ duration: tokens.fastMs / 1000 }}
           >
             <Button variant="ghost" size="icon-lg" aria-label="返回上一页" onClick={onBack}>
               <ChevronLeft aria-hidden="true" />
