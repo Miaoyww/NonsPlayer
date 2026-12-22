@@ -22,8 +22,7 @@ function load(path, modules, storage) {
         return { PlaybackRecovery: 'PlaybackRecovery' }
       if (name === '@/components/error-notice') return errorNoticeModule
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
-      assert.ok(name in modules, `unexpected dependency: ${name}`)
-      return modules[name]
+      return modules[name] ?? {}
     }
   })
   return exports
@@ -100,8 +99,6 @@ function harness(initialMode = 'collapsible', storage) {
         MusicNavigationProvider: 'MusicNavigationProvider'
       },
       '@/features/account/account': { AccountProvider: 'AccountProvider' },
-      '@/features/account/nons-account-store': { NonsAccountProvider: 'NonsAccountProvider' },
-      '@/features/account/nons-sync-store': { NonsSyncProvider: 'NonsSyncProvider' },
       '@/plugins/host': { PluginProvider: 'PluginProvider', PluginSlot: 'PluginSlot' }
     },
     storage

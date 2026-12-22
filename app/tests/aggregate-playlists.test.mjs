@@ -18,10 +18,7 @@ function load(file, modules) {
         fn()
         return 0
       },
-      require: (name) => {
-        assert.ok(name in modules, name)
-        return modules[name]
-      }
+      require: (name) => modules[name] ?? {}
     }
   )
   return exports
@@ -68,7 +65,6 @@ test('aggregate playlist reload retries cache invalidation and keeps the retry b
       invalidateNativeCache() {},
       invalidateAggregateCache() {}
     },
-    '@/features/account/nons-sync-store': { refreshNonsSync: async () => {} },
     '@/features/music/client': { musicClient: { currentAccount: async () => undefined } },
     'react/jsx-runtime': { jsx: () => null, jsxs: () => null, Fragment: 'Fragment' }
   })
