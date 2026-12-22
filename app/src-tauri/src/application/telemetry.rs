@@ -120,9 +120,45 @@ async fn transmit(
     endpoint: &str,
     key: &str,
     body: Vec<u8>,
-    mut enabled: watch::Receiver<bool>,
+    enabled: watch::Receiver<bool>,
     delays: &[u64],
 ) -> AppResult<()> {
+    transmit_with(
+        enabled,
+        delays,
+        tokio::time::sleep,
+        || {
+            let request = client
+                .post(endpoint)
+                .header("X-Ingest-Key", key)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.clone());
+            async move {
+                match request.send().await {
+                    Ok(response) => Ok(response.status().as_u16()),
+                    Err(error) => {
+                        crate::infrastructure::diagnostics::warn_error("telemetry.transmit", &error);
+                        Err(())
+                    }
+                }
+            }
+        },
+    )
+    .await
+}
+
+async fn transmit_with<S, SFut, F, Fut>(
+    mut enabled: watch::Receiver<bool>,
+    delays: &[u64],
+    mut sleep: S,
+    mut send: F,
+) -> AppResult<()>
+where
+    S: FnMut(Duration) -> SFut,
+    SFut: std::future::Future<Output = ()>,
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<u16, ()>>,
+{
     for (attempt, delay) in delays.iter().enumerate() {
         if !*enabled.borrow_and_update() {
             return Ok(());
@@ -130,25 +166,22 @@ async fn transmit(
         tokio::select! {
             biased;
             _ = enabled.changed() => return Ok(()),
-            _ = tokio::time::sleep(Duration::from_secs(*delay)) => {}
+            _ = sleep(Duration::from_secs(*delay)) => {}
         }
         let response = tokio::select! {
             biased;
             _ = enabled.changed() => return Ok(()),
-            result = client.post(endpoint).header("X-Ingest-Key", key)
-                .header(reqwest::header::CONTENT_TYPE, "application/json").body(body.clone()).send() => result
+            result = send() => result
         };
         match response {
-            Ok(response) if response.status().is_success() => return Ok(()),
-            Ok(response) => {
-                log::warn!(target: "nons::telemetry", "operation=transmit attempt={} status={}", attempt + 1, response.status().as_u16());
-                if !retryable(response.status().as_u16()) {
+            Ok(status) if (200..300).contains(&status) => return Ok(()),
+            Ok(status) => {
+                log::warn!(target: "nons::telemetry", "operation=transmit attempt={} status={}", attempt + 1, status);
+                if !retryable(status) {
                     return Err("遥测请求被拒绝".into());
                 }
             }
-            Err(error) => {
-                crate::infrastructure::diagnostics::warn_error("telemetry.transmit", &error);
-            }
+            Err(()) => {}
         }
     }
     Err("遥测重试结束".into())
@@ -199,29 +232,16 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     fn server(statuses: Vec<u16>) -> (String, std::thread::JoinHandle<Vec<Vec<u8>>>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/v1/event", listener.local_addr().unwrap());
-        listener.set_nonblocking(true).unwrap();
+        let listener = crate::test_support::LoopbackListener::bind();
+        let url = format!("http://{}/v1/event", listener.local_addr());
         let task = std::thread::spawn(move || {
             let mut requests = Vec::new();
             for status in statuses {
-                let deadline = std::time::Instant::now() + Duration::from_secs(4);
-                let mut stream = loop {
-                    match listener.accept() {
-                        Ok((stream, _)) => break stream,
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            assert!(
-                                std::time::Instant::now() < deadline,
-                                "telemetry request timeout"
-                            );
-                            std::thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(error) => panic!("{error}"),
-                    }
-                };
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(2)))
-                    .unwrap();
+                let mut stream = listener.accept_blocking(
+                    Duration::from_secs(4),
+                    Duration::from_secs(2),
+                    "telemetry request timeout",
+                );
                 let mut bytes = Vec::new();
                 let mut chunk = [0; 1024];
                 loop {
@@ -304,6 +324,81 @@ mod tests {
         let (result, _) = tokio::join!(request, cancel);
         assert!(result.is_ok());
     }
+    #[tokio::test]
+    async fn backoff_schedule_and_cancellation_are_deterministic_without_real_io() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // Full production schedule &[0, 15, 60, 300]: 429 -> 503 -> network err -> 201
+        let outcomes = [Ok(429), Ok(503), Err(()), Ok(201)];
+        let attempt_index = Arc::new(AtomicUsize::new(0));
+        let observed_delays = Arc::new(Mutex::new(Vec::new()));
+        let (_enabled, receiver) = watch::channel(true);
+
+        let idx = attempt_index.clone();
+        let delays_log = observed_delays.clone();
+        transmit_with(
+            receiver,
+            &[0, 15, 60, 300],
+            move |delay| {
+                delays_log.lock().unwrap().push(delay);
+                async {}
+            },
+            move || {
+                let n = idx.fetch_add(1, Ordering::SeqCst);
+                let outcome = outcomes[n];
+                async move { outcome }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(attempt_index.load(Ordering::SeqCst), 4);
+        assert_eq!(
+            *observed_delays.lock().unwrap(),
+            vec![
+                Duration::from_secs(0),
+                Duration::from_secs(15),
+                Duration::from_secs(60),
+                Duration::from_secs(300),
+            ]
+        );
+
+        // Non-retryable 401 stops immediately without advancing to subsequent backoff.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (_enabled, receiver) = watch::channel(true);
+        let calls_ref = calls.clone();
+        let err = transmit_with(
+            receiver,
+            &[0, 15, 60],
+            |_| async {},
+            move || {
+                calls_ref.fetch_add(1, Ordering::SeqCst);
+                async { Ok(401) }
+            },
+        )
+        .await;
+        assert!(err.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Disabling mid-backoff cancels immediately without sending.
+        let (enabled, receiver) = watch::channel(true);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = calls.clone();
+        let task = tokio::spawn(transmit_with(
+            receiver,
+            &[300],
+            |_| std::future::pending::<()>(),
+            move || {
+                calls_ref.fetch_add(1, Ordering::SeqCst);
+                async { Ok(200) }
+            },
+        ));
+        tokio::task::yield_now().await;
+        enabled.send_replace(false);
+        task.await.unwrap().unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn defaults_on_and_keeps_random_installation_id_across_restarts() {
         let dir = tempfile::tempdir().unwrap();

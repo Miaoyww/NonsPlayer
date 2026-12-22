@@ -1,0 +1,13 @@
+[profile.default]
+fail-fast = false
+slow-timeout = { period = "30s", terminate-after = 2 }
+leak-timeout = "1s"
+
+[profile.ci]
+fail-fast = false
+retries = 0
+slow-timeout = { period = "45s", terminate-after = 2 }
+leak-timeout = "2s"
+failure-output = "immediate-final"
+status-level = "pass"
+final-status-level = "flaky"

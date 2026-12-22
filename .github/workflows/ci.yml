@@ -62,16 +62,20 @@ jobs:
         run: python -m unittest discover -s scripts/tests
 
   test_native_library:
-    name: Test native library
-    runs-on: windows-2022
+    name: Test native library (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
-    defaults:
-      run:
-        shell: pwsh
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            ffmpeg_mode: bundled
+          - os: ubuntu-latest
+            ffmpeg_mode: system
     env:
       CARGO_TERM_COLOR: always
-      FFMPEG_MODE: bundled
-      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      FFMPEG_MODE: ${{ matrix.ffmpeg_mode }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -92,7 +96,11 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.95.0'
+          components: clippy
           targets: wasm32-unknown-unknown
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -102,14 +110,31 @@ jobs:
             plugins/runtime-fixture/backend -> target
             plugins/music-fixture/backend -> target
 
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libclang-dev clang libssl-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+            libasound2-dev libpipewire-0.3-dev libpulse-dev libfontconfig1-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libavfilter-dev \
+            libxdo-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
       - name: Install frontend dependencies
         run: pnpm --dir app install --frozen-lockfile
 
-      - name: Validate LLVM for FFmpeg bindings
+      - name: Validate LLVM for FFmpeg bindings (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
         run: |
           if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
             throw "libclang.dll not found under LIBCLANG_PATH: $env:LIBCLANG_PATH"
           }
+          "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install cargo-component
         run: cargo install cargo-component --version 0.21.1 --locked
@@ -117,5 +142,11 @@ jobs:
       - name: Build WASM test fixtures
         run: pnpm --dir app plugins:fixtures
 
-      - name: Test native library
-        run: cargo test --manifest-path app/src-tauri/Cargo.toml --lib --locked
+      - name: Enforce clippy disallowed-methods across all targets
+        run: cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets --locked -- -D clippy::disallowed_methods
+
+      - name: Test native library (nextest)
+        run: cargo nextest run --manifest-path app/src-tauri/Cargo.toml --lib --locked --profile ci
+
+      - name: Stress-test network and concurrency suites
+        run: cargo nextest run --manifest-path app/src-tauri/Cargo.toml --lib --locked -E 'test(application::telemetry::tests) | test(infrastructure::http::tests::system_proxy) | test(open_api::api::tests)' --stress-count 10 --no-fail-fast

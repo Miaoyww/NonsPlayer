@@ -33,6 +33,8 @@ pub struct MvProxy {
 impl MvProxy {
     pub fn new() -> AppResult<Self> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        // Required by `tokio::net::TcpListener::from_std`.
+        #[allow(clippy::disallowed_methods)]
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let authority = listener
             .local_addr()

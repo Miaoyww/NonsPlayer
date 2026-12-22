@@ -1,0 +1,4 @@
+disallowed-methods = [
+  { path = "std::net::TcpListener::set_nonblocking", reason = "Winsock2 inherits non-blocking mode on accepted sockets; use tokio::net::TcpListener or crate::test_support::LoopbackListener instead" },
+  { path = "tokio::time::interval", reason = "Fires immediately at t=0 and races inside tokio::select!; use tokio::time::interval_at(tokio::time::Instant::now() + period, period)" },
+]

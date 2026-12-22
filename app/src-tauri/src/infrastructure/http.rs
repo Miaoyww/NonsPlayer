@@ -627,25 +627,18 @@ mod tests {
             });
             return;
         }
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let listener = crate::test_support::LoopbackListener::bind();
+        let port = listener.local_addr().port();
         let server = std::thread::spawn(move || {
             for expected in [
                 "GET http://unresolvable.invalid/index.json HTTP/1.1",
                 "CONNECT unresolvable.invalid:443 HTTP/1.1",
             ] {
-                let deadline = std::time::Instant::now() + Duration::from_secs(10);
-                let mut socket = loop {
-                    match listener.accept() {
-                        Ok((socket, _)) => break socket,
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            assert!(std::time::Instant::now() < deadline, "proxy was not used");
-                            std::thread::sleep(Duration::from_millis(10));
-                        }
-                        Err(error) => panic!("{error}"),
-                    }
-                };
+                let mut socket = listener.accept_blocking(
+                    Duration::from_secs(10),
+                    Duration::from_secs(2),
+                    "proxy was not used",
+                );
                 let mut bytes = Vec::new();
                 while !bytes.ends_with(b"\r\n\r\n") {
                     let mut byte = [0];
