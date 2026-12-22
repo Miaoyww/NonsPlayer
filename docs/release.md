@@ -6,8 +6,9 @@
 
 1. 将本次用户可见变化、安装提示与已知限制写入 CHANGELOG 的 `## [Unreleased]`；脚本发布时在该标题下插入版本条目并沿用这些内容。
 2. 随包插件的 `engines.app` 兼容当前主版本；插件自身版本和 SDK/API 版本独立维护，不必与应用同步。
-3. 完成安装、账号、实际音频设备与依赖许可等发布前验收。无物理输出的解码与混音测试不替代实机安装和听音验证。
-4. 确认工作区干净后运行[一键发布脚本](#一键发布脚本)：脚本同步版本文件、生成头图、插入 CHANGELOG 版本标题与概述，并提交、推送分支和标签。
+3. Tauri 前端依赖（`app/package.json` 与 `pnpm-lock.yaml`）与 `app/src-tauri/Cargo.lock` 中对应 Rust crate 的 major.minor 保持一致；`scripts/check-tauri-versions.mjs` 会在 CI、发布脚本与 `tauri build` 前校验。
+4. 完成安装、账号、实际音频设备与依赖许可等发布前验收。无物理输出的解码与混音测试不替代实机安装和听音验证。
+5. 确认工作区干净后运行[一键发布脚本](#一键发布脚本)：脚本同步版本文件、生成头图、插入 CHANGELOG 版本标题与概述，并提交、推送分支和标签。
 
 不删除或移动已发布标签。失败后可在 GitHub Actions 中重新运行该标签的 workflow。
 
@@ -15,7 +16,7 @@
 
 `node scripts/release-version.mjs <版本号>` 自动完成发布准备与推送：
 
-- 校验工作区干净、版本号不低于当前版本、标签在本地和远程都不存在。
+- 校验工作区干净、`@tauri-apps/*` 前端包与 `Cargo.lock` 对应 Rust crate 的 major.minor 一致、版本号不低于当前版本、标签在本地和远程都不存在。
 - 生成 `docs/release-assets/header.svg` 与 `header.png`，并同步 `editor.html` 中的版本号、副标题、平台与发布类型；副标题与发布类型默认沿用当前头图，平台默认使用 `Windows x64、Linux x64`，也可交互覆盖。
 - 同步 `app/package.json`、`app/src-tauri/tauri.conf.json`、`Cargo.toml` 与 `Cargo.lock` 的版本。
 - 在 CHANGELOG 的 `## [Unreleased]` 下插入 `## [版本] - 日期`、头图链接和版本概述；该版本正文沿用 Unreleased 已有内容，发布前仍需在 Unreleased 中写好本次用户可见变化、安装提示与已知限制。
