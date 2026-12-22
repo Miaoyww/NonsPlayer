@@ -138,6 +138,9 @@ async function harness(android) {
     },
     '@/features/settings/appearance/use-interface-density': {
       useInterfaceDensity: () => ['standard']
+    },
+    '@/components/ui/checkbox': {
+      Checkbox: () => null
     }
   }
 

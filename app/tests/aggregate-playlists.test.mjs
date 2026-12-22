@@ -447,7 +447,10 @@ test('ordinary playlist menu exposes only derivation for owned playlists and ope
     'lucide-react': { Ellipsis: 'Ellipsis', GitBranch: 'GitBranch', ListChecks: 'ListChecks' },
     '@/components/music/action-button': { ActionButton: 'Button' },
     '@/components/music/batch-toolbar': batchModule(),
-    '@/features/music/references': { collectionReference: (item) => item.reference },
+    '@/features/music/references': {
+      collectionReference: (item) => item.reference,
+      optionalCollectionReference: (item) => item.reference
+    },
     '@/features/music/client': {
       musicClient: { currentAccount: async () => ({ reference: { source: 'netease', id: '42' } }) }
     },

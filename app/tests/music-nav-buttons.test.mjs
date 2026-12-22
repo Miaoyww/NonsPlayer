@@ -22,6 +22,7 @@ function harness({ statuses = [], current, page = { view: 'library' }, mobile = 
     '@/features/music/use-music-sources': {
       useMusicSources: () => ({ statuses, preferences: { current } })
     },
+    '@/features/mobile/tab-root-slot': { preloadTabRoot: () => {} },
     './music-navigation': {
       useMusicNavigation: () => ({ page, navigate: (view) => navigated.push(view) })
     }
