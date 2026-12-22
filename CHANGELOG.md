@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 新功能
+
+- 本地与缓存页面的歌曲缓存大小上限和歌词缓存大小上限改为滑块加数值：可拖动滑块调整，也可直接点击滑块左侧的数字输入具体容量。
+- 歌曲缓存与歌词缓存大小上限提高到 10240 MB（10 GB）。
+- 歌曲缓存大小上限默认值调整为 4096 MB。
+
 ## [1.13.0] - 2026-12-20
 
 ![NonsPlayer v1.13.0 账号同步与 Linux 体验更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.13.0/docs/release-assets/header.png)

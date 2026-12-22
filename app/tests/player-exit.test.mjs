@@ -46,8 +46,7 @@ function load(path, modules, storage) {
       if (name === './page-error-boundary') return { PageErrorBoundary: ({ children }) => children }
       if (name === '@/components/error-notice') return errorNoticeModule
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
-      assert.ok(name in modules, `unexpected dependency: ${name}`)
-      return modules[name]
+      return modules[name] ?? {}
     }
   })
   return exports

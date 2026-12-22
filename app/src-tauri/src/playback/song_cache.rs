@@ -17,9 +17,9 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const SETTING: &str = "songCacheOptions";
-const DEFAULT_MAX_MB: u64 = 1536;
+const DEFAULT_MAX_MB: u64 = 4096;
 const MIN_MAX_MB: u64 = 256;
-const MAX_MAX_MB: u64 = 8192;
+const MAX_MAX_MB: u64 = 10 * 1024;
 const MAX_CONCURRENT: usize = 2;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(20);

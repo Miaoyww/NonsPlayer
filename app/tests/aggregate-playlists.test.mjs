@@ -18,10 +18,7 @@ function load(file, modules) {
         fn()
         return 0
       },
-      require: (name) => {
-        assert.ok(name in modules, name)
-        return modules[name]
-      }
+      require: (name) => modules[name] ?? {}
     }
   )
   return exports

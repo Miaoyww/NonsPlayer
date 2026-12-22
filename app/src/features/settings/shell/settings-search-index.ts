@@ -166,7 +166,7 @@ const groups: SearchGroup[] = [
     path: '本地与缓存 / 歌曲缓存',
     items: [
       ['song-cache-enabled', '缓存在线歌曲', '播放 缓存 歌曲 磁盘'],
-      ['song-cache-limit', '歌曲缓存大小上限', '容量 MB 1.5GB 清理 淘汰'],
+      ['song-cache-limit', '歌曲缓存大小上限', '容量 MB 4GB 清理 淘汰'],
       ['song-cache-cleanup', '歌曲缓存占用与清理', '清空 删除 刷新 容量']
     ]
   },

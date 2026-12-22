@@ -179,8 +179,8 @@ function CategoryPicker({ value, onChange }: { value: string; onChange: (value: 
 }
 
 function PrivateFM({ onError }: { onError: (cause: unknown) => void }) {
-  const { navigate } = useMusicNavigation()
   const { profile } = useAccount()
+  const account = profile ? `${profile.reference?.source ?? ''}:${profile.userId}` : undefined
   const player = usePlayer('index', 'privateFmError', 'privateFmSession', 'queue', 'status')
   const [tracks, setTracks] = useState<Track[]>([])
   const [error, setError] = useState<string>()
@@ -194,9 +194,9 @@ function PrivateFM({ onError }: { onError: (cause: unknown) => void }) {
     setTracks([])
     setError(undefined)
     setBusy(false)
-    if (!profile || !isTauri()) return
+    if (!account || !isTauri()) return
     setBusy(true)
-    void discoveryTracks('fm', true)
+    void discoveryTracks('fm', revision > 0)
       .then((items) => {
         if (serial === generation.current) setTracks(items)
       })
@@ -211,7 +211,7 @@ function PrivateFM({ onError }: { onError: (cause: unknown) => void }) {
     return () => {
       generation.current++
     }
-  }, [profile, revision])
+  }, [account, revision])
   const current = player.index !== null ? player.queue[player.index] : undefined
   const active = !!current && player.privateFmSession != null
   const track = active ? current : tracks[0]
@@ -366,13 +366,6 @@ function PrivateFM({ onError }: { onError: (cause: unknown) => void }) {
               </>
             }
           </p>
-        )}
-        {!profile && (
-          <div className="mt-2">
-            <ActionButton variant="secondary" onClick={() => navigate('accounts')}>
-              登录账号
-            </ActionButton>
-          </div>
         )}
       </div>
     </article>
