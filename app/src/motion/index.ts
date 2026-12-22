@@ -45,7 +45,6 @@ export {
   type DismissibleSheetSurfaceProps
 } from './surfaces/dismissible-sheet'
 export { DrawerSurface, type DrawerSurfaceProps } from './surfaces/drawer'
-export { PushPageSurface, type PushPageSurfaceProps } from './surfaces/push-page'
 export {
   FloatingChromeSurface,
   type FloatingChromeSurfaceProps

@@ -128,7 +128,6 @@ const defaultMotionModule = {
   createProgressChannel: createDefaultProgressChannel,
   DismissibleSheetSurface: ({ children }) => children,
   DrawerSurface: ({ children }) => children,
-  PushPageSurface: ({ children }) => children,
   FloatingChromeSurface: ({ children }) => children
 }
 
