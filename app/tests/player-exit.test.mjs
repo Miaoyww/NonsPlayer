@@ -100,6 +100,8 @@ function harness(initialMode = 'collapsible', storage) {
         MusicNavigationProvider: 'MusicNavigationProvider'
       },
       '@/features/account/account': { AccountProvider: 'AccountProvider' },
+      '@/features/account/nons-account-store': { NonsAccountProvider: 'NonsAccountProvider' },
+      '@/features/account/nons-sync-store': { NonsSyncProvider: 'NonsSyncProvider' },
       '@/plugins/host': { PluginProvider: 'PluginProvider', PluginSlot: 'PluginSlot' }
     },
     storage

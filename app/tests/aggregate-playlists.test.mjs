@@ -69,6 +69,7 @@ test('aggregate playlist reload retries cache invalidation and keeps the retry b
       invalidateAggregateCache() {}
     },
     '@/features/music/client': { musicClient: { currentAccount: async () => undefined } },
+    '@/features/account/nons-sync-store': { refreshNonsSync() {} },
     'react/jsx-runtime': { jsx: () => null, jsxs: () => null, Fragment: 'Fragment' }
   })
   const refreshes = []
