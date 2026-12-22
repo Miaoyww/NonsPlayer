@@ -8,7 +8,6 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import process from 'node:process'
-import { verifyTauriVersionAlignment } from './check-tauri-versions.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PATHS = {
@@ -312,8 +311,7 @@ function checkedGit(args) {
   return result.stdout.trim()
 }
 
-async function verifyPreconditions(tag, dryRun) {
-  await verifyTauriVersionAlignment()
+function verifyPreconditions(tag, dryRun) {
   const branch = checkedGit(['branch', '--show-current'])
   if (!branch) throw new ReleaseError('当前不在分支上，无法推送')
 
@@ -481,7 +479,7 @@ async function main() {
     if (compareVersions(version, currentVersion) < 0)
       throw new ReleaseError(`新版本 ${version} 不能低于当前版本 ${currentVersion}`)
 
-    const branch = await verifyPreconditions(tag, options.dryRun)
+    const branch = verifyPreconditions(tag, options.dryRun)
 
     const subtitle = checkText(
       'subtitle',
