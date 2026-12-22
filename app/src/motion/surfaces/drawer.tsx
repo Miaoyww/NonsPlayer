@@ -130,6 +130,15 @@ export function DrawerSurface({
     return () => controls.stop()
   }, [open, mode, progress, tokens.drawerMs])
 
+  const springBack = () => {
+    animate(progress, 1, {
+      type: 'spring',
+      stiffness: 420,
+      damping: 34,
+      onComplete: () => setAnimating(false)
+    })
+  }
+
   useGesture({
     ownerId: `drawer:${id}`,
     target: ref,
@@ -147,7 +156,7 @@ export function DrawerSurface({
     },
     onEnd: ({ dx, velocity, cancelled }) => {
       if (cancelled) {
-        animate(progress, 1, { type: 'spring', stiffness: 420, damping: 34 })
+        springBack()
         return
       }
       const delta = side === 'left' ? -dx : dx
@@ -155,12 +164,7 @@ export function DrawerSurface({
       if (delta >= 80 || speed >= 0.35) {
         onClose()
       } else {
-        animate(progress, 1, {
-          type: 'spring',
-          stiffness: 420,
-          damping: 34,
-          onComplete: () => setAnimating(false)
-        })
+        springBack()
       }
     }
   })

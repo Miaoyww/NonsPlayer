@@ -1,39 +1,63 @@
+import { animate, useMotionValue } from 'motion/react'
 import { useEffect, useRef } from 'react'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import {
   dismissSettingsSheet,
-  isSettingsDrawerDragging,
   settingsDrawerChannel
 } from '@/features/settings/shell/settings-sheet-state'
+import { MOTION_EASE, useMotionPolicy } from '@/motion'
 
 /**
  * Global scrim for the Android settings drawer.
- * Stays at z-index 59 (below the drawer at 60) while the drawer is active,
- * and drops to opacity 0 with pointer-events none while a settings subpage
- * is pushed so it never covers WorkspacePageLayer (z-index 10/20).
- * The subpage's underlying dimming is owned by `pagerScrim` (z-index 5).
+ * Single driver: opacity is owned purely by Motion (no competing CSS transition).
+ * Drops smoothly to 0 with pointer-events none while a settings subpage is pushed
+ * so it never covers WorkspacePageLayer; subpage dimming is owned by `pagerScrim`.
  */
 export function GlobalSettingsScrim() {
   const { page } = useMusicNavigation()
+  const { mode, tokens } = useMotionPolicy()
   const isSettingsSubpage = page.view === 'settings'
   const ref = useRef<HTMLDivElement | null>(null)
   const subpageRef = useRef(isSettingsSubpage)
   subpageRef.current = isSettingsSubpage
+  const opacity = useMotionValue(0)
 
   useEffect(() => {
-    const sync = (drawerProgress: number) => {
+    return opacity.on('change', (latest) => {
       const node = ref.current
       if (!node) return
-      const dragging = isSettingsDrawerDragging()
-      node.style.transition = dragging ? 'none' : 'opacity 180ms ease'
-      const opacity = subpageRef.current ? 0 : drawerProgress
-      node.style.opacity = String(opacity)
+      node.style.opacity = String(latest)
+    })
+  }, [opacity])
+
+  useEffect(() => {
+    const syncPointerEvents = (drawerProgress: number) => {
+      const node = ref.current
+      if (!node) return
       node.style.pointerEvents =
         drawerProgress > 0.001 && !subpageRef.current ? 'auto' : 'none'
     }
+    if (isSettingsSubpage) {
+      syncPointerEvents(0)
+      if (mode === 'off') {
+        opacity.jump(0)
+        return
+      }
+      const controls = animate(opacity, 0, {
+        type: 'tween',
+        duration: tokens.baseMs / 1000,
+        ease: MOTION_EASE.exit
+      })
+      return () => controls.stop()
+    }
+    const sync = (drawerProgress: number) => {
+      opacity.stop()
+      opacity.set(drawerProgress)
+      syncPointerEvents(drawerProgress)
+    }
     sync(settingsDrawerChannel.value.get())
     return settingsDrawerChannel.value.on('change', sync)
-  }, [isSettingsSubpage])
+  }, [isSettingsSubpage, mode, opacity, tokens.baseMs])
 
   return (
     <div

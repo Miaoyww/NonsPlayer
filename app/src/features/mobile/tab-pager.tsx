@@ -273,11 +273,12 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     const observer = new ResizeObserver(() => {
       const width = viewport.clientWidth
       if (!width || committed.current < 0) return
+      cancelAnimation()
       applyOffset(-width * committed.current)
     })
     observer.observe(viewport)
     return () => observer.disconnect()
-  }, [applyOffset])
+  }, [applyOffset, cancelAnimation])
 
   // Single unified touch handler for both tab track dragging and page-0 settings drawer drag.
   useEffect(() => {

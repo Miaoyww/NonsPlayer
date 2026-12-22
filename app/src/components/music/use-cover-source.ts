@@ -63,13 +63,13 @@ export function useCoverImageSource(
   const visible = enabled && !!url && (remote || showCovers)
   const [loaded, setLoaded] = useState<LoadedCover>()
   const [refresh, setRefresh] = useState(0)
-  // Note: `player.ts` stores `{ access, data }` entries in `coverCache` so live host
-  // authorization still validates on cache hints; `skipAnimation` still hits synchronously.
+  // Note: `player.ts` always stores `{ access, data }` entries and validates host
+  // authorization on every `runtime_cover` call, so we cannot bypass IPC with raw data.
+  // We keep `cachedEntry !== undefined` purely as a hint to skip the loading skeleton.
   const cachedEntry =
     remote && url && refresh === 0
       ? coverCache.peekFresh<unknown>(requestKey('runtime_cover', { url }))
       : undefined
-  const cachedSource = typeof cachedEntry === 'string' ? cachedEntry : undefined
   const animation = useRef<{ url: string; cached: boolean } | undefined>(undefined)
   if (animation.current?.url !== url)
     animation.current = {
@@ -94,8 +94,6 @@ export function useCoverImageSource(
       return
     }
     if (!remote || !isTauri()) return
-    // Cache hit fast path: skip afterFirstPaint and IPC queue.
-    if (cachedSource !== undefined) return
     let disposed = false
     const revision = requestRevision.current
     let cancelPaint: (() => void) | undefined
@@ -140,13 +138,8 @@ export function useCoverImageSource(
       cancelQueue?.()
       subscription.stop()
     }
-  }, [identity, url, index, visible, remote, refresh, cachedSource, priority, candidates.length])
-  const current =
-    loaded?.identity === identity && loaded.url === url
-      ? loaded
-      : cachedSource !== undefined
-        ? { identity, url, source: cachedSource, cached: true }
-        : undefined
+  }, [identity, url, index, visible, remote, refresh, priority, candidates.length])
+  const current = loaded?.identity === identity && loaded.url === url ? loaded : undefined
   const source = !visible
     ? undefined
     : current
@@ -222,6 +215,7 @@ export function useCoverImageSource(
     else setLoaded({ identity, url, source: undefined, cached: false })
   }
   return {
+    identity,
     source,
     onError,
     skipAnimation: animation.current.cached,

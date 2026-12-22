@@ -956,6 +956,7 @@ export const TrackList = memo(function TrackList({
                       <Skeleton className="mx-auto size-4" />
                     </td>
                   )}
+                  {mobile && <td className="track-menu-cell" />}
                 </tr>
               ))}
             {top > 0 && (

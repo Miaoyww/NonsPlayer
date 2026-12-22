@@ -40,7 +40,7 @@ export function Cover({
   const [completeSource, setCompleteSource] = useState<string>()
   const [readySource, setReadySource] = useState<string>()
   const enabled = loading === 'eager' || visible
-  const { source, onError, pending, skipAnimation } = useCoverImageSource(
+  const { identity, source, onError, pending, skipAnimation } = useCoverImageSource(
     cover,
     enabled,
     size,
@@ -56,7 +56,7 @@ export function Cover({
     >
       {!instant && (pendingImage || !!source) && (
         <Skeleton
-          key={`skeleton:${source ?? cover}`}
+          key={`skeleton:${source ?? identity}`}
           data-ready={!pendingImage}
           className={`music-cover-skeleton pointer-events-none absolute inset-0 rounded-[inherit] ${pendingImage ? '' : 'opacity-0'}`}
         />

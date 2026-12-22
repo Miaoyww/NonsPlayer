@@ -107,6 +107,15 @@ export function DismissibleSheetSurface({
     return () => controls.stop()
   }, [open, mode, progress, tokens.sheetSpring])
 
+  const springBack = () => {
+    animate(progress, 1, {
+      type: 'spring',
+      stiffness: 420,
+      damping: 34,
+      onComplete: () => setAnimating(false)
+    })
+  }
+
   useGesture({
     ownerId: `sheet:${id}`,
     target: ref,
@@ -125,7 +134,7 @@ export function DismissibleSheetSurface({
     },
     onEnd: ({ axis, dx, dy, velocity, cancelled }) => {
       if (cancelled) {
-        animate(progress, 1, { type: 'spring', stiffness: 420, damping: 34 })
+        springBack()
         return
       }
       if (axis === 'y') {
@@ -134,12 +143,7 @@ export function DismissibleSheetSurface({
           onClose()
           return
         }
-        animate(progress, 1, {
-          type: 'spring',
-          stiffness: 420,
-          damping: 34,
-          onComplete: () => setAnimating(false)
-        })
+        springBack()
         return
       }
       setAnimating(false)

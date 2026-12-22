@@ -355,25 +355,20 @@
   box-shadow: 0 12px 32px rgb(0 0 0 / 28%);
 }
 
-/* Ambient dim in lyrics mode: pure compositor opacity transitions. */
+/* Ambient dim in lyrics mode: pure compositor opacity transitions.
+   Apply only to outermost chrome slots so nested children do not multiply opacity. */
 .mobile-fullscreen-header-slot,
-.mobile-fullscreen-controls,
-.mobile-timeline-slot,
-.mobile-lyric-controls {
+.mobile-fullscreen-controls {
   transition: opacity 180ms ease;
 }
 .mobile-fullscreen-player[data-lyrics-dimmed='true'] .mobile-fullscreen-header-slot,
-.mobile-fullscreen-player[data-lyrics-dimmed='true'] .mobile-fullscreen-controls,
-.mobile-fullscreen-player[data-lyrics-dimmed='true'] .mobile-timeline-slot,
-.mobile-fullscreen-player[data-lyrics-dimmed='true'] .mobile-lyric-controls {
+.mobile-fullscreen-player[data-lyrics-dimmed='true'] .mobile-fullscreen-controls {
   opacity: 0.2;
   transition: opacity 420ms ease;
 }
 @media (prefers-reduced-motion: reduce) {
   .mobile-fullscreen-header-slot,
-  .mobile-fullscreen-controls,
-  .mobile-timeline-slot,
-  .mobile-lyric-controls {
+  .mobile-fullscreen-controls {
     transition: none !important;
   }
 }

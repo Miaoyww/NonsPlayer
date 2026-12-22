@@ -16,9 +16,10 @@ export const SURFACE_Z = {
   pageBase: 10,
   pageExit: 20,
   floatingChrome: 40,
-  drawerBackdrop: 50,
-  drawer: 55,
-  fullscreenPlayer: 60,
+  pluginOverlay: 50,
+  drawerBackdrop: 55,
+  drawer: 60,
+  fullscreenPlayer: 70,
   dialog: 80,
   toast: 100
 } as const
@@ -147,4 +148,6 @@ export function applyMotionTokensToRoot(mode: MotionMode) {
   root.style.setProperty('--motion-ease-pop', MOTION_EASE_CSS.pop)
   root.style.setProperty('--motion-ease-standard', MOTION_EASE_CSS.standard)
   root.style.setProperty('--motion-ease-exit', MOTION_EASE_CSS.exit)
+  root.style.setProperty('--z-drawer-backdrop', String(SURFACE_Z.drawerBackdrop))
+  root.style.setProperty('--z-drawer', String(SURFACE_Z.drawer))
 }

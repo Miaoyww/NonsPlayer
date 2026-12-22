@@ -68,7 +68,7 @@ export function useGesture(options: UseGestureOptions) {
     let startY = 0
     let lockedAxis: GestureAxis | null = null
     let samples: GestureSample[] = []
-    let suppressNextClick = false
+    let suppressClickUntil = 0
 
     const release = () => {
       if (activePointerId !== null) {
@@ -80,6 +80,7 @@ export function useGesture(options: UseGestureOptions) {
     }
 
     const onDown = (event: PointerEvent) => {
+      suppressClickUntil = 0
       if (event.pointerType === 'mouse' || event.isPrimary === false) return
       const selector = optsRef.current.ignoreSelector ?? DEFAULT_IGNORE_SELECTOR
       if ((event.target as Element | null)?.closest?.(selector)) return
@@ -114,7 +115,6 @@ export function useGesture(options: UseGestureOptions) {
           return
         }
         lockedAxis = candidate
-        suppressNextClick = true
       }
 
       if (!globalGestureArena.owns(optsRef.current.ownerId, event.pointerId)) {
@@ -133,6 +133,12 @@ export function useGesture(options: UseGestureOptions) {
       const dy = event.clientY - startY
       const velocity = axis ? sampleVelocity(samples, axis, cfg.velocityWindowMs) : 0
       release()
+      if (cancelled) {
+        // Per W3C Pointer Events, pointercancel never dispatches click.
+        suppressClickUntil = 0
+      } else if (axis) {
+        suppressClickUntil = nowMs() + 80
+      }
       if (axis) {
         optsRef.current.onEnd?.({ axis, dx, dy, velocity, cancelled, event })
       }
@@ -141,8 +147,12 @@ export function useGesture(options: UseGestureOptions) {
     const onUp = (event: PointerEvent) => finish(event, false)
     const onCancel = (event: PointerEvent) => finish(event, true)
     const onClickCapture = (event: MouseEvent) => {
-      if (!suppressNextClick) return
-      suppressNextClick = false
+      // Never swallow keyboard/programmatic clicks (detail === 0).
+      if (event.detail === 0) return
+      if (suppressClickUntil === 0) return
+      const active = nowMs() <= suppressClickUntil
+      suppressClickUntil = 0
+      if (!active) return
       event.preventDefault()
       event.stopPropagation()
     }
