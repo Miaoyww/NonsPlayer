@@ -6,7 +6,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
-import { Blocks, RotateCw, Settings2, Trash2, UserRound } from 'lucide-react'
+import { Blocks, RotateCw, Settings2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -24,7 +24,6 @@ import {
   ExtensionListToolbar
 } from '../extensions/extension-list'
 import { Switch } from '@/components/ui/switch'
-import { AdapterLoginCard } from '@/features/account/account-login-page'
 import { useAccountAdapters } from '@/features/account/use-account-adapters'
 import type { ResourceProviderStatus } from '@/features/music/resource-providers'
 import { sourceLabel } from '@/features/music/source-label'
@@ -37,7 +36,6 @@ import { AdapterSettingsPanel } from '../adapters/adapter-settings-panel'
 interface AdapterStatus {
   descriptor: SourceDescriptor
   settings?: AdapterSettingsDefinition
-  connectionMethods?: { id: string; label: string }[]
   enabled: boolean
   loading?: boolean
   loadError?: string | null
@@ -52,7 +50,6 @@ interface AdapterRow {
   capabilities: string[]
   platforms: string[]
   settings?: AdapterSettingsDefinition
-  connectionMethods: { id: string; label: string }[]
   enabled: boolean
   loading?: boolean
   loadError?: string | null
@@ -119,8 +116,6 @@ export function AdaptersPage() {
   const [storeBusy, setStoreBusy] = useState(false)
   const storeRunning = useRef(false)
   const accounts = useAccountAdapters()
-  const refreshAccounts = useCallback(() => void accounts.refresh(), [accounts.refresh])
-  const [accountSource, setAccountSource] = useState<string>()
   const [settingsSource, setSettingsSource] = useState<string>()
   const [adapters, setAdapters] = useState<AdapterStatus[]>([])
   const [providers, setProviders] = useState<ResourceProviderStatus[]>([])
@@ -379,7 +374,6 @@ export function AdaptersPage() {
       provider: false,
       capabilities: ['readTrack', 'resolve', ...descriptor.capabilities],
       settings: status.settings,
-      connectionMethods: status.connectionMethods ?? [],
       platforms: (descriptor.platforms ?? []).filter((platform) => platform !== descriptor.source)
     })),
     ...providers.map(({ descriptor, ...status }) => ({
@@ -391,7 +385,6 @@ export function AdaptersPage() {
       provider: true,
       capabilities: ['resolve', ...(descriptor.searchPlatforms.length ? ['search'] : [])],
       settings: undefined,
-      connectionMethods: [],
       platforms: descriptor.platforms
     }))
   ]
@@ -557,21 +550,6 @@ export function AdaptersPage() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    {(row.capabilities.includes('account') || row.connectionMethods.length > 0) && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busy || pending || !enabled || !account}
-                        aria-expanded={accountSource === row.key}
-                        aria-label={`管理${row.name}账号`}
-                        onClick={() =>
-                          setAccountSource(accountSource === row.key ? undefined : row.key)
-                        }
-                      >
-                        <UserRound aria-hidden="true" />
-                        账号
-                      </Button>
-                    )}
                     {row.settings && !row.provider && (
                       <Button
                         variant="ghost"
@@ -652,11 +630,6 @@ export function AdaptersPage() {
                 {loadError && <ErrorNotice error={loadError} />}
                 {settingsSource === row.key && row.settings && (
                   <AdapterSettingsPanel source={row.id} definition={row.settings} />
-                )}
-                {accountSource === row.key && account && (
-                  <div className="mt-4">
-                    <AdapterLoginCard adapter={account} onChanged={refreshAccounts} />
-                  </div>
                 )}
               </div>
             )
