@@ -16,6 +16,7 @@ struct ComponentPackage {
     version: Option<String>,
     #[serde(default)]
     authors: Vec<super::adapter_install::AdapterAuthor>,
+    repository: Option<String>,
     descriptor: Option<SourceDescriptor>,
     resource_provider: Option<super::provider::ResourceProviderDescriptor>,
     #[serde(default)]
@@ -98,6 +99,13 @@ pub(crate) fn prepare_components(
             settings.validate().map_err(|e| e.to_string())?;
         }
         super::adapter_install::validate_authors(&package.authors)?;
+        if package
+            .repository
+            .as_deref()
+            .is_some_and(|repository| !super::adapter_install::valid_public_link(repository))
+        {
+            return Err("随包适配器仓库地址无效".into());
+        }
         if !LoginMethod::validate_all(&package.connection_methods) {
             return Err("随包适配器连接方式无效".into());
         }

@@ -66,6 +66,7 @@ interface AdapterPackagePreview {
   name: string
   description?: string
   authors?: { name: string; link?: string }[]
+  repository?: string
   version: string
   kind: 'adapter' | 'provider'
   permissions: AdapterPermissions
@@ -527,9 +528,11 @@ export function AdaptersPage() {
           {filtered.map((row) => {
             const { enabled, loading: pending, loadError } = row
             const installed = installedPackages.find((item) => item.id === row.id)
-            const githubLink = installed?.authors?.find((author) =>
-              author.link ? /^https:\/\/github\.com\//i.test(author.link) : false
-            )?.link
+            const repositoryUrl =
+              installed?.repository ??
+              installed?.authors?.find((author) =>
+                author.link ? /^https:\/\/github\.com\//i.test(author.link) : false
+              )?.link
             return (
               <div key={row.key} className="min-w-0 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -554,15 +557,15 @@ export function AdaptersPage() {
                           {installed.authorized ? '' : ' · 待授权'}
                         </span>
                       )}
-                      {githubLink && (
+                      {repositoryUrl && (
                         <Button
                           variant="link"
                           size="xs"
                           className="h-auto gap-1 p-0 text-xs"
                           aria-label={`打开${row.name}的代码仓库`}
-                          title={githubLink}
+                          title={repositoryUrl}
                           onClick={() =>
-                            void openUrl(githubLink).catch((cause) =>
+                            void openUrl(repositoryUrl).catch((cause) =>
                               reportCaughtError(
                                 'app/src/features/settings/pages/adapters.tsx',
                                 cause

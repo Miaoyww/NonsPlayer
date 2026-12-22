@@ -33,6 +33,8 @@ pub(crate) struct Package {
     pub(crate) version: Option<String>,
     #[serde(default)]
     pub(crate) authors: Vec<AdapterAuthor>,
+    #[serde(default)]
+    pub(crate) repository: Option<String>,
     pub(crate) descriptor: Option<super::adapter::SourceDescriptor>,
     pub(crate) resource_provider: Option<ResourceProviderDescriptor>,
     #[serde(default)]
@@ -53,17 +55,21 @@ pub(crate) fn validate_authors(authors: &[AdapterAuthor]) -> AppResult<()> {
         || authors.iter().any(|author| {
             author.name.trim().is_empty()
                 || author.name.chars().count() > 128
-                || author.link.as_ref().is_some_and(|link| {
-                    link.len() > 2048
-                        || !url::Url::parse(link)
-                            .map(|url| matches!(url.scheme(), "http" | "https"))
-                            .unwrap_or(false)
-                })
+                || author
+                    .link
+                    .as_ref()
+                    .is_some_and(|link| !valid_public_link(link))
         })
     {
         return Err("适配器作者信息无效".into());
     }
     Ok(())
+}
+pub(crate) fn valid_public_link(link: &str) -> bool {
+    link.len() <= 2048
+        && url::Url::parse(link)
+            .map(|url| matches!(url.scheme(), "http" | "https"))
+            .unwrap_or(false)
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +95,7 @@ pub(crate) struct AdapterPackageInfo {
     pub name: String,
     pub description: Option<String>,
     pub authors: Vec<AdapterAuthor>,
+    pub repository: Option<String>,
     pub version: String,
     pub kind: String,
     pub permissions: PermissionView,
@@ -524,6 +531,7 @@ impl AdapterInstaller {
                     .and_then(|d| d.description.clone())
             }),
             authors: info.package.authors.clone(),
+            repository: info.package.repository.clone(),
             version,
             kind: if info.package.descriptor.is_some() {
                 "adapter"
@@ -756,6 +764,13 @@ fn read_package_manifest(directory: &Path) -> AppResult<Package> {
         settings.validate().map_err(|_| "适配器设置声明无效")?;
     }
     validate_authors(&package.authors)?;
+    if package
+        .repository
+        .as_deref()
+        .is_some_and(|repository| !valid_public_link(repository))
+    {
+        return Err("适配器仓库地址无效".into());
+    }
     if !super::adapter::LoginMethod::validate_all(&package.connection_methods) {
         return Err("适配器连接方式无效".into());
     }
@@ -1086,6 +1101,10 @@ mod tests {
                 .collect::<Vec<_>>()
         )
         .is_err());
+        assert!(valid_public_link("https://github.com/Miaoyww/nsa-subsonic"));
+        assert!(!valid_public_link(
+            "git@github.com:Miaoyww/nsa-subsonic.git"
+        ));
     }
 
     #[test]
