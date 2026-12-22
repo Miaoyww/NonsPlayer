@@ -32,7 +32,7 @@ import type { AdapterSettingsDefinition, SourceDescriptor } from '@/features/mus
 import { errorText, nativeCall } from '@/lib/player'
 import { invalidateNativeCache } from '@/lib/runtime-cache'
 import { ExtensionStore } from '../extensions/extension-store'
-import { AdapterSettingsPanel } from '../adapters/adapter-settings-panel'
+import { AdapterSettingsPage } from '../adapters/adapter-settings-page'
 
 interface AdapterStatus {
   descriptor: SourceDescriptor
@@ -403,6 +403,19 @@ export function AdaptersPage() {
       `${row.name} ${row.id} ${row.description ?? ''}`.toLocaleLowerCase().includes(keyword)
     )
   })
+  const settingsAdapter = rows.find((row) => row.key === settingsSource && row.settings)
+
+  if (settingsAdapter?.settings) {
+    return (
+      <AdapterSettingsPage
+        key={settingsAdapter.key}
+        source={settingsAdapter.id}
+        name={settingsAdapter.name}
+        definition={settingsAdapter.settings}
+        back={() => setSettingsSource(undefined)}
+      />
+    )
+  }
 
   return (
     <div ref={pageRef} className="flex flex-col gap-4" aria-busy={busy}>
@@ -558,12 +571,9 @@ export function AdaptersPage() {
                         variant="ghost"
                         size="icon-sm"
                         disabled={busy || pending}
-                        aria-expanded={settingsSource === row.key}
                         aria-label={`设置${row.name}`}
-                        title="设置"
-                        onClick={() =>
-                          setSettingsSource(settingsSource === row.key ? undefined : row.key)
-                        }
+                        title="适配器设置"
+                        onClick={() => setSettingsSource(row.key)}
                       >
                         <Settings2 aria-hidden="true" />
                       </Button>
@@ -659,9 +669,6 @@ export function AdaptersPage() {
                   </p>
                 )}
                 {loadError && <ErrorNotice error={loadError} />}
-                {settingsSource === row.key && row.settings && (
-                  <AdapterSettingsPanel source={row.id} definition={row.settings} />
-                )}
               </div>
             )
           })}

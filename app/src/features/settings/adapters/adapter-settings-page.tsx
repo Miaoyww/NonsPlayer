@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { RotateCw } from 'lucide-react'
+import { ArrowLeft, RotateCw } from 'lucide-react'
 import { ErrorNotice } from '@/components/error-notice'
 import { TextSkeleton } from '@/components/music/loading'
 import { Button } from '@/components/ui/button'
@@ -16,11 +16,15 @@ interface PreferenceSnapshot {
   pendingReload: boolean
 }
 
-export function AdapterSettingsPanel({
+export function AdapterSettingsPage({
   source,
+  name,
+  back,
   definition
 }: {
   source: string
+  name: string
+  back: () => void
   definition: AdapterSettingsDefinition
 }) {
   const [snapshot, setSnapshot] = useState<PreferenceSnapshot>()
@@ -44,7 +48,7 @@ export function AdapterSettingsPanel({
         setError(undefined)
       }
     } catch (cause) {
-      reportCaughtError('app/src/features/settings/adapters/adapter-settings-panel.tsx', cause)
+      reportCaughtError('app/src/features/settings/adapters/adapter-settings-page.tsx', cause)
       if (mounted.current) setError(errorText(cause))
     } finally {
       if (mounted.current) setBusy(false)
@@ -75,7 +79,7 @@ export function AdapterSettingsPanel({
             setError(undefined)
           }
         } catch (cause) {
-          reportCaughtError('app/src/features/settings/adapters/adapter-settings-panel.tsx', cause)
+          reportCaughtError('app/src/features/settings/adapters/adapter-settings-page.tsx', cause)
           if (mounted.current) setError(errorText(cause))
           throw cause
         } finally {
@@ -87,53 +91,58 @@ export function AdapterSettingsPanel({
   }
   const groups = [...new Set(definition.fields.map((field) => field.group ?? ''))]
   return (
-    <section
-      aria-label="适配器设置"
-      className="mt-4 rounded-xl border border-border bg-muted/20 p-4"
-    >
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold">适配器设置</h3>
-          <p className="mt-1 text-xs text-muted-foreground">修改后自动保存，仅包含非敏感偏好。</p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || !snapshot}
-          onClick={() => {
-            void change({ reset: definition.fields.map((field) => field.key) })
-              .then(() => setResetEpoch((value) => value + 1))
-              .catch(() => {})
-          }}
-        >
-          全部恢复默认
+    <div className="space-y-6">
+      <div>
+        <Button variant="ghost" size="sm" className="-ml-3 mb-4" disabled={busy} onClick={back}>
+          <ArrowLeft aria-hidden="true" />
+          返回适配器列表
         </Button>
+        <h2 className="text-xl font-bold">{name} · 设置</h2>
+        <p className="mt-2 text-sm text-muted-foreground">修改后自动保存，仅包含非敏感偏好。</p>
       </div>
       {error && <ErrorNotice error={error} />}
       {!snapshot && !error && <TextSkeleton />}
-      {snapshot &&
-        groups.map((group) => (
-          <div key={group} className="overflow-hidden rounded-lg border border-border bg-card">
-            {group && (
-              <h4 className="border-b border-border px-4 py-2.5 text-xs font-semibold">{group}</h4>
-            )}
-            {definition.fields
-              .filter((field) => (field.group ?? '') === group)
-              .map((field) => (
-                <ConfigurationField
-                  key={`${resetEpoch}:${field.key}`}
-                  field={field}
-                  value={snapshot.values[field.key]}
-                  diagnostic={snapshot.diagnostics[field.key]}
-                  disabled={busy}
-                  save={(key, value) => change({ patch: { [key]: value } }).then(() => {})}
-                  reset={(key) => change({ reset: [key] }).then(() => {})}
-                />
-              ))}
+      {snapshot && (
+        <div className="space-y-5">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold">适配器设置</h3>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                void change({ reset: definition.fields.map((field) => field.key) })
+                  .then(() => setResetEpoch((value) => value + 1))
+                  .catch(() => {})
+              }}
+            >
+              全部恢复默认
+            </Button>
           </div>
-        ))}
+          {groups.map((group) => (
+            <div key={group} className="rounded-xl border border-border px-5">
+              {group && (
+                <h3 className="border-b border-border py-4 text-sm font-semibold">{group}</h3>
+              )}
+              {definition.fields
+                .filter((field) => (field.group ?? '') === group)
+                .map((field) => (
+                  <ConfigurationField
+                    key={`${resetEpoch}:${field.key}`}
+                    field={field}
+                    value={snapshot.values[field.key]}
+                    diagnostic={snapshot.diagnostics[field.key]}
+                    disabled={busy}
+                    save={(key, value) => change({ patch: { [key]: value } }).then(() => {})}
+                    reset={(key) => change({ reset: [key] }).then(() => {})}
+                  />
+                ))}
+            </div>
+          ))}
+        </div>
+      )}
       {snapshot?.pendingReload && (
-        <div className="mt-3 flex items-center justify-between gap-3 rounded-lg bg-muted px-3 py-2 text-xs">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 p-4 text-sm">
           <span>配置已保存，重新加载适配器后生效。</span>
           <Button variant="outline" size="sm" onClick={() => void load()}>
             <RotateCw aria-hidden="true" />
@@ -141,6 +150,6 @@ export function AdapterSettingsPanel({
           </Button>
         </div>
       )}
-    </section>
+    </div>
   )
 }
