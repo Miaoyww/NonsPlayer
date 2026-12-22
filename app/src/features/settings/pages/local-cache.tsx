@@ -20,7 +20,7 @@ import { FolderManager } from '@/features/local/folder-manager'
 import { ArtistSeparatorsDialog } from '@/features/local/artist-separators-dialog'
 import { OtherCacheSettings } from '@/features/settings/cache/other-cache-settings'
 import { SongCacheSettings } from '@/features/settings/cache/song-cache-settings'
-import { CacheLimitSlider } from '@/features/settings/cache/cache-limit-slider'
+import { NumberSlider } from '@/components/ui/number-slider'
 import { CoverRebuildSettings } from '@/features/local/cover-rebuild-settings'
 
 interface CacheOptions {
@@ -195,10 +195,11 @@ export function LocalCachePage() {
           title="歌词缓存大小上限"
           description="范围 1–10240 MB（10 GB），超出时清理最久未使用的歌词。"
         >
-          <CacheLimitSlider
+          <NumberSlider
             label="歌词缓存大小上限"
             min={1}
             max={10240}
+            unit="MB"
             disabled={disabled}
             value={limit}
             onCommit={(maxMb) => {

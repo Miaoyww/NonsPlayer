@@ -7,7 +7,7 @@ import { reportCaughtError } from '@/lib/diagnostics'
 import { isTauri } from '@tauri-apps/api/core'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { CacheLimitSlider } from '@/features/settings/cache/cache-limit-slider'
+import { NumberSlider } from '@/components/ui/number-slider'
 
 interface SongCacheOptions {
   enabled: boolean
@@ -104,10 +104,11 @@ export function SongCacheSettings() {
         title="歌曲缓存大小上限"
         description="范围 256–10240 MB（10 GB），默认 4096 MB；超出时清理最久未使用的歌曲。"
       >
-        <CacheLimitSlider
+        <NumberSlider
           label="歌曲缓存大小上限"
           min={256}
           max={10240}
+          unit="MB"
           disabled={disabled}
           value={limit}
           onCommit={(maxMb) => {
