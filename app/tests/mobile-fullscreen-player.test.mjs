@@ -13,6 +13,8 @@ function harness() {
   const jsx = (type, props) => ({ type, props })
   const modules = {
     react: {
+      useRef: (initial) => ({ current: initial }),
+      useEffect: () => {},
       useState: () => [
         visited,
         (next) => {

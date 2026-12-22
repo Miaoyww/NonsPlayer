@@ -32,7 +32,7 @@ test('the open effect only depends on the request counter, not the inline callba
     'must record the request it just handled'
   )
   const effectStart = source.indexOf('const handledRequest')
-  const effectEnd = source.indexOf('const attachSheetSwipe')
+  const effectEnd = source.indexOf('const sheetDismiss')
   assert.ok(effectStart > 0 && effectEnd > effectStart, 'must find the request effect')
   const effect = source.slice(effectStart, effectEnd)
   assert.match(effect, /}, \[sheetRequest\]\)/, 'onOpenPage must not be in the dependency list')

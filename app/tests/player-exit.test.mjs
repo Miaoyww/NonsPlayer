@@ -83,6 +83,9 @@ function harness(initialMode = 'collapsible', storage) {
       '@/features/settings/general/close-behavior-dialog': {
         CloseBehaviorDialog: 'CloseBehaviorDialog'
       },
+      '@/features/settings/shell/global-settings-scrim': {
+        GlobalSettingsScrim: 'GlobalSettingsScrim'
+      },
       '@/features/workspace/use-android-window-layout': { useAndroidWindowLayout() {} },
       '@/features/lyrics/android-media-lyrics': { AndroidMediaLyrics: 'AndroidMediaLyrics' },
       '@/lib/platform': { isAndroid: () => false },

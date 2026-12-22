@@ -57,6 +57,7 @@ function harness(android = true, intercept = false) {
             }
           },
           '@/lib/platform': { isAndroid: () => android },
+          '@/motion': { globalOverlayStack: { dismissTop: () => intercept } },
           '@/lib/app-exit': {
             requestAppExit: async () => {
               exits++

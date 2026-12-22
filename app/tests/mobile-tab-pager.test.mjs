@@ -185,41 +185,46 @@ async function mountPager({ activeIndex = 0, visible = true, page } = {}) {
   }
 }
 
-test('the route drives the scroll position of the pager', async () => {
-  const { scrolls, cleanup } = await mountPager({ activeIndex: 1 })
+test('the route drives the translate3d track offset of the pager', async () => {
+  const { scroller, cleanup } = await mountPager({ activeIndex: 1 })
   try {
-    assert.equal(scrolls.length, 1)
-    assert.equal(scrolls[0].left, 320)
+    const track = scroller.querySelector('.tab-pager-track')
+    assert.ok(track, 'must render .tab-pager-track')
+    assert.equal(track.style.transform, 'translate3d(-320px, 0, 0)')
   } finally {
     await cleanup()
   }
 })
 
-test('a settled scroll navigates to the tab that is now on screen', async () => {
-  const { scroller, navigations, settle, cleanup } = await mountPager({ activeIndex: 0 })
+test('a completed leftward swipe navigates to the adjacent tab', async () => {
+  const { fire, navigations, cleanup } = await mountPager({ activeIndex: 0 })
   try {
-    scroller.scrollLeft = 640
-    scroller.dispatchEvent(new scroller.ownerDocument.defaultView.Event('scroll'))
-    await settle()
-    assert.deepEqual(navigations.at(-1), ['local', ''])
+    fire('touchstart', 240, 200)
+    fire('touchmove', 130, 200)
+    fire('touchend', 130, 200)
+    assert.deepEqual(navigations.at(-1), ['discover', ''])
   } finally {
     await cleanup()
   }
 })
 
-test('all tabs stay mounted across fast swipes without dropping distant pages', async () => {
-  const { scroller, dom, settle, cleanup } = await mountPager({ activeIndex: 0 })
+async function waitForIdleMounts(ticks = 3) {
+  for (let i = 0; i < ticks; i++) {
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350))
+    })
+  }
+}
+
+test('only the active tab mounts at T=0 and remaining tabs mount lazily during idle time', async () => {
+  const { dom, cleanup } = await mountPager({ activeIndex: 0 })
   try {
     const mounted = () =>
       [...dom.window.document.querySelectorAll('[data-tab]')].map((node) =>
         node.getAttribute('data-tab')
       )
-    // All three tab roots mount immediately so fast cross-tab swipes never wait on mount.
-    assert.deepEqual(mounted(), ['library', 'discover', 'local'])
-    // Moving to the last tab retains every tab root in the keep-alive pager.
-    scroller.scrollLeft = 640
-    scroller.dispatchEvent(new scroller.ownerDocument.defaultView.Event('scroll'))
-    await settle()
+    assert.deepEqual(mounted(), ['library'])
+    await waitForIdleMounts(2)
     assert.deepEqual(mounted(), ['library', 'discover', 'local'])
   } finally {
     await cleanup()
@@ -229,6 +234,7 @@ test('all tabs stay mounted across fast swipes without dropping distant pages', 
 test('each mounted slot is scoped to its own tab view', async () => {
   const { dom, cleanup } = await mountPager({ activeIndex: 0 })
   try {
+    await waitForIdleMounts(2)
     const scoped = [...dom.window.document.querySelectorAll('[data-scoped-view]')].map((node) =>
       node.getAttribute('data-scoped-view')
     )
@@ -238,37 +244,42 @@ test('each mounted slot is scoped to its own tab view', async () => {
   }
 })
 
-test('scrollend clears the fallback settle timer so navigate commits only once', async () => {
-  const { scroller, navigations, settle, cleanup } = await mountPager({ activeIndex: 0 })
+test('a tab switch via activeIndex uses rAF translate3d without native smooth scroll', async () => {
+  const { scroller, scrolls, setActiveIndex, cleanup } = await mountPager({ activeIndex: 0 })
   try {
-    scroller.scrollLeft = 320
-    scroller.dispatchEvent(new scroller.ownerDocument.defaultView.Event('scroll'))
-    scroller.dispatchEvent(new scroller.ownerDocument.defaultView.Event('scrollend'))
-    await settle()
-    assert.deepEqual(navigations, [['discover', '']])
+    await setActiveIndex(1)
+    assert.equal(scrolls.length, 0, 'must never invoke native scrollTo on translate3d track')
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 220))
+    })
+    const track = scroller.querySelector('.tab-pager-track')
+    assert.equal(track.style.transform, 'translate3d(-320px, 0, 0)')
   } finally {
     await cleanup()
   }
 })
 
 test('a tab keeps its own query when the user swipes away and back', async () => {
-  // The discover tab sits on its "square" sub-tab, which is carried by the query.
-  const { scroller, dom, navigations, settle, cleanup } = await mountPager({
+  const { dom, fire, navigations, cleanup } = await mountPager({
     activeIndex: 1,
     page: { entryKey: 0, view: 'discover', query: 'square' }
   })
   try {
-    // Swipe to the first tab: the discover query must not leak into it.
-    scroller.scrollLeft = 0
-    scroller.dispatchEvent(new scroller.ownerDocument.defaultView.Event('scroll'))
-    await settle()
+    // Wait for idle mounting so all slots are present.
+    await waitForIdleMounts(2)
+    // Swipe right from page 1 to page 0: discover query must not leak into library.
+    fire('touchstart', 40, 200)
+    fire('touchmove', 160, 200)
+    fire('touchend', 160, 200)
     assert.deepEqual(navigations.at(-1), ['library', ''])
-    // Swipe back: the discover sub-tab is restored.
-    scroller.scrollLeft = 320
-    scroller.dispatchEvent(new scroller.ownerDocument.defaultView.Event('scroll'))
-    await settle()
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 220))
+    })
+    // Swipe left back to page 1: discover sub-tab query is restored.
+    fire('touchstart', 240, 200)
+    fire('touchmove', 120, 200)
+    fire('touchend', 120, 200)
     assert.deepEqual(navigations.at(-1), ['discover', 'square'])
-    // The discover slot shows its own query, the library slot its own (empty) one.
     const scoped = [...dom.window.document.querySelectorAll('[data-scoped-query]')].map((node) =>
       node.getAttribute('data-scoped-query')
     )
@@ -346,14 +357,12 @@ test('a vertical drag never opens the settings sheet', async () => {
   }
 })
 
-test('a rightward drag while scrolling into the first page opens the settings sheet without requiring a second swipe', async () => {
+test('a rightward drag at page 0 opens the settings sheet without scrolling tabs', async () => {
   const { fire, scroller, settingsRequests, dom, cleanup } = await mountPager({ activeIndex: 0 })
   try {
-    // Simulates user swiping to page 0 while the scroll animation is still coasting into 0
-    scroller.scrollLeft = 30
     fire('touchstart', 40, 200)
     fire('touchmove', 90, 204)
-    assert.equal(scroller.scrollLeft, 0, 'scrollLeft must be settled to 0 immediately')
+    assert.equal(scroller.scrollLeft, 0)
     assert.equal(settingsRequests.length, 1, 'must unhide drawer immediately during drag')
     assert.equal(
       dom.window.document.documentElement.dataset.drawerDragging,
@@ -408,7 +417,8 @@ test('tab switch animates with snappy rAF ease-out rather than browser smooth sc
     await React.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 220))
     })
-    assert.equal(scroller.scrollLeft, 320)
+    const track = scroller.querySelector('.tab-pager-track')
+    assert.equal(track.style.transform, 'translate3d(-320px, 0, 0)')
   } finally {
     await cleanup()
   }
@@ -417,10 +427,11 @@ test('tab switch animates with snappy rAF ease-out rather than browser smooth sc
 test('leftward finger swipe transitions smoothly with snappy rAF animation and navigates', async () => {
   const { scroller, scrolls, navigations, fire, cleanup } = await mountPager({ activeIndex: 0 })
   try {
+    const track = scroller.querySelector('.tab-pager-track')
     fire('touchstart', 240, 200)
     const moveEv = fire('touchmove', 130, 200)
     assert.equal(moveEv.defaultPrevented, true, 'horizontal tab drag should own gesture')
-    assert.equal(scroller.scrollLeft, 110, 'scrollLeft follows finger drag')
+    assert.equal(track.style.transform, 'translate3d(-110px, 0, 0)', 'track follows finger drag')
 
     fire('touchend', 130, 200)
     assert.deepEqual(navigations.at(-1), ['discover', ''])
@@ -432,7 +443,7 @@ test('leftward finger swipe transitions smoothly with snappy rAF animation and n
     await React.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 220))
     })
-    assert.equal(scroller.scrollLeft, 320)
+    assert.equal(track.style.transform, 'translate3d(-320px, 0, 0)')
   } finally {
     await cleanup()
   }
