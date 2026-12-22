@@ -22,7 +22,7 @@ use std::{
 
 const MAX_FILES: usize = 1024;
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
-const MANIFEST_BYTES: usize = 16 * 1024;
+const MANIFEST_BYTES: usize = 64 * 1024;
 const AUTH_PREFIX: &str = "musicAdapterAuthorizationV1:";
 const ENABLED_PREFIX: &str = "musicAdapterEnabledV1:";
 const PROVIDER_ENABLED_PREFIX: &str = "resourceProviderEnabledV1:";
@@ -33,6 +33,10 @@ pub(crate) struct Package {
     pub(crate) version: Option<String>,
     pub(crate) descriptor: Option<super::adapter::SourceDescriptor>,
     pub(crate) resource_provider: Option<ResourceProviderDescriptor>,
+    #[serde(default)]
+    pub(crate) settings: Option<super::settings::AdapterSettingsDefinition>,
+    #[serde(default)]
+    pub(crate) connection_methods: Vec<super::adapter::LoginMethod>,
     pub(crate) permissions: Permissions,
 }
 #[derive(Clone, Serialize)]
@@ -139,7 +143,11 @@ impl AdapterInstaller {
                         .and_then(|descriptor| {
                             self.music
                                 .adapters
-                                .begin_loading(descriptor)
+                                .begin_loading_with_settings(
+                                    descriptor,
+                                    info.package.settings.clone(),
+                                    info.package.connection_methods.clone(),
+                                )
                                 .map_err(|error| error.to_string())
                         })
                 } else {
@@ -356,6 +364,9 @@ impl AdapterInstaller {
             }
             self.store
                 .remove_setting(&format!("musicAdapterStateV1:{}", id.as_str()))?;
+            self.store
+                .remove_setting(&format!("adapterPreferencesV1:{}", id.as_str()))?;
+            self.music.adapters.clear_configuration(&id);
         }
         self.store.remove_setting(&auth_key(&id))?;
         self.store
@@ -585,9 +596,14 @@ impl AdapterInstaller {
                 package.permissions.clone(),
                 descriptor.clone(),
             )?);
-            let adapter = ExternalAdapter::load_with_host(&component_path(directory)?, services)
-                .await
-                .map_err(|e| e.to_string())?;
+            let adapter = ExternalAdapter::load_with_host_configured(
+                &component_path(directory)?,
+                services,
+                package.settings.clone(),
+                package.connection_methods.clone(),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
             let source = descriptor.source.clone();
             let session_accounts = accounts.clone();
             let session_source = source.clone();
@@ -708,11 +724,29 @@ fn read_package_manifest(directory: &Path) -> AppResult<Package> {
         return Err("适配器描述过大".into());
     }
     let package = parse_package(&bytes).map_err(|_| "适配器描述无效")?;
+    if let Some(settings) = &package.settings {
+        settings.validate().map_err(|_| "适配器设置声明无效")?;
+    }
+    if !super::adapter::LoginMethod::validate_all(&package.connection_methods) {
+        return Err("适配器连接方式无效".into());
+    }
+    if !package.connection_methods.is_empty()
+        && !package.descriptor.as_ref().is_some_and(|descriptor| {
+            descriptor
+                .capabilities
+                .contains(&nons_music_adapter_sdk::adapter::Capability::Account)
+        })
+    {
+        return Err("连接方式需要账号能力".into());
+    }
     let version = package.version.as_deref().ok_or("适配器版本缺失")?;
     semver::Version::parse(version).map_err(|_| "适配器版本无效")?;
     match (&package.descriptor, &package.resource_provider) {
         (Some(_), None) | (None, Some(_)) => (),
         _ => return Err("适配器必须声明一种描述".into()),
+    }
+    if package.settings.is_some() && package.resource_provider.is_some() {
+        return Err("音源适配器不支持设置声明".into());
     }
     Ok(package)
 }

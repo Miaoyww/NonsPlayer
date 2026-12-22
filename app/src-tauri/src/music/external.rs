@@ -1,6 +1,7 @@
 //! Backend-only v1 adapter bridge. Reuses the Component transport, never PluginManager.
 use super::{
-    adapter::*, business::*, identity::*, lyric::*, mv::*, resource::*, ErrorCode, MusicResult,
+    adapter::*, business::*, connection::*, identity::*, lyric::*, mv::*, resource::*, ErrorCode,
+    MusicResult,
 };
 use crate::{
     model::AppResult,
@@ -53,23 +54,46 @@ pub struct ExternalAdapter {
     component: Component,
     services: Option<Arc<host::Services>>,
     sessions: Arc<sessions::Sessions>,
+    configuration: std::sync::RwLock<serde_json::Map<String, serde_json::Value>>,
+    settings: Option<super::settings::AdapterSettingsDefinition>,
+    connection_methods: Vec<LoginMethod>,
 }
 impl ExternalAdapter {
     /// Explicit backend loading only. No auto-discovery, frontend, WASI or credential access.
+    #[cfg(test)]
     pub async fn load(path: &Path, expected: SourceDescriptor) -> MusicResult<Self> {
-        Self::load_inner(path, expected, None, None).await
+        Self::load_inner(path, expected, None, None, None, vec![]).await
     }
+    #[cfg(test)]
     pub(crate) async fn load_with_host(
         path: &Path,
         services: Arc<host::Services>,
     ) -> MusicResult<Self> {
-        Self::load_inner(path, services.descriptor.clone(), Some(services), None).await
+        Self::load_with_host_configured(path, services, None, Vec::new()).await
+    }
+    pub(crate) async fn load_with_host_configured(
+        path: &Path,
+        services: Arc<host::Services>,
+        settings: Option<super::settings::AdapterSettingsDefinition>,
+        connection_methods: Vec<LoginMethod>,
+    ) -> MusicResult<Self> {
+        Self::load_inner(
+            path,
+            services.descriptor.clone(),
+            Some(services),
+            None,
+            settings,
+            connection_methods,
+        )
+        .await
     }
     async fn load_inner(
         path: &Path,
         expected: SourceDescriptor,
         services: Option<Arc<host::Services>>,
         resource_descriptor: Option<&super::provider::ResourceProviderDescriptor>,
+        settings: Option<super::settings::AdapterSettingsDefinition>,
+        connection_methods: Vec<LoginMethod>,
     ) -> MusicResult<Self> {
         expected.validate()?;
         // The initial external ABI has no login, lyrics or download methods.
@@ -116,6 +140,9 @@ impl ExternalAdapter {
             component,
             services,
             sessions: Arc::new(sessions::Sessions::default()),
+            configuration: Default::default(),
+            settings,
+            connection_methods,
         };
         let initialize_started = std::time::Instant::now();
         let (actual, expected) = if let Some(descriptor) = resource_descriptor {
@@ -201,7 +228,21 @@ impl ExternalAdapter {
         }
     }
 
-    fn arguments(request: &impl Serialize, context: &RequestContext) -> MusicResult<String> {
+    fn arguments(&self, request: &impl Serialize, context: &RequestContext) -> MusicResult<String> {
+        let configuration = self
+            .configuration
+            .read()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.configuration_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)?;
+        Self::encode_arguments(&configuration, request, context)
+    }
+    fn encode_arguments(
+        configuration: &serde_json::Map<String, serde_json::Value>,
+        request: &impl Serialize,
+        context: &RequestContext,
+    ) -> MusicResult<String> {
         if context.cancellation.is_cancelled() {
             return Err(ErrorCode::Cancelled.into());
         }
@@ -211,15 +252,19 @@ impl ExternalAdapter {
         {
             return Err(ErrorCode::DeadlineExceeded.into());
         }
-        serde_json::to_string(&serde_json::json!({
+        let mut arguments = serde_json::json!({
             "request": request,
             "session": context.session,
             "adapterGeneration": context.adapter_generation,
-        }))
-        .inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("adapter.arguments_encode", error);
-        })
-        .map_err(|_| ErrorCode::InvalidData.into())
+        });
+        if !configuration.is_empty() {
+            arguments["configuration"] = serde_json::Value::Object(configuration.clone());
+        }
+        serde_json::to_string(&arguments)
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.arguments_encode", error);
+            })
+            .map_err(|_| ErrorCode::InvalidData.into())
     }
 
     fn wire_resource(&self, wire: WireResource, operation: &str) -> MusicResult<PlaybackResource> {
@@ -271,6 +316,8 @@ impl ResourceComponent {
             services.descriptor.clone(),
             Some(services),
             Some(&descriptor),
+            None,
+            vec![],
         )
         .await?;
         Ok(Self {
@@ -294,7 +341,7 @@ impl super::provider::ResourceProvider for ResourceComponent {
                 .runtime
                 .invoke(
                     "music.resolve-resource",
-                    &ExternalAdapter::arguments(request, context)?,
+                    &ExternalAdapter::encode_arguments(&serde_json::Map::new(), request, context)?,
                     Some(context),
                 )
                 .await?;
@@ -312,7 +359,7 @@ impl super::provider::ResourceProvider for ResourceComponent {
             self.runtime
                 .invoke(
                     "music.search-resources",
-                    &ExternalAdapter::arguments(request, context)?,
+                    &ExternalAdapter::encode_arguments(&serde_json::Map::new(), request, context)?,
                     Some(context),
                 )
                 .await
@@ -347,7 +394,7 @@ impl MusicAdapter for ExternalAdapter {
             let wire: WireResource = self
                 .invoke(
                     "music.resolve-resource",
-                    &Self::arguments(request, context)?,
+                    &self.arguments(request, context)?,
                     Some(context),
                 )
                 .await?;
@@ -370,6 +417,29 @@ impl MusicAdapter for ExternalAdapter {
     fn descriptor(&self) -> &SourceDescriptor {
         &self.descriptor
     }
+    fn configure(&self, values: &serde_json::Map<String, serde_json::Value>) -> MusicResult<()> {
+        *self
+            .configuration
+            .write()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.configuration_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)? = values.clone();
+        Ok(())
+    }
+    fn settings(&self) -> Option<super::settings::AdapterSettingsDefinition> {
+        self.settings.clone()
+    }
+    fn connection_methods(&self) -> Vec<LoginMethod> {
+        self.connection_methods.clone()
+    }
+    fn connection<'a>(
+        &'a self,
+        request: &'a super::connection::ConnectionRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, super::connection::ConnectionOutcome> {
+        Box::pin(async move { self.connection_request(request, context).await })
+    }
     fn read_track<'a>(
         &'a self,
         reference: &'a EntityRef,
@@ -379,7 +449,7 @@ impl MusicAdapter for ExternalAdapter {
             context.check_reference(reference)?;
             self.invoke(
                 "music.read-track",
-                &Self::arguments(reference, context)?,
+                &self.arguments(reference, context)?,
                 Some(context),
             )
             .await
@@ -393,7 +463,7 @@ impl MusicAdapter for ExternalAdapter {
         Box::pin(async move {
             self.invoke(
                 "music.business",
-                &Self::arguments(request, context)?,
+                &self.arguments(request, context)?,
                 Some(context),
             )
             .await
@@ -409,7 +479,7 @@ impl MusicAdapter for ExternalAdapter {
             let page: Page<MvCandidate> = self
                 .invoke(
                     "music.search-mvs",
-                    &Self::arguments(request, context)?,
+                    &self.arguments(request, context)?,
                     Some(context),
                 )
                 .await?;
@@ -434,7 +504,7 @@ impl MusicAdapter for ExternalAdapter {
             let subject: LyricMatchSubject = self
                 .invoke(
                     "music.lyric-match",
-                    &Self::arguments(request, context)?,
+                    &self.arguments(request, context)?,
                     Some(context),
                 )
                 .await?;
@@ -452,7 +522,7 @@ impl MusicAdapter for ExternalAdapter {
             let wire: WireResource = self
                 .invoke(
                     "music.resolve-mv",
-                    &Self::arguments(request, context)?,
+                    &self.arguments(request, context)?,
                     Some(context),
                 )
                 .await?;
@@ -469,7 +539,7 @@ impl MusicAdapter for ExternalAdapter {
             let wire: WireResource = self
                 .invoke(
                     "music.resolve-playback",
-                    &Self::arguments(request, context)?,
+                    &self.arguments(request, context)?,
                     Some(context),
                 )
                 .await?;

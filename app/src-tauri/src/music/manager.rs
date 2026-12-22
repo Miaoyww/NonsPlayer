@@ -1,7 +1,7 @@
 //! Backend registry, admission budgets and revocable resource ownership.
 use super::{
-    account::SessionContext, adapter::*, identity::*, lyric::*, mv::*, resource::*, ErrorCode,
-    MusicResult,
+    account::SessionContext, adapter::*, connection::*, identity::*, lyric::*, mv::*, resource::*,
+    ErrorCode, MusicResult,
 };
 use std::{
     collections::BTreeMap,
@@ -73,6 +73,8 @@ pub struct AdapterManager {
     entries: Mutex<BTreeMap<SourceId, Arc<Entry>>>,
     loading: Mutex<BTreeMap<SourceId, AdapterStatus>>,
     resources: Mutex<BTreeMap<String, Weak<ResourceTicket>>>,
+    configuration: Mutex<BTreeMap<SourceId, serde_json::Map<String, serde_json::Value>>>,
+    preference_store: Mutex<Option<Arc<crate::storage::Store>>>,
     next_handle: AtomicU64,
 }
 /// This ownership token is backend-only. Access is never serialized or logged.
@@ -214,6 +216,97 @@ impl ResourceTicket {
 const PLAYBACK_TICKET_MAX_TTL_MS: u64 = 30 * 60 * 1000;
 
 impl AdapterManager {
+    pub(crate) fn attach_preference_store(&self, store: Arc<crate::storage::Store>) {
+        if let Ok(mut slot) = self.preference_store.lock().inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("music.preference_store_lock", error);
+        }) {
+            *slot = Some(store);
+        }
+    }
+    pub(crate) fn clear_configuration(&self, source: &SourceId) {
+        if let Ok(mut values) = self.configuration.lock().inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("music.clear_configuration_lock", error);
+        }) {
+            values.remove(source);
+        }
+    }
+    fn initial_configuration(
+        &self,
+        source: &SourceId,
+        settings: Option<&super::settings::AdapterSettingsDefinition>,
+    ) -> MusicResult<Option<serde_json::Map<String, serde_json::Value>>> {
+        if let Some(values) = self
+            .configuration
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("music.initial_configuration_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)?
+            .get(source)
+            .cloned()
+        {
+            return Ok(Some(values));
+        }
+        let (Some(settings), Some(store)) = (
+            settings.cloned(),
+            self.preference_store
+                .lock()
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn(
+                        "music.preference_store_access_lock",
+                        error,
+                    );
+                })
+                .map_err(|_| ErrorCode::Internal)?
+                .clone(),
+        ) else {
+            return Ok(None);
+        };
+        let values = match super::settings::stored_values(&store, source, settings.clone()) {
+            Ok(values) => values,
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("adapter.preferences_load", error);
+                super::settings::default_values(settings).map_err(|_| ErrorCode::InvalidData)?
+            }
+        };
+        self.configuration
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn(
+                    "music.initial_configuration_save_lock",
+                    error,
+                );
+            })
+            .map_err(|_| ErrorCode::Internal)?
+            .insert(source.clone(), values.clone());
+        Ok(Some(values))
+    }
+    pub fn configure(
+        &self,
+        source: &SourceId,
+        values: &serde_json::Map<String, serde_json::Value>,
+    ) -> MusicResult<()> {
+        let entry = self
+            .entries
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("music.configure_entries_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)?
+            .get(source)
+            .cloned();
+        if let Some(entry) = entry {
+            entry.adapter.configure(values)?;
+        }
+        self.configuration
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("music.configure_values_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)?
+            .insert(source.clone(), values.clone());
+        Ok(())
+    }
     pub fn cancel_login(&self, source: &SourceId, key: &str) -> MusicResult<()> {
         let entry = self.entry(source)?;
         entry
@@ -250,6 +343,8 @@ impl AdapterManager {
             .values()
             .map(|entry| AdapterStatus {
                 descriptor: entry.adapter.descriptor().clone(),
+                settings: entry.adapter.settings(),
+                connection_methods: entry.adapter.connection_methods(),
                 enabled: !entry.generation.load(Ordering::Acquire).is_multiple_of(2),
                 loading: false,
                 load_error: None,
@@ -266,8 +361,19 @@ impl AdapterManager {
         Ok(statuses)
     }
     /// Package metadata is visible before compilation, but grants no runtime capability.
-    pub(crate) fn begin_loading(&self, descriptor: SourceDescriptor) -> MusicResult<()> {
+    pub(crate) fn begin_loading_with_settings(
+        &self,
+        descriptor: SourceDescriptor,
+        settings: Option<super::settings::AdapterSettingsDefinition>,
+        connection_methods: Vec<LoginMethod>,
+    ) -> MusicResult<()> {
         descriptor.validate()?;
+        if let Some(settings) = &settings {
+            settings.validate()?;
+        }
+        if !LoginMethod::validate_all(&connection_methods) {
+            return Err(ErrorCode::InvalidData.into());
+        }
         self.loading
             .lock()
             .inspect_err(|error| {
@@ -278,6 +384,8 @@ impl AdapterManager {
                 descriptor.source.clone(),
                 AdapterStatus {
                     descriptor,
+                    settings,
+                    connection_methods,
                     enabled: false,
                     loading: true,
                     load_error: None,
@@ -301,6 +409,17 @@ impl AdapterManager {
         session: SessionProvider,
     ) -> MusicResult<()> {
         adapter.descriptor().validate()?;
+        if !adapter.connection_methods().is_empty()
+            && !adapter
+                .descriptor()
+                .capabilities
+                .contains(&Capability::Account)
+        {
+            return Err(ErrorCode::InvalidData.into());
+        }
+        if let Some(settings) = adapter.settings() {
+            super::settings::compile_definition(settings).map_err(|_| ErrorCode::InvalidData)?;
+        }
         let source = adapter.descriptor().source.clone();
         if self
             .providers
@@ -315,6 +434,10 @@ impl AdapterManager {
         }
         if (session)().source != source {
             return Err(ErrorCode::InvalidData.into());
+        }
+        let configured = self.initial_configuration(&source, adapter.settings().as_ref())?;
+        if let Some(values) = configured {
+            adapter.configure(&values)?;
         }
         let mut entries = self
             .entries
@@ -356,9 +479,24 @@ impl AdapterManager {
         session: SessionProvider,
     ) -> MusicResult<()> {
         adapter.descriptor().validate()?;
+        if !adapter.connection_methods().is_empty()
+            && !adapter
+                .descriptor()
+                .capabilities
+                .contains(&Capability::Account)
+        {
+            return Err(ErrorCode::InvalidData.into());
+        }
+        if let Some(settings) = adapter.settings() {
+            super::settings::compile_definition(settings).map_err(|_| ErrorCode::InvalidData)?;
+        }
         let source = adapter.descriptor().source.clone();
         if (session)().source != source {
             return Err(ErrorCode::InvalidData.into());
+        }
+        let configured = self.initial_configuration(&source, adapter.settings().as_ref())?;
+        if let Some(values) = configured {
+            adapter.configure(&values)?;
         }
         let entry = Arc::new(Entry {
             adapter,
@@ -769,6 +907,213 @@ impl AdapterManager {
             self.account_inner(source, request, accounts),
         )
         .await
+    }
+    pub async fn connection(
+        &self,
+        source: &SourceId,
+        request: &ConnectionRequest,
+        accounts: &Arc<super::accounts::AccountManager>,
+    ) -> MusicResult<ConnectionPresentation> {
+        let entry = self.entry(source)?;
+        let context = Self::context(&entry);
+        entry.check(&context)?;
+        let methods = entry.adapter.connection_methods();
+        if methods.is_empty() {
+            return Err(ErrorCode::Unsupported.into());
+        }
+        if let ConnectionRequest::Begin {
+            method: Some(method),
+        } = request
+        {
+            if !methods.iter().any(|candidate| &candidate.id == method) {
+                return Err(ErrorCode::Unsupported.into());
+            }
+        }
+        if let ConnectionRequest::Submit { values, .. } = request {
+            if values.len() > 16
+                || values.iter().any(|(key, value)| {
+                    key.is_empty()
+                        || key.len() > 64
+                        || !key
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                        || value.len() > 4096
+                })
+            {
+                return Err(ErrorCode::InvalidData.into());
+            }
+        }
+        if let ConnectionRequest::Submit { key, .. } | ConnectionRequest::Poll { key } = request {
+            let mut challenges = entry
+                .login_challenges
+                .lock()
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn(
+                        "music.connection_challenge_lock",
+                        error,
+                    );
+                })
+                .map_err(|_| ErrorCode::Internal)?;
+            challenges.retain(|key, (_, _, expires)| {
+                let valid = Instant::now() < *expires;
+                if !valid {
+                    entry.adapter.cancel_login(key);
+                }
+                valid
+            });
+            let (session, generation, _) = challenges.get(key).ok_or(ErrorCode::StaleContext)?;
+            if session != &context.session || *generation != context.adapter_generation {
+                return Err(ErrorCode::StaleContext.into());
+            }
+        }
+        let _permit = entry
+            .admit(&entry.accounts, &context, "music.connection_admission")
+            .await?;
+        let outcome = self
+            .run(
+                &entry,
+                &context,
+                entry.adapter.connection(request, &context),
+            )
+            .await?;
+        entry.check(&context)?;
+        outcome.presentation.validate()?;
+        if outcome
+            .credential
+            .as_ref()
+            .is_some_and(|(record, _)| record.avatar.validate_adapter().is_err())
+        {
+            return Err(ErrorCode::InvalidData.into());
+        }
+        let valid = match (request, &outcome.presentation) {
+            (ConnectionRequest::Begin { .. }, ConnectionPresentation::Challenge { .. })
+            | (ConnectionRequest::Begin { .. }, ConnectionPresentation::Form { .. }) => {
+                outcome.credential.is_none()
+            }
+            (
+                ConnectionRequest::Submit { .. } | ConnectionRequest::Poll { .. },
+                ConnectionPresentation::Challenge { .. },
+            )
+            | (
+                ConnectionRequest::Submit { .. } | ConnectionRequest::Poll { .. },
+                ConnectionPresentation::Form { .. },
+            ) => outcome.credential.is_none(),
+            (
+                ConnectionRequest::Submit { .. } | ConnectionRequest::Poll { .. },
+                ConnectionPresentation::Progress { code, .. },
+            ) => (*code == 803) == outcome.credential.is_some(),
+            _ => false,
+        };
+        if !valid {
+            return Err(ErrorCode::InvalidData.into());
+        }
+        if let (
+            ConnectionRequest::Submit { key: expected, .. }
+            | ConnectionRequest::Poll { key: expected },
+            Some(key),
+        ) = (
+            request,
+            match &outcome.presentation {
+                ConnectionPresentation::Challenge { key, .. }
+                | ConnectionPresentation::Form { key, .. } => Some(key),
+                ConnectionPresentation::Progress { .. } => None,
+            },
+        ) {
+            if expected != key {
+                entry.adapter.cancel_login(key);
+                return Err(ErrorCode::InvalidData.into());
+            }
+        }
+        if let Some(key) = match &outcome.presentation {
+            ConnectionPresentation::Challenge { key, .. }
+            | ConnectionPresentation::Form { key, .. } => Some(key),
+            ConnectionPresentation::Progress { .. } => None,
+        } {
+            let mut challenges = entry
+                .login_challenges
+                .lock()
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn(
+                        "music.connection_challenge_insert_lock",
+                        error,
+                    );
+                })
+                .map_err(|_| ErrorCode::Internal)?;
+            challenges.retain(|key, (_, _, expires)| {
+                let valid = Instant::now() < *expires;
+                if !valid {
+                    entry.adapter.cancel_login(key);
+                }
+                valid
+            });
+            if challenges.len() >= 4 && !challenges.contains_key(key) {
+                entry.adapter.cancel_login(key);
+                return Err(ErrorCode::RateLimited.into());
+            }
+            challenges.insert(
+                key.to_owned(),
+                (
+                    context.session.clone(),
+                    context.adapter_generation,
+                    Instant::now() + Duration::from_secs(180),
+                ),
+            );
+        }
+        if let Some((record, credential)) = outcome.credential {
+            let worker = accounts.clone();
+            let mutation_context = context.clone();
+            let connection_entry = entry.clone();
+            let login_key = match request {
+                ConnectionRequest::Submit { key, .. } | ConnectionRequest::Poll { key } => {
+                    Some(key.clone())
+                }
+                ConnectionRequest::Begin { .. } => None,
+            };
+            worker
+                .blocking(move |accounts| {
+                    let challenges = connection_entry
+                        .login_challenges
+                        .lock()
+                        .inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "music.connection_publication_check_lock",
+                                error,
+                            );
+                        })
+                        .map_err(|_| ErrorCode::Internal)?;
+                    if login_key
+                        .as_ref()
+                        .is_some_and(|key| !challenges.contains_key(key))
+                    {
+                        return Err(ErrorCode::Cancelled.into());
+                    }
+                    accounts.accept_context(&mutation_context, record, credential)
+                })
+                .await?;
+        }
+        if let ConnectionRequest::Submit { key, .. } | ConnectionRequest::Poll { key } = request {
+            if matches!(
+                outcome.presentation,
+                ConnectionPresentation::Progress {
+                    code: 803 | 800,
+                    ..
+                }
+            ) {
+                entry
+                    .login_challenges
+                    .lock()
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "music.connection_publication_cleanup_lock",
+                            error,
+                        );
+                    })
+                    .map_err(|_| ErrorCode::Internal)?
+                    .remove(key);
+                entry.adapter.cancel_login(key);
+            }
+        }
+        Ok(outcome.presentation)
     }
     async fn account_inner(
         &self,
@@ -1311,6 +1656,8 @@ impl AdapterManager {
 #[serde(rename_all = "camelCase")]
 pub struct AdapterStatus {
     pub descriptor: SourceDescriptor,
+    pub settings: Option<super::settings::AdapterSettingsDefinition>,
+    pub connection_methods: Vec<LoginMethod>,
     pub enabled: bool,
     pub loading: bool,
     pub load_error: Option<String>,
@@ -2502,6 +2849,200 @@ mod tests {
         provider.release.notify_one();
         assert_eq!(
             job.await.unwrap().unwrap_err().code,
+            ErrorCode::StaleContext
+        );
+    }
+
+    struct FormAdapter {
+        descriptor: SourceDescriptor,
+    }
+    impl MusicAdapter for FormAdapter {
+        fn descriptor(&self) -> &SourceDescriptor {
+            &self.descriptor
+        }
+        fn connection_methods(&self) -> Vec<LoginMethod> {
+            vec![LoginMethod {
+                id: "server".into(),
+                label: "连接服务器".into(),
+            }]
+        }
+        fn connection<'a>(
+            &'a self,
+            request: &'a ConnectionRequest,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, ConnectionOutcome> {
+            use super::super::account::{AccountRecord, AccountRef, OpaqueCredential};
+            Box::pin(async move {
+                match request {
+                    ConnectionRequest::Begin { .. } => Ok(ConnectionOutcome {
+                        presentation: ConnectionPresentation::Form {
+                            key: "server".into(),
+                            title: "连接服务器".into(),
+                            description: "填写服务器地址和账号".into(),
+                            submit_label: "连接".into(),
+                            fields: vec![
+                                ConnectionFormField {
+                                    id: "url".into(),
+                                    label: "服务器地址".into(),
+                                    kind: ConnectionFormFieldKind::Url,
+                                    required: true,
+                                    placeholder: String::new(),
+                                    options: vec![],
+                                },
+                                ConnectionFormField {
+                                    id: "password".into(),
+                                    label: "密码".into(),
+                                    kind: ConnectionFormFieldKind::Password,
+                                    required: true,
+                                    placeholder: String::new(),
+                                    options: vec![],
+                                },
+                            ],
+                        },
+                        credential: None,
+                    }),
+                    ConnectionRequest::Submit { values, .. }
+                        if values.get("url").map(String::as_str) == Some("http://nas:4533")
+                            && values.get("password").map(String::as_str) == Some("secret") =>
+                    {
+                        Ok(ConnectionOutcome {
+                            presentation: ConnectionPresentation::Progress {
+                                code: 803,
+                                message: "连接成功".into(),
+                            },
+                            credential: Some((
+                                AccountRecord {
+                                    reference: AccountRef {
+                                        source: source(),
+                                        id: OpaqueId::try_from("nas".to_owned())?,
+                                    },
+                                    display_name: "家庭 NAS".into(),
+                                    avatar: Default::default(),
+                                },
+                                OpaqueCredential::new(b"server-secret".to_vec())?,
+                            )),
+                        })
+                    }
+                    ConnectionRequest::Submit { .. } => Ok(ConnectionOutcome {
+                        presentation: ConnectionPresentation::Progress {
+                            code: 801,
+                            message: "连接信息不正确".into(),
+                        },
+                        credential: None,
+                    }),
+                    ConnectionRequest::Poll { .. } => Err(ErrorCode::Unsupported.into()),
+                }
+            })
+        }
+        fn read_track<'a>(
+            &'a self,
+            _: &'a EntityRef,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, MusicTrack> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+        fn resolve_playback<'a>(
+            &'a self,
+            _: &'a ResolveRequest,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, PlaybackResource> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+    }
+    #[tokio::test]
+    async fn connection_form_requires_submission_and_publishes_credentials() {
+        use super::super::accounts::{AccountManager, CredentialStore};
+        struct Secrets(std::sync::Mutex<BTreeMap<String, Vec<u8>>>);
+        impl CredentialStore for Secrets {
+            fn read(&self, key: &str) -> MusicResult<Option<Vec<u8>>> {
+                Ok(self.0.lock().unwrap().get(key).cloned())
+            }
+            fn write(&self, key: &str, data: &[u8]) -> MusicResult<()> {
+                self.0.lock().unwrap().insert(key.into(), data.to_vec());
+                Ok(())
+            }
+            fn delete(&self, key: &str) -> MusicResult<()> {
+                self.0.lock().unwrap().remove(key);
+                Ok(())
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            crate::storage::Store::open(&directory.path().join("accounts.sqlite3")).unwrap(),
+        );
+        let accounts = Arc::new(
+            AccountManager::new(
+                store,
+                Arc::new(Secrets(std::sync::Mutex::new(BTreeMap::new()))),
+            )
+            .unwrap(),
+        );
+        let mut descriptor = adapter(false).descriptor;
+        descriptor.capabilities.insert(Capability::Account);
+        let manager = Arc::new(AdapterManager::default());
+        let session_accounts = accounts.clone();
+        let session_source = source();
+        manager
+            .register(
+                Arc::new(FormAdapter { descriptor }),
+                Arc::new(move || session_accounts.session(&session_source)),
+            )
+            .unwrap();
+        accounts.bind(&manager);
+        let form = manager
+            .connection(
+                &source(),
+                &ConnectionRequest::Begin {
+                    method: Some("server".into()),
+                },
+                &accounts,
+            )
+            .await
+            .unwrap();
+        let ConnectionPresentation::Form { key, fields, .. } = form else {
+            panic!("expected a generated form");
+        };
+        assert_eq!(fields.len(), 2);
+        let values = BTreeMap::from([
+            ("url".into(), "http://nas:4533".into()),
+            ("password".into(), "secret".into()),
+        ]);
+        let result = manager
+            .connection(
+                &source(),
+                &ConnectionRequest::Submit {
+                    key: key.clone(),
+                    values,
+                },
+                &accounts,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            result,
+            ConnectionPresentation::Progress { code: 803, .. }
+        ));
+        assert_eq!(
+            accounts
+                .current_record(&source())
+                .unwrap()
+                .unwrap()
+                .display_name,
+            "家庭 NAS"
+        );
+        assert_eq!(
+            manager
+                .connection(
+                    &source(),
+                    &ConnectionRequest::Submit {
+                        key,
+                        values: BTreeMap::new(),
+                    },
+                    &accounts,
+                )
+                .await
+                .unwrap_err()
+                .code,
             ErrorCode::StaleContext
         );
     }

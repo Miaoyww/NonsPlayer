@@ -2,6 +2,7 @@
 pub mod account;
 pub mod adapter;
 pub mod business;
+pub mod connection;
 pub mod cover;
 pub mod identity;
 pub mod lyric;
@@ -10,6 +11,7 @@ pub mod mv;
 pub mod provider;
 pub mod queue;
 pub mod resource;
+pub mod settings;
 use serde::{Deserialize, Serialize};
 
 pub const CONTRACT_VERSION: u32 = 2;

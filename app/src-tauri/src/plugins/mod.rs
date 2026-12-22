@@ -6,7 +6,7 @@ mod clipboard;
 #[cfg(target_os = "android")]
 #[path = "android_clipboard.rs"]
 mod clipboard;
-mod configuration;
+pub(crate) mod configuration;
 mod database;
 mod diagnostics;
 mod files;

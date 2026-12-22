@@ -60,6 +60,21 @@ pub struct LoginMethod {
     pub id: String,
     pub label: String,
 }
+impl LoginMethod {
+    pub fn validate_all(methods: &[LoginMethod]) -> bool {
+        methods.len() <= 8
+            && methods.iter().enumerate().all(|(index, method)| {
+                !method.id.is_empty()
+                    && method.id.len() <= 32
+                    && method.id.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                    })
+                    && !method.label.trim().is_empty()
+                    && method.label.len() <= 128
+                    && methods[..index].iter().all(|other| other.id != method.id)
+            })
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
@@ -309,6 +324,24 @@ pub trait MusicAdapter: Send + Sync {
         })
     }
     fn cancel_login(&self, _key: &str) {}
+    /// Apply validated, non-secret adapter preferences before registration or after a live edit.
+    fn configure(&self, _values: &serde_json::Map<String, serde_json::Value>) -> MusicResult<()> {
+        Ok(())
+    }
+    fn settings(&self) -> Option<super::settings::AdapterSettingsDefinition> {
+        None
+    }
+    /// Methods rendered by the optional connection setup API; legacy login stays in `account`.
+    fn connection_methods(&self) -> Vec<LoginMethod> {
+        Vec::new()
+    }
+    fn connection<'a>(
+        &'a self,
+        _request: &'a super::connection::ConnectionRequest,
+        _context: &'a RequestContext,
+    ) -> AdapterFuture<'a, super::connection::ConnectionOutcome> {
+        Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+    }
     /// Release temporary backend sessions on disable/reload/shutdown.
     fn revoke(&self) {}
     fn descriptor(&self) -> &SourceDescriptor;

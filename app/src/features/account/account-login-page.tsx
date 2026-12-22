@@ -7,13 +7,16 @@ import { isTauri } from '@tauri-apps/api/core'
 import { ChevronRight, LogOut, PowerOff, QrCode, RefreshCw } from 'lucide-react'
 import { MusicPage, MusicPageHeader } from '@/components/music/music-page'
 import { ActionButton } from '@/components/music/action-button'
+import { Input } from '@/components/ui/input'
 import { musicClient } from '@/features/music/client'
+import type { ConnectionPresentation } from '@/features/music/types'
 import { sourcePreferences } from '@/features/music/source-preferences'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import { errorText } from '@/lib/player'
 import { AccountAvatar } from './account-avatar'
 import { useAccountAdapters, type AccountAdapter } from './use-account-adapters'
 const noLoginMethods: { id: string; label: string }[] = []
+type LoginForm = Extract<ConnectionPresentation, { type: 'form' }>['data']
 
 export function AdapterLoginCard({
   adapter,
@@ -23,15 +26,33 @@ export function AdapterLoginCard({
   onChanged: () => void
 }) {
   const { source, displayName } = adapter.descriptor
-  const methods = adapter.descriptor.loginMethods ?? noLoginMethods
+  const connectionMethods = adapter.connectionMethods ?? noLoginMethods
+  const useConnectionApi = connectionMethods.length > 0
+  const methods = useConnectionApi
+    ? connectionMethods
+    : (adapter.descriptor.loginMethods ?? noLoginMethods)
   const [method, setMethod] = useState(methods[0]?.id)
   const [qr, setQr] = useState<{ key: string; image: string }>()
+  const [form, setForm] = useState<LoginForm>()
+  const [formValues, setFormValues] = useState<Record<string, string>>({})
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const initialLogin = useRef(!adapter.current)
   const previousAccount = useRef(adapter.current?.reference.id)
   const generation = useRef(0)
   const intent = useRef<number | undefined>(undefined)
+  const acceptForm = useCallback((next: LoginForm) => {
+    setForm(next)
+    setQr(undefined)
+    setFormValues((previous) =>
+      Object.fromEntries(
+        next.fields.map((field) => [
+          field.id,
+          previous[field.id] || (field.kind === 'select' ? (field.options[0]?.value ?? '') : '')
+        ])
+      )
+    )
+  }, [])
   const challenge = useRef<string | undefined>(undefined)
   const cancel = useCallback(() => {
     const key = challenge.current
@@ -46,20 +67,27 @@ export function AdapterLoginCard({
     cancel()
     setBusy(true)
     setQr(undefined)
-    setMessage('正在生成二维码…')
+    setForm(undefined)
+    setMessage(useConnectionApi ? '正在准备连接…' : '正在生成二维码…')
     try {
       const nextIntent = hasPersonalPages(adapter.descriptor)
         ? await sourcePreferences.beginIntent()
         : undefined
       if (serial !== generation.current) return
       intent.current = nextIntent
-      const result = await musicClient.account(source, { operation: 'beginLogin', method })
-      if (result.type !== 'challenge') throw new Error('此来源暂未提供可展示的登录方式。')
+      const result = useConnectionApi
+        ? await musicClient.connection(source, { operation: 'begin', method })
+        : await musicClient.account(source, { operation: 'beginLogin', method })
+      if (result.type !== 'challenge' && result.type !== 'form')
+        throw new Error('此来源暂未提供可展示的登录方式。')
       if (serial === generation.current) {
         challenge.current = result.data.key
-        setQr(result.data)
+        if (result.type === 'challenge') setQr(result.data)
+        else acceptForm(result.data)
         setMessage(
-          `使用${methods.find((item) => item.id === method)?.label ?? displayName}，并确认登录。`
+          result.type === 'form'
+            ? ''
+            : `使用${methods.find((item) => item.id === method)?.label ?? displayName}，并确认登录。`
         )
       } else
         void musicClient.cancelLogin(source, result.data.key).catch((cause) => {
@@ -72,7 +100,7 @@ export function AdapterLoginCard({
     } finally {
       if (serial === generation.current) setBusy(false)
     }
-  }, [source, displayName, method, methods, cancel])
+  }, [source, displayName, method, methods, cancel, acceptForm, useConnectionApi])
 
   useEffect(() => {
     if (adapter.enabled && isTauri() && initialLogin.current) void generate()
@@ -89,7 +117,9 @@ export function AdapterLoginCard({
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
       try {
-        const result = await musicClient.account(source, { operation: 'pollLogin', key: qr.key })
+        const result = useConnectionApi
+          ? await musicClient.connection(source, { operation: 'poll', key: qr.key })
+          : await musicClient.account(source, { operation: 'pollLogin', key: qr.key })
         if (disposed || serial !== generation.current) return
         if (result.type !== 'progress') throw new Error('登录状态响应无效。')
         setMessage(result.data.message)
@@ -129,7 +159,59 @@ export function AdapterLoginCard({
       disposed = true
       clearTimeout(timer)
     }
-  }, [qr, adapter.enabled, source, onChanged])
+  }, [qr, adapter.enabled, source, onChanged, useConnectionApi])
+
+  const submit = useCallback(async () => {
+    if (!form || busy) return
+    const missing = form.fields.find((field) => field.required && !formValues[field.id]?.trim())
+    if (missing) {
+      setMessage(`请填写${missing.label}。`)
+      return
+    }
+    const serial = generation.current
+    setBusy(true)
+    setMessage('')
+    try {
+      const result = await musicClient.connection(source, {
+        operation: 'submit',
+        key: form.key,
+        values: formValues
+      })
+      if (serial !== generation.current) return
+      if (result.type === 'form') {
+        challenge.current = result.data.key
+        acceptForm(result.data)
+        setMessage(result.data.description)
+        return
+      }
+      if (result.type === 'challenge') {
+        challenge.current = result.data.key
+        setForm(undefined)
+        setQr(result.data)
+        setMessage('请完成二维码确认。')
+        return
+      }
+      if (result.type !== 'progress') throw new Error('登录状态响应无效。')
+      setMessage(result.data.message)
+      if (result.data.code !== 803) return
+      try {
+        if (hasPersonalPages(adapter.descriptor))
+          await sourcePreferences.use(source, intent.current!)
+      } catch (cause) {
+        reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
+        setMessage(`登录成功，切换来源失败：${errorText(cause)}`)
+      }
+      if (serial !== generation.current) return
+      challenge.current = undefined
+      setForm(undefined)
+      onChanged()
+    } catch (cause) {
+      reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
+      if (serial === generation.current) setMessage(errorText(cause))
+    } finally {
+      if (serial === generation.current) setBusy(false)
+    }
+  }, [form, formValues, busy, source, adapter.descriptor, onChanged, acceptForm])
 
   // An account change from the host ends any in-progress login state.
   useEffect(() => {
@@ -138,6 +220,7 @@ export function AdapterLoginCard({
     if (challenge.current) return
     generation.current++
     setQr(undefined)
+    setForm(undefined)
     setBusy(false)
     setMessage('')
   }, [adapter.current?.reference.id])
@@ -184,6 +267,7 @@ export function AdapterLoginCard({
                   generation.current++
                   cancel()
                   setQr(undefined)
+                  setForm(undefined)
                   setMessage('')
                   setMethod(item.id)
                 }}
@@ -193,21 +277,99 @@ export function AdapterLoginCard({
             ))}
           </div>
         )}
-        <div className="flex size-48 items-center justify-center rounded-3xl border border-border/70 bg-background p-2.5 shadow-sm">
-          {qr ? (
-            <img
-              src={qr.image}
-              width={160}
-              height={160}
-              alt={`${displayName}登录二维码`}
-              className="size-40 rounded-xl bg-white object-contain"
-            />
-          ) : (
-            <QrCode className="size-12 text-muted-foreground/40" aria-hidden="true" />
-          )}
-        </div>
+        {form ? (
+          <form
+            className="w-full max-w-sm space-y-4 text-left"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void submit()
+            }}
+          >
+            <div className="text-center">
+              <h3 className="text-base font-semibold">{form.title}</h3>
+              {form.description && (
+                <p className="mt-1 text-sm text-muted-foreground">{form.description}</p>
+              )}
+            </div>
+            {form.fields.map((field) => (
+              <label key={field.id} className="block space-y-1.5 text-sm">
+                <span>
+                  {field.label}
+                  {field.required && <span aria-hidden="true"> *</span>}
+                </span>
+                {field.kind === 'select' ? (
+                  <select
+                    className="h-9 w-full rounded-xl border border-input bg-input/30 px-3 text-sm"
+                    value={formValues[field.id] ?? ''}
+                    disabled={busy}
+                    required={field.required}
+                    onChange={(event) =>
+                      setFormValues((current) => ({
+                        ...current,
+                        [field.id]: event.target.value
+                      }))
+                    }
+                  >
+                    {field.options.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <Input
+                    type={
+                      field.kind === 'password' ? 'password' : field.kind === 'url' ? 'url' : 'text'
+                    }
+                    value={formValues[field.id] ?? ''}
+                    placeholder={field.placeholder}
+                    autoComplete={
+                      field.kind === 'password'
+                        ? 'current-password'
+                        : field.kind === 'url'
+                          ? 'url'
+                          : 'off'
+                    }
+                    disabled={busy}
+                    required={field.required}
+                    onChange={(event) =>
+                      setFormValues((current) => ({
+                        ...current,
+                        [field.id]: event.target.value
+                      }))
+                    }
+                  />
+                )}
+              </label>
+            ))}
+            <ActionButton
+              type="submit"
+              variant="outline"
+              className="w-full"
+              disabled={busy || !isTauri()}
+            >
+              {form.submitLabel}
+            </ActionButton>
+          </form>
+        ) : (
+          <div className="flex size-48 items-center justify-center rounded-3xl border border-border/70 bg-background p-2.5 shadow-sm">
+            {qr ? (
+              <img
+                src={qr.image}
+                width={160}
+                height={160}
+                alt={`${displayName}登录二维码`}
+                className="size-40 rounded-xl bg-white object-contain"
+              />
+            ) : (
+              <QrCode className="size-12 text-muted-foreground/40" aria-hidden="true" />
+            )}
+          </div>
+        )}
         <p role="status" className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-          {!isTauri() ? '请在桌面应用中登录。' : message || '生成二维码后扫码登录。'}
+          {!isTauri()
+            ? '请在桌面应用中登录。'
+            : message || (form ? '填写连接信息后继续。' : '生成二维码后扫码登录。')}
         </p>
       </div>
     </div>
@@ -228,8 +390,8 @@ export function AdapterLoginCard({
             variant="ghost"
             size="icon-sm"
             className="shrink-0 rounded-full"
-            aria-label={qr ? '刷新二维码' : '生成二维码'}
-            title={qr ? '刷新二维码' : '生成二维码'}
+            aria-label={qr || form ? '重新开始登录' : '开始登录'}
+            title={qr || form ? '重新开始登录' : '开始登录'}
             disabled={busy || !isTauri()}
             onClick={() => void generate()}
           >

@@ -1,7 +1,7 @@
 //! Host-owned music routing, lifecycle and accounts.
 pub use nons_music_adapter_sdk::{
-    account, adapter, business, identity, lyric, mv, provider, resource, ErrorCode, MusicError,
-    MusicResult, CONTRACT_VERSION,
+    account, adapter, business, connection, identity, lyric, mv, provider, resource, ErrorCode,
+    MusicError, MusicResult, CONTRACT_VERSION,
 };
 pub mod accounts;
 pub(crate) mod adapter_install;

@@ -214,6 +214,29 @@ async fn music_account(
     result
 }
 #[tauri::command]
+async fn music_connection(
+    source: crate::music::identity::SourceId,
+    request: crate::music::connection::ConnectionRequest,
+    backend: State<'_, Backend>,
+    plugins: State<'_, Arc<plugins::PluginManager>>,
+) -> crate::music::MusicResult<crate::music::connection::ConnectionPresentation> {
+    let accounts = backend
+        .music
+        .accounts
+        .as_ref()
+        .ok_or(crate::music::ErrorCode::Internal)?;
+    let before = accounts.session(&source);
+    let result = backend
+        .music
+        .adapters
+        .connection(&source, &request, accounts)
+        .await;
+    if accounts.session(&source) != before {
+        plugins.account_changed().await;
+    }
+    result
+}
+#[tauri::command]
 fn music_current_account(
     source: crate::music::identity::SourceId,
     backend: State<'_, Backend>,
@@ -1369,6 +1392,8 @@ pub fn run() {
             crate::music::settings::adapter_list,
             crate::music::settings::adapter_set_enabled,
             crate::music::settings::adapter_reload,
+            crate::music::settings::adapter_preferences_snapshot,
+            crate::music::settings::adapter_preferences_change,
             crate::music::adapter_install::adapter_package_preview,
             crate::music::adapter_install::adapter_install,
             crate::music::adapter_install::adapter_uninstall,
@@ -1388,6 +1413,7 @@ pub fn run() {
             music_queue_tracks,
             music_stored_tracks,
             music_account,
+            music_connection,
             music_accounts,
             music_current_account,
             music_select_account,

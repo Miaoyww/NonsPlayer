@@ -166,6 +166,28 @@ export interface SourceDescriptor {
   shareLinkTemplates?: Partial<Record<EntityKind, string>>
   capabilities: string[]
 }
+export interface AdapterSettingsDefinition {
+  version: number
+  fields: AdapterSettingField[]
+}
+export interface AdapterSettingField {
+  key: string
+  title: string
+  description: string
+  schema: Record<string, unknown>
+  default: unknown
+  apply: 'live' | 'reload'
+  group?: string | null
+  editor: AdapterSettingEditor
+}
+export interface AdapterSettingEditor {
+  kind: 'text' | 'textarea' | 'number' | 'slider' | 'switch' | 'select' | 'multiselect' | 'color'
+  min?: number | null
+  max?: number | null
+  step?: number | null
+  unit?: string | null
+  options: { label: string; value: unknown }[]
+}
 export interface MusicSourceClient {
   sources(): Promise<SourceDescriptor[]>
   getTrack(reference: EntityRef): Promise<MusicTrack>
@@ -187,8 +209,33 @@ export type AccountRequest =
   | { operation: 'beginLogin'; method?: string }
   | { operation: 'profile' | 'logout' }
   | { operation: 'pollLogin'; key: string }
+export type ConnectionRequest =
+  | { operation: 'begin'; method?: string }
+  | { operation: 'poll'; key: string }
+  | { operation: 'submit'; key: string; values: Record<string, string> }
+export type ConnectionFormField = {
+  id: string
+  label: string
+  kind: 'text' | 'password' | 'url' | 'select'
+  required: boolean
+  placeholder: string
+  options: { label: string; value: string }[]
+}
 export type AccountPresentation =
   | { type: 'challenge'; data: { key: string; image: string } }
   | { type: 'progress'; data: { code: number; message: string } }
   | { type: 'profile'; data: AccountRecord | null }
   | { type: 'logout'; data: LogoutReport }
+export type ConnectionPresentation =
+  | { type: 'challenge'; data: { key: string; image: string } }
+  | {
+      type: 'form'
+      data: {
+        key: string
+        title: string
+        description: string
+        submitLabel: string
+        fields: ConnectionFormField[]
+      }
+    }
+  | { type: 'progress'; data: { code: number; message: string } }

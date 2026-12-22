@@ -8,6 +8,7 @@ import { errorText, nativeCall } from '@/lib/player'
 
 export interface AccountAdapter {
   descriptor: SourceDescriptor
+  connectionMethods?: { id: string; label: string }[]
   enabled: boolean
   current: AccountRecord | null
 }
@@ -28,7 +29,10 @@ export function useAccountAdapters() {
       const statuses = await nativeCall<Omit<AccountAdapter, 'current'>[]>('adapter_list')
       const result = await Promise.all(
         statuses
-          .filter((item) => item.descriptor.capabilities.includes('account'))
+          .filter(
+            (item) =>
+              item.descriptor.capabilities.includes('account') || !!item.connectionMethods?.length
+          )
           .map(async (item) => ({
             ...item,
             current: await musicClient.currentAccount(item.descriptor.source)

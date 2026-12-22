@@ -10,7 +10,9 @@
 - 非敏感状态：按来源隔离，最多 16 个键，每值 8KiB、总量 64KiB；取消或代次变化拒绝交付／写入。
 - 标准能力：选定 WASI clocks、random、io 子集，不提供文件系统、进程、环境变量或原始 sockets。
 
-`Account` Component 的登录调用顺序为 `music.prepare-login`（返回 null）、`music.account/beginLogin`（返回完整挑战），两阶段共用 Store、账号上下文和外层期限；运行时不再给单次调用设 fuel 或期限配额。宿主不解释准备内容，准备失败时不展示占位二维码。
+旧 `Account` Component 的登录调用顺序为 `music.prepare-login`（返回 null）、`music.account/beginLogin`（返回完整挑战），两阶段共用 Store、账号上下文和外层期限；运行时不再给单次调用设 fuel 或期限配额。宿主不解释准备内容，准备失败时不展示占位二维码。
+
+声明 `connectionMethods` 的适配器通过 `music.connection` 接收 `begin / submit / poll`，返回表单、二维码挑战或进度；同一挑战的 Store 跨提交保留，完成后仍由 `credential-publish` 交付不透明凭据。适配器 Manifest 的 `settings` 声明非敏感生成式设置，宿主校验并修订保存；设置生效后，后续调用参数只在值非空时增加顶层 `configuration` 对象，旧调用参数不变。
 
 普通调用使用独立 Store；登录挑战最多 180 秒、4 个会话，占查询并发额度。完成、取消、到期、停用或重载释放 Store、连接与敏感状态。普通功能插件使用同一执行配置，不因适配器不同而不同。
 

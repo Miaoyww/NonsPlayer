@@ -16,6 +16,8 @@ struct ComponentPackage {
     version: Option<String>,
     descriptor: Option<SourceDescriptor>,
     resource_provider: Option<super::provider::ResourceProviderDescriptor>,
+    settings: Option<super::settings::AdapterSettingsDefinition>,
+    connection_methods: Vec<LoginMethod>,
     permissions: super::external::host::Permissions,
 }
 
@@ -67,13 +69,13 @@ pub(crate) fn prepare_components(
                 crate::infrastructure::diagnostics::warn("adapter.manifest_open", error);
             })
             .map_err(|_| "随包适配器描述缺失")?
-            .take(16385)
+            .take(65537)
             .read_to_end(&mut bytes)
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("adapter.manifest_read", error);
             })
             .map_err(|_| "随包适配器描述不可读")?;
-        if bytes.len() > 16384 {
+        if bytes.len() > 65536 {
             return Err("随包适配器描述过大".into());
         }
         let package: ComponentPackage = serde_json::from_slice(&bytes)
@@ -88,12 +90,33 @@ pub(crate) fn prepare_components(
             _ => Err(ErrorCode::InvalidData.into()),
         }
         .map_err(|e| e.to_string())?;
+        if let Some(settings) = &package.settings {
+            settings.validate().map_err(|e| e.to_string())?;
+        }
+        if !LoginMethod::validate_all(&package.connection_methods) {
+            return Err("随包适配器连接方式无效".into());
+        }
+        if !package.connection_methods.is_empty()
+            && !package
+                .descriptor
+                .as_ref()
+                .is_some_and(|descriptor| descriptor.capabilities.contains(&Capability::Account))
+        {
+            return Err("连接方式需要账号能力".into());
+        }
+        if package.settings.is_some() && package.resource_provider.is_some() {
+            return Err("音源适配器不支持设置声明".into());
+        }
         prepared.push(PreparedComponent { directory, package });
     }
     for item in &prepared {
         if let Some(descriptor) = &item.package.descriptor {
             adapters
-                .begin_loading(descriptor.clone())
+                .begin_loading_with_settings(
+                    descriptor.clone(),
+                    item.package.settings.clone(),
+                    item.package.connection_methods.clone(),
+                )
                 .map_err(|e| e.to_string())?;
         }
         if let Some(descriptor) = &item.package.resource_provider {
@@ -181,9 +204,11 @@ pub(crate) async fn load_components(
                 package.permissions,
                 descriptor,
             )?);
-            let adapter = super::external::ExternalAdapter::load_with_host(
+            let adapter = super::external::ExternalAdapter::load_with_host_configured(
                 &directory.join("adapter.component.wasm"),
                 services,
+                package.settings,
+                package.connection_methods,
             )
             .await
             .map_err(|e| format!("随包适配器 {} 加载失败：{}", source.as_str(), e))?;

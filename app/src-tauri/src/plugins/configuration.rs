@@ -221,7 +221,7 @@ impl Compiled {
             validators,
         })
     }
-    fn effective(
+    pub(crate) fn effective(
         &self,
         raw: &Map<String, Value>,
     ) -> (Map<String, Value>, BTreeMap<String, String>) {
@@ -243,6 +243,46 @@ impl Compiled {
             values.insert(field.key.clone(), value.clone());
         }
         (values, diagnostics)
+    }
+    pub(crate) fn apply(
+        &self,
+        raw: &mut Map<String, Value>,
+        patch: Option<&Map<String, Value>>,
+        reset: Option<&[String]>,
+    ) -> AppResult<()> {
+        if let Some(patch) = patch {
+            for (key, value) in patch {
+                let validator = self
+                    .validators
+                    .get(key)
+                    .ok_or_else(|| format!("未知配置键：{key}"))?;
+                validator
+                    .validate(value)
+                    .map_err(|error| format!("{key}：{error}"))?;
+                raw.insert(key.clone(), value.clone());
+            }
+            return Ok(());
+        }
+        if reset.is_none() {
+            raw.clear();
+        }
+        let keys = reset.map_or_else(
+            || {
+                self.definition
+                    .fields
+                    .iter()
+                    .map(|field| field.key.clone())
+                    .collect::<Vec<_>>()
+            },
+            |keys| keys.to_vec(),
+        );
+        for key in keys {
+            if !self.validators.contains_key(&key) {
+                return Err(format!("未知配置键：{key}"));
+            }
+            raw.remove(&key);
+        }
+        Ok(())
     }
 }
 fn check_refs(value: &Value) -> AppResult<()> {

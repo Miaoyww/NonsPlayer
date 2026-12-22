@@ -57,6 +57,32 @@ async fn external_loading_waits_for_compile_capacity_and_rejects_invalid_compone
         ErrorCode::InvalidData
     );
 }
+#[test]
+fn configuration_is_included_in_adapter_arguments_only_when_declared() {
+    let context = RequestContext {
+        session: SessionContext {
+            source: source(),
+            account: None,
+            generation: 3,
+        },
+        adapter_generation: 5,
+        deadline: None,
+        cancellation: Default::default(),
+    };
+    let empty = serde_json::Map::new();
+    let plain: serde_json::Value = serde_json::from_str(
+        &ExternalAdapter::encode_arguments(&empty, &"request", &context).unwrap(),
+    )
+    .unwrap();
+    assert!(plain.get("configuration").is_none());
+    let configuration =
+        serde_json::Map::from_iter([("serverLyrics".into(), serde_json::json!(true))]);
+    let configured: serde_json::Value = serde_json::from_str(
+        &ExternalAdapter::encode_arguments(&configuration, &"request", &context).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(configured["configuration"]["serverLyrics"], true);
+}
 fn reference(id: &str) -> EntityRef {
     EntityRef {
         source: source(),

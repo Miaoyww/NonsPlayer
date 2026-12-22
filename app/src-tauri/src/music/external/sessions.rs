@@ -162,7 +162,7 @@ impl ExternalAdapter {
                 // Each generic phase gets one invocation budget. The UI receives no
                 // challenge until creation finishes; both phases share the same deadline.
                 let preparation = runtime
-                    .call("music.prepare-login", &Self::arguments(request, context)?)
+                    .call("music.prepare-login", &self.arguments(request, context)?)
                     .await
                     .map_err(|error| {
                         log::error!(target: "nons::adapter", "login_preparation_failure reason={error}");
@@ -181,7 +181,7 @@ impl ExternalAdapter {
                     Reply::Error(error) => return Err(error),
                 }
                 let reply = runtime
-                    .call("music.account", &Self::arguments(request, context)?)
+                    .call("music.account", &self.arguments(request, context)?)
                     .await
                     .map_err(|error| {
                         log::error!(target: "nons::adapter", "runtime_failure reason={error}");
@@ -237,7 +237,7 @@ impl ExternalAdapter {
                     .map_err(|_| ErrorCode::StaleContext)?;
                 let mut runtime = slot.runtime.lock().await;
                 let reply = runtime
-                    .call("music.account", &Self::arguments(request, context)?)
+                    .call("music.account", &self.arguments(request, context)?)
                     .await
                     .map_err(|error| {
                         log::error!(target: "nons::adapter", "runtime_failure reason={error}");
@@ -287,7 +287,7 @@ impl ExternalAdapter {
                 let presentation = self
                     .invoke(
                         "music.account",
-                        &Self::arguments(request, context)?,
+                        &self.arguments(request, context)?,
                         Some(context),
                     )
                     .await?;
@@ -297,6 +297,136 @@ impl ExternalAdapter {
                 })
             }
             AccountRequest::Logout => Err(ErrorCode::Unsupported.into()),
+        }
+    }
+
+    pub(super) async fn connection_request(
+        &self,
+        request: &ConnectionRequest,
+        context: &RequestContext,
+    ) -> MusicResult<ConnectionOutcome> {
+        let services = self.services.clone().ok_or(ErrorCode::Unsupported)?;
+        match request {
+            ConnectionRequest::Begin { .. } => {
+                let expires = Instant::now() + Duration::from_secs(180);
+                let host = host::Context::new(services, context.clone(), true);
+                let mut runtime =
+                    Runtime::from_component(self.engine.clone(), &self.component, host.clone())
+                        .await
+                        .map_err(|error| {
+                            log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+                            ErrorCode::Internal
+                        })?;
+                let reply = runtime
+                    .call("music.connection", &self.arguments(request, context)?)
+                    .await
+                    .map_err(|error| {
+                        log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+                        ErrorCode::Internal
+                    })?;
+                let presentation =
+                    match serde_json::from_str::<Reply<ConnectionPresentation>>(&reply)
+                        .inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "adapter.connection_reply_decode",
+                                error,
+                            );
+                        })
+                        .map_err(|_| ErrorCode::InvalidData)?
+                    {
+                        Reply::Ok(value) => value,
+                        Reply::Error(error) => return Err(error),
+                    };
+                presentation.validate()?;
+                let key = match &presentation {
+                    ConnectionPresentation::Challenge { key, .. }
+                    | ConnectionPresentation::Form { key, .. } => key,
+                    ConnectionPresentation::Progress { .. } => {
+                        return Err(ErrorCode::InvalidData.into());
+                    }
+                };
+                if key.is_empty() || key.len() > 256 {
+                    return Err(ErrorCode::InvalidData.into());
+                }
+                self.sessions.insert(
+                    key.clone(),
+                    Slot {
+                        runtime: tokio::sync::Mutex::new(runtime),
+                        host,
+                        template: context.clone(),
+                        expires,
+                        closed: AtomicBool::new(false),
+                    },
+                )?;
+                Ok(ConnectionOutcome {
+                    presentation,
+                    credential: None,
+                })
+            }
+            ConnectionRequest::Submit { key, .. } | ConnectionRequest::Poll { key } => {
+                let slot = self.sessions.get(key)?;
+                if slot.closed.load(Ordering::Acquire) || Instant::now() >= slot.expires {
+                    self.sessions.cancel(key);
+                    return Err(ErrorCode::StaleContext.into());
+                }
+                slot.host
+                    .renew(context.clone())
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "adapter.connection_context_renew",
+                            error,
+                        );
+                    })
+                    .map_err(|_| ErrorCode::StaleContext)?;
+                let mut runtime = slot.runtime.lock().await;
+                let reply = runtime
+                    .call("music.connection", &self.arguments(request, context)?)
+                    .await
+                    .map_err(|error| {
+                        log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+                        ErrorCode::Internal
+                    })?;
+                let presentation =
+                    match serde_json::from_str::<Reply<ConnectionPresentation>>(&reply)
+                        .inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "adapter.connection_reply_decode",
+                                error,
+                            );
+                        })
+                        .map_err(|_| ErrorCode::InvalidData)?
+                    {
+                        Reply::Ok(value) => value,
+                        Reply::Error(error) => return Err(error),
+                    };
+                presentation.validate()?;
+                let credential = if matches!(
+                    presentation,
+                    ConnectionPresentation::Progress { code: 803, .. }
+                ) {
+                    let pending = slot.host.pending.lock().map_err(|error| {
+                        log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+                        ErrorCode::Internal
+                    })?;
+                    let (record, credential) = pending.as_ref().ok_or(ErrorCode::InvalidData)?;
+                    Some((
+                        record.clone(),
+                        crate::music::account::OpaqueCredential::new(credential.expose().to_vec())?,
+                    ))
+                } else {
+                    None
+                };
+                if matches!(
+                    presentation,
+                    ConnectionPresentation::Progress { code: 800, .. }
+                ) {
+                    self.sessions.cancel(key);
+                }
+                Ok(ConnectionOutcome {
+                    presentation,
+                    credential,
+                })
+            }
         }
     }
 }

@@ -4,7 +4,40 @@ use super::{
     manager::{AdapterManager, AdapterStatus},
 };
 use crate::{model::AppResult, storage::Store};
+pub use nons_music_adapter_sdk::settings::AdapterSettingsDefinition;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreferenceSnapshot {
+    pub values: Map<String, Value>,
+    pub revision: u64,
+    pub diagnostics: BTreeMap<String, String>,
+    pub pending_reload: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredPreferences {
+    revision: u64,
+    values: Map<String, Value>,
+}
+
+pub(crate) fn compile_definition(
+    settings: AdapterSettingsDefinition,
+) -> AppResult<crate::plugins::configuration::Compiled> {
+    let mut definition = serde_json::to_value(settings).map_err(|error| error.to_string())?;
+    definition
+        .as_object_mut()
+        .ok_or("适配器设置声明无效")?
+        .insert("page".into(), serde_json::json!({"mode": "generated"}));
+    let definition = serde_json::from_value(definition)
+        .map_err(|error| format!("适配器设置声明无效：{error}"))?;
+    crate::plugins::configuration::Compiled::compile(definition)
+}
 
 pub struct AdapterSettings {
     store: Arc<Store>,
@@ -43,6 +76,9 @@ impl AdapterSettings {
             adapters,
             mutation: Mutex::new(()),
         };
+        settings
+            .adapters
+            .attach_preference_store(settings.store.clone());
         for status in settings.list()? {
             if settings
                 .store
@@ -54,6 +90,13 @@ impl AdapterSettings {
                     .adapters
                     .set_enabled(&status.descriptor.source, false)
                     .map_err(|e| e.to_string())?;
+            }
+        }
+        for status in settings.list()? {
+            if status.settings.is_some() {
+                if let Err(error) = settings.restore_preferences(&status.descriptor.source) {
+                    crate::infrastructure::diagnostics::warn("adapter.preferences_startup", error);
+                }
             }
         }
         Ok(settings)
@@ -73,6 +116,94 @@ impl AdapterSettings {
         self.adapters
             .set_enabled(source, enabled)
             .map_err(|e| e.to_string())
+    }
+    fn preference_key(source: &SourceId) -> String {
+        format!("adapterPreferencesV1:{}", source.as_str())
+    }
+    fn compiled(
+        &self,
+        source: &SourceId,
+    ) -> AppResult<super::super::plugins::configuration::Compiled> {
+        let status = self
+            .list()?
+            .into_iter()
+            .find(|status| &status.descriptor.source == source)
+            .ok_or("音乐来源不存在")?;
+        let settings = status.settings.ok_or("适配器未声明设置")?;
+        compile_definition(settings)
+    }
+    fn stored(&self, source: &SourceId) -> AppResult<StoredPreferences> {
+        stored_preferences(&self.store, source)
+    }
+    fn snapshot_from(
+        &self,
+        compiled: &super::super::plugins::configuration::Compiled,
+        stored: &StoredPreferences,
+    ) -> PreferenceSnapshot {
+        let (values, diagnostics) = compiled.effective(&stored.values);
+        PreferenceSnapshot {
+            values,
+            revision: stored.revision,
+            diagnostics,
+            pending_reload: false,
+        }
+    }
+    fn restore_preferences(&self, source: &SourceId) -> AppResult<()> {
+        let compiled = self.compiled(source)?;
+        let stored = self.stored(source)?;
+        let snapshot = self.snapshot_from(&compiled, &stored);
+        self.adapters
+            .configure(source, &snapshot.values)
+            .map_err(|error| error.to_string())
+    }
+    pub fn preference_snapshot(&self, source: &SourceId) -> AppResult<PreferenceSnapshot> {
+        let compiled = self.compiled(source)?;
+        let stored = self.stored(source)?;
+        Ok(self.snapshot_from(&compiled, &stored))
+    }
+    pub fn change_preferences(
+        &self,
+        source: &SourceId,
+        revision: u64,
+        patch: Option<Map<String, Value>>,
+        reset: Option<Vec<String>>,
+    ) -> AppResult<PreferenceSnapshot> {
+        let _guard = self
+            .mutation
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.preferences_lock", error);
+            })
+            .map_err(|_| "适配器设置锁不可用")?;
+        let compiled = self.compiled(source)?;
+        let mut stored = self.stored(source)?;
+        if stored.revision != revision {
+            return Err("适配器设置已被其他页面修改，请刷新后重试".into());
+        }
+        if stored.revision >= 9_007_199_254_740_991 {
+            return Err("适配器设置修订号已耗尽".into());
+        }
+        compiled.apply(&mut stored.values, patch.as_ref(), reset.as_deref())?;
+        stored.revision += 1;
+        let text = serde_json::to_string(&stored).map_err(|error| error.to_string())?;
+        if text.len() > 64 * 1024 {
+            return Err("适配器设置超过 64KiB".into());
+        }
+        let snapshot = self.snapshot_from(&compiled, &stored);
+        let key = Self::preference_key(source);
+        let previous = self.store.setting(&key)?;
+        self.store.set_setting(&key, &text)?;
+        if let Err(error) = self.adapters.configure(source, &snapshot.values) {
+            let restored = match previous {
+                Some(value) => self.store.set_setting(&key, &value),
+                None => self.store.remove_setting(&key),
+            };
+            if let Err(restore) = restored {
+                crate::infrastructure::diagnostics::warn("adapter.preferences_rollback", restore);
+            }
+            return Err(error.to_string());
+        }
+        Ok(snapshot)
     }
     pub fn list(&self) -> AppResult<Vec<AdapterStatus>> {
         self.adapters.statuses().map_err(|e| e.to_string())
@@ -106,6 +237,35 @@ impl AdapterSettings {
         self.adapters.stamp(&source).map_err(|e| e.to_string())?;
         self.adapters.reload(&source).map_err(|e| e.to_string())
     }
+}
+
+fn stored_preferences(store: &Store, source: &SourceId) -> AppResult<StoredPreferences> {
+    match store.setting(&AdapterSettings::preference_key(source))? {
+        Some(value) => {
+            serde_json::from_str(&value).map_err(|error| format!("适配器设置损坏：{error}"))
+        }
+        None => Ok(StoredPreferences {
+            revision: 0,
+            values: Map::new(),
+        }),
+    }
+}
+
+pub(crate) fn stored_values(
+    store: &Store,
+    source: &SourceId,
+    definition: AdapterSettingsDefinition,
+) -> AppResult<Map<String, Value>> {
+    let compiled = compile_definition(definition)?;
+    let stored = stored_preferences(store, source)?;
+    Ok(compiled.effective(&stored.values).0)
+}
+
+pub(crate) fn default_values(
+    definition: AdapterSettingsDefinition,
+) -> AppResult<Map<String, Value>> {
+    let compiled = compile_definition(definition)?;
+    Ok(compiled.effective(&Map::new()).0)
 }
 
 #[tauri::command]
@@ -152,6 +312,37 @@ pub async fn adapter_reload(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn adapter_preferences_snapshot(
+    source: SourceId,
+    settings: tauri::State<'_, Arc<AdapterSettings>>,
+) -> AppResult<PreferenceSnapshot> {
+    settings.preference_snapshot(&source)
+}
+
+#[tauri::command]
+pub async fn adapter_preferences_change(
+    source: SourceId,
+    revision: u64,
+    patch: Option<Map<String, Value>>,
+    reset: Option<Vec<String>>,
+    settings: tauri::State<'_, Arc<AdapterSettings>>,
+    app: tauri::AppHandle,
+) -> AppResult<PreferenceSnapshot> {
+    let settings = settings.inner().clone();
+    let changed = source.clone();
+    let snapshot = tauri::async_runtime::spawn_blocking(move || {
+        settings.change_preferences(&source, revision, patch, reset)
+    })
+    .await
+    .inspect_err(|error| {
+        crate::infrastructure::diagnostics::warn("adapter.preferences_task_join", error);
+    })
+    .map_err(|_| "适配器设置任务失败")??;
+    notify(&app, &changed);
+    Ok(snapshot)
+}
+
 fn notify(app: &tauri::AppHandle, source: &SourceId) {
     use tauri::Emitter;
     let _ = (app.emit("adapters-changed", source)).inspect_err(|error| {
@@ -166,6 +357,11 @@ fn notify(app: &tauri::AppHandle, source: &SourceId) {
 mod tests {
     use super::*;
     use crate::music::account::SessionContext;
+    use nons_music_adapter_sdk::adapter::{AdapterFuture, MusicAdapter, RequestContext};
+    use nons_music_adapter_sdk::identity::{EntityRef, MusicTrack};
+    use nons_music_adapter_sdk::resource::{PlaybackResource, ResolveRequest};
+    use nons_music_adapter_sdk::{ErrorCode, MusicResult};
+    use serde_json::json;
     fn source() -> SourceId {
         SourceId::try_from("netease".to_owned()).unwrap()
     }
@@ -231,5 +427,161 @@ mod tests {
             .unwrap();
         assert!(settings.set_enabled(source(), false).is_err());
         assert!(settings.list().unwrap()[0].enabled);
+    }
+
+    struct PreferenceAdapter {
+        descriptor: nons_music_adapter_sdk::adapter::SourceDescriptor,
+        definition: AdapterSettingsDefinition,
+        configured: Mutex<Option<Map<String, Value>>>,
+    }
+    impl MusicAdapter for PreferenceAdapter {
+        fn descriptor(&self) -> &nons_music_adapter_sdk::adapter::SourceDescriptor {
+            &self.descriptor
+        }
+        fn settings(&self) -> Option<AdapterSettingsDefinition> {
+            Some(self.definition.clone())
+        }
+        fn configure(&self, values: &Map<String, Value>) -> MusicResult<()> {
+            *self.configured.lock().unwrap() = Some(values.clone());
+            Ok(())
+        }
+        fn read_track<'a>(
+            &'a self,
+            _: &'a EntityRef,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, MusicTrack> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+        fn resolve_playback<'a>(
+            &'a self,
+            _: &'a ResolveRequest,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, PlaybackResource> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+    }
+    fn preference_definition() -> AdapterSettingsDefinition {
+        serde_json::from_value(json!({
+            "version": 1,
+            "fields": [{
+                "key": "serverLyrics",
+                "title": "服务器歌词",
+                "description": "优先读取服务器提供的歌词",
+                "schema": {"type": "boolean"},
+                "default": false,
+                "apply": "live",
+                "editor": {"kind": "switch", "options": []}
+            }]
+        }))
+        .unwrap()
+    }
+    fn preference_manager(
+        definition: AdapterSettingsDefinition,
+    ) -> (Arc<AdapterManager>, Arc<PreferenceAdapter>) {
+        let source = source();
+        let adapter = Arc::new(PreferenceAdapter {
+            descriptor: nons_music_adapter_sdk::adapter::SourceDescriptor {
+                source: source.clone(),
+                display_name: "preference fixture".into(),
+                description: None,
+                platforms: Default::default(),
+                contract_version: nons_music_adapter_sdk::CONTRACT_VERSION,
+                login_methods: vec![],
+                share_link_templates: Default::default(),
+                capabilities: Default::default(),
+            },
+            definition,
+            configured: Mutex::new(None),
+        });
+        let manager = Arc::new(AdapterManager::default());
+        let session_source = source.clone();
+        manager
+            .register(
+                adapter.clone(),
+                Arc::new(move || SessionContext {
+                    source: session_source.clone(),
+                    account: None,
+                    generation: 0,
+                }),
+            )
+            .unwrap();
+        (manager, adapter)
+    }
+    #[test]
+    fn preferences_are_revisioned_applied_and_restored_without_secrets() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&directory.path().join("settings.sqlite3")).unwrap());
+        let definition = preference_definition();
+        let (manager, adapter) = preference_manager(definition.clone());
+        let settings = AdapterSettings::new(store.clone(), manager).unwrap();
+        let initial = settings.preference_snapshot(&source()).unwrap();
+        assert_eq!(initial.revision, 0);
+        assert_eq!(initial.values["serverLyrics"], json!(false));
+        assert_eq!(
+            adapter.configured.lock().unwrap().as_ref().unwrap()["serverLyrics"],
+            json!(false)
+        );
+        let mut patch = Map::new();
+        patch.insert("serverLyrics".into(), json!(true));
+        let changed = settings
+            .change_preferences(&source(), 0, Some(patch.clone()), None)
+            .unwrap();
+        assert_eq!(changed.revision, 1);
+        assert_eq!(changed.values["serverLyrics"], json!(true));
+        assert_eq!(
+            adapter.configured.lock().unwrap().as_ref().unwrap()["serverLyrics"],
+            json!(true)
+        );
+        assert!(settings
+            .change_preferences(&source(), 0, Some(patch.clone()), None)
+            .is_err());
+        let mut unknown = Map::new();
+        unknown.insert("password".into(), json!("not-a-setting"));
+        assert!(settings
+            .change_preferences(&source(), 1, Some(unknown), None)
+            .is_err());
+
+        let (restored_manager, restored_adapter) = preference_manager(definition.clone());
+        AdapterSettings::new(store.clone(), restored_manager).unwrap();
+        assert_eq!(
+            restored_adapter
+                .configured
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()["serverLyrics"],
+            json!(true)
+        );
+        let late_manager = Arc::new(AdapterManager::default());
+        AdapterSettings::new(store, late_manager.clone()).unwrap();
+        let late_adapter = Arc::new(PreferenceAdapter {
+            descriptor: nons_music_adapter_sdk::adapter::SourceDescriptor {
+                source: source(),
+                display_name: "late fixture".into(),
+                description: None,
+                platforms: Default::default(),
+                contract_version: nons_music_adapter_sdk::CONTRACT_VERSION,
+                login_methods: vec![],
+                share_link_templates: Default::default(),
+                capabilities: Default::default(),
+            },
+            definition,
+            configured: Mutex::new(None),
+        });
+        let session_source = source();
+        late_manager
+            .register(
+                late_adapter.clone(),
+                Arc::new(move || SessionContext {
+                    source: session_source.clone(),
+                    account: None,
+                    generation: 0,
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            late_adapter.configured.lock().unwrap().as_ref().unwrap()["serverLyrics"],
+            json!(true)
+        );
     }
 }

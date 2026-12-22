@@ -6,6 +6,8 @@ import type {
   AccountRecord,
   AccountRef,
   AccountRequest,
+  ConnectionPresentation,
+  ConnectionRequest,
   EntityRef,
   MusicReadRequest,
   MusicResponse,
@@ -37,6 +39,7 @@ export const musicClient: MusicSourceClient & {
   accounts(source: string): Promise<AccountRecord[]>
   currentAccount(source: string): Promise<AccountRecord | null>
   account(source: string, request: AccountRequest): Promise<AccountPresentation>
+  connection(source: string, request: ConnectionRequest): Promise<ConnectionPresentation>
   selectAccount(reference: AccountRef): Promise<void>
   cancelLogin(source: string, key: string): Promise<void>
   removeAccount(reference: AccountRef): Promise<void>
@@ -73,6 +76,12 @@ export const musicClient: MusicSourceClient & {
     const result = await nativeCall<AccountPresentation>('music_account', { source, request })
     if (request.operation === 'logout' || (result.type === 'progress' && result.data.code === 803))
       invalidateNativeCache(undefined, 'context', 'musicClient.account.logout')
+    return result
+  },
+  async connection(source, request) {
+    const result = await nativeCall<ConnectionPresentation>('music_connection', { source, request })
+    if (result.type === 'progress' && result.data.code === 803)
+      invalidateNativeCache(undefined, 'context', 'musicClient.connection.complete')
     return result
   },
   selectAccount: (reference) => nativeCall('music_select_account', { reference }),
