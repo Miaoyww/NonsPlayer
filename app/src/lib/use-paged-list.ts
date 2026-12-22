@@ -39,7 +39,13 @@ export function usePagedList<T, M = undefined>(
     error: undefined as string | undefined
   }
   const [view, setView] = useState(empty)
-  const request = useRef({ query, offset: 0, busy: false, more: true, reloadPages: 1 })
+  const request = useRef<{
+    query: typeof query | null
+    offset: number
+    busy: boolean
+    more: boolean
+    reloadPages: number
+  }>({ query: null, offset: 0, busy: false, more: true, reloadPages: 1 })
   const load = useCallback(
     async (pages = request.current.offset === 0 ? request.current.reloadPages : 1) => {
       const state = request.current
@@ -132,5 +138,14 @@ export function usePagedList<T, M = undefined>(
   }, [load, refreshKey])
   const current = view.query === query ? view : empty
   const { items, metadata, more, busy, error } = current
-  return { items, metadata, more, busy, error, loadMore, update }
+  return {
+    items,
+    metadata,
+    more,
+    busy,
+    error,
+    loadMore,
+    update,
+    settled: request.current.query === query
+  }
 }

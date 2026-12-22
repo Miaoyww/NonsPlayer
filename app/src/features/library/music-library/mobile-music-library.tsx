@@ -260,7 +260,7 @@ export default function MobileMusicLibrary({
   const listBusy = list.busy
   const hasProfile = !!profile
   useEffect(() => {
-    if (showingDetail || tab !== 'playlist') return
+    if (showingDetail || tab !== 'playlist' || !list.settled) return
     reportCollectionView({
       source: account?.source,
       profile: hasProfile,
@@ -281,6 +281,7 @@ export default function MobileMusicLibrary({
     list.error,
     list.items.length,
     list.more,
+    list.settled,
     listBusy,
     showingDetail,
     tab
