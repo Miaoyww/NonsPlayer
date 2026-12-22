@@ -20,6 +20,7 @@ import { FolderManager } from '@/features/local/folder-manager'
 import { ArtistSeparatorsDialog } from '@/features/local/artist-separators-dialog'
 import { OtherCacheSettings } from '@/features/settings/cache/other-cache-settings'
 import { SongCacheSettings } from '@/features/settings/cache/song-cache-settings'
+import { CacheLimitSlider } from '@/features/settings/cache/cache-limit-slider'
 import { CoverRebuildSettings } from '@/features/local/cover-rebuild-settings'
 
 interface CacheOptions {
@@ -33,7 +34,7 @@ interface CacheStatus {
 }
 export function LocalCachePage() {
   const [status, setStatus] = useState<CacheStatus>()
-  const [limit, setLimit] = useState('64')
+  const [limit, setLimit] = useState(64)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [notice, setNotice] = useState<string>()
@@ -44,7 +45,7 @@ export function LocalCachePage() {
     if (!desktop) return
     const value = await nativeCall<CacheStatus>('local_cache_status')
     setStatus(value)
-    setLimit(String(value.options.maxMb))
+    setLimit(value.options.maxMb)
   }
   useEffect(() => {
     if (!desktop) return
@@ -53,7 +54,7 @@ export function LocalCachePage() {
       .then((value) => {
         if (!disposed) {
           setStatus(value)
-          setLimit(String(value.options.maxMb))
+          setLimit(value.options.maxMb)
         }
       })
       .catch((cause) => {
@@ -78,6 +79,9 @@ export function LocalCachePage() {
       reportCaughtError('app/src/features/settings/pages/local-cache.tsx', cause)
 
       setError(errorText(cause))
+      await reload().catch((reloadCause) => {
+        reportCaughtError('app/src/features/settings/pages/local-cache.tsx', reloadCause)
+      })
     } finally {
       setBusy(false)
     }
@@ -189,43 +193,22 @@ export function LocalCachePage() {
         <SettingsCard
           searchId="cache-limit"
           title="歌词缓存大小上限"
-          description="范围 1–4096 MB，超出时清理最久未使用的歌词。"
+          description="范围 1–10240 MB（10 GB），超出时清理最久未使用的歌词。"
         >
-          <form
-            className="flex items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault()
-              const maxMb = Number(limit)
-              if (!Number.isInteger(maxMb) || maxMb < 1 || maxMb > 4096) {
-                setError('请输入 1–4096 之间的整数容量。')
-                return
-              }
+          <CacheLimitSlider
+            label="歌词缓存大小上限"
+            min={1}
+            max={10240}
+            disabled={disabled}
+            value={limit}
+            onCommit={(maxMb) => {
+              setLimit(maxMb)
               void perform(
                 () => nativeCall('set_local_cache_options', { options: { ...options, maxMb } }),
                 '歌词缓存上限已保存。'
               )
             }}
-          >
-            <input
-              type="number"
-              min={1}
-              max={4096}
-              step={1}
-              aria-label="歌词缓存大小上限（MB）"
-              className="music-input w-24"
-              disabled={disabled}
-              value={limit}
-              onChange={(event) => setLimit(event.target.value)}
-            />
-            <span className="text-sm text-muted-foreground">MB</span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={disabled || Number(limit) === options?.maxMb}
-            >
-              保存
-            </Button>
-          </form>
+          />
         </SettingsCard>
         <SettingsCard
           searchId="cache-cleanup"

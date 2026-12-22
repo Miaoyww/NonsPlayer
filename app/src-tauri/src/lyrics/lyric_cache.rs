@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
 const DEFAULT_MAX_MB: u64 = 128;
-const MAX_MB: u64 = 4096;
+const MAX_MB: u64 = 10 * 1024;
 const SETTING: &str = "localCache";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -173,7 +173,7 @@ impl LyricCache {
 
     pub fn configure(&self, options: CacheOptions) -> AppResult<()> {
         if !(1..=MAX_MB).contains(&options.max_mb) {
-            return Err("歌词缓存上限须为 1–4096 MB".into());
+            return Err(format!("歌词缓存上限须为 1–{MAX_MB} MB"));
         }
         let mut state = self
             .state
@@ -399,6 +399,6 @@ mod tests {
                 max_mb: 0,
             })
             .unwrap_err();
-        assert!(error.contains("1–4096"));
+        assert!(error.contains("1–10240"));
     }
 }

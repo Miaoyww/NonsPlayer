@@ -7,6 +7,7 @@ import { reportCaughtError } from '@/lib/diagnostics'
 import { isTauri } from '@tauri-apps/api/core'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { CacheLimitSlider } from '@/features/settings/cache/cache-limit-slider'
 
 interface SongCacheOptions {
   enabled: boolean
@@ -21,7 +22,7 @@ interface SongCacheStatus {
 
 export function SongCacheSettings() {
   const [status, setStatus] = useState<SongCacheStatus>()
-  const [limit, setLimit] = useState('1536')
+  const [limit, setLimit] = useState(4096)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [notice, setNotice] = useState<string>()
@@ -31,7 +32,7 @@ export function SongCacheSettings() {
     if (!desktop) return
     const value = await nativeCall<SongCacheStatus>('song_cache_status')
     setStatus(value)
-    setLimit(String(value.options.maxMb))
+    setLimit(value.options.maxMb)
   }
 
   useEffect(() => {
@@ -41,7 +42,7 @@ export function SongCacheSettings() {
       .then((value) => {
         if (!disposed) {
           setStatus(value)
-          setLimit(String(value.options.maxMb))
+          setLimit(value.options.maxMb)
         }
       })
       .catch((cause) => {
@@ -65,6 +66,9 @@ export function SongCacheSettings() {
     } catch (cause) {
       reportCaughtError('app/src/features/settings/cache/song-cache-settings.tsx', cause)
       setError(errorText(cause))
+      await reload().catch((reloadCause) => {
+        reportCaughtError('app/src/features/settings/cache/song-cache-settings.tsx', reloadCause)
+      })
     } finally {
       setBusy(false)
     }
@@ -98,43 +102,21 @@ export function SongCacheSettings() {
       <SettingsCard
         searchId="song-cache-limit"
         title="歌曲缓存大小上限"
-        description="范围 256–8192 MB，默认 1536 MB；超出时清理最久未使用的歌曲。"
+        description="范围 256–10240 MB（10 GB），默认 4096 MB；超出时清理最久未使用的歌曲。"
       >
-        <form
-          className="flex items-center gap-2"
-          onSubmit={(event) => {
-            event.preventDefault()
-            const maxMb = Number(limit)
-            if (!Number.isInteger(maxMb) || maxMb < 256 || maxMb > 8192) {
-              setError('请输入 256–8192 之间的整数容量。')
-              return
-            }
-            void perform(
-              () => nativeCall('set_song_cache_options', { options: { ...options, maxMb } }),
-              '歌曲缓存上限已保存。'
+        <CacheLimitSlider
+          label="歌曲缓存大小上限"
+          min={256}
+          max={10240}
+          disabled={disabled}
+          value={limit}
+          onCommit={(maxMb) => {
+            setLimit(maxMb)
+            void perform(() =>
+              nativeCall('set_song_cache_options', { options: { ...options, maxMb } })
             )
           }}
-        >
-          <input
-            type="number"
-            min={256}
-            max={8192}
-            step={1}
-            aria-label="歌曲缓存大小上限（MB）"
-            className="music-input w-24"
-            disabled={disabled}
-            value={limit}
-            onChange={(event) => setLimit(event.target.value)}
-          />
-          <span className="text-sm text-muted-foreground">MB</span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={disabled || Number(limit) === options?.maxMb}
-          >
-            保存
-          </Button>
-        </form>
+        />
       </SettingsCard>
       <SettingsCard
         searchId="song-cache-cleanup"
