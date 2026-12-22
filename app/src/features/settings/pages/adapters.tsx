@@ -7,8 +7,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { Blocks, RotateCw, Settings2, Trash2 } from 'lucide-react'
-import githubIcon from '@/assets/icons/github.svg'
+import { Blocks, ExternalLink, RotateCw, Settings2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -528,10 +527,6 @@ export function AdaptersPage() {
           {filtered.map((row) => {
             const { enabled, loading: pending, loadError } = row
             const installed = installedPackages.find((item) => item.id === row.id)
-            const authors = installed?.authors
-              ?.map((author) => author.name.trim())
-              .filter(Boolean)
-              .join('、')
             const githubLink = installed?.authors?.find((author) =>
               author.link ? /^https:\/\/github\.com\//i.test(author.link) : false
             )?.link
@@ -551,19 +546,48 @@ export function AdaptersPage() {
                               : '已停用'}
                       </span>
                     </div>
-                    <p className="mt-1 break-words text-xs text-muted-foreground">
-                      {row.id}
-                      {row.platforms.length
-                        ? ` · 支持平台：${row.platforms
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                      <span className="break-all">{row.id}</span>
+                      {installed && (
+                        <span className="tabular-nums">
+                          · v{installed.version}
+                          {installed.authorized ? '' : ' · 待授权'}
+                        </span>
+                      )}
+                      {githubLink && (
+                        <Button
+                          variant="link"
+                          size="xs"
+                          className="h-auto gap-1 p-0 text-xs"
+                          aria-label={`打开${row.name}的代码仓库`}
+                          title={githubLink}
+                          onClick={() =>
+                            void openUrl(githubLink).catch((cause) =>
+                              reportCaughtError(
+                                'app/src/features/settings/pages/adapters.tsx',
+                                cause
+                              )
+                            )
+                          }
+                        >
+                          <ExternalLink aria-hidden="true" />
+                          代码仓库
+                        </Button>
+                      )}
+                      {row.platforms.length > 0 && (
+                        <span>
+                          · 支持平台：
+                          {row.platforms
                             .map((platform) =>
                               sourceLabel(
                                 platform,
                                 adapters.map((item) => item.descriptor)
                               )
                             )
-                            .join('、')}`
-                        : ''}
-                    </p>
+                            .join('、')}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     {row.settings && !row.provider && (
@@ -619,49 +643,15 @@ export function AdaptersPage() {
                     {row.description}
                   </p>
                 )}
-                <div className="mt-3 flex items-end justify-between gap-3">
-                  <div className="flex flex-wrap gap-1.5" aria-label="支持的能力">
-                    {row.capabilities.map((capability) => (
-                      <span
-                        key={capability}
-                        className="rounded-md bg-muted/60 px-2 py-1 text-xs text-muted-foreground"
-                      >
-                        {capabilityLabels[capability] ?? capability}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="ml-auto flex shrink-0 items-center gap-2">
-                    {installed && (
-                      <span className="text-xs text-muted-foreground">
-                        v{installed.version}
-                        {installed.authorized ? '' : ' · 待授权'}
-                      </span>
-                    )}
-                    {authors && <span className="text-xs text-muted-foreground">{authors}</span>}
-                    {githubLink && (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="rounded-lg text-muted-foreground"
-                        aria-label={`打开${authors || row.name}的 GitHub`}
-                        title={githubLink}
-                        onClick={() =>
-                          void openUrl(githubLink).catch((cause) =>
-                            reportCaughtError('app/src/features/settings/pages/adapters.tsx', cause)
-                          )
-                        }
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="size-4 shrink-0 bg-current"
-                          style={{
-                            mask: `url("${githubIcon}") center / contain no-repeat`,
-                            WebkitMask: `url("${githubIcon}") center / contain no-repeat`
-                          }}
-                        />
-                      </Button>
-                    )}
-                  </div>
+                <div className="mt-3 flex flex-wrap gap-1.5" aria-label="支持的能力">
+                  {row.capabilities.map((capability) => (
+                    <span
+                      key={capability}
+                      className="rounded-md bg-muted/60 px-2 py-1 text-xs text-muted-foreground"
+                    >
+                      {capabilityLabels[capability] ?? capability}
+                    </span>
+                  ))}
                 </div>
                 {pending && (
                   <p role="status" className="mt-2 text-xs text-muted-foreground">
