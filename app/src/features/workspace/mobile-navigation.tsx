@@ -11,6 +11,7 @@ export function MobileNavigation({ visible = true }: { visible?: boolean }) {
       className="mobile-navigation"
       ariaLabel="音乐导航"
       visible={visible && !keyboardOpen}
+      centerY={railMode}
       hiddenX={railMode ? -24 : 0}
       hiddenY={railMode ? 0 : 24}
       hiddenScale={0.88}

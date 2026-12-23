@@ -252,6 +252,7 @@
 :root[data-platform='android'] .persistent-playback[data-mobile-expanded] {
   left: calc(50% + (var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px)) / 2);
   width: calc(100% - 32px - var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px));
+  max-width: 440px;
 }
 :root[data-platform='android'] .music-page {
   margin-top: 0;
@@ -1161,20 +1162,24 @@
 }
 :root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
   .mobile-navigation {
-  top: calc(8px + var(--nons-safe-area-top, env(safe-area-inset-top)));
-  bottom: calc(8px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+  position: fixed;
+  top: 50%;
+  bottom: auto;
   left: calc(8px + var(--nons-safe-area-left, env(safe-area-inset-left)));
   right: auto;
   width: var(--android-landscape-rail-width);
   height: fit-content;
   max-height: calc(
-    100% - var(--nons-safe-area-top, env(safe-area-inset-top)) -
-      var(--nons-safe-area-bottom, env(safe-area-inset-bottom)) - 16px
+    100dvh -
+      max(
+        var(--nons-safe-area-top, env(safe-area-inset-top)),
+        var(--nons-safe-area-bottom, env(safe-area-inset-bottom))
+      ) *
+      2 - 16px
   );
   max-width: none;
   min-height: 0;
-  margin-block: auto;
-  margin-inline: 0;
+  margin: 0;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
@@ -1228,18 +1233,13 @@
   --music-page-inline: 24px;
   padding-left: var(--music-page-inline);
 }
-/* Tablet / unfolded foldable landscape: keep bottom navigation bar centered and full-width pager. */
-:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='false']
-  .mobile-navigation {
-  max-width: 480px;
-  bottom: calc(8px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
-}
+/* Tablet / unfolded foldable landscape: keep native bottom navigation + playback capsule architecture and full-width pager. */
 :root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='false']
   .tab-pager
   .music-page {
   --music-page-inline: 24px;
 }
-:root[data-platform='android'][data-orientation='landscape']
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
   .persistent-playback[data-mobile-expanded] {
   bottom: calc(8px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
   width: min(
@@ -1264,12 +1264,12 @@
     50% + (var(--android-landscape-rail-offset) - var(--nons-safe-area-right, 0px)) / 2
   ) !important;
 }
-:root[data-platform='android'][data-orientation='landscape']
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
   .persistent-playback[data-mobile-expanded]
   .persistent-playback-surface {
   height: 44px;
 }
-:root[data-platform='android'][data-orientation='landscape']
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
   .persistent-playback[data-mobile-expanded]
   .mobile-playback-cover {
   width: 40px;

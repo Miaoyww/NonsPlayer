@@ -127,12 +127,14 @@ test('mobile-navigation hides on keyboardOpen and uses left slide-out in landsca
 
   const portrait = exports.MobileNavigation({ visible: true })
   assert.equal(portrait.props.visible, true)
+  assert.equal(portrait.props.centerY, false)
   assert.equal(portrait.props.hiddenX, 0)
   assert.equal(portrait.props.hiddenY, 24)
 
   viewport = { orientation: 'landscape', keyboardOpen: false, landscapeCompact: true }
   const landscape = exports.MobileNavigation({ visible: true })
   assert.equal(landscape.props.visible, true)
+  assert.equal(landscape.props.centerY, true)
   assert.equal(landscape.props.hiddenX, -24)
   assert.equal(landscape.props.hiddenY, 0)
   assert.equal(landscape.props.dataSwipeIgnore, true)
@@ -140,6 +142,7 @@ test('mobile-navigation hides on keyboardOpen and uses left slide-out in landsca
   viewport = { orientation: 'landscape', keyboardOpen: false, landscapeCompact: false }
   const tabletLandscape = exports.MobileNavigation({ visible: true })
   assert.equal(tabletLandscape.props.visible, true)
+  assert.equal(tabletLandscape.props.centerY, false)
   assert.equal(tabletLandscape.props.hiddenX, 0)
   assert.equal(tabletLandscape.props.hiddenY, 24)
   assert.equal(tabletLandscape.props.dataSwipeIgnore, false)

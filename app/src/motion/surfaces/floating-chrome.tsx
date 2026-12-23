@@ -11,6 +11,7 @@ export interface FloatingChromeSurfaceProps {
   hiddenY?: number
   hiddenScale?: number
   centerX?: boolean
+  centerY?: boolean
   dataSwipeIgnore?: boolean
   className?: string
   style?: CSSProperties
@@ -31,6 +32,7 @@ export function FloatingChromeSurface({
   hiddenY = 24,
   hiddenScale = 0.9,
   centerX = false,
+  centerY = false,
   dataSwipeIgnore = false,
   className,
   style,
@@ -40,8 +42,11 @@ export function FloatingChromeSurface({
 }: FloatingChromeSurfaceProps) {
   const { mode, tokens } = useMotionPolicy()
   const baseX = centerX ? '-50%' : 0
+  const baseY = centerY ? '-50%' : offsetY
   const hiddenTargetX =
     mode === 'off' ? baseX : centerX ? baseX : hiddenX
+  const hiddenTargetY =
+    mode === 'off' ? baseY : centerY ? baseY : hiddenY
   const Element = as === 'nav' ? motion.nav : as === 'footer' ? motion.footer : motion.div
   return (
     <Element
@@ -54,10 +59,10 @@ export function FloatingChromeSurface({
       initial={false}
       animate={
         visible
-          ? { x: baseX, y: offsetY, scale: 1, opacity: 1 }
+          ? { x: baseX, y: baseY, scale: 1, opacity: 1 }
           : {
               x: hiddenTargetX,
-              y: mode === 'off' ? offsetY : hiddenY,
+              y: hiddenTargetY,
               scale: mode === 'off' ? 1 : hiddenScale,
               opacity: 0
             }
