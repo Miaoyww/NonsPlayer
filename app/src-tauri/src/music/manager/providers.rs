@@ -343,7 +343,10 @@ impl AdapterManager {
         future: impl Future<Output = MusicResult<T>>,
     ) -> MusicResult<T> {
         tokio::pin!(future);
-        let mut checks = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_millis(10), Duration::from_millis(10));
+        let mut checks = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_millis(10),
+            Duration::from_millis(10),
+        );
         loop {
             entry.check(context)?;
             if let Some((owner, scope)) = origin {

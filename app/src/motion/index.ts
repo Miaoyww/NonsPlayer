@@ -36,16 +36,10 @@ export {
 } from './gesture/math'
 export { GestureArena, globalGestureArena, type GestureOwnerId } from './gesture/arena'
 export { useGesture, type UseGestureOptions } from './gesture/use-gesture'
-export {
-  createProgressChannel,
-  type ProgressChannel
-} from './surfaces/progress-channel'
+export { createProgressChannel, type ProgressChannel } from './surfaces/progress-channel'
 export {
   DismissibleSheetSurface,
   type DismissibleSheetSurfaceProps
 } from './surfaces/dismissible-sheet'
 export { DrawerSurface, type DrawerSurfaceProps } from './surfaces/drawer'
-export {
-  FloatingChromeSurface,
-  type FloatingChromeSurfaceProps
-} from './surfaces/floating-chrome'
+export { FloatingChromeSurface, type FloatingChromeSurfaceProps } from './surfaces/floating-chrome'

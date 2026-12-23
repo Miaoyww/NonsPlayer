@@ -34,8 +34,7 @@ export function GlobalSettingsScrim() {
     const syncPointerEvents = (drawerProgress: number) => {
       const node = ref.current
       if (!node) return
-      node.style.pointerEvents =
-        drawerProgress > 0.001 && !subpageRef.current ? 'auto' : 'none'
+      node.style.pointerEvents = drawerProgress > 0.001 && !subpageRef.current ? 'auto' : 'none'
     }
     if (isSettingsSubpage) {
       syncPointerEvents(0)

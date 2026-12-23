@@ -62,10 +62,24 @@ test('unresolved startup source renders the actual library shell instead of the 
     './page-error-boundary': { PageErrorBoundary: ({ children }) => children },
     '@/motion': {
       useMotionMode: () => 'full',
-      useMotionPolicy: () => ({ mode: 'full', tokens: { noticeTransition: { duration: 0 }, islandSpring: { duration: 0 } } }),
+      useMotionPolicy: () => ({
+        mode: 'full',
+        tokens: { noticeTransition: { duration: 0 }, islandSpring: { duration: 0 } }
+      }),
       pagePushTransition: () => ({ duration: 0 }),
       MOTION_EASE: { push: [0.22, 1, 0.36, 1], pop: [0.25, 0.9, 0.3, 1] },
-      SURFACE_Z: { pager: 0, pagerScrim: 5, pageBase: 10, pageExit: 20, floatingChrome: 40, drawerBackdrop: 50, drawer: 55, fullscreenPlayer: 60, dialog: 80, toast: 100 },
+      SURFACE_Z: {
+        pager: 0,
+        pagerScrim: 5,
+        pageBase: 10,
+        pageExit: 20,
+        floatingChrome: 40,
+        drawerBackdrop: 50,
+        drawer: 55,
+        fullscreenPlayer: 60,
+        dialog: 80,
+        toast: 100
+      },
       useOverlayLayer() {},
       useGesture() {},
       globalOverlayStack: { dismissTop: () => false },

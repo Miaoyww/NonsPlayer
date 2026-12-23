@@ -390,13 +390,10 @@ impl Downloads {
             if matches!(task.state, DownloadState::Waiting | DownloadState::Running) {
                 active.entry(identity).or_insert_with(|| task.clone());
             } else if task.state == DownloadState::Completed
-                && task
-                    .path
-                    .as_deref()
-                    .is_some_and(|path| {
-                        crate::local::source::metadata(path).is_ok_and(|meta| meta.is_file())
-                            || directory.join(path).is_file()
-                    })
+                && task.path.as_deref().is_some_and(|path| {
+                    crate::local::source::metadata(path).is_ok_and(|meta| meta.is_file())
+                        || directory.join(path).is_file()
+                })
             {
                 completed.entry(identity).or_insert_with(|| task.clone());
                 completed_by_key
@@ -631,11 +628,7 @@ impl Downloads {
             if matches!(task.state, DownloadState::Waiting | DownloadState::Running) {
                 return Err("请先取消正在进行的下载".into());
             }
-            let path = if delete_file {
-                task.path.clone()
-            } else {
-                None
-            };
+            let path = if delete_file { task.path.clone() } else { None };
             state.tasks.retain(|task| task.id != id);
             path
         };
@@ -652,7 +645,10 @@ impl Downloads {
             }
             let _ = self
                 .app
-                .emit("local-library-updated", serde_json::json!({"scanning": false}))
+                .emit(
+                    "local-library-updated",
+                    serde_json::json!({"scanning": false}),
+                )
                 .inspect_err(|error| {
                     crate::infrastructure::diagnostics::warn("downloads.remove.emit", error);
                 });
@@ -914,7 +910,10 @@ impl Downloads {
                 }
                 drop(state);
                 if let Err(error) = self.persist() {
-                    crate::infrastructure::diagnostics::warn("downloads.persist.skip_existing", &error);
+                    crate::infrastructure::diagnostics::warn(
+                        "downloads.persist.skip_existing",
+                        &error,
+                    );
                 }
                 self.changed();
                 return;

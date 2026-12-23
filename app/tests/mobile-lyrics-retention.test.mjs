@@ -64,7 +64,12 @@ test('reopening lyrics retains the same mounted renderer and pauses it while the
       ),
       { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }
     ).outputText,
-    { exports, window: dom.window, document: dom.window.document, require: (name) => modules[name] ?? {} }
+    {
+      exports,
+      window: dom.window,
+      document: dom.window.document,
+      require: (name) => modules[name] ?? {}
+    }
   )
   const root = createRoot(dom.window.document.getElementById('root'))
   try {

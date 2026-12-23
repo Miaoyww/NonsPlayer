@@ -33,7 +33,12 @@ function loadPager(win, state = {}) {
   let drawerProgress = 0
   let drawerDragging = false
   const drawerChannel = {
-    value: { get: () => drawerProgress, set: (v) => (drawerProgress = v), jump: (v) => (drawerProgress = v), on: () => () => {} },
+    value: {
+      get: () => drawerProgress,
+      set: (v) => (drawerProgress = v),
+      jump: (v) => (drawerProgress = v),
+      on: () => () => {}
+    },
     set: (v) => {
       drawerProgress = Math.max(0, Math.min(1, v))
     },

@@ -1047,7 +1047,9 @@ pub fn delete_local_track(
 ) -> AppResult<()> {
     let track = backend.store.track(&key)?;
     let path = match track.source {
-        TrackSource::Local { path, cue: None, .. } => path,
+        TrackSource::Local {
+            path, cue: None, ..
+        } => path,
         TrackSource::Local { cue: Some(_), .. } => {
             return Err("CUE 分轨暂不支持单独删除文件".into());
         }

@@ -580,7 +580,8 @@ async fn socket_loop(
         }
     }
 
-    let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+    let mut heartbeat =
+        tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
     let mut last_pong = Instant::now();
     loop {
         tokio::select! {
@@ -955,8 +956,9 @@ mod tests {
 
     async fn next_text_frame<S>(socket: &mut S) -> String
     where
-        S: futures_util::Stream<Item = Result<ClientMessage, tokio_tungstenite::tungstenite::Error>>
-            + Unpin,
+        S: futures_util::Stream<
+                Item = Result<ClientMessage, tokio_tungstenite::tungstenite::Error>,
+            > + Unpin,
     {
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {

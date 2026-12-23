@@ -320,7 +320,10 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       velocityX = 0
       viewportWidth = node.clientWidth || 1
       const maxIndex = Math.max(0, tabsRef.current.length - 1)
-      gestureStartIndex = Math.max(0, Math.min(maxIndex, Math.round(-offsetRef.current / viewportWidth)))
+      gestureStartIndex = Math.max(
+        0,
+        Math.min(maxIndex, Math.round(-offsetRef.current / viewportWidth))
+      )
       startOffset = -gestureStartIndex * viewportWidth
       drawerWidth = getDrawerWidth()
       drawerStartX = touch.clientX

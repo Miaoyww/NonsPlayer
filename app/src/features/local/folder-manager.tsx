@@ -220,7 +220,10 @@ export function FolderManager({
               title="重新检查"
               onClick={() => void checkDuplicates()}
             >
-              <RefreshCw className={checkingDuplicates ? 'animate-spin' : undefined} aria-hidden="true" />
+              <RefreshCw
+                className={checkingDuplicates ? 'animate-spin' : undefined}
+                aria-hidden="true"
+              />
             </Button>
             {duplicates && duplicates.duplicateCount > duplicates.skippedSaf && (
               <Button
@@ -246,18 +249,18 @@ export function FolderManager({
             )}
           </div>
           <AnimatePresence initial={false}>
-          {dedupeNotice && (
-            <motion.p
-              key="dedupe-notice"
-              className="mt-2 text-xs text-[var(--music-accent)]"
-              initial={motionMode === 'off' ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={motionMode === 'off' ? undefined : { opacity: 0 }}
-              transition={{ duration: motionMode === 'off' ? 0 : 0.18, ease: MOTION_EASE.push }}
-            >
-              {dedupeNotice}
-            </motion.p>
-          )}
+            {dedupeNotice && (
+              <motion.p
+                key="dedupe-notice"
+                className="mt-2 text-xs text-[var(--music-accent)]"
+                initial={motionMode === 'off' ? false : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={motionMode === 'off' ? undefined : { opacity: 0 }}
+                transition={{ duration: motionMode === 'off' ? 0 : 0.18, ease: MOTION_EASE.push }}
+              >
+                {dedupeNotice}
+              </motion.p>
+            )}
           </AnimatePresence>
         </div>
         {error && <ErrorNotice error={error} />}

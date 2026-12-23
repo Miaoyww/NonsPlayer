@@ -297,9 +297,7 @@ export function MobileFullscreenPlayer({
                 {track ? <TrackArtists track={track} /> : '选择一首喜欢的音乐'}
               </p>
             </div>
-            <div className="mobile-cover-actions">
-              {trackActions}
-            </div>
+            <div className="mobile-cover-actions">{trackActions}</div>
           </div>
           <div className="mobile-fullscreen-controls now-playing-controls">
             <div className="mobile-timeline-slot">

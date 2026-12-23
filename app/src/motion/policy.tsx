@@ -1,6 +1,14 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { MotionConfig, useReducedMotion } from 'motion/react'
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode
+} from 'react'
 import {
   applyMotionTokensToRoot,
   MOTION_MATRIX,

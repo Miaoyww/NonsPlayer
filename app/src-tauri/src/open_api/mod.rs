@@ -555,7 +555,10 @@ fn monitor_connections(
 ) {
     tokio::spawn(async move {
         let mut previous = context.connections();
-        let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_secs(1), Duration::from_secs(1));
+        let mut interval = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_secs(1),
+            Duration::from_secs(1),
+        );
         loop {
             tokio::select! {
                 changed = shutdown.changed() => {

@@ -123,27 +123,22 @@ async fn transmit(
     enabled: watch::Receiver<bool>,
     delays: &[u64],
 ) -> AppResult<()> {
-    transmit_with(
-        enabled,
-        delays,
-        tokio::time::sleep,
-        || {
-            let request = client
-                .post(endpoint)
-                .header("X-Ingest-Key", key)
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(body.clone());
-            async move {
-                match request.send().await {
-                    Ok(response) => Ok(response.status().as_u16()),
-                    Err(error) => {
-                        crate::infrastructure::diagnostics::warn_error("telemetry.transmit", &error);
-                        Err(())
-                    }
+    transmit_with(enabled, delays, tokio::time::sleep, || {
+        let request = client
+            .post(endpoint)
+            .header("X-Ingest-Key", key)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.clone());
+        async move {
+            match request.send().await {
+                Ok(response) => Ok(response.status().as_u16()),
+                Err(error) => {
+                    crate::infrastructure::diagnostics::warn_error("telemetry.transmit", &error);
+                    Err(())
                 }
             }
-        },
-    )
+        }
+    })
     .await
 }
 

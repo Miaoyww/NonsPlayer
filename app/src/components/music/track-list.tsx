@@ -589,7 +589,8 @@ export const TrackList = memo(function TrackList({
       body.current
         ? scrollParent(body.current.closest<HTMLElement>('.track-table-container')!)
         : null,
-    estimateSize: () => (mobile ? 66 : cardMode === 'compact' ? 52 : cardMode === 'mobile' ? 62 : 72),
+    estimateSize: () =>
+      mobile ? 66 : cardMode === 'compact' ? 52 : cardMode === 'mobile' ? 62 : 72,
     scrollMargin,
     overscan: mobile ? 3 : 8,
     getItemKey,

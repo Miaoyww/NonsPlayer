@@ -109,7 +109,16 @@ const defaultMotionModule = {
   MOTION_MATRIX: {
     full: DEFAULT_MOTION_TOKENS,
     low: DEFAULT_MOTION_TOKENS,
-    off: { ...DEFAULT_MOTION_TOKENS, fastMs: 0, baseMs: 0, pushMs: 0, popMs: 0, sheetMs: 0, drawerMs: 0, tapScale: undefined }
+    off: {
+      ...DEFAULT_MOTION_TOKENS,
+      fastMs: 0,
+      baseMs: 0,
+      pushMs: 0,
+      popMs: 0,
+      sheetMs: 0,
+      drawerMs: 0,
+      tapScale: undefined
+    }
   },
   MOTION_MODE_EVENT: 'nons-motion-mode-change',
   MOTION_MODE_STORAGE_KEY: 'nons-motion-mode',

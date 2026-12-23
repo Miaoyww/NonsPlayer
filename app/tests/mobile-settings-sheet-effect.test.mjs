@@ -80,7 +80,9 @@ async function mount() {
       DrawerSurface: (props) => {
         sheetOpens.push(props.open)
         lastOnOpenChange = () => props.onClose()
-        return props.open ? jsxRuntime.jsx('div', { 'data-drawer-open': 'true', children: props.children }) : null
+        return props.open
+          ? jsxRuntime.jsx('div', { 'data-drawer-open': 'true', children: props.children })
+          : null
       },
       useMotionPolicy: () => ({ mode: 'full', tokens: {} })
     }

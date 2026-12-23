@@ -52,10 +52,22 @@ test('GestureArena enforces exclusive ownership per pointer', () => {
 test('OverlayStack arbitrates back presses by priority then LIFO order', () => {
   const stack = new OverlayStack()
   const dismissed = []
-  stack.push({ id: 'drawer', priority: OVERLAY_PRIORITY.drawer, onDismiss: () => dismissed.push('drawer') })
-  stack.push({ id: 'player', priority: OVERLAY_PRIORITY.sheet, onDismiss: () => dismissed.push('player') })
+  stack.push({
+    id: 'drawer',
+    priority: OVERLAY_PRIORITY.drawer,
+    onDismiss: () => dismissed.push('drawer')
+  })
+  stack.push({
+    id: 'player',
+    priority: OVERLAY_PRIORITY.sheet,
+    onDismiss: () => dismissed.push('player')
+  })
   stack.push({ id: 'eq', priority: OVERLAY_PRIORITY.dialog, onDismiss: () => dismissed.push('eq') })
-  stack.push({ id: 'confirm', priority: OVERLAY_PRIORITY.dialog, onDismiss: () => dismissed.push('confirm') })
+  stack.push({
+    id: 'confirm',
+    priority: OVERLAY_PRIORITY.dialog,
+    onDismiss: () => dismissed.push('confirm')
+  })
 
   assert.equal(stack.isTop('confirm'), true)
   assert.equal(stack.dismissTop(), true)

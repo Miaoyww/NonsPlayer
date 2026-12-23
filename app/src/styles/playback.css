@@ -1137,9 +1137,7 @@ button.now-playing-tag:focus-visible {
 /* Tab roots always sit above the bottom nav when active; keeping their bottom
    clearance fixed prevents a full relayout/repaint when pushing a detail page. */
 .music-workspace:has(.persistent-playback[data-mobile-expanded]) .tab-pager .music-page {
-  --music-page-bottom: calc(
-    140px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom))
-  );
+  --music-page-bottom: calc(140px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
 }
 .music-workspace:has(.persistent-playback[data-mobile-expanded='true']) {
   --mobile-playback-clearance: calc(

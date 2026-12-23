@@ -707,7 +707,10 @@ impl Store {
                 let (key, value) = row.map_err(|e| e.to_string())?;
                 match serde_json::from_str::<Track>(&value) {
                     Ok(track) => {
-                        if let crate::model::TrackSource::Local { path, cue: None, .. } = track.source {
+                        if let crate::model::TrackSource::Local {
+                            path, cue: None, ..
+                        } = track.source
+                        {
                             let normalized = path.trim_start_matches(r"\\?\").replace('\\', "/");
                             if normalized == normalized_target || path == target_path {
                                 matched.push(key);
@@ -730,10 +733,7 @@ impl Store {
                 deleted += 1;
             }
         }
-        let db = self
-            .0
-            .lock()
-            .map_err(|_| "曲库锁不可用")?;
+        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
         db.execute(
             "DELETE FROM download_local_tracks WHERE replace(path, '\\', '/')=?1 OR path=?2",
             params![normalized_target, target_path],
@@ -784,10 +784,7 @@ impl Store {
             .0
             .lock()
             .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn(
-                    "storage.local_match_title.lock",
-                    error,
-                );
+                crate::infrastructure::diagnostics::warn("storage.local_match_title.lock", error);
             })
             .map_err(|_| "曲库锁不可用")?;
         let mut statement = db
@@ -802,7 +799,9 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         let rows = statement
-            .query_map(params![title, artist], |row| row.get::<_, Option<String>>(0))
+            .query_map(params![title, artist], |row| {
+                row.get::<_, Option<String>>(0)
+            })
             .map_err(|e| e.to_string())?;
         let mut paths = Vec::new();
         for row in rows {
@@ -873,7 +872,12 @@ impl Store {
             let (key, value) = row.map_err(|e| e.to_string())?;
             match serde_json::from_str::<Track>(&value) {
                 Ok(track) => {
-                    if let crate::model::TrackSource::Local { ref path, cue: None, .. } = track.source {
+                    if let crate::model::TrackSource::Local {
+                        ref path,
+                        cue: None,
+                        ..
+                    } = track.source
+                    {
                         let norm = path.trim_start_matches(r"\\?\").replace('\\', "/");
                         let linked = linked_paths.contains(&norm);
                         items.push((key, track, linked));
