@@ -449,7 +449,7 @@ export function AdapterLoginCard({
 }
 
 export default function AccountLoginPage() {
-  const { page, navigate } = useMusicNavigation()
+  const { page } = useMusicNavigation()
   const { adapters: allAdapters, loading, error, refresh } = useAccountAdapters()
   const adapters = allAdapters.filter((item) => item.descriptor.capabilities.includes('account'))
   const [source, setSource] = useState(page.view === 'accounts' ? page.query : '')
@@ -523,37 +523,6 @@ export default function AccountLoginPage() {
               )}
             </div>
           </div>
-          {(adapters.some(
-            (item) => item.enabled && item.current && hasPersonalPages(item.descriptor)
-          ) ||
-            adapters.some(
-              (item) =>
-                item.enabled &&
-                item.current &&
-                item.descriptor.capabilities.includes('mediaLibrary')
-            )) && (
-            <div className="mt-4 flex shrink-0 flex-wrap justify-end gap-2">
-              {adapters.some(
-                (item) =>
-                  item.enabled &&
-                  item.current &&
-                  item.descriptor.capabilities.includes('mediaLibrary')
-              ) && (
-                <ActionButton variant="ghost" onClick={() => navigate('local')}>
-                  前往媒体库
-                  <ChevronRight aria-hidden="true" />
-                </ActionButton>
-              )}
-              {adapters.some(
-                (item) => item.enabled && item.current && hasPersonalPages(item.descriptor)
-              ) && (
-                <ActionButton variant="ghost" onClick={() => navigate('library')}>
-                  前往音乐库
-                  <ChevronRight aria-hidden="true" />
-                </ActionButton>
-              )}
-            </div>
-          )}
         </>
       )}
     </MusicPage>
