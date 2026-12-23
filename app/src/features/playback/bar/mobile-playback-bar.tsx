@@ -1,9 +1,16 @@
 import { Pause, Play } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
-import { useRef } from 'react'
+import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react'
+import { useLayoutEffect, useRef } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { FloatingChromeSurface, shouldCommitGesture, useGesture, useMotionPolicy } from '@/motion'
-import { adjacentIndex, nativeCall, statusLabels, usePlayer, useProgress } from '@/lib/player'
+import {
+  adjacentIndex,
+  nativeCall,
+  statusLabels,
+  usePlayer,
+  useProgress,
+  type Track
+} from '@/lib/player'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
 import { trackDisplayTitle } from '@/components/music/track-title'
@@ -11,6 +18,12 @@ import { PlaybackNotice, type PlaybackNoticeMessage } from '@/features/playback/
 
 const RING_RADIUS = 17
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
+
+type PlaybackSlide = {
+  title: string
+  artist?: string
+  cover?: Track['cover']
+}
 
 function QueueIcon() {
   return (
@@ -103,6 +116,11 @@ export function MobilePlaybackBar({
   const { mode: motionMode, tokens } = useMotionPolicy()
   const tapScale = tokens.tapScale
   const trackSwipeRef = useRef<HTMLButtonElement | null>(null)
+  const viewportRef = useRef<HTMLSpanElement | null>(null)
+  const pagesRef = useRef<HTMLSpanElement | null>(null)
+  const progress = useMotionValue(-1)
+  const dragOrigin = useRef(-1)
+  const pendingSwitch = useRef(false)
   const state = usePlayer(
     'actualQuality',
     'index',
@@ -116,20 +134,120 @@ export function MobilePlaybackBar({
   const playing = ['playing', 'buffering', 'loading'].includes(state.status)
   const title = track ? trackDisplayTitle(track) : '选择一首音乐'
   const label = track ? `${title} - ${track.artist}` : title
-  const canNext = adjacentIndex(state, 'next') !== null
-  const canPrevious = adjacentIndex(state, 'previous') !== null
+  const nextIndex = adjacentIndex(state, 'next')
+  const previousIndex = adjacentIndex(state, 'previous')
+  const nextTrack =
+    nextIndex !== null && nextIndex !== state.index ? state.queue[nextIndex] : undefined
+  const previousTrack =
+    previousIndex !== null && previousIndex !== state.index ? state.queue[previousIndex] : undefined
+  const canNext = !!nextTrack
+  const canPrevious = !!previousTrack
+  const currentKey = `${state.index ?? 'none'}:${track?.key ?? ''}`
+  const slides: (PlaybackSlide | null)[] = [
+    previousTrack
+      ? {
+          title: trackDisplayTitle(previousTrack),
+          artist: previousTrack.artist,
+          cover: previousTrack.cover
+        }
+      : null,
+    { title, artist: track?.artist, cover: track?.cover },
+    nextTrack
+      ? {
+          title: trackDisplayTitle(nextTrack),
+          artist: nextTrack.artist,
+          cover: nextTrack.cover
+        }
+      : null
+  ]
+  const slideTransition =
+    tokens.islandSpring.type === 'spring'
+      ? {
+          type: 'spring' as const,
+          stiffness: tokens.islandSpring.stiffness,
+          damping: tokens.islandSpring.damping,
+          mass: tokens.islandSpring.mass
+        }
+      : {
+          type: 'tween' as const,
+          duration: tokens.islandSpring.duration,
+          ease: tokens.islandSpring.ease
+        }
+  const settle = (target: number, onComplete?: () => void) => {
+    progress.stop()
+    if (motionMode === 'off') {
+      progress.set(target)
+      onComplete?.()
+      return
+    }
+    animate(progress, target, {
+      ...slideTransition,
+      onComplete: () => onComplete?.()
+    })
+  }
   const action = (value: string) =>
     void nativeCall('player_action', { action: value }).catch(onError)
+  const switchTrack = (direction: 'next' | 'previous') => {
+    void nativeCall('player_action', { action: direction }).catch((cause) => {
+      onError(cause)
+      pendingSwitch.current = false
+      settle(-1)
+    })
+  }
+  useLayoutEffect(() => {
+    const apply = (value: number) => {
+      if (pagesRef.current) {
+        pagesRef.current.style.transform = `translate3d(${value * 100}%, 0, 0)`
+      }
+    }
+    apply(progress.get())
+    return progress.on('change', apply)
+  }, [progress])
+  useLayoutEffect(() => {
+    progress.stop()
+    pendingSwitch.current = false
+    progress.set(-1)
+  }, [currentKey, progress])
   useGesture({
     ownerId: 'mobile-playback-swipe',
     target: trackSwipeRef,
     enabled: !hidden && !!track && isTauri() && (canNext || canPrevious),
     axis: 'x',
     ignoreSelector: '[data-swipe-ignore]',
+    onStart: () => {
+      if (pendingSwitch.current) return false
+      progress.stop()
+      dragOrigin.current = progress.get()
+    },
+    onMove: ({ dx }) => {
+      const width = Math.max(1, viewportRef.current?.clientWidth ?? 0)
+      const raw = dragOrigin.current + dx / width
+      const min = canNext ? -2 : -1
+      const max = canPrevious ? 0 : -1
+      const damped =
+        raw < min
+          ? Math.max(min - 0.2, min + (raw - min) * 0.25)
+          : raw > max
+            ? Math.min(max + 0.2, max + (raw - max) * 0.25)
+            : raw
+      progress.set(damped)
+    },
     onEnd: ({ dx, velocity, cancelled }) => {
-      if (cancelled || !shouldCommitGesture(dx, velocity)) return
-      if (dx < 0 && canNext) action('next')
-      else if (dx > 0 && canPrevious) action('previous')
+      if (cancelled || pendingSwitch.current || !shouldCommitGesture(dx, velocity)) {
+        settle(-1)
+        return
+      }
+      if (dx < 0 && canNext) {
+        pendingSwitch.current = true
+        settle(-2, () => switchTrack('next'))
+        return
+      }
+      if (dx > 0 && canPrevious) {
+        pendingSwitch.current = true
+        settle(0, () => switchTrack('previous'))
+        return
+      }
+      settle(-1)
     }
   })
   return (
@@ -157,28 +275,31 @@ export function MobilePlaybackBar({
           onClick={onLyrics}
           whileTap={tapScale === undefined ? undefined : { scale: tapScale }}
         >
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.span
-              key={track?.key ?? 'empty'}
-              className="flex min-w-0 flex-1 items-center gap-2.5"
-              initial={motionMode === 'off' ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={motionMode === 'off' ? undefined : { opacity: 0, y: -4 }}
-              transition={{ duration: motionMode === 'off' ? 0 : 0.16 }}
-            >
-              <Cover
-                size="small"
-                loading="eager"
-                priority="high"
-                cover={track?.cover}
-                className="mobile-playback-cover shrink-0"
-              />
-              <span className="mobile-playback-title">
-                {title}
-                {track && <span className="mobile-playback-artist"> - {track.artist}</span>}
-              </span>
-            </motion.span>
-          </AnimatePresence>
+          <span ref={viewportRef} className="mobile-playback-viewport">
+            <span ref={pagesRef} className="mobile-playback-pages">
+              {slides.map((slide, index) => (
+                <span key={index} className="mobile-playback-slide" aria-hidden={index !== 1}>
+                  {slide && (
+                    <>
+                      <Cover
+                        size="small"
+                        loading="eager"
+                        priority="high"
+                        cover={slide.cover}
+                        className="mobile-playback-cover shrink-0"
+                      />
+                      <span className="mobile-playback-title">
+                        {slide.title}
+                        {slide.artist && (
+                          <span className="mobile-playback-artist"> - {slide.artist}</span>
+                        )}
+                      </span>
+                    </>
+                  )}
+                </span>
+              ))}
+            </span>
+          </span>
         </motion.button>
         <MobilePlaybackToggle
           playing={playing}

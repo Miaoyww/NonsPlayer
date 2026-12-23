@@ -1038,16 +1038,36 @@ button.now-playing-tag:focus-visible {
   border-radius: 999px;
 }
 .mobile-playback-track {
-  display: flex;
   flex: 1;
-  align-items: center;
-  gap: 10px;
+  height: 100%;
   min-width: 0;
   padding: 0;
   border: 0;
+  border-radius: 12px;
   background: transparent;
   text-align: left;
   touch-action: pan-y;
+  overflow: hidden;
+}
+.mobile-playback-viewport {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.mobile-playback-pages {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+}
+.mobile-playback-slide {
+  display: flex;
+  flex: 0 0 100%;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
 }
 .mobile-playback-track:focus-visible,
 .mobile-playback-toggle:focus-visible,
