@@ -10,6 +10,7 @@ import app.tauri.plugin.JSObject
 
 internal enum class AndroidDiagnosticOperation(val wireName: String) {
     ARTWORK_LOAD("android.artwork.load"),
+    AUDIO_FOCUS("android.audio.focus"),
     MEDIA_COMMAND_RESULT("android.media_command.result"),
     PLAYBACK_UPDATE("android.playback.update"),
     CREDENTIALS("android.credentials.access")

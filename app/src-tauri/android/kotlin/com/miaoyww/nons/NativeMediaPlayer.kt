@@ -18,6 +18,7 @@ import app.tauri.plugin.Channel
 import app.tauri.plugin.JSObject
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.SettableFuture
 
 @InvokeArg
@@ -206,6 +207,17 @@ class NativeMediaPlayer(private val commands: Channel, cacheDirectory: java.io.F
         pending.remove(id)?.let { future ->
             if (error == null) future.set(null) else future.setException(IllegalStateException(error))
         }
+    }
+
+    fun systemAction(action: String) {
+        val future = request(action)
+        future.addListener({
+            try {
+                future.get()
+            } catch (error: Exception) {
+                MediaSessionBridge.reportDiagnostic(AndroidDiagnosticOperation.MEDIA_COMMAND_RESULT, error)
+            }
+        }, MoreExecutors.directExecutor())
     }
 
     private fun request(action: String, positionMs: Long = 0, liked: Boolean? = null): ListenableFuture<*> {

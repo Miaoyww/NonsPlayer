@@ -1,9 +1,14 @@
 package com.miaoyww.nons
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.PowerManager
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.media3.common.Rating
 import androidx.media3.common.HeartRating
 import androidx.media3.session.CommandButton
@@ -21,13 +26,15 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.datasource.DataSourceBitmapLoader
 
-/** Media3 owns the session/notification; the Rust actor coordinates WebAudio playback. */
+/** Media3 owns the session/notification; the Rust actor coordinates native playback. */
 @UnstableApi
 class PlaybackService : MediaSessionService() {
     var player: NativeMediaPlayer? = null
         private set
     private var session: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var audioFocus: PlaybackAudioFocus? = null
+    private var noisyReceiver: BroadcastReceiver? = null
     private var buttonState: List<Boolean>? = null
     private val shuffleCommand = SessionCommand("nons.shuffle", Bundle.EMPTY)
     private val favoriteCommand = SessionCommand("nons.favorite", Bundle.EMPTY)
@@ -84,6 +91,23 @@ class PlaybackService : MediaSessionService() {
         setForegroundServiceTimeoutMs(0)
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Nons:playback").apply { setReferenceCounted(false) }
+        audioFocus = PlaybackAudioFocus(
+            applicationContext,
+            onPause = { player?.systemAction("pause") },
+            onResume = { player?.systemAction("play") }
+        )
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) player?.systemAction("pause")
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(this, receiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
+            noisyReceiver = receiver
+        } catch (error: Exception) {
+            MediaSessionBridge.reportDiagnostic(AndroidDiagnosticOperation.AUDIO_FOCUS, error)
+        }
         MediaSessionBridge.attached(this)
         update(MediaSessionBridge.latest)
         triggerNotificationUpdate()
@@ -94,6 +118,7 @@ class PlaybackService : MediaSessionService() {
         updateButtons()
         if (value.active) { if (wakeLock?.isHeld == false) wakeLock?.acquire() }
         else if (wakeLock?.isHeld == true) wakeLock?.release()
+        audioFocus?.update(value.active)
     }
     private fun commandResult(operation: ListenableFuture<*>): ListenableFuture<SessionResult> {
         val result = SettableFuture.create<SessionResult>()
@@ -157,6 +182,16 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         if (wakeLock?.isHeld == true) wakeLock?.release()
         wakeLock = null
+        audioFocus?.release()
+        audioFocus = null
+        noisyReceiver?.let { receiver ->
+            try {
+                unregisterReceiver(receiver)
+            } catch (error: IllegalArgumentException) {
+                MediaSessionBridge.reportDiagnostic(AndroidDiagnosticOperation.AUDIO_FOCUS, error)
+            }
+        }
+        noisyReceiver = null
         session?.release()
         session = null
         player?.release()

@@ -88,6 +88,8 @@ enum DiagnosticEvent {
 enum DiagnosticOperation {
     #[serde(rename = "android.artwork.load")]
     ArtworkLoad,
+    #[serde(rename = "android.audio.focus")]
+    AudioFocus,
     #[serde(rename = "android.media_command.result")]
     MediaCommandResult,
     #[serde(rename = "android.playback.update")]
@@ -133,6 +135,11 @@ fn log_diagnostic(event: DiagnosticEvent) {
             } else {
                 log::Level::Warn
             },
+        ),
+        DiagnosticOperation::AudioFocus => (
+            "android.audio.focus",
+            "audio_focus_unavailable",
+            log::Level::Warn,
         ),
         DiagnosticOperation::MediaCommandResult => (
             "android.media_command.result",
