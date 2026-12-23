@@ -33,7 +33,7 @@ import {
   settingsDrawerChannel,
   useSettingsSheetRequest,
   useSettingsSheetDismiss,
-  isSettingsDrawerDragging
+  useSettingsDrawerDragging
 } from './settings-sheet-state'
 import { SettingsSearch } from './settings-search'
 import { SettingsSearchDestination, type SettingsSearchTarget } from './settings-search-destination'
@@ -144,6 +144,8 @@ export function SettingsDialog({
     if (!openEnabled) setOpen(false)
   }, [openEnabled])
   const sheetDismiss = typeof useSettingsSheetDismiss === 'function' ? useSettingsSheetDismiss() : 0
+  const drawerDragging =
+    typeof useSettingsDrawerDragging === 'function' ? useSettingsDrawerDragging() : false
   const handledDismiss = useRef(sheetDismiss)
   useEffect(() => {
     if (!openPage.current) return
@@ -188,7 +190,7 @@ export function SettingsDialog({
           id="settings-drawer"
           open={open}
           channel={settingsDrawerChannel}
-          dragging={isSettingsDrawerDragging()}
+          dragging={drawerDragging}
           linkedSelector=".app-shell"
           disableBackdrop
           portal

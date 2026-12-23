@@ -126,7 +126,7 @@ export function DrawerSurface({
     // An external edge gesture owns the channel while it drags and then settles
     // through `channel.animateTo`. Only mount the DOM here; never start a
     // competing tween/spring on the same MotionValue.
-    if (open && (draggingRef.current || channel?.isAnimatingTo?.(target))) {
+    if (open && (dragging || channel?.isAnimatingTo?.(target))) {
       return
     }
     // From here the surface owns the transition. Cancel any superseded settle
@@ -161,7 +161,7 @@ export function DrawerSurface({
       onComplete
     })
     return () => controls.stop()
-  }, [open, mode, progress, tokens.drawerMs, channel])
+  }, [open, dragging, mode, progress, tokens.drawerMs, channel])
 
   const springBack = () => {
     const onComplete = () => setAnimating(false)

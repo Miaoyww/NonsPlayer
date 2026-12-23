@@ -3,8 +3,10 @@ import { useEffect, useRef } from 'react'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import {
   dismissSettingsSheet,
+  isSettingsDrawerDragging,
   settingsDrawerChannel,
   setSettingsDrawerDragging,
+  useSettingsDrawerDragging,
   isOpenedFromDrawer
 } from '@/features/settings/shell/settings-sheet-state'
 import { MOTION_EASE, useGesture, useMotionPolicy } from '@/motion'
@@ -20,9 +22,13 @@ export function GlobalSettingsScrim() {
   const { mode, tokens } = useMotionPolicy()
   const isSettingsSubpage =
     page.view === 'settings' || (page.view === 'accounts' && isOpenedFromDrawer())
+  const drawerDragging =
+    typeof useSettingsDrawerDragging === 'function' ? useSettingsDrawerDragging() : false
   const ref = useRef<HTMLDivElement | null>(null)
   const subpageRef = useRef(isSettingsSubpage)
   subpageRef.current = isSettingsSubpage
+  const draggingRef = useRef(drawerDragging)
+  draggingRef.current = drawerDragging
   const swipedRef = useRef(false)
   const opacity = useMotionValue(0)
 
@@ -38,7 +44,11 @@ export function GlobalSettingsScrim() {
     const syncPointerEvents = (drawerProgress: number) => {
       const node = ref.current
       if (!node) return
-      node.style.pointerEvents = drawerProgress > 0.001 && !subpageRef.current ? 'auto' : 'none'
+      const draggingNow =
+        draggingRef.current ||
+        (typeof isSettingsDrawerDragging === 'function' && isSettingsDrawerDragging())
+      node.style.pointerEvents =
+        !draggingNow && drawerProgress > 0.001 && !subpageRef.current ? 'auto' : 'none'
     }
     if (isSettingsSubpage) {
       syncPointerEvents(0)
@@ -60,7 +70,7 @@ export function GlobalSettingsScrim() {
     }
     sync(settingsDrawerChannel.value.get())
     return settingsDrawerChannel.value.on('change', sync)
-  }, [isSettingsSubpage, mode, opacity, tokens.baseMs])
+  }, [isSettingsSubpage, drawerDragging, mode, opacity, tokens.baseMs])
 
   useGesture({
     ownerId: 'settings-drawer-scrim',

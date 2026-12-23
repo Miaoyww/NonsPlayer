@@ -11,18 +11,30 @@ function syncDraggingAttr(next: boolean) {
 }
 
 export function setSettingsDrawerDragging(next: boolean) {
+  if (drawerDragging === next) return
   drawerDragging = next
   syncDraggingAttr(next)
+  emit()
 }
 
 export function isSettingsDrawerDragging() {
   return drawerDragging
 }
 
+export function useSettingsDrawerDragging() {
+  return useSyncExternalStore(
+    subscribe,
+    () => drawerDragging,
+    () => false
+  )
+}
+
 export function resetSettingsDrawer() {
+  const changed = drawerDragging
   drawerDragging = false
   syncDraggingAttr(false)
   settingsDrawerChannel.jump(0)
+  if (changed) emit()
 }
 
 /**
