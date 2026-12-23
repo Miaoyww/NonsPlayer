@@ -1148,60 +1148,120 @@
   pointer-events: none;
 }
 
-/* Landscape adaptation: convert bottom nav to left vertical rail, compact the
-   floating playback capsule, expand content grids, and keep overlays scrollable. */
-:root[data-platform='android'][data-orientation='landscape'] .mobile-navigation {
-  top: calc(var(--mobile-topbar-height) + var(--nons-safe-area-top, env(safe-area-inset-top)) + 8px);
+/* Landscape adaptation:
+   - Phone compact landscape (<600dp height): centered left vertical rail + rail-offset pager.
+   - Tablet / unfolded foldable landscape (>=600dp height): keep bottom floating nav bar + full-width pager.
+   - Both landscape form factors: restore desktop spatial layouts across sub-pages. */
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true'] {
+  --android-landscape-rail-width: 76px;
+  --android-landscape-rail-offset: calc(
+    var(--android-landscape-rail-width) + 16px +
+      var(--nons-safe-area-left, env(safe-area-inset-left))
+  );
+}
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
+  .mobile-navigation {
+  top: calc(8px + var(--nons-safe-area-top, env(safe-area-inset-top)));
   bottom: calc(8px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
   left: calc(8px + var(--nons-safe-area-left, env(safe-area-inset-left)));
   right: auto;
-  width: 68px;
+  width: var(--android-landscape-rail-width);
+  height: fit-content;
+  max-height: calc(
+    100% - var(--nons-safe-area-top, env(safe-area-inset-top)) -
+      var(--nons-safe-area-bottom, env(safe-area-inset-bottom)) - 16px
+  );
   max-width: none;
   min-height: 0;
+  margin-block: auto;
   margin-inline: 0;
   flex-direction: column;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 4px;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 6px 4px;
   border-radius: 24px;
   overflow-x: visible;
   overflow-y: auto;
 }
-:root[data-platform='android'][data-orientation='landscape'] .mobile-navigation-item {
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
+  .mobile-navigation-item {
   flex: 0 0 auto;
   width: 100%;
   min-width: 0;
-  min-height: 48px;
-  height: 50px;
-  padding: 6px 4px;
+  height: auto;
+  min-height: 44px;
+  padding: 5px 2px;
+  gap: 2px;
   border-radius: 16px;
 }
-:root[data-platform='android'][data-orientation='landscape'] .tab-pager {
-  padding-left: calc(80px + var(--nons-safe-area-left, env(safe-area-inset-left)));
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
+  .mobile-navigation-icon {
+  width: 18px;
+  height: 18px;
 }
-:root[data-platform='android'][data-orientation='landscape'] .tab-pager .music-page {
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
+  .mobile-navigation-label {
+  display: block;
+  max-width: 100%;
+  padding-inline: 1px;
+  font-size: 10.5px;
+  line-height: 1.2;
+  overflow: visible;
+  text-overflow: clip;
+}
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
+  .tab-pager {
+  margin-left: var(--android-landscape-rail-offset);
+  width: calc(100% - var(--android-landscape-rail-offset));
+  padding-left: 0;
+}
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
+  .tab-pager[data-visible='false'] {
+  left: var(--android-landscape-rail-offset);
+  margin-left: 0;
+  width: auto;
+}
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
+  .tab-pager
+  .music-page {
+  --music-page-inline: 24px;
   padding-left: var(--music-page-inline);
+}
+/* Tablet / unfolded foldable landscape: keep bottom navigation bar centered and full-width pager. */
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='false']
+  .mobile-navigation {
+  max-width: 480px;
+  bottom: calc(8px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+}
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='false']
+  .tab-pager
+  .music-page {
+  --music-page-inline: 24px;
 }
 :root[data-platform='android'][data-orientation='landscape']
   .persistent-playback[data-mobile-expanded] {
   bottom: calc(8px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
   width: min(
-    440px,
+    480px,
     calc(100% - 32px - var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px))
   );
   left: calc(
     50% + (var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px)) / 2
   ) !important;
 }
-:root[data-platform='android'][data-orientation='landscape']
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
   .music-workspace[data-mobile-nav='visible']
   .persistent-playback[data-mobile-expanded] {
   width: min(
     440px,
-    calc(100% - 104px - var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px))
+    calc(
+      100% - var(--android-landscape-rail-offset) - 24px -
+        var(--nons-safe-area-right, env(safe-area-inset-right))
+    )
   );
   left: calc(
-    50% + (var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px) + 80px) / 2
+    50% + (var(--android-landscape-rail-offset) - var(--nons-safe-area-right, 0px)) / 2
   ) !important;
 }
 :root[data-platform='android'][data-orientation='landscape']
@@ -1305,8 +1365,4 @@
 :root[data-platform='android'][data-landscape-compact='true'] .mobile-library-tabs-row,
 :root[data-platform='android'][data-landscape-compact='true'] .library-tabs-row {
   margin: 12px 0 10px;
-}
-:root[data-platform='android'][data-landscape-compact='true'] .mobile-navigation-item {
-  min-height: 44px;
-  height: 44px;
 }

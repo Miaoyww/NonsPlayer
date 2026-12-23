@@ -1173,15 +1173,15 @@ button.now-playing-tag:focus-visible {
   > .relative.overflow-auto {
   padding-bottom: var(--mobile-playback-clearance);
 }
-:root[data-platform='android'][data-orientation='landscape']
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
   .music-workspace:has(.persistent-playback[data-mobile-expanded]),
-:root[data-platform='android'][data-orientation='landscape']
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
   .music-workspace[data-mobile-nav='visible'] {
   --mobile-playback-clearance: calc(
     68px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom))
   );
 }
-:root[data-platform='android'][data-orientation='landscape']
+:root[data-platform='android'][data-orientation='landscape'][data-landscape-compact='true']
   .music-workspace:has(.persistent-playback[data-mobile-expanded])
   .tab-pager
   .music-page {

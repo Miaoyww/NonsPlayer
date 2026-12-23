@@ -115,8 +115,8 @@ export function MobilePlaybackBar({
   onError: (error: unknown) => void
 }) {
   const { mode: motionMode, tokens } = useMotionPolicy()
-  const { orientation, keyboardOpen } = useAndroidViewportState()
-  const landscape = orientation === 'landscape'
+  const { orientation, keyboardOpen, landscapeCompact } = useAndroidViewportState()
+  const railMode = orientation === 'landscape' && landscapeCompact
   const tapScale = tokens.tapScale
   const trackSwipeRef = useRef<HTMLButtonElement | null>(null)
   const viewportRef = useRef<HTMLSpanElement | null>(null)
@@ -261,7 +261,7 @@ export function MobilePlaybackBar({
       ariaLabel="播放控制"
       visible={!hidden && !keyboardOpen}
       centerX
-      offsetY={!landscape && navVisible ? -56 : 0}
+      offsetY={!railMode && navVisible ? -56 : 0}
       hiddenY={24}
       hiddenScale={0.94}
       style={{ left: '50%' }}

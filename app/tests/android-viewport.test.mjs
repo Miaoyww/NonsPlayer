@@ -137,6 +137,13 @@ test('mobile-navigation hides on keyboardOpen and uses left slide-out in landsca
   assert.equal(landscape.props.hiddenY, 0)
   assert.equal(landscape.props.dataSwipeIgnore, true)
 
+  viewport = { orientation: 'landscape', keyboardOpen: false, landscapeCompact: false }
+  const tabletLandscape = exports.MobileNavigation({ visible: true })
+  assert.equal(tabletLandscape.props.visible, true)
+  assert.equal(tabletLandscape.props.hiddenX, 0)
+  assert.equal(tabletLandscape.props.hiddenY, 24)
+  assert.equal(tabletLandscape.props.dataSwipeIgnore, false)
+
   viewport = { orientation: 'portrait', keyboardOpen: true, landscapeCompact: false }
   const withKeyboard = exports.MobileNavigation({ visible: true })
   assert.equal(withKeyboard.props.visible, false)
@@ -188,6 +195,11 @@ test('mobile-playback-bar hides on keyboardOpen and removes bottom nav offsetY i
   const landscape = exports.MobilePlaybackBar(baseProps)
   assert.equal(landscape.props.visible, true)
   assert.equal(landscape.props.offsetY, 0)
+
+  viewport = { orientation: 'landscape', keyboardOpen: false, landscapeCompact: false }
+  const tabletLandscape = exports.MobilePlaybackBar(baseProps)
+  assert.equal(tabletLandscape.props.visible, true)
+  assert.equal(tabletLandscape.props.offsetY, -56)
 
   viewport = { orientation: 'portrait', keyboardOpen: true, landscapeCompact: false }
   const withKeyboard = exports.MobilePlaybackBar(baseProps)

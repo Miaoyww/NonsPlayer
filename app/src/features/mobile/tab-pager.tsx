@@ -212,7 +212,7 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       const viewport = viewportRef.current
       const track = trackRef.current
       if (!viewport || !track) return
-      const width = viewport.clientWidth
+      const width = track.clientWidth || viewport.clientWidth
       if (!width) return
       const target = -width * index
       cancelAnimation()
@@ -280,12 +280,12 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     if (!visible) return
     if (committed.current === activeIndex) return
     const viewport = viewportRef.current
-    const width = viewport?.clientWidth ?? 0
+    const width = trackRef.current?.clientWidth || viewport?.clientWidth || 0
     if (!width) {
       const frame = window.requestAnimationFrame(() => {
         if (committed.current === activeIndex) return
         const retry = viewportRef.current
-        if (!retry || !retry.clientWidth) return
+        if (!retry || !(trackRef.current?.clientWidth || retry.clientWidth)) return
         animateToIndex(activeIndex, committed.current !== -1 ? 'smooth' : 'auto')
       })
       return () => window.cancelAnimationFrame(frame)
@@ -299,15 +299,21 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
   // Keep offset aligned when viewport width changes (e.g. rotation / split-screen).
   useEffect(() => {
     const viewport = viewportRef.current
-    if (!viewport || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      const width = viewport.clientWidth
+    if (!viewport) return
+    const realign = () => {
+      const width = trackRef.current?.clientWidth || viewport.clientWidth
       if (!width || committed.current < 0) return
       cancelAnimation()
       applyOffset(-width * committed.current)
-    })
-    observer.observe(viewport)
-    return () => observer.disconnect()
+    }
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(realign) : null
+    observer?.observe(viewport)
+    if (trackRef.current) observer?.observe(trackRef.current)
+    window.addEventListener('orientationchange', realign)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('orientationchange', realign)
+    }
   }, [applyOffset, cancelAnimation])
 
   // Single unified touch handler for both tab track dragging and page-0 settings drawer drag.
@@ -363,7 +369,7 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       lastX = touch.clientX
       lastT = startT
       velocityX = 0
-      viewportWidth = node.clientWidth || 1
+      viewportWidth = trackRef.current?.clientWidth || node.clientWidth || 1
       const maxIndex = Math.max(0, tabsRef.current.length - 1)
       gestureStartIndex = Math.max(
         0,

@@ -3,18 +3,18 @@ import { useAndroidViewportState } from '@/lib/android-viewport'
 import { MusicNavigationItems } from './music-navigation-items'
 
 export function MobileNavigation({ visible = true }: { visible?: boolean }) {
-  const { orientation, keyboardOpen } = useAndroidViewportState()
-  const landscape = orientation === 'landscape'
+  const { orientation, keyboardOpen, landscapeCompact } = useAndroidViewportState()
+  const railMode = orientation === 'landscape' && landscapeCompact
   return (
     <FloatingChromeSurface
       as="nav"
       className="mobile-navigation"
       ariaLabel="音乐导航"
       visible={visible && !keyboardOpen}
-      hiddenX={landscape ? -24 : 0}
-      hiddenY={landscape ? 0 : 24}
+      hiddenX={railMode ? -24 : 0}
+      hiddenY={railMode ? 0 : 24}
       hiddenScale={0.88}
-      dataSwipeIgnore={landscape}
+      dataSwipeIgnore={railMode}
     >
       <MusicNavigationItems mobile />
     </FloatingChromeSurface>
