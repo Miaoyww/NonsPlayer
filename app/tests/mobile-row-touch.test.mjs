@@ -34,7 +34,7 @@ const tracks = [
   }
 ]
 
-async function harness(android) {
+async function harness(android, orientation = 'portrait') {
   const dom = new JSDOM('<div id="root"></div>')
   const previous = Object.fromEntries(
     ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].map((key) => [
@@ -70,6 +70,13 @@ async function harness(android) {
     'lucide-react': new Proxy({}, { get: () => () => null }),
     cn: { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/lib/platform': { isAndroid: () => android },
+    '@/lib/android-viewport': {
+      useAndroidViewportState: () => ({
+        orientation,
+        keyboardOpen: false,
+        landscapeCompact: orientation === 'landscape'
+      })
+    },
     '@/lib/player': {
       formatTime: (value) => String(value),
       errorText: (error) => String(error)

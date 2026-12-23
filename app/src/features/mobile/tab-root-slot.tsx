@@ -1,6 +1,7 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { memo, Suspense, lazy, useEffect } from 'react'
 import { isAndroid } from '@/lib/platform'
+import { useAndroidViewportState } from '@/lib/android-viewport'
 import { supportsMusicPage } from '@/features/music/source-capabilities'
 import { sourceLabel } from '@/features/music/source-label'
 import { MusicPage } from '@/components/music/music-page'
@@ -98,6 +99,8 @@ export const TabRootSlot = memo(function TabRootSlot({
   useEffect(() => {
     if (isAndroid()) preloadMobileTabRoots(v)
   }, [v])
+  const { orientation } = useAndroidViewportState()
+  const useMobileLibrary = isAndroid() && orientation !== 'landscape'
   const { page, navigate } = useMusicNavigation()
   const sources = useMusicSources()
   const currentSource = sources.preferences?.current
@@ -189,7 +192,7 @@ export const TabRootSlot = memo(function TabRootSlot({
         )
       }
     >
-      {isAndroid() ? (
+      {useMobileLibrary ? (
         <MobileMusicLibrary
           readOnly={!currentStatus?.descriptor.capabilities.includes('playlistWrite')}
           key={v === 'library' ? `${currentSource}:${sources.revision}` : undefined}

@@ -1275,27 +1275,140 @@
   width: 40px;
   height: 40px;
 }
+/* Restore desktop spatial layouts in Android landscape across Library, Discover, Search, and Local. */
+:root[data-platform='android'][data-orientation='landscape'] .library-featured {
+  grid-template-columns: minmax(0, 3.5fr) minmax(0, 6.5fr);
+  gap: 24px;
+  margin-top: 20px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .library-featured-songs {
+  display: flex;
+}
+:root[data-platform='android'][data-orientation='landscape'] .library-song-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+:root[data-platform='android'][data-landscape-compact='true'] .library-song-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:root[data-platform='android'][data-landscape-compact='true']
+  .library-featured-songs
+  .library-song-grid
+  > :nth-child(n + 7) {
+  display: none;
+}
+:root[data-platform='android'][data-landscape-compact='true'] .library-liked-card,
+:root[data-platform='android'][data-landscape-compact='true'] .library-liked-open {
+  min-height: 184px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .library-tabs-row {
+  margin: 28px 0 18px;
+}
 :root[data-platform='android'][data-orientation='landscape'] .library-cover-grid,
 :root[data-platform='android'][data-orientation='landscape'] .discover-playlist-grid,
 :root[data-platform='android'][data-orientation='landscape'] .nons-account-playlists {
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: 16px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 20px 16px;
 }
 :root[data-platform='android'][data-orientation='landscape'] .discover-featured {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: 20px;
 }
 :root[data-platform='android'][data-orientation='landscape'] .discover-shortcuts {
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-shortcut {
+  padding: 12px 16px;
+  gap: 14px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-shortcut-cover {
+  display: block;
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-shortcut-title {
+  font-size: 16px;
+  gap: 10px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-shortcut-title svg {
+  width: 20px;
+  height: 20px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-shortcut-desc {
+  margin-top: 6px;
+  font-size: 12px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-shortcut-arrow {
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  background: var(--library-primary-bg);
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-fm {
+  gap: 18px;
+  padding: 16px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-fm-cover {
+  width: clamp(104px, 18cqw, 148px);
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-fm-bottom {
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 12px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-fm-label {
+  align-self: auto;
+  font-size: 12px;
 }
 :root[data-platform='android'][data-orientation='landscape'] .local-tabs-row {
   flex-direction: row;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 18px;
 }
 :root[data-platform='android'][data-orientation='landscape'] .local-tabs-row .music-tabs {
   width: auto;
   flex: 0 1 auto;
+}
+:root[data-platform='android'][data-orientation='landscape'] .local-tabs-tools {
+  width: auto;
+  margin-left: auto;
+  flex: 0 1 auto;
+}
+:root[data-platform='android'][data-orientation='landscape'] .local-search {
+  flex: 0 0 220px;
+  width: 220px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .local-search-results {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 24px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .local-search-nav {
+  position: sticky;
+  top: 0;
+  flex-direction: column;
+  align-items: stretch;
+  width: 144px;
+  height: auto;
+  padding: 8px;
+  gap: 4px;
+  border-radius: 12px;
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .local-search-nav
+  [data-slot='tabs-highlight-item'] {
+  flex: none;
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .local-search-nav
+  [data-slot='tabs-tab'] {
+  height: 42px;
+  justify-content: flex-start;
+  padding-inline: 12px;
+  border-radius: 8px;
 }
 :root[data-platform='android'][data-orientation='landscape'] .queue-page-header {
   grid-template-columns: auto minmax(180px, 1fr) auto;
