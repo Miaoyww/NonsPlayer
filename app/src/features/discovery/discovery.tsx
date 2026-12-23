@@ -631,15 +631,17 @@ export default function Discovery({
                   歌单广场
                 </TabsTab>
               </TabsList>
-              <ActionButton
-                variant="ghost"
-                size="icon"
-                aria-label="刷新歌单"
-                disabled={list.busy}
-                onClick={() => setRevision((v) => v + 1)}
-              >
-                <RefreshCw aria-hidden="true" />
-              </ActionButton>
+              {!isAndroid() && (
+                <ActionButton
+                  variant="ghost"
+                  size="icon"
+                  aria-label="刷新歌单"
+                  disabled={list.busy}
+                  onClick={() => setRevision((v) => v + 1)}
+                >
+                  <RefreshCw aria-hidden="true" />
+                </ActionButton>
+              )}
             </div>
             <TabsPanel key={section} value={section} transition={{ duration: 0.15 }}>
               {section === 'square' && (
