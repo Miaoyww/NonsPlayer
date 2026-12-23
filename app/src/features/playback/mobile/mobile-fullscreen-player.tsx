@@ -83,6 +83,7 @@ export function MobileFullscreenPlayer({
   const { page, lyricsPage, informationPage, showPage } = useMobileLyricsPage(present)
   const [lyricsDimmed, setLyricsDimmed] = useState(false)
   const [informationVisited, setInformationVisited] = useState(false)
+  const [landscapeIdle, setLandscapeIdle] = useState(false)
   const { mode: motionMode, tokens } = useMotionPolicy()
   const { orientation } = useAndroidViewportState()
   const player = useRef<HTMLDivElement | null>(null)
@@ -181,6 +182,34 @@ export function MobileFullscreenPlayer({
       node.removeEventListener('pointerdown', wake, options)
     }
   }, [present, lyricsPage, mvMode, splitLandscape, motionMode])
+
+  // Landscape idle focus mode: after 5s without interaction, hide non-essential chrome,
+  // enlarge the album cover into the freed space, and glide the timeline down above the 3 controls.
+  useEffect(() => {
+    const active = present && splitLandscape && !mvMode
+    if (!active) {
+      setLandscapeIdle(false)
+      return
+    }
+    const node = player.current
+    if (!node) return
+    let timer = window.setTimeout(() => setLandscapeIdle(true), 5000)
+    const wake = () => {
+      setLandscapeIdle(false)
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setLandscapeIdle(true), 5000)
+    }
+    const options: AddEventListenerOptions = { capture: true, passive: true }
+    node.addEventListener('pointerdown', wake, options)
+    node.addEventListener('wheel', wake, options)
+    node.addEventListener('keydown', wake, options)
+    return () => {
+      window.clearTimeout(timer)
+      node.removeEventListener('pointerdown', wake, options)
+      node.removeEventListener('wheel', wake, options)
+      node.removeEventListener('keydown', wake, options)
+    }
+  }, [present, splitLandscape, mvMode])
 
   // Horizontal cover / lyrics / song information pager using the L1 GestureArena.
   // Vertical drag-to-dismiss is owned by the parent DismissibleSheetSurface on a single MotionValue.
@@ -296,6 +325,7 @@ export function MobileFullscreenPlayer({
       className="mobile-fullscreen-player"
       data-mobile-view={page}
       data-landscape-split={splitLandscape ? 'true' : undefined}
+      data-landscape-idle={splitLandscape ? (landscapeIdle ? 'true' : 'false') : undefined}
       data-lyrics-dimmed={lyricsDimmed ? 'true' : 'false'}
       data-mv-active={mvActive ? 'true' : undefined}
       data-mv-open={mvOpen ? 'true' : undefined}

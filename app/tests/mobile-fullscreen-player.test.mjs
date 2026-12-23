@@ -353,6 +353,7 @@ test('landscape mode enables split lyrics state and disables horizontal cover-ly
   const app = harness({ orientation: 'landscape' })
   const tree = app.render()
   assert.equal(tree.props['data-landscape-split'], 'true')
+  assert.equal(tree.props['data-landscape-idle'], 'false')
   assert.equal(app.rendered, 1, 'landscape split must mount lyrics immediately')
   const flipGesture = app.gestures.find((g) => g.ownerId === 'mobile-player-flip')
   assert.equal(flipGesture?.enabled, false, 'horizontal flip gesture must be disabled in landscape split')

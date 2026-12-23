@@ -440,6 +440,10 @@
 }
 .mobile-fullscreen-player[data-landscape-split='true'] .mobile-fullscreen-header-slot {
   height: calc(44px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+  overflow: hidden;
+  transition:
+    height 480ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 360ms ease;
 }
 .mobile-fullscreen-player[data-landscape-split='true'] .mobile-cover-dismiss {
   margin-top: calc(4px + var(--nons-safe-area-top, env(safe-area-inset-top)));
@@ -467,12 +471,18 @@
   width: 100%;
   height: 100%;
   min-height: 0;
+  padding-block: 6px;
+  box-sizing: border-box;
   opacity: 1;
   transform: none;
 }
 .mobile-fullscreen-player[data-landscape-split='true'] .mobile-fullscreen-cover {
-  width: min(100cqw, 100cqh, 240px);
-  transform: none;
+  width: min(92cqw, 92cqh, 240px);
+  transform: scale(0.92);
+  transform-origin: center center;
+  transition:
+    width 480ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .mobile-fullscreen-player[data-landscape-split='true'] .mobile-fullscreen-bottom {
   grid-column: 1;
@@ -482,16 +492,27 @@
   gap: 6px;
   max-width: none;
   margin-inline: 0;
+  transition: gap 480ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .mobile-fullscreen-player[data-landscape-split='true'] .mobile-cover-identity {
   position: static;
   bottom: auto;
   left: auto;
   right: auto;
+  max-height: 76px;
+  overflow: hidden;
   opacity: 1;
-  transform: none;
+  transform: translateY(0);
   visibility: visible;
   pointer-events: auto;
+  transition:
+    max-height 480ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms ease,
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mobile-fullscreen-player[data-landscape-split='true'] .mobile-timeline-slot {
+  transform: translateY(0);
+  transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .mobile-fullscreen-player[data-landscape-split='true'] .mobile-cover-identity h1 {
   font-size: 16px;
@@ -526,4 +547,274 @@
   right: calc(16px + var(--nons-safe-area-right, env(safe-area-inset-right)));
   bottom: calc(12px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
   z-index: 4;
+}
+
+/* Landscape long-idle focus state: hide everything except lyrics, album cover,
+   progress slider, and the 3 core transport buttons; smoothly enlarge the cover
+   into the freed vertical space and glide the progress bar downward. */
+.mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .mobile-fullscreen-header-slot {
+  height: calc(14px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+  opacity: 0;
+  pointer-events: none;
+}
+.mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .mobile-fullscreen-bottom {
+  gap: 0;
+}
+.mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .mobile-cover-identity {
+  max-height: 0;
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+}
+.mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .mobile-lyric-controls,
+.mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .timeline-elapsed,
+.mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .timeline-duration,
+.mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .timeline-center,
+.mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .now-playing-transport
+  > .playback-mode-button {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 360ms ease;
+}
+.mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .mobile-timeline-slot {
+  transform: translateY(34px);
+}
+.mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .mobile-fullscreen-cover {
+  width: min(92cqw, 92cqh, 290px);
+  transform: scale(1);
+}
+:root[data-platform='android'][data-landscape-compact='true']
+  .mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .mobile-fullscreen-cover {
+  width: min(92cqw, 92cqh, 256px);
+  transform: scale(1);
+}
+:root[data-platform='android'][data-landscape-compact='false']
+  .mobile-fullscreen-player[data-landscape-split='true'][data-landscape-idle='true']
+  .mobile-fullscreen-cover {
+  width: min(92cqw, 92cqh, 400px);
+  transform: scale(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-fullscreen-player[data-landscape-split='true'] .mobile-fullscreen-header-slot,
+  .mobile-fullscreen-player[data-landscape-split='true'] .mobile-fullscreen-cover,
+  .mobile-fullscreen-player[data-landscape-split='true'] .mobile-fullscreen-bottom,
+  .mobile-fullscreen-player[data-landscape-split='true'] .mobile-cover-identity,
+  .mobile-fullscreen-player[data-landscape-split='true'] .mobile-timeline-slot {
+    transition: none !important;
+  }
+}
+
+/* Portrait multi-size & aspect-ratio tuning: small phones, tall 20:9 phones, tablets & foldables. */
+@media (max-height: 700px) and (orientation: portrait) {
+  .mobile-fullscreen-header-slot {
+    height: calc(60px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+  }
+  .mobile-cover-dismiss {
+    margin-top: calc(8px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+  }
+  .mobile-cover-top-actions {
+    top: calc(8px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+  }
+  .mobile-fullscreen-artwork {
+    inset: 0 0 56px;
+  }
+  .mobile-fullscreen-cover {
+    width: min(100cqw, 100cqh, 260px);
+    transform: translateY(-8px);
+  }
+  .mobile-cover-identity {
+    bottom: calc(100% + 12px);
+  }
+  .mobile-fullscreen-content {
+    padding-bottom: calc(20px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+  }
+}
+
+@media (min-height: 820px) and (orientation: portrait) {
+  .mobile-fullscreen-cover {
+    width: min(100cqw, 100cqh, 360px);
+  }
+}
+
+@media (min-width: 680px) and (min-height: 540px) and (orientation: portrait) {
+  .mobile-fullscreen-player {
+    --mobile-player-gutter: 32px;
+  }
+  .mobile-fullscreen-cover {
+    width: min(100cqw, 100cqh, 380px);
+  }
+  .mobile-fullscreen-bottom {
+    max-width: 600px;
+  }
+}
+
+/* Compact phone landscape (<600dp height): maximize artwork + 4-5 visible lyric lines. */
+:root[data-platform='android'][data-landscape-compact='true']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-fullscreen-header-slot {
+  height: calc(38px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+}
+:root[data-platform='android'][data-landscape-compact='true']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-cover-dismiss {
+  width: 38px;
+  height: 38px;
+  margin-top: calc(2px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+}
+:root[data-platform='android'][data-landscape-compact='true']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-cover-top-actions {
+  top: calc(2px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+}
+:root[data-platform='android'][data-landscape-compact='true']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-cover-top-actions
+  button {
+  width: 36px;
+  height: 38px;
+}
+:root[data-platform='android'][data-landscape-compact='true']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-fullscreen-content {
+  row-gap: 4px;
+  padding-bottom: calc(10px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+}
+:root[data-platform='android'][data-landscape-compact='true']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-fullscreen-cover {
+  width: min(100cqw, 100cqh, 196px);
+}
+:root[data-platform='android'][data-landscape-compact='true']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-cover-actions
+  button {
+  width: 36px;
+  height: 36px;
+}
+:root[data-platform='android'][data-landscape-compact='true']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .amll-lyric-player {
+  --amll-lp-font-size: calc(clamp(20px, 2.5vw, 26px) * var(--nons-lyrics-font-scale, 1));
+}
+
+/* Tablet & unfolded foldable landscape (>=600dp height): generous proportions & centered stage. */
+:root[data-platform='android'][data-landscape-compact='false']
+  .mobile-fullscreen-player[data-landscape-split='true'] {
+  --mobile-player-gutter: 32px;
+}
+:root[data-platform='android'][data-landscape-compact='false']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-fullscreen-content {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+  grid-template-columns: minmax(300px, 44%) minmax(0, 1fr);
+  column-gap: clamp(28px, 4vw, 56px);
+  row-gap: 16px;
+  padding-bottom: calc(24px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+}
+:root[data-platform='android'][data-landscape-compact='false']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-fullscreen-cover {
+  width: min(100cqw, 100cqh, 360px);
+}
+:root[data-platform='android'][data-landscape-compact='false']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-cover-identity
+  h1 {
+  font-size: 22px;
+}
+:root[data-platform='android'][data-landscape-compact='false']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-cover-identity
+  p {
+  margin-top: 4px;
+  font-size: 14px;
+}
+:root[data-platform='android'][data-landscape-compact='false']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-cover-actions
+  button {
+  width: 44px;
+  height: 44px;
+}
+:root[data-platform='android'][data-landscape-compact='false']
+  .mobile-fullscreen-player[data-landscape-split='true']
+  .amll-lyric-player {
+  --amll-lp-font-size: calc(clamp(26px, 3vw, 40px) * var(--nons-lyrics-font-scale, 1));
+}
+
+/* Landscape MV mode: prevent identity, lyric card, and transport from colliding on short viewports. */
+:root[data-platform='android'][data-orientation='landscape']
+  .mobile-fullscreen-player:is([data-mv-active='true'], [data-mv-open='true'])
+  .mobile-fullscreen-header-slot {
+  height: calc(44px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .mobile-fullscreen-player:is([data-mv-active='true'], [data-mv-open='true'])
+  .mobile-cover-dismiss {
+  margin-top: calc(4px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .mobile-fullscreen-player:is([data-mv-active='true'], [data-mv-open='true'])
+  .mobile-cover-top-actions {
+  top: calc(4px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .mobile-fullscreen-player[data-mv-active='true']
+  .mobile-fullscreen-content {
+  padding-bottom: calc(12px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .mobile-fullscreen-player[data-mv-active='true']
+  .mobile-fullscreen-bottom {
+  max-width: min(640px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .mobile-fullscreen-player[data-mv-active='true']
+  .mobile-cover-identity {
+  position: static;
+  bottom: auto;
+  left: auto;
+  right: auto;
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .mobile-fullscreen-player[data-mv-active='true']
+  .mobile-cover-identity
+  h1 {
+  font-size: 16px;
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .mobile-fullscreen-player[data-mv-active='true']
+  .mobile-cover-identity
+  p {
+  margin-top: 2px;
+  font-size: 12px;
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .mobile-fullscreen-player[data-mv-active='true']
+  .mobile-mv-lyric-slot {
+  bottom: 12px;
+  margin-inline: auto;
+  max-width: min(560px, 84%);
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .mobile-fullscreen-player[data-mv-open='true']
+  .mobile-mv-panel-overlay {
+  max-width: 560px;
+  margin-inline: auto;
 }
