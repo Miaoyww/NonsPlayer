@@ -102,9 +102,16 @@ export function MobileFullscreenPlayer({
 
   useEffect(() => {
     const apply = (value: number) => {
-      if (trackRef.current) {
-        trackRef.current.style.transform = `translate3d(${value * 100}%, 0, 0)`
-      }
+      const track = trackRef.current
+      if (!track) return
+      track.style.transform = `translate3d(${value * 100}%, 0, 0)`
+      // A page that is fully outside the stage must not stay painted: Android WebView can
+      // still composite its shadow/edges into the visible neighbour. Keep it in layout
+      // (so the track keeps its geometry) but drop it from paint as soon as it is offstage.
+      const overview = track.children[0] as HTMLElement | undefined
+      const lyrics = track.children[1] as HTMLElement | undefined
+      if (overview) overview.style.visibility = value <= -1 ? 'hidden' : ''
+      if (lyrics) lyrics.style.visibility = value >= 0 ? 'hidden' : ''
     }
     apply(pageProgress.get())
     return pageProgress.on('change', apply)
@@ -154,7 +161,7 @@ export function MobileFullscreenPlayer({
     },
     onMove: ({ dx }) => {
       const width = Math.max(1, trackRef.current?.clientWidth ?? 0)
-      const next = dragOrigin.current - dx / width
+      const next = dragOrigin.current + dx / width
       pageProgress.set(Math.max(-1, Math.min(0, next)))
     },
     onEnd: ({ dx, velocity, cancelled }) => {
