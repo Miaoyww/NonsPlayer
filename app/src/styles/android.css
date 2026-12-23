@@ -751,6 +751,12 @@
 :root[data-platform='android'] .settings-card > div:last-child > * {
   max-width: 100%;
 }
+:root[data-platform='android'] .thanks-card > div:first-child {
+  display: none;
+}
+:root[data-platform='android'] .thanks-card > div:last-child {
+  max-width: 100%;
+}
 .mobile-settings-detail .settings-card-description,
 .mobile-settings-detail > div > div:first-child:has(> h2) {
   display: none;

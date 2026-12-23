@@ -140,6 +140,7 @@ export function AboutPage({ version }: { version: string }) {
             searchId={`thanks-${repo}`}
             title={isAndroid() ? undefined : name}
             description="致谢与敬意。"
+            className="thanks-card"
           >
             {link(`https://github.com/${repo}`, repo)}
           </SettingsCard>
