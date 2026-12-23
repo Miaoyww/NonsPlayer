@@ -237,6 +237,7 @@ export function MobileSongMenuSheet({
                 {showFavorite && (
                   <SheetAction
                     disabled={status === 'unknown' || pendingLikes.has(id)}
+                    aria-pressed={status === 'unknown' ? undefined : liked}
                     title={favoriteTitle}
                     onClick={() => {
                       if (id !== undefined)

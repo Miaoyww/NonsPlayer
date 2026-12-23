@@ -298,6 +298,9 @@
   width: 22px;
   height: 22px;
 }
+.song-sheet-menu .song-sheet-quick-actions [role='menuitem'][aria-pressed='true'] > svg {
+  fill: #fff;
+}
 .song-sheet-menu [role='menuitem'].song-menu-remove {
   color: var(--destructive);
 }
