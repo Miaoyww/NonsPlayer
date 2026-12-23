@@ -918,6 +918,57 @@
   }
 }
 
+.artist-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.artist-choice-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 80px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.artist-choice-item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.artist-choice-avatar {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: 999px;
+}
+.artist-choice-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artist-choice-arrow {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.artist-choice-empty {
+  margin: 0;
+  padding: 24px 0;
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
 .music-cover-image[data-ready='true'][data-animate='true'] {
   animation: music-cover-reveal 320ms ease-out backwards;
 }

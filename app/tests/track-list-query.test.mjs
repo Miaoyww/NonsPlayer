@@ -175,6 +175,9 @@ async function harness(run, android = false, rangeStart = 0, rangeSize = Infinit
         return React.cloneElement(render, {}, children)
       }
     },
+    '@/components/music/mobile-song-sheet': {
+      MobileSongMenuSheet: () => React.createElement('button', { className: 'row-menu' })
+    },
     '@/features/account/account': {
       useAccount: () => ({
         getAccount: () => favoriteAccount,

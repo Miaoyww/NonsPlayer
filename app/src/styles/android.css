@@ -536,8 +536,7 @@
   overflow: hidden;
 }
 .track-list[data-mobile='true'] .track-title,
-.track-list[data-mobile='true'] .track-identity-artist,
-.track-list[data-mobile='true'] .track-source {
+.track-list[data-mobile='true'] .track-identity-artist {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

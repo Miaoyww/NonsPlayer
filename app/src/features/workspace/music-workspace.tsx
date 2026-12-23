@@ -59,6 +59,7 @@ const LocalPlaylistPage = lazy(() => import('@/features/local/local-playlist-pag
 const SearchPage = lazy(() => import('@/features/search/search-page'))
 const SettingsPage = lazy(() => import('@/features/settings/shell/settings-page'))
 const ArtistPage = lazy(() => import('@/features/library/artist/artist-page'))
+const ArtistChoicePage = lazy(() => import('@/features/library/artist/artist-choice-page'))
 const AlbumPage = lazy(() => import('@/features/library/album/album-page'))
 const Discovery = lazy(() => import('@/features/discovery/discovery'))
 const AccountLoginPage = lazy(() => import('@/features/account/account-login-page'))
@@ -683,6 +684,14 @@ export function MusicWorkspace({
                                 onError={onError}
                                 onNotice={showNotice}
                               />
+                            </Suspense>
+                          ) : view === 'artist-choice' && page.collection ? (
+                            <Suspense
+                              fallback={
+                                <MusicPageSkeleton view="collection" collection={page.collection} />
+                              }
+                            >
+                              <ArtistChoicePage collection={page.collection} />
                             </Suspense>
                           ) : page.collection?.reference &&
                             ['artist', 'album', 'collection'].includes(view) ? (

@@ -14,6 +14,7 @@ export type MusicView =
   | 'queue'
   | 'collection'
   | 'artist'
+  | 'artist-choice'
   | 'album'
   | 'tools'
   | 'plugin'

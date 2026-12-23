@@ -127,8 +127,11 @@ async function harness(android) {
         // The real menu opens on long press; emulate that by exposing the callback.
         menuOpen.push(onOpenChange)
         return React.cloneElement(render, {}, children)
-      },
-      SongMenuButton: () => React.createElement('button', { type: 'button', className: 'row-menu' })
+      }
+    },
+    '@/components/music/mobile-song-sheet': {
+      MobileSongMenuSheet: () =>
+        React.createElement('button', { type: 'button', className: 'row-menu' })
     },
     '@/features/playback/track/track-double-click': {
       playTrackOnDoubleClick: async () => {}
