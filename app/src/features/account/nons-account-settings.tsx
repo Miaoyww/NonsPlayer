@@ -261,17 +261,17 @@ export function NonsAccountSettings() {
                     </span>
                   )}
                 </span>
-                {bound && !displayed && (
+                {bound && (
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={busy}
+                    disabled={busy || displayed}
                     onClick={() => void display(provider.id)}
                   >
                     {pendingDisplay === provider.id && (
                       <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
                     )}
-                    设为显示
+                    {displayed ? '使用中' : '设为显示'}
                   </Button>
                 )}
                 {canBind && (
