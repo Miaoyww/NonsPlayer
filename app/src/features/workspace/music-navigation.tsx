@@ -216,10 +216,6 @@ export function ScopedMusicPage({
     }),
     [effectiveQuery, view]
   )
-  const providerValue = useMemo(
-    () => ({ ...value, page }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [page, value.canBack, value.canForward, value.direction]
-  )
+  const providerValue = useMemo(() => ({ ...value, page }), [page, value])
   return <NavigationContext.Provider value={providerValue}>{children}</NavigationContext.Provider>
 }

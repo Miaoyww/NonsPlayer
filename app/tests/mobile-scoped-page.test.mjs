@@ -41,7 +41,7 @@ function loadModule(win) {
         if (name === '@/features/aggregate/aggregate-library') {
           return {
             useAggregateReplacement: () => undefined,
-            aggregateCollection: (value) => value
+            aggregateCollection: (value) => ({ ...value, localId: value.id })
           }
         }
         throw new Error(`unexpected dependency: ${name}`)
@@ -114,4 +114,56 @@ test('a scoped slot never shows a collection of another tab', async () => {
   })
   assert.equal(page.view, 'discover')
   assert.equal(page.collection, undefined)
+})
+
+test('a scoped slot uses the latest aggregate replacement after playlists load', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true })
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const { ScopedMusicPage, MusicNavigationStateProvider, useMusicNavigation } = loadModule(
+    dom.window
+  )
+  const aggregate = {
+    id: '7',
+    localId: '7',
+    kind: 'playlist',
+    name: 'Aggregate',
+    cover: '',
+    subtitle: '聚合歌单',
+    trackCount: 1,
+    reference: null,
+    playlistType: 'aggregate'
+  }
+  let setLoaded
+  let scoped
+  let global
+  function App() {
+    const [loaded, update] = React.useState(false)
+    setLoaded = update
+    const replacement = loaded
+      ? (value) => (value.id === '7' ? { id: '7', name: 'Aggregate' } : undefined)
+      : () => undefined
+    return React.createElement(
+      MusicNavigationStateProvider,
+      { replacement },
+      React.createElement(GlobalProbe),
+      React.createElement(ScopedMusicPage, { view: 'library' }, React.createElement(ScopedProbe))
+    )
+  }
+  function GlobalProbe() {
+    global = useMusicNavigation()
+    return null
+  }
+  function ScopedProbe() {
+    scoped = useMusicNavigation()
+    return null
+  }
+  const root = createRoot(dom.window.document.getElementById('root'))
+  await React.act(async () => root.render(React.createElement(App)))
+  await React.act(async () => setLoaded(true))
+  await React.act(async () => scoped.navigate('collection', '', aggregate))
+  assert.equal(global.page.view, 'aggregate-playlist')
+  assert.equal(global.page.collection.localId, '7')
+  await React.act(async () => root.unmount())
 })
