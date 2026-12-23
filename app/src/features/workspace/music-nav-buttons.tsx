@@ -16,14 +16,14 @@ const mobileIcons = {
 const desktopPages = [
   ['library', '音乐库'],
   ['discover', '发现'],
-  ['local', '本地']
+  ['local', '媒体库']
 ] as const
 
 const mobilePages = [
   ['library', '音乐库'],
   ['discover', '发现'],
   ['search', '搜索'],
-  ['local', '本地']
+  ['local', '媒体库']
 ] as const
 
 function isSelected(view: MusicView, current: MusicView, mobile = false) {

@@ -69,6 +69,33 @@ function harness() {
       nativeCall: (command, args) =>
         new Promise((resolve, reject) => requests.push({ command, args, resolve, reject }))
     },
+    './api': {
+      loadMediaTracks: (provider, keyword, offset) =>
+        new Promise((resolve, reject) =>
+          requests.push({
+            command: 'local_entity_tracks',
+            args: { kind: 'song', keyword, offset },
+            resolve,
+            reject
+          })
+        ),
+      loadMediaEntities: (provider, kind, keyword, offset) =>
+        new Promise((resolve, reject) =>
+          requests.push({
+            command: 'local_entities',
+            args: { kind, keyword, offset },
+            resolve,
+            reject
+          })
+        ),
+      loadMediaFavorites: () => Promise.reject(new Error('unsupported')),
+      mediaLibraryCacheKey: (...parts) => JSON.stringify(parts),
+      playMediaCollection: async () => false,
+      refreshMediaLibrary: () => {}
+    },
+    './providers': {
+      providerIdentity: (provider) => provider.key
+    },
     './player': { errorText: String }
   }
   function load(path, suffix = '') {
@@ -86,13 +113,20 @@ function harness() {
     return exports
   }
   modules['@/lib/use-paged-list'] = load('../src/lib/use-paged-list.ts')
-  const { LocalSearchResults } = load(
-    '../src/features/local/local-page.tsx',
-    '\nexport { LocalSearchResults };'
+  const { MediaSearchResults } = load(
+    '../src/features/media-library/media-library-page.tsx',
+    '\nexport { MediaSearchResults };'
   )
+  const provider = { key: 'local', kind: 'local', id: 'local', name: '本机' }
   function render() {
     cursor = 0
-    const tree = LocalSearchResults({ keyword: 'MO bius', refresh: 0, onError() {}, onNotice() {} })
+    const tree = MediaSearchResults({
+      provider,
+      keyword: 'MO bius',
+      refresh: 0,
+      onError() {},
+      onNotice() {}
+    })
     while (effects.length) effects.shift()()
     return tree
   }

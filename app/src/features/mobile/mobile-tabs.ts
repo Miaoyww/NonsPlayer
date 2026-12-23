@@ -15,7 +15,7 @@ export const mobileTabOrder: readonly { id: MobileTabId; label: string; view: Mu
   { id: 'library', label: '音乐库', view: 'library' },
   { id: 'discover', label: '发现', view: 'discover' },
   { id: 'search', label: '搜索', view: 'search' },
-  { id: 'local', label: '本地', view: 'local' }
+  { id: 'local', label: '媒体库', view: 'local' }
 ] as const
 
 /**

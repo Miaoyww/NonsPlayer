@@ -95,6 +95,7 @@ const capabilityLabels: Record<string, string> = {
   browse: '内容浏览',
   account: '账号',
   userLibrary: '曲库',
+  mediaLibrary: '媒体库',
   favorites: '收藏',
   favoritesRead: '收藏状态读取',
   playlistWrite: '歌单编辑',

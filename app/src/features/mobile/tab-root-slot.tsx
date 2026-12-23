@@ -11,13 +11,13 @@ import { useMusicSources } from '@/features/music/use-music-sources'
 import { AggregateSection } from '@/features/aggregate/aggregate-page'
 import { isTauri } from '@tauri-apps/api/core'
 
-const loadLocalPage = () => import('@/features/local/local-page')
+const loadMediaLibraryPage = () => import('@/features/media-library/media-library-page')
 const loadDiscovery = () => import('@/features/discovery/discovery')
 const loadSearchPage = () => import('@/features/search/search-page')
 const loadMobileMusicLibrary = () => import('@/features/library/music-library/mobile-music-library')
 const loadMusicLibrary = () => import('@/features/library/music-library/music-library')
 
-const LocalPage = lazy(loadLocalPage)
+const MediaLibraryPage = lazy(loadMediaLibraryPage)
 const Discovery = lazy(loadDiscovery)
 const SearchPage = lazy(loadSearchPage)
 const MobileMusicLibrary = lazy(loadMobileMusicLibrary)
@@ -27,7 +27,7 @@ const tabLoaders = {
   library: loadMobileMusicLibrary,
   discover: loadDiscovery,
   search: loadSearchPage,
-  local: loadLocalPage
+  local: loadMediaLibraryPage
 } as const
 
 const preloadedTabs = new Set<string>()
@@ -106,7 +106,7 @@ export const TabRootSlot = memo(function TabRootSlot({
   if (v === 'local') {
     return (
       <Suspense fallback={<MusicPageSkeleton view="local" />}>
-        <LocalPage
+        <MediaLibraryPage
           refresh={refresh}
           importing={importing}
           onImport={onImport}

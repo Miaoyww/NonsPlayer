@@ -1,14 +1,13 @@
 import { presentationKey } from '@/lib/runtime-cache'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
-import { TrackListSkeleton, CollectionGridSkeleton } from '@/components/music/loading'
+import { CollectionGridSkeleton, TextSkeleton, TrackListSkeleton } from '@/components/music/loading'
 import { CollectionContent } from '@/features/library/collection/collection-content'
 import { CollectionHeader } from '@/features/library/collection/collection-header'
 import { ArtistCard } from '@/features/library/artist/artist-card'
 import { TrackArtists } from '@/components/music/music-links'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { Tabs } from '@base-ui/react/tabs'
 import { ContextMenu } from '@base-ui/react/context-menu'
 import {
   Tabs as MusicTabs,
@@ -16,10 +15,23 @@ import {
   TabsTab,
   TabsPanel
 } from '@/components/animate-ui/components/base/tabs'
-import { Disc3, FolderOpen, ListMusic, Mic2, Music2, Play, Plus, Search, X } from 'lucide-react'
+import {
+  Cable,
+  Disc3,
+  FolderOpen,
+  Heart,
+  ListMusic,
+  Mic2,
+  Music2,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  X
+} from 'lucide-react'
 import { isAndroid } from '@/lib/platform'
 import { nativeCall, errorText, usePlayer, type Track } from '@/lib/player'
-import { localCollection, playLocalEntity, type LocalEntity } from '@/features/local/local-library'
+import { localCollection, type LocalEntity } from '@/features/local/local-library'
 import { usePagedList } from '@/lib/use-paged-list'
 import { FolderManager } from '@/features/local/folder-manager'
 import { Input } from '@/components/ui/input'
@@ -31,7 +43,7 @@ import {
   DialogDescription
 } from '@/components/ui/dialog'
 import { MusicPage, MusicPageHeader } from '@/components/music/music-page'
-import { useMusicNavigation } from '@/features/workspace/music-navigation'
+import { useMusicNavigation, type MusicCollection } from '@/features/workspace/music-navigation'
 import { ActionButton } from '@/components/music/action-button'
 import { BatchMenuButton, BatchToolbar, useTrackBatch } from '@/components/music/batch-toolbar'
 import { Cover } from '@/components/music/cover'
@@ -44,14 +56,25 @@ import {
   ArtistAvatarDetailMenu
 } from '@/features/local/artist-avatar/actions'
 import { ArtistAvatarCompletionButton } from '@/features/local/artist-avatar/completion-dialog'
+import { subscribeFavoriteChanges } from '@/features/music/change-events'
+import {
+  loadMediaEntities,
+  loadMediaFavorites,
+  loadMediaTracks,
+  mediaLibraryCacheKey,
+  playMediaCollection,
+  refreshMediaLibrary,
+  type MediaLibraryTab
+} from './api'
+import {
+  LOCAL_MEDIA_LIBRARY_PROVIDER,
+  mediaLibraryTabKinds,
+  providerIdentity,
+  useMediaLibraryProvider,
+  useMediaLibraryProviders,
+  type MediaLibraryProvider
+} from './providers'
 
-const categories = [
-  { value: 'song', label: '音乐', icon: Music2 },
-  { value: 'artist', label: '艺术家', icon: Mic2 },
-  { value: 'album', label: '专辑', icon: Disc3 },
-  { value: 'playlist', label: '歌单', icon: ListMusic }
-] as const
-type Kind = (typeof categories)[number]['value']
 interface Props {
   refresh: number
   importing: boolean
@@ -59,55 +82,95 @@ interface Props {
   onError: (cause: unknown) => void
   onNotice: (message: string) => void
 }
+
 interface ResultProps {
+  provider: MediaLibraryProvider
   sectionTitle?: string
-  kind: Kind
+  kind: MediaLibraryTab
   keyword: string
   refresh: number
   onError: Props['onError']
   onNotice: Props['onNotice']
-  list: ReturnType<typeof useLocalResults>
+  list: ReturnType<typeof useMediaResults>
 }
-function useLocalResults(kind: Kind, keyword: string, refresh: number) {
+
+const localTabs = [
+  { value: 'song', label: '音乐', icon: Music2 },
+  { value: 'artist', label: '艺术家', icon: Mic2 },
+  { value: 'album', label: '专辑', icon: Disc3 },
+  { value: 'playlist', label: '歌单', icon: ListMusic }
+] as const
+const favoriteTab = { value: 'favorite', label: '喜欢', icon: Heart } as const
+
+function tabsFor(provider: MediaLibraryProvider | null) {
+  if (!provider) return []
+  const all = [...localTabs, favoriteTab]
+  return mediaLibraryTabKinds(provider).map((kind) => all.find((item) => item.value === kind)!)
+}
+
+function useMediaResults(
+  provider: MediaLibraryProvider,
+  kind: MediaLibraryTab,
+  keyword: string,
+  refresh: number
+) {
   const loader = useCallback(
     async (offset: number) => {
-      const page = await (kind === 'song'
-        ? nativeCall<{ items: Track[]; more: boolean }>('local_entity_tracks', {
-            kind: 'song',
-            id: '',
-            keyword,
-            offset
-          })
-        : nativeCall<{ items: LocalEntity[]; more: boolean }>('local_entities', {
-            kind,
-            keyword,
-            offset
-          }))
+      const page =
+        kind === 'favorite'
+          ? await loadMediaFavorites(provider, offset)
+          : kind === 'song'
+            ? await loadMediaTracks(provider, keyword, offset)
+            : await loadMediaEntities(provider, kind, keyword, offset)
       return { ...page, metadata: true as const }
     },
-    [kind, keyword, refresh]
+    [provider, kind, keyword, refresh]
   )
-  return usePagedList<Track | LocalEntity, true>(loader, kind === 'song' ? 100 : 30, isTauri(), {
-    cacheKey: presentationKey('local', kind, keyword)
-  })
+  return usePagedList<Track | MusicCollection, true>(
+    loader,
+    kind === 'song' || kind === 'favorite' ? 100 : 30,
+    isTauri(),
+    {
+      cacheKey: mediaLibraryCacheKey(provider, kind, keyword),
+      refreshKey: refresh
+    }
+  )
+}
+
+function emptyMessage(provider: MediaLibraryProvider, kind: MediaLibraryTab, keyword: string) {
+  if (keyword) return '没有找到匹配结果'
+  if (provider.kind === 'local')
+    return kind === 'playlist' ? '创建歌单，整理你喜欢的本地音乐' : '打开音乐文件，或添加音乐文件夹'
+  switch (kind) {
+    case 'favorite':
+      return '还没有喜欢的歌曲。'
+    case 'playlist':
+      return '这个媒体库还没有歌单。'
+    case 'artist':
+      return '这个媒体库还没有艺术家。'
+    case 'album':
+      return '这个媒体库还没有专辑。'
+    default:
+      return '这个媒体库还没有歌曲。'
+  }
 }
 
 function BrowseResults(props: Omit<ResultProps, 'list'>) {
-  const list = useLocalResults(props.kind, props.keyword, props.refresh)
+  const list = useMediaResults(props.provider, props.kind, props.keyword, props.refresh)
   return <Results {...props} list={list} />
 }
 
-function Results({ sectionTitle, kind, keyword, list, onError, onNotice }: ResultProps) {
+function Results({ provider, sectionTitle, kind, keyword, list, onError, onNotice }: ResultProps) {
   const { navigate } = useMusicNavigation()
   const player = usePlayer('index', 'queue')
   const [playing, setPlaying] = useState(false)
-  async function play(item: LocalEntity) {
+  async function play(item: MusicCollection) {
     if (playing) return
     setPlaying(true)
     try {
-      if (await playLocalEntity(item.kind, item.id)) onNotice('已将前 1000 首歌曲加入播放队列。')
+      if (await playMediaCollection(provider, item)) onNotice('已将前 1000 首歌曲加入播放队列。')
     } catch (cause) {
-      reportCaughtError('app/src/features/local/local-page.tsx', cause)
+      reportCaughtError('app/src/features/media-library/media-library-page.tsx', cause)
 
       onError(cause)
     } finally {
@@ -115,37 +178,32 @@ function Results({ sectionTitle, kind, keyword, list, onError, onNotice }: Resul
     }
   }
   const tracks = list.items as Track[]
-  const openEntity = (item: LocalEntity) =>
-    navigate(
-      item.kind === 'artist'
-        ? 'local-artist'
-        : item.kind === 'album'
-          ? 'local-album'
-          : 'local-playlist',
-      '',
-      localCollection(item)
-    )
-  const artistCard = (item: LocalEntity) => (
-    <ArtistCard
-      key={item.id}
-      name={item.name}
-      cover={item.cover}
-      meta={`${item.trackCount} 首音乐${item.subtitle ? ` · ${item.subtitle}` : ''}`}
-      onOpen={() => openEntity(item)}
-      menu={<ArtistAvatarContextItems artistId={item.id} artistName={item.name} />}
-    />
-  )
+  const entities = list.items as MusicCollection[]
+  const openEntity = (item: MusicCollection) => {
+    if (provider.kind === 'local')
+      navigate(
+        item.kind === 'artist'
+          ? 'local-artist'
+          : item.kind === 'album'
+            ? 'local-album'
+            : 'local-playlist',
+        '',
+        item
+      )
+    else navigate('collection', '', item)
+  }
   if (sectionTitle && !list.items.length && !list.busy && !list.error) return null
+  const trackKind = kind === 'song' || kind === 'favorite'
   const content = (
     <>
       {list.busy && !list.items.length ? (
-        kind === 'song' ? (
-          <TrackListSkeleton online={false} />
+        trackKind ? (
+          <TrackListSkeleton online={provider.kind !== 'local'} />
         ) : (
           <CollectionGridSkeleton artist={kind === 'artist'} />
         )
       ) : list.items.length > 0 ? (
-        kind === 'song' ? (
+        trackKind ? (
           <TrackList
             tracks={tracks}
             hasMore={list.more}
@@ -156,7 +214,7 @@ function Results({ sectionTitle, kind, keyword, list, onError, onNotice }: Resul
               void nativeCall('play_queue', {
                 keys: tracks
                   .slice(index >= 1000 ? index : 0, (index >= 1000 ? index : 0) + 1000)
-                  .map((t) => t.key),
+                  .map((track) => track.key),
                 index: index >= 1000 ? 0 : index
               }).catch(onError)
             }
@@ -168,10 +226,27 @@ function Results({ sectionTitle, kind, keyword, list, onError, onNotice }: Resul
           />
         ) : (
           <div className="library-cover-grid">
-            {(list.items as LocalEntity[]).map((item) => {
+            {entities.map((item) => {
+              const entryKey = item.reference
+                ? JSON.stringify(item.reference)
+                : `${item.kind}:${item.localId ?? item.id}`
               const open = () => openEntity(item)
               if (kind === 'artist') {
-                return artistCard(item)
+                const artistId = item.localId ?? String(item.id)
+                return (
+                  <ArtistCard
+                    key={entryKey}
+                    name={item.name}
+                    cover={item.cover}
+                    meta={`${item.trackCount} 首音乐${item.subtitle ? ` · ${item.subtitle}` : ''}`}
+                    onOpen={open}
+                    menu={
+                      provider.kind === 'local' ? (
+                        <ArtistAvatarContextItems artistId={artistId} artistName={item.name} />
+                      ) : undefined
+                    }
+                  />
+                )
               }
               const body = (
                 <>
@@ -203,15 +278,15 @@ function Results({ sectionTitle, kind, keyword, list, onError, onNotice }: Resul
                 </>
               )
               const openFolder =
-                item.kind === 'album' && !isAndroid()
+                provider.kind === 'local' && item.kind === 'album' && !isAndroid() && item.localId
                   ? () =>
                       void nativeCall('open_local_entity_folder', {
                         kind: 'album',
-                        id: item.id
+                        id: item.localId
                       }).catch(onError)
                   : undefined
               return openFolder ? (
-                <ContextMenu.Root key={item.id}>
+                <ContextMenu.Root key={entryKey}>
                   <ContextMenu.Trigger render={<article className="library-cover-card" />}>
                     {body}
                   </ContextMenu.Trigger>
@@ -233,7 +308,7 @@ function Results({ sectionTitle, kind, keyword, list, onError, onNotice }: Resul
                   </ContextMenu.Portal>
                 </ContextMenu.Root>
               ) : (
-                <article key={item.id} className="library-cover-card">
+                <article key={entryKey} className="library-cover-card">
                   {body}
                 </article>
               )
@@ -243,16 +318,8 @@ function Results({ sectionTitle, kind, keyword, list, onError, onNotice }: Resul
       ) : (
         !list.error && (
           <div className="library-empty" role="status">
-            <Music2 aria-hidden="true" />
-            <p>
-              {list.busy
-                ? '正在读取…'
-                : keyword
-                  ? '没有找到匹配结果'
-                  : kind === 'playlist'
-                    ? '创建歌单，整理你喜欢的本地音乐'
-                    : '打开音乐文件，或添加音乐文件夹'}
-            </p>
+            {kind === 'favorite' ? <Heart aria-hidden="true" /> : <Music2 aria-hidden="true" />}
+            <p>{list.busy ? '正在读取…' : emptyMessage(provider, kind, keyword)}</p>
           </div>
         )
       )}
@@ -269,16 +336,17 @@ function Results({ sectionTitle, kind, keyword, list, onError, onNotice }: Resul
   )
 }
 
-function LocalSearchResults({
+export function MediaSearchResults({
+  provider,
   keyword,
   refresh,
   onError,
   onNotice
 }: Omit<ResultProps, 'kind' | 'list'>) {
   const [resultKind, setResultKind] = useState('all')
-  const song = useLocalResults('song', keyword, refresh)
-  const artist = useLocalResults('artist', keyword, refresh)
-  const album = useLocalResults('album', keyword, refresh)
+  const song = useMediaResults(provider, 'song', keyword, refresh)
+  const artist = useMediaResults(provider, 'artist', keyword, refresh)
+  const album = useMediaResults(provider, 'album', keyword, refresh)
   const lists = { song, artist, album }
   const empty = Object.values(lists).every(
     (list) => list.metadata && !list.busy && !list.error && !list.more && !list.items.length
@@ -287,8 +355,12 @@ function LocalSearchResults({
     return (
       <div className="search-empty" role="status">
         <Search aria-hidden="true" />
-        <p>没有找到与“{keyword}”匹配的本地音乐、艺术家或专辑</p>
-        <span>试试其他关键词，或添加音乐文件和文件夹。</span>
+        <p>没有找到与“{keyword}”匹配的音乐、艺术家或专辑</p>
+        <span>
+          {provider.kind === 'local'
+            ? '试试其他关键词，或添加音乐文件和文件夹。'
+            : '试试其他关键词。'}
+        </span>
       </div>
     )
   }
@@ -299,8 +371,8 @@ function LocalSearchResults({
       onValueChange={setResultKind}
       className="local-search-results"
     >
-      <TabsList className="music-tabs local-search-nav" aria-label="本地搜索结果类型">
-        {[{ value: 'all', label: '所有', icon: Search }, ...categories.slice(0, 3)].map(
+      <TabsList className="music-tabs local-search-nav" aria-label="媒体库搜索结果类型">
+        {[{ value: 'all', label: '所有', icon: Search }, ...localTabs.slice(0, 3)].map(
           ({ value, label, icon: Icon }) => (
             <TabsTab key={value} value={value}>
               <Icon aria-hidden="true" />
@@ -311,9 +383,10 @@ function LocalSearchResults({
       </TabsList>
       <div className="min-w-0 flex-1">
         <TabsPanel value="all" transition={{ duration: 0.15 }}>
-          {categories.slice(0, 3).map(({ value, label }) => (
+          {localTabs.slice(0, 3).map(({ value, label }) => (
             <Results
               key={value}
+              provider={provider}
               sectionTitle={label}
               kind={value}
               keyword={keyword}
@@ -324,9 +397,10 @@ function LocalSearchResults({
             />
           ))}
         </TabsPanel>
-        {categories.slice(0, 3).map(({ value }) => (
+        {localTabs.slice(0, 3).map(({ value }) => (
           <TabsPanel key={value} value={value} transition={{ duration: 0.15 }}>
             <Results
+              provider={provider}
               kind={value}
               keyword={keyword}
               refresh={refresh}
@@ -341,7 +415,7 @@ function LocalSearchResults({
   )
 }
 
-interface LocalSearchFormProps {
+interface SearchFormProps {
   mobile: boolean
   value: string
   hasQuery: boolean
@@ -350,14 +424,14 @@ interface LocalSearchFormProps {
   onClear: () => void
 }
 
-function LocalSearchForm({
+function MediaSearchForm({
   mobile,
   value,
   hasQuery,
   onChange,
   onSubmit,
   onClear
-}: LocalSearchFormProps) {
+}: SearchFormProps) {
   return (
     <form
       className="local-search"
@@ -371,8 +445,8 @@ function LocalSearchForm({
         type={mobile ? 'search' : undefined}
         inputMode={mobile ? 'search' : undefined}
         enterKeyHint={mobile ? 'search' : undefined}
-        aria-label="搜索本地音乐、艺术家或专辑"
-        placeholder={mobile ? '搜索本地音乐' : '搜索音乐、艺术家、专辑'}
+        aria-label="搜索媒体库、艺术家或专辑"
+        placeholder={mobile ? '搜索媒体库' : '搜索音乐、艺术家、专辑'}
         value={value}
         maxLength={100}
         onChange={(event) => onChange(event.target.value)}
@@ -383,24 +457,35 @@ function LocalSearchForm({
           type="button"
           variant="ghost"
           size="icon-sm"
-          className={mobile ? 'mobile-search-clear' : undefined}
-          aria-label="清除本地搜索"
+          className="shrink-0 rounded-full"
+          aria-label="清除媒体库搜索"
           onClick={onClear}
         >
-          <X className={mobile ? 'size-4' : undefined} aria-hidden="true" />
+          <X aria-hidden="true" />
         </ActionButton>
       )}
-      {!mobile && <Search aria-hidden="true" />}
+      <button type="submit" className="sr-only">
+        搜索
+      </button>
     </form>
   )
 }
 
-export default function LocalPage({ refresh, importing, onImport, onError, onNotice }: Props) {
+export default function MediaLibraryPage({
+  refresh,
+  importing,
+  onImport,
+  onError,
+  onNotice
+}: Props) {
+  const { providers, loading: providersLoading, error: providersError } = useMediaLibraryProviders()
+  const { provider, select, pending } = useMediaLibraryProvider(providers, providersLoading)
   const mobile = isAndroid()
   const { page, navigate } = useMusicNavigation()
-  const [kind, setKind] = useState<Kind>('song')
+  const [kind, setKind] = useState<MediaLibraryTab>('song')
   const [input, setInput] = useState(page.query)
   const [revision, setRevision] = useState(0)
+  const [favoriteRevision, setFavoriteRevision] = useState(0)
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [saving, setSaving] = useState(false)
@@ -409,6 +494,18 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
   useEffect(() => {
     setInput(page.query)
   }, [page.query])
+  const tabs = useMemo(() => tabsFor(provider), [provider])
+  useEffect(() => {
+    if (tabs.length && !tabs.some((item) => item.value === kind)) setKind('song')
+  }, [tabs, kind])
+  useEffect(() => {
+    if (provider?.kind !== 'adapter') return
+    const source = provider.source
+    return subscribeFavoriteChanges((change) => {
+      if (change.source === source) setFavoriteRevision((value) => value + 1)
+    })
+  }, [provider])
+
   const initialCollection = page.view !== 'local' ? page.collection : undefined
   const [detail, setDetail] = useState<{ identity: string; item: LocalEntity }>()
   const identity = `${initialCollection?.kind}:${initialCollection?.localId}`
@@ -429,7 +526,7 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
   }, [initialCollection, identity, refresh, revision, onError])
   const collection =
     detail?.identity === identity ? localCollection(detail.item) : initialCollection
-  const loader = useCallback(
+  const detailLoader = useCallback(
     (offset: number) =>
       nativeCall<{ items: Track[]; more: boolean }>('local_entity_tracks', {
         kind: collection?.kind ?? 'song',
@@ -439,27 +536,27 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
       }),
     [collection?.kind, collection?.localId, refresh, revision]
   )
-  const list = usePagedList<Track>(loader, 100, isTauri() && !!collection, {
+  const detailList = usePagedList<Track>(detailLoader, 100, isTauri() && !!collection, {
     cacheKey: presentationKey('local-detail', collection?.kind, collection?.localId)
   })
-  const selection = useTrackBatch(list.items)
+  const selection = useTrackBatch(detailList.items)
   const player = usePlayer('index', 'queue')
   const [playing, setPlaying] = useState(false)
-  async function play() {
+  async function playDetail() {
     if (!collection || playing) return
     setPlaying(true)
     try {
-      if (await playLocalEntity(collection.kind, collection.localId!))
+      if (await playMediaCollection(LOCAL_MEDIA_LIBRARY_PROVIDER, collection))
         onNotice('已将前 1000 首歌曲加入播放队列。')
     } catch (cause) {
-      reportCaughtError('app/src/features/local/local-page.tsx', cause)
+      reportCaughtError('app/src/features/media-library/media-library-page.tsx', cause)
 
       onError(cause)
     } finally {
       setPlaying(false)
     }
   }
-  async function save() {
+  async function savePlaylist() {
     if (saving) return
     setSaving(true)
     setDialogError(undefined)
@@ -476,10 +573,10 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
         subtitle: '',
         trackCount: 0
       })
-      setRevision((v) => v + 1)
+      setRevision((value) => value + 1)
       setCreating(false)
     } catch (cause) {
-      reportCaughtError('app/src/features/local/local-page.tsx', cause)
+      reportCaughtError('app/src/features/media-library/media-library-page.tsx', cause)
 
       setDialogError(errorText(cause))
     } finally {
@@ -492,52 +589,79 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
     setInput('')
     if (page.query) navigate('local')
   }
-  const categoryTools = !page.query ? (
-    <>
-      {kind === 'artist' && <ArtistAvatarCompletionButton onError={onError} onNotice={onNotice} />}
-      {kind === 'playlist' && (
+  const changeProvider = (next: MediaLibraryProvider) => {
+    if (!provider || provider.key === next.key) return
+    select(next)
+    setKind('song')
+    setInput('')
+    setRevision((value) => value + 1)
+    if (page.query) navigate('local')
+  }
+  const refreshProvider = () => {
+    if (!provider) return
+    refreshMediaLibrary(provider)
+    setRevision((value) => value + 1)
+  }
+  const categoryTools =
+    !page.query && provider ? (
+      provider.kind === 'local' ? (
         <>
-          <ActionButton
-            variant="outline"
-            disabled={!isTauri()}
-            onClick={() => {
-              setName('')
-              setCreating(true)
-            }}
-          >
-            <Plus aria-hidden="true" />
-            创建歌单
-          </ActionButton>
-          <CreateAggregatePlaylist variant="outline" onError={onError} />
+          {kind === 'artist' && (
+            <ArtistAvatarCompletionButton onError={onError} onNotice={onNotice} />
+          )}
+          {kind === 'playlist' && (
+            <>
+              <ActionButton
+                variant="outline"
+                disabled={!isTauri()}
+                onClick={() => {
+                  setName('')
+                  setCreating(true)
+                }}
+              >
+                <Plus aria-hidden="true" />
+                创建歌单
+              </ActionButton>
+              <CreateAggregatePlaylist variant="outline" onError={onError} />
+            </>
+          )}
         </>
-      )}
-    </>
-  ) : null
-  const showMobileTools = !page.query && (kind === 'artist' || kind === 'playlist')
+      ) : (
+        <ActionButton variant="ghost" disabled={!isTauri()} onClick={refreshProvider}>
+          <RefreshCw aria-hidden="true" />
+          刷新
+        </ActionButton>
+      )
+    ) : null
+  const showMobileTools =
+    !page.query &&
+    !!provider &&
+    (provider.kind === 'local' ? kind === 'artist' || kind === 'playlist' : true)
+
   return (
     <ArtistAvatarActionsProvider onError={onError} onNotice={onNotice}>
-      <MusicPage aria-label="本地音乐" className="local-page">
+      <MusicPage aria-label="媒体库" className="local-page media-library-page">
         {collection ? (
           <CollectionContent
             key={`${collection.kind}:${collection.localId ?? collection.id}`}
-            hasMore={list.more}
+            hasMore={detailList.more}
             searchable={!selection.active}
           >
             <CollectionHeader
               collection={collection}
               total={collection.trackCount}
               busy={playing}
-              disabled={playing || !isTauri() || !list.items.length}
-              onPlay={() => void play()}
+              disabled={playing || !isTauri() || !detailList.items.length}
+              onPlay={() => void playDetail()}
               cover={
                 <Cover
-                  cover={collection.cover || list.items[0]?.cover}
+                  cover={collection.cover || detailList.items[0]?.cover}
                   className={`library-detail-cover ${collection.kind === 'artist' ? 'rounded-full' : 'rounded-xl'}`}
                 />
               }
               credits={
-                collection.kind === 'album' && collection.subtitle && list.items[0] ? (
-                  <TrackArtists track={{ ...list.items[0], artist: collection.subtitle }} />
+                collection.kind === 'album' && collection.subtitle && detailList.items[0] ? (
+                  <TrackArtists track={{ ...detailList.items[0], artist: collection.subtitle }} />
                 ) : undefined
               }
               actions={
@@ -550,7 +674,7 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
                     !isAndroid() && (
                       <ActionButton
                         variant="ghost"
-                        disabled={playing || !isTauri() || !list.items.length}
+                        disabled={playing || !isTauri() || !detailList.items.length}
                         onClick={() =>
                           void nativeCall('open_local_entity_folder', {
                             kind: 'album',
@@ -579,22 +703,22 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
                 onDone={selection.exit}
               />
             )}
-            {list.busy && !list.items.length ? (
+            {detailList.busy && !detailList.items.length ? (
               <TrackListSkeleton online={false} />
-            ) : list.items.length > 0 ? (
+            ) : detailList.items.length > 0 ? (
               <TrackList
-                tracks={list.items}
+                tracks={detailList.items}
                 key={`${collection.kind}:${collection.localId ?? collection.id}`}
                 searchable={!selection.active}
                 sortable
-                hasMore={list.more}
+                hasMore={detailList.more}
                 busy={!isTauri()}
                 selection={selection.active ? selection.selection : undefined}
                 currentKey={player.index === null ? undefined : player.queue[player.index]?.key}
                 onPlay={(index, tracks) => {
                   const start = index >= 1000 ? index : 0
                   void nativeCall('play_queue', {
-                    keys: tracks.slice(start, start + 1000).map((t) => t.key),
+                    keys: tracks.slice(start, start + 1000).map((track) => track.key),
                     index: index - start
                   }).catch(onError)
                 }}
@@ -603,106 +727,157 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
                 }
               />
             ) : (
-              !list.error && (
+              !detailList.error && (
                 <div className="library-empty">
-                  {list.busy ? <TrackListSkeleton online={false} /> : '这里还没有歌曲。'}
+                  {detailList.busy ? <TrackListSkeleton online={false} /> : '这里还没有歌曲。'}
                 </div>
               )
             )}
             <InfiniteLoad
-              more={list.more}
-              busy={list.busy}
-              error={list.error}
-              onLoad={list.loadMore}
+              more={detailList.more}
+              busy={detailList.busy}
+              error={detailList.error}
+              onLoad={detailList.loadMore}
             />
           </CollectionContent>
         ) : (
           <>
-            <MusicPageHeader title="本地音乐">
-              <p>熟悉的收藏，随时聆听。</p>
+            <MusicPageHeader title="媒体库">
+              <p>浏览本机与已连接服务器上的音乐。</p>
             </MusicPageHeader>
-            {mobile && (
-              <div className="local-folder-actions">
-                <FolderManager onImport={onImport} importing={importing} />
-                <LocalSearchForm
-                  mobile
-                  value={input}
-                  hasQuery={Boolean(page.query)}
-                  onChange={setInput}
-                  onSubmit={submitSearch}
-                  onClear={clearSearch}
-                />
+            {providersError && (
+              <div className="mb-4">
+                <ErrorNotice error={providersError} />
               </div>
             )}
-            <MusicTabs
-              className="gap-0"
-              value={kind}
-              onValueChange={(value) => {
-                setKind(value as Kind)
-                if (page.query) navigate('local')
-              }}
-            >
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div
-                className="local-tabs-row"
-                data-kind={mobile ? (page.query ? 'search' : kind) : undefined}
+                role="group"
+                aria-label="媒体库提供者"
+                className="flex flex-wrap items-center gap-2"
               >
-                <TabsList className="music-tabs" aria-label="本地音乐分类">
-                  {categories.map(({ value, label, icon: Icon }) => (
-                    <TabsTab key={value} value={value}>
-                      <Icon aria-hidden="true" />
-                      {label}
-                    </TabsTab>
-                  ))}
-                </TabsList>
-                {!mobile && (
-                  <LocalSearchForm
-                    mobile={false}
-                    value={input}
-                    hasQuery={Boolean(page.query)}
-                    onChange={setInput}
-                    onSubmit={submitSearch}
-                    onClear={clearSearch}
-                  />
-                )}
-                {mobile ? (
-                  showMobileTools && <div className="local-tabs-tools">{categoryTools}</div>
-                ) : (
-                  <div className="local-tabs-tools">
-                    {categoryTools}
-                    <ActionButton
-                      variant="ghost"
-                      disabled={importing || !isTauri()}
-                      onClick={onImport}
-                    >
-                      <Plus aria-hidden="true" />
-                      打开文件
-                    </ActionButton>
-                    <FolderManager />
+                {providers.map((item) => (
+                  <ActionButton
+                    key={item.key}
+                    size="sm"
+                    variant={provider?.key === item.key ? 'secondary' : 'ghost'}
+                    aria-pressed={provider?.key === item.key}
+                    disabled={!provider && item.key !== 'local'}
+                    onClick={() => changeProvider(item)}
+                  >
+                    {item.name}
+                  </ActionButton>
+                ))}
+              </div>
+              <ActionButton variant="ghost" size="sm" onClick={() => navigate('accounts')}>
+                <Cable aria-hidden="true" />
+                管理连接
+              </ActionButton>
+            </div>
+            {pending || !provider ? (
+              <TextSkeleton />
+            ) : (
+              <>
+                {mobile && (
+                  <div className="local-folder-actions">
+                    {provider.kind === 'local' && (
+                      <FolderManager onImport={onImport} importing={importing} />
+                    )}
+                    <MediaSearchForm
+                      mobile
+                      value={input}
+                      hasQuery={Boolean(page.query)}
+                      onChange={setInput}
+                      onSubmit={submitSearch}
+                      onClear={clearSearch}
+                    />
                   </div>
                 )}
-              </div>
-              {page.query ? (
-                <LocalSearchResults
-                  key={`${page.query}:${version}`}
-                  keyword={page.query}
-                  refresh={version}
-                  onError={onError}
-                  onNotice={onNotice}
-                />
-              ) : (
-                categories.map(({ value }) => (
-                  <Tabs.Panel key={value} value={value}>
-                    <BrowseResults
-                      kind={value}
-                      keyword=""
+                <MusicTabs
+                  className="gap-0"
+                  value={kind}
+                  onValueChange={(value) => {
+                    setKind(value as MediaLibraryTab)
+                    if (page.query) navigate('local')
+                  }}
+                >
+                  <div
+                    className="local-tabs-row"
+                    data-kind={mobile ? (page.query ? 'search' : kind) : undefined}
+                  >
+                    <TabsList className="music-tabs" aria-label="媒体库分类">
+                      {tabs.map(({ value, label, icon: Icon }) => (
+                        <TabsTab key={value} value={value}>
+                          <Icon aria-hidden="true" />
+                          {label}
+                        </TabsTab>
+                      ))}
+                    </TabsList>
+                    {!mobile && (
+                      <MediaSearchForm
+                        mobile={false}
+                        value={input}
+                        hasQuery={Boolean(page.query)}
+                        onChange={setInput}
+                        onSubmit={submitSearch}
+                        onClear={clearSearch}
+                      />
+                    )}
+                    {mobile ? (
+                      showMobileTools && <div className="local-tabs-tools">{categoryTools}</div>
+                    ) : (
+                      <div className="local-tabs-tools">
+                        {categoryTools}
+                        {provider.kind === 'local' && (
+                          <>
+                            <ActionButton
+                              variant="ghost"
+                              disabled={importing || !isTauri()}
+                              onClick={onImport}
+                            >
+                              <Plus aria-hidden="true" />
+                              打开文件
+                            </ActionButton>
+                            <FolderManager />
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {page.query ? (
+                    <MediaSearchResults
+                      key={`${providerIdentity(provider)}:${page.query}:${version}`}
+                      provider={provider}
+                      keyword={page.query}
                       refresh={version}
                       onError={onError}
                       onNotice={onNotice}
                     />
-                  </Tabs.Panel>
-                ))
-              )}
-            </MusicTabs>
+                  ) : (
+                    tabs.map(({ value }) => (
+                      <TabsPanel
+                        key={`${providerIdentity(provider)}:${value}:${
+                          value === 'favorite' ? favoriteRevision : ''
+                        }`}
+                        value={value}
+                      >
+                        <BrowseResults
+                          key={`${providerIdentity(provider)}:${value}:${version}:${
+                            value === 'favorite' ? favoriteRevision : ''
+                          }`}
+                          provider={provider}
+                          kind={value}
+                          keyword=""
+                          refresh={value === 'favorite' ? version + favoriteRevision : version}
+                          onError={onError}
+                          onNotice={onNotice}
+                        />
+                      </TabsPanel>
+                    ))
+                  )}
+                </MusicTabs>
+              </>
+            )}
           </>
         )}
         <Dialog
@@ -719,7 +894,7 @@ export default function LocalPage({ refresh, importing, onImport, onError, onNot
             <form
               onSubmit={(event) => {
                 event.preventDefault()
-                void save()
+                void savePlaylist()
               }}
               className="flex flex-col gap-4"
             >

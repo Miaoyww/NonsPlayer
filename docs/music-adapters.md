@@ -74,7 +74,7 @@ read_track(EntityRef, RequestContext) -> MusicTrack
 resolve_playback(ResolveRequest, RequestContext) -> PlaybackResource
 ```
 
-返回异步 `Send` future，不依赖 WebUI 挂载，不在音频线程运行。`SourceDescriptor` 声明版本与可选能力组：搜索、浏览、账号、用户曲库、收藏、歌单写入、推荐、私人 FM、歌词、歌词匹配和下载。可选组的方法随业务迁移确定；声明能力并不表示阶段一已实现该业务。描述符版本必须与宿主契约版本完全一致；当前拒绝未知版本，不套用功能插件的 `pluginApi` 版本。外部包 Manifest、WIT/ABI 及升级协商留到阶段四，内部和外部将共用语义与契约测试。
+返回异步 `Send` future，不依赖 WebUI 挂载，不在音频线程运行。`SourceDescriptor` 声明版本与可选能力组：搜索、浏览、账号、用户曲库、媒体库、收藏、歌单写入、推荐、私人 FM、歌词、歌词匹配和下载。可选组的方法随业务迁移确定；声明能力并不表示阶段一已实现该业务。描述符版本必须与宿主契约版本完全一致；当前拒绝未知版本，不套用功能插件的 `pluginApi` 版本。外部包 Manifest、WIT/ABI 及升级协商留到阶段四，内部和外部将共用语义与契约测试。
 
 `OperationAvailability` 单独表达当前账号/曲目是否可执行及不可用错误码。缺少能力返回 `unsupported`；支持收藏但未登录返回 `unauthenticated`，不能把“平台支持”当作“当前可以操作”。平台特有能力作为后续可选扩展，不扩大基础接口。
 
@@ -357,5 +357,11 @@ Wasmtime 的 epoch interruption 与 `epoch_deadline_async_yield_and_update` 经 
 可选能力 `favoritesRead` 通过 `favoritesPage { page: { cursor, limit } }` 返回 `{ type: "favoritesPage", data: { items: EntityRef[], nextCursor } }`，仅接受同来源的歌曲引用，要求账号且属于 `music:library` 读取。每页遵守 limit（1–100）和既有返回大小限制；游标原样回传。宿主对返回游标添加来源、账号和实例绑定，续页前解包校验。宿主逐页读取，切换账号后丢弃旧结果，完成后统一更新红心状态；重复游标、超过 4000 页或 100000 项按错误处理。
 
 既有 `favorites` 能力及 `favorites`／`setFavorite` 操作保持原语义。`favoritesRead` 不赋予写权限，界面展示已喜欢状态并禁用喜欢／取消喜欢按钮，菜单不提供对应写操作。QQ 本轮仅接读取。
+
+### 媒体库提供者
+
+可选能力 `mediaLibrary` 表示适配器向宿主"媒体库"页面提供服务器音乐资料库，独立于流媒体平台的当前来源和"我的音乐库"。此类适配器同时声明 `account` 时，宿主只展示已连接账号对应的提供者；连接和账号操作不切换流媒体当前来源，搜索能力仍可参与聚合搜索与播放。
+
+媒体库提供者通过 `libraryCollections { kind, filter, page }` 返回专辑、艺人和歌单分页，通过 `libraryTracks { page }` 返回全部歌曲分页；两者接受 `userLibrary` 或 `mediaLibrary` 能力授权。`favoritesRead` 提供者可通过 `favoritesTracks { page }` 返回带完整元数据的喜欢／星标歌曲分页（响应类型 `tracks`），用于媒体库的"喜欢"标签；`favoritesPage` 继续只返回歌曲引用用于全局收藏状态。所有操作遵守账号归属、游标绑定、分页上限和缓存失效规则，`setFavorite` 写入同时失效 `favoritesTracks` 查询。
 
 来源未声明 `favorites`／`favoritesRead`，但具有 `userLibrary` 和 `browse` 时，宿主从 `librarySummary.likedPlaylist.reference` 指定的歌单逐页读取 `tracks` 并提取同来源歌曲引用；不按名字猜测，不使用首页预览作为完整收藏状态。专门收藏能力请求失败不静默切换路径。QQ 不再声明 `favoritesRead`，复用喜欢歌单读取，每页由适配器限制为 25 首；系统目录 `dirId=201` 在普通歌单分页前排除，同名普通歌单保留。网易云继续通过 `likelist` 获取红心 ID，同时在摘要 `likedPlaylist` 填写带来源的特殊歌单引用，预览失败也保留该引用。摘要没有喜欢歌单且无读取错误时视为空收藏；读取中或失败不发布部分集合，列表保留重试入口。查询复用现有 `music_query` 账号作用域缓存，账号／适配器变化和收藏写入沿用既有失效机制，不另存完整喜欢歌曲详情。

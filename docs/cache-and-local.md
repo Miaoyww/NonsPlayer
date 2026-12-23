@@ -62,6 +62,10 @@ WASM 无法调用 WebUI 的 `nativeCall`，因此 `plugins/music.rs` 的 `SongSe
 
 适配器列表、启停及重载经 nativeCall 实时调用，不加入查询缓存。`musicAdapterEnabledV1:<source>` 是设备设置，保存在现有 SQLite settings，停用重启后保持；账号切换与缓存清理不删除它。保存失败不改变运行启停。成功变更发出 `adapters-changed` 与 `music-changed`，清理查询缓存并推进实例代次；nativeCall 与插件 Rust 歌曲缓存继续在命中/发布时复核来源上下文，旧查询及预加载不能发布。停用保留账号和队列，歌词磁盘缓存不删除，既有资源/本地缓存策略继续有效。
 
+### 媒体库
+
+“媒体库”页面统一承载本机提供者和声明 `mediaLibrary` 能力的适配器提供者。本机提供者继续使用既有 `local_*` 查询与本地曲库缓存；适配器提供者通过 `music_query` 读取 `libraryTracks`、`libraryCollections`、`favoritesTracks` 等结果，沿用来源、账号和实例作用域。提供者选择保存在 WebView 本地存储中，失效时回退本机；切换提供者清空搜索词并使用独立的展示缓存键。收藏写入失效 `favoritesTracks` 查询，适配器刷新使 `music_query` 缓存失效并保留其他页面的分页上下文。
+
 ## 运行时缓存的接入
 
 ### 收藏状态
