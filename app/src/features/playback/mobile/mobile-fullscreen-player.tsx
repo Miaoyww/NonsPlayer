@@ -16,8 +16,9 @@ import { NowPlayingMenu } from '../now-playing/now-playing-menu'
 import { PlaybackTimeline } from '../controls/playback-timeline'
 import { PlaybackTransport } from '../controls/playback-transport'
 
-const PAGE_SWIPE_DISTANCE = 56
-const PAGE_SWIPE_VELOCITY = 0.45
+const PAGE_SWIPE_DISTANCE = 44
+const PAGE_FLING_DISTANCE = 16
+const PAGE_SWIPE_VELOCITY = 0.35
 
 export function MobileFullscreenPlayer({
   track,
@@ -144,8 +145,9 @@ export function MobileFullscreenPlayer({
     target: player,
     enabled: present && !mvMode,
     axis: 'x',
+    thresholds: { axisSlop: 6, axisRatio: 1 },
     ignoreSelector:
-      '[data-swipe-ignore], input, textarea, button, a, [role="slider"], [role="button"], .mobile-fullscreen-header-slot, .mobile-fullscreen-bottom, .mobile-lyric-controls',
+      '[data-swipe-ignore], input, textarea, button, a, [role="slider"], [role="button"], .mobile-fullscreen-header-slot, .mobile-fullscreen-controls, .mobile-timeline-slot, .mobile-lyric-controls',
     onStart: () => {
       pageProgress.stop()
       dragOrigin.current = pageProgress.get()
@@ -158,7 +160,8 @@ export function MobileFullscreenPlayer({
     onEnd: ({ dx, velocity, cancelled }) => {
       const committed =
         !cancelled &&
-        (Math.abs(dx) >= PAGE_SWIPE_DISTANCE || Math.abs(velocity) >= PAGE_SWIPE_VELOCITY)
+        (Math.abs(dx) >= PAGE_SWIPE_DISTANCE ||
+          (Math.abs(dx) >= PAGE_FLING_DISTANCE && Math.abs(velocity) >= PAGE_SWIPE_VELOCITY))
       if (committed && dx < 0 && !lyricsPage && trackRef.current) {
         showLyricsPage()
         return

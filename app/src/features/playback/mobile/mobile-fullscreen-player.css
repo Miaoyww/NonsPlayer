@@ -103,7 +103,10 @@
   flex: 1 0 120px;
   min-height: 120px;
   overflow: hidden;
-  touch-action: pan-y;
+  touch-action: none;
+}
+.mobile-fullscreen-player .amll-lyric-player {
+  touch-action: none;
 }
 .mobile-fullscreen-track {
   display: flex;
