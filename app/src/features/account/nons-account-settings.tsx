@@ -18,7 +18,6 @@ import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import {
   bindNonsProvider,
   clearNonsAccountError,
-  refreshNonsAccount,
   setNonsDisplayProvider,
   useNonsAccount
 } from './nons-account-store'
@@ -138,12 +137,11 @@ function SyncedPlaylistCard({
 export function NonsAccountSettings() {
   const account = useNonsAccount()
   const sync = useNonsAccountSync()
-  const { playlists, reload: reloadPlaylists } = useAggregateLibrary()
+  const { playlists } = useAggregateLibrary()
   const { navigate } = useMusicNavigation()
   const colorScheme = useCalendarColorScheme()
   const [pendingBind, setPendingBind] = useState<NonsAccountProvider | null>(null)
   const [pendingDisplay, setPendingDisplay] = useState<NonsAccountProvider | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
   const [localError, setLocalError] = useState('')
   const [playlistQuery, setPlaylistQuery] = useState('')
   const user = account.status === 'authenticated' ? account.user : null
@@ -218,20 +216,6 @@ export function NonsAccountSettings() {
     }
   }
 
-  async function refresh() {
-    if (refreshing) return
-    setRefreshing(true)
-    setLocalError('')
-    try {
-      await Promise.all([refreshNonsAccount(), reloadPlaylists()])
-    } catch (cause) {
-      reportCaughtError('app/src/features/account/nons-account-settings.tsx', cause)
-      setLocalError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setRefreshing(false)
-    }
-  }
-
   const message = localError || account.error || sync.error
   return (
     <>
@@ -253,10 +237,6 @@ export function NonsAccountSettings() {
               当前显示 {user.provider === 'google' ? 'Google' : 'Github'} 资料
             </p>
           </div>
-          <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()}>
-            <RefreshCw className={refreshing ? 'animate-spin' : undefined} aria-hidden="true" />
-            刷新账户
-          </Button>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           {providers.map((provider) => {
@@ -274,11 +254,6 @@ export function NonsAccountSettings() {
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2 text-sm font-semibold">
                     {provider.label}
-                    {bound && (
-                      <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                        {displayed ? '当前显示' : '已绑定'}
-                      </span>
-                    )}
                   </span>
                   <span className="mt-1 block text-xs text-muted-foreground">
                     {bound
