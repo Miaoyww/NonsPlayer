@@ -130,7 +130,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
                 ? status.portable
                   ? '便携版请下载新版压缩包，退出应用后解压，并保留原有 data 文件夹。'
                   : '下载完成后，可选择重启并安装更新。'
-                : '可以手动检查新版本，或开启启动时自动检查。'
+                : '可以手动检查新版本，或开启自动检查更新。'
 
   return (
     <UpdateContext.Provider
@@ -214,12 +214,12 @@ export function UpdateCard() {
           <label className="flex items-center gap-2 text-xs">
             <Switch
               data-setting-id="update-auto-check"
-              aria-label="启动时自动检查"
+              aria-label="自动检查更新"
               checked={status?.autoCheck ?? true}
               disabled={!supported || updates?.busy}
               onCheckedChange={(enabled) => updates?.setAutoCheck(enabled)}
             />
-            启动时自动检查
+            自动检查更新
           </label>
           <Button
             variant="outline"

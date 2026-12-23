@@ -210,7 +210,7 @@ const groups: SearchGroup[] = [
     section: 'about',
     path: '关于 / 版本更新',
     items: [
-      ['update-auto-check', '启动时自动检查', '自动更新'],
+      ['update-auto-check', '自动检查更新', '自动更新'],
       ['update-check', '检查更新', '升级 下载']
     ]
   },
