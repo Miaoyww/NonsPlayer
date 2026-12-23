@@ -193,3 +193,44 @@ test('mobile-playback-bar hides on keyboardOpen and removes bottom nav offsetY i
   const withKeyboard = exports.MobilePlaybackBar(baseProps)
   assert.equal(withKeyboard.props.visible, false)
 })
+
+test('settings-home omits duplicate download-manager entry while download-manager route metadata remains intact', () => {
+  const sectionsExports = {}
+  runInNewContext(transpile('../src/features/settings/shell/settings-sections.ts'), {
+    exports: sectionsExports,
+    require: () => new Proxy({}, { get: () => 'Icon' })
+  })
+  assert.ok(
+    sectionsExports.settingsSections.some((section) => section.id === 'download-manager'),
+    'download-manager section metadata must remain registered for download settings & external triggers'
+  )
+
+  const jsx = (type, props) => ({ type, props })
+  const homeExports = {}
+  runInNewContext(transpile('../src/features/settings/shell/settings-home.tsx'), {
+    exports: homeExports,
+    require: (name) => {
+      if (name === 'react') return { memo: (fn) => fn }
+      if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
+      if (name === './settings-sections') return sectionsExports
+      if (name === '@/features/music/use-music-sources') {
+        return { useMusicSources: () => ({ statuses: [], preferences: { current: null } }) }
+      }
+      if (name === '@/features/account/use-account-adapters') {
+        return { useAccountAdapters: () => ({ adapters: [] }) }
+      }
+      if (name === '@/features/account/account-avatar') return { AccountAvatar: 'AccountAvatar' }
+      if (name === '@/lib/platform') return { isAndroid: () => true }
+      if (name === '@/components/ui/button') return { Button: 'Button' }
+      if (name === 'lucide-react') return new Proxy({}, { get: () => 'Icon' })
+      return {}
+    }
+  })
+
+  const selected = []
+  const tree = homeExports.SettingsHome({
+    onSelect: (view, query) => selected.push({ view, query })
+  })
+  const textContent = JSON.stringify(tree)
+  assert.equal(textContent.includes('下载管理'), false, 'settings drawer must not render duplicate 下载管理 entry')
+})
