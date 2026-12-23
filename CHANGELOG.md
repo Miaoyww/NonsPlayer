@@ -15,6 +15,10 @@
 - 歌曲缓存大小上限默认值调整为 4096 MB。
 - Android 播放改用内置 FFmpeg 解码与 CPAL（AAudio）原生输出，与桌面共用播放核心与格式支持：跟随系统默认输出与系统音量，接入音频焦点与耳机拔出暂停；最低系统版本调整为 Android 8.0。
 
+### 其他
+
+- Android 不再提供功能插件：设置首页底部改为「关于」与「下载」（进入下载管理，原「下载管理」不再在一般设置中单列），底部导航与引导页移除插件与工具入口。
+
 ## [1.13.0] - 2026-12-20
 
 ![NonsPlayer v1.13.0 账号同步与 Linux 体验更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.13.0/docs/release-assets/header.png)

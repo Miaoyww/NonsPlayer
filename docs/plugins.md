@@ -1,6 +1,6 @@
 # 插件开发与使用
 
-Nons 在现有播放器上增量提供 `Manifest + WASM Backend + React Frontend + Contributions`。网易云由默认随包的独立原生适配器提供，功能插件调用统一音乐服务，不接管来源注册或播放核心。灵动岛与转换插件在各自独立仓库维护，通过插件管理安装；应用内下载由桌面原生功能提供。
+Nons 在现有播放器上增量提供 `Manifest + WASM Backend + React Frontend + Contributions`。网易云由默认随包的独立原生适配器提供，功能插件调用统一音乐服务，不接管来源注册或播放核心。灵动岛与转换插件在各自独立仓库维护，通过插件管理安装；应用内下载由桌面原生功能提供。功能插件仅桌面端提供，Android 不提供插件能力，见 [ADR 0011](adr/0011-no-mobile-plugins.md)。
 
 ## 架构与文件
 
@@ -148,7 +148,7 @@ manifest 的可选 `fileRoots: ["*"]` 须同时声明 `files:selected`。启用�
 | `usePluginFiles().decodeAudio(root,path)`／`files.decode-audio` | 恢复支持的音频容器，当前支持 NCM → 原始 MP3／FLAC；返回 `{path,format,bytes}`，其中 bytes 为音频正文大小。默认同目录、保留源文件与歌曲信息／内嵌封面、同名失败不覆盖。单文件 256MiB，全局最多 2 个转换，阻塞线程流式读取。 |
 | `MusicPageHeader`                                               | 插件复用宿主页面标题。页面 shell 仍由 `MusicWorkspace` 提供。                                                                                                                                                              |
 
-工具页面在 navigation 条目声明 `category: "tool"`，宿主显示已加载实例的入口卡片。桌面工具入口位于设置左侧，与设置共用左右布局，左侧列出工具，右侧直接使用所选工具，默认选中首项；插件内导航沿用 `/plugins/<id>/*`，独立于工作区历史，关闭弹窗或切换工具时卸载原工具页面。弹窗内的 `library-heading` 和 `MusicPageHeader` 沿用设置页标题字号，插件无需自行判断宿主布局。Android 继续使用工具工作区页面与应用历史。省略 category 保留原主导航入口；同一工具不再占用顶栏独立按钮。
+工具页面在 navigation 条目声明 `category: "tool"`，宿主显示已加载实例的入口卡片。桌面工具入口位于设置左侧，与设置共用左右布局，左侧列出工具，右侧直接使用所选工具，默认选中首项；插件内导航沿用 `/plugins/<id>/*`，独立于工作区历史，关闭弹窗或切换工具时卸载原工具页面。弹窗内的 `library-heading` 和 `MusicPageHeader` 沿用设置页标题字号，插件无需自行判断宿主布局。Android 不提供功能插件，不显示工具入口与工具页面。省略 category 保留原主导航入口；同一工具不再占用顶栏独立按钮。
 
 `ncm-converter` 是独立前端工具插件，源码位于 [Miaoyww/ncm-converter](https://github.com/Miaoyww/ncm-converter)，使用 `fileRoots: ["*"]`，无网络权限。批量串行转换，失败后继续，可重试失败项；关闭页面停止后续项目，当前原生转换完成后结束。支持“完成当前文件后停止”，不承诺页面关闭／重启后的任务恢复。此工具恢复原始编码，不做 MP3 ↔ FLAC 转码。本地 NCM 播放由宿主音频格式支持提供，无需启用转换页面。
 
@@ -178,7 +178,7 @@ flowchart LR
   U --> S[PluginSlot main.overlay]
 ```
 
-Host 自动观察新变化，不在启动时重放旧内容；插件可以显式调用 `readText()` 读取当前文本。没有已加载且授权的插件时停止监听。文本读取统一通过官方 `tauri-plugin-clipboard-manager`，在后台线程执行；该官方插件不提供变化监听，Windows 保留 clipboard-win 的事件 Monitor，macOS/Linux 保留 clipboard-rs Watcher（500 毫秒间隔），监听回调同样通过官方插件读取。原文最多 16KiB，通过 scoped 事件交付授权实例；宿主合并待处理变化，消费或停止监听后清理待处理原文，不写剪贴板、不持久化或记录内容。前端订阅清理函数可重复调用，停用自动清理；旧加载代次的事件与异步结果被拒绝。Android 试用版仍不开放插件剪贴板读取与监听。
+Host 自动观察新变化，不在启动时重放旧内容；插件可以显式调用 `readText()` 读取当前文本。没有已加载且授权的插件时停止监听。文本读取统一通过官方 `tauri-plugin-clipboard-manager`，在后台线程执行；该官方插件不提供变化监听，Windows 保留 clipboard-win 的事件 Monitor，macOS/Linux 保留 clipboard-rs Watcher（500 毫秒间隔），监听回调同样通过官方插件读取。原文最多 16KiB，通过 scoped 事件交付授权实例；宿主合并待处理变化，消费或停止监听后清理待处理原文，不写剪贴板、不持久化或记录内容。前端订阅清理函数可重复调用，停用自动清理；旧加载代次的事件与异步结果被拒绝。Android 不提供功能插件，剪贴板读取与监听仅在桌面端可用。
 
 应用内歌曲信息、分享链接的文本复制，以及桌面封面图片复制，均使用官方 clipboard-manager 插件。主窗口仅获文本写入权限；插件窗口没有直接读写剪贴板的 Tauri 权限，读取仍经过宿主按插件授权。封面继续复用原有资源读取与 64MiB 图片解码预算，转换为 RGBA 后交给官方插件写入，不自行管理系统剪贴板句柄或图片格式。
 
