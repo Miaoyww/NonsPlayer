@@ -4,9 +4,10 @@ import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import {
   dismissSettingsSheet,
   settingsDrawerChannel,
+  setSettingsDrawerDragging,
   isOpenedFromDrawer
 } from '@/features/settings/shell/settings-sheet-state'
-import { MOTION_EASE, useMotionPolicy } from '@/motion'
+import { MOTION_EASE, useGesture, useMotionPolicy } from '@/motion'
 
 /**
  * Global scrim for the Android settings drawer.
@@ -22,6 +23,7 @@ export function GlobalSettingsScrim() {
   const ref = useRef<HTMLDivElement | null>(null)
   const subpageRef = useRef(isSettingsSubpage)
   subpageRef.current = isSettingsSubpage
+  const swipedRef = useRef(false)
   const opacity = useMotionValue(0)
 
   useEffect(() => {
@@ -60,6 +62,42 @@ export function GlobalSettingsScrim() {
     return settingsDrawerChannel.value.on('change', sync)
   }, [isSettingsSubpage, mode, opacity, tokens.baseMs])
 
+  useGesture({
+    ownerId: 'settings-drawer-scrim',
+    target: ref,
+    enabled: !isSettingsSubpage,
+    axis: 'x',
+    onStart: () => {
+      if (settingsDrawerChannel.value.get() <= 0.001) return
+      swipedRef.current = true
+      settingsDrawerChannel.stop()
+      setSettingsDrawerDragging(true)
+    },
+    onMove: ({ dx }) => {
+      if (!swipedRef.current) return
+      const drawer = document.querySelector<HTMLElement>('.settings-sheet')
+      const width = Math.max(1, drawer?.offsetWidth || 320)
+      const delta = -dx
+      settingsDrawerChannel.value.set(1 - Math.max(0, Math.min(1, delta / width)))
+    },
+    onEnd: ({ dx, velocity, cancelled }) => {
+      if (!swipedRef.current) return
+      setSettingsDrawerDragging(false)
+      window.setTimeout(() => {
+        swipedRef.current = false
+      }, 0)
+      if (!cancelled && (-dx >= 80 || -velocity >= 0.35)) {
+        dismissSettingsSheet()
+      } else {
+        settingsDrawerChannel.animateTo(1, {
+          type: 'spring',
+          stiffness: 420,
+          damping: 34
+        })
+      }
+    }
+  })
+
   return (
     <div
       ref={ref}
@@ -67,6 +105,7 @@ export function GlobalSettingsScrim() {
       className="settings-sheet-backdrop"
       style={{ opacity: 0, pointerEvents: 'none' }}
       onClick={() => {
+        if (swipedRef.current) return
         if (!subpageRef.current) dismissSettingsSheet()
       }}
     />

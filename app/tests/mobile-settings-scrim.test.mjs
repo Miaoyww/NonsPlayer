@@ -51,6 +51,9 @@ async function mountScrim({ page, fromDrawer, drawerProgress = 0.8 } = {}) {
   let openedFromDrawer = Boolean(fromDrawer)
   const animateCalls = []
   const dismissals = []
+  const channelAnimateCalls = []
+  let dragging = false
+  let gestureConfig = null
 
   const animate = (value, target, options = {}) => {
     animateCalls.push({ value, target, options })
@@ -72,12 +75,25 @@ async function mountScrim({ page, fromDrawer, drawerProgress = 0.8 } = {}) {
     'motion/react': motionReact,
     '@/features/workspace/music-navigation': { useMusicNavigation: () => navigation },
     '@/features/settings/shell/settings-sheet-state': {
-      settingsDrawerChannel: { value: channelValue },
+      settingsDrawerChannel: {
+        value: channelValue,
+        stop: () => {},
+        animateTo: (target, options) => {
+          channelAnimateCalls.push({ target, options })
+          channelValue.set(target)
+        }
+      },
+      setSettingsDrawerDragging: (next) => {
+        dragging = next
+      },
       dismissSettingsSheet: () => dismissals.push(Date.now()),
       isOpenedFromDrawer: () => openedFromDrawer
     },
     '@/motion': {
       MOTION_EASE: { exit: [0.4, 0, 1, 1] },
+      useGesture: (config) => {
+        gestureConfig = config
+      },
       useMotionPolicy: () => ({ mode: 'full', tokens: { baseMs: 180 } })
     }
   }
@@ -98,10 +114,18 @@ async function mountScrim({ page, fromDrawer, drawerProgress = 0.8 } = {}) {
 
   return {
     document,
+    window,
     navigation,
     channelValue,
     animateCalls,
+    channelAnimateCalls,
     dismissals,
+    get dragging() {
+      return dragging
+    },
+    get gesture() {
+      return gestureConfig
+    },
     scrim,
     render,
     setOpenedFromDrawer: (next) => {
@@ -161,6 +185,50 @@ test('the settings page is still treated as a subpage regardless of its entry po
     assert.equal(app.animateCalls.length, 1)
     assert.equal(app.animateCalls[0].target, 0)
     assert.equal(app.scrim().style.pointerEvents, 'none')
+  } finally {
+    await app.cleanup()
+  }
+})
+
+test('swiping left on the global scrim drags the drawer progress and dismisses past threshold', async () => {
+  const app = await mountScrim({
+    page: { view: 'library', query: '' },
+    fromDrawer: false,
+    drawerProgress: 1
+  })
+  try {
+    assert.equal(app.gesture?.ownerId, 'settings-drawer-scrim')
+    assert.equal(app.gesture?.enabled, true)
+
+    app.gesture.onStart()
+    assert.equal(app.dragging, true)
+    app.gesture.onMove({ dx: -160 })
+    assert.equal(app.channelValue.get(), 0.5)
+
+    app.gesture.onEnd({ dx: -160, velocity: -0.2, cancelled: false })
+    assert.equal(app.dragging, false)
+    assert.equal(app.dismissals.length, 1, 'left swipe past 80px must dismiss the drawer')
+  } finally {
+    await app.cleanup()
+  }
+})
+
+test('a short left drag on the global scrim springs back and suppresses the trailing click', async () => {
+  const app = await mountScrim({
+    page: { view: 'library', query: '' },
+    fromDrawer: false,
+    drawerProgress: 1
+  })
+  try {
+    app.gesture.onStart()
+    app.gesture.onMove({ dx: -32 })
+    app.gesture.onEnd({ dx: -32, velocity: -0.05, cancelled: false })
+
+    // Trailing synthetic click right after pointerup must not close the drawer.
+    app.scrim().dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }))
+    assert.equal(app.dismissals.length, 0, 'sub-threshold swipe must spring back instead of closing')
+    assert.equal(app.channelAnimateCalls.length, 1)
+    assert.equal(app.channelAnimateCalls[0].target, 1)
   } finally {
     await app.cleanup()
   }

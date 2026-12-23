@@ -51,6 +51,8 @@ export function DrawerSurface({
 }: DrawerSurfaceProps) {
   const { mode, tokens } = useMotionPolicy()
   const ref = useRef<HTMLDivElement | null>(null)
+  const backdropRef = useRef<HTMLDivElement | null>(null)
+  const backdropSwipedRef = useRef(false)
   const [hidden, setHidden] = useState(!open)
   const [animating, setAnimating] = useState(false)
   const openRef = useRef(open)
@@ -206,12 +208,47 @@ export function DrawerSurface({
     }
   })
 
+  useGesture({
+    ownerId: `drawer-backdrop:${id}`,
+    target: backdropRef,
+    enabled: !disableBackdrop && open && !hidden,
+    axis: 'x',
+    onStart: () => {
+      backdropSwipedRef.current = true
+      if (channel) channel.stop()
+      else progress.stop()
+      setAnimating(true)
+    },
+    onMove: ({ dx }) => {
+      const width = Math.max(1, ref.current?.offsetWidth || 320)
+      const delta = side === 'left' ? -dx : dx
+      progress.set(1 - Math.max(0, Math.min(1, delta / width)))
+    },
+    onEnd: ({ dx, velocity, cancelled }) => {
+      window.setTimeout(() => {
+        backdropSwipedRef.current = false
+      }, 0)
+      if (cancelled) {
+        springBack()
+        return
+      }
+      const delta = side === 'left' ? -dx : dx
+      const speed = side === 'left' ? -velocity : velocity
+      if (delta >= 80 || speed >= 0.35) {
+        onClose()
+      } else {
+        springBack()
+      }
+    }
+  })
+
   if (!open && hidden) return null
 
   const content = (
     <>
       {!disableBackdrop && (
         <motion.div
+          ref={backdropRef}
           aria-hidden="true"
           className={backdropClassName}
           style={{
@@ -219,7 +256,10 @@ export function DrawerSurface({
             pointerEvents: open ? 'auto' : 'none',
             willChange: animating ? 'opacity' : undefined
           }}
-          onClick={onClose}
+          onClick={() => {
+            if (backdropSwipedRef.current) return
+            onClose()
+          }}
         />
       )}
       <motion.div
