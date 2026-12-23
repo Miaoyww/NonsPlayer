@@ -133,10 +133,8 @@ export function AdapterSettingsPage({
             </Button>
           </div>
           {groups.map((group) => (
-            <div key={group} className="rounded-xl border border-border px-5">
-              {group && (
-                <h3 className="border-b border-border py-4 text-sm font-semibold">{group}</h3>
-              )}
+            <div key={group} className="flex flex-col gap-4">
+              {group && <h3 className="text-sm font-semibold">{group}</h3>}
               {definition.fields
                 .filter((field) => (field.group ?? '') === group)
                 .map((field) => (
@@ -148,6 +146,7 @@ export function AdapterSettingsPage({
                     disabled={busy}
                     save={(key, value) => change({ patch: { [key]: value } }).then(() => {})}
                     reset={(key) => change({ reset: [key] }).then(() => {})}
+                    reloadHint="重载适配器后生效"
                   />
                 ))}
             </div>

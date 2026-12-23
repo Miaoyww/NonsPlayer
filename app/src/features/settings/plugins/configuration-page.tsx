@@ -217,10 +217,8 @@ export function PluginConfigurationPage({
             </Button>
           </div>
           {groups.map((group) => (
-            <div key={group} className="rounded-xl border border-border px-5">
-              {group && (
-                <h3 className="border-b border-border py-4 text-sm font-semibold">{group}</h3>
-              )}
+            <div key={group} className="flex flex-col gap-4">
+              {group && <h3 className="text-sm font-semibold">{group}</h3>}
               {fields
                 .filter((f) => (f.group ?? '') === group)
                 .map((field) => (

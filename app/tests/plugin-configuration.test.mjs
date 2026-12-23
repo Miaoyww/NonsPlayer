@@ -38,13 +38,17 @@ const Switch = ({ checked, onCheckedChange, ...props }) =>
     'aria-checked': checked,
     onClick: () => onCheckedChange(!checked)
   })
+const SettingsCard = load('../src/features/settings/shell/settings-card.tsx', {
+  'react/jsx-runtime': jsx
+}).SettingsCard
 const base = {
   '@/components/music/loading': { TextSkeleton: 'div' },
   react: React,
   'react/jsx-runtime': jsx,
   '@/components/music/music-page': { MusicPageHeader: 'header' },
   '@/components/ui/button': { Button },
-  '@/components/ui/switch': { Switch }
+  '@/components/ui/switch': { Switch },
+  '@/features/settings/shell/settings-card': { SettingsCard }
 }
 async function domTest(work) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })

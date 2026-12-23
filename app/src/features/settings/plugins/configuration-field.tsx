@@ -14,6 +14,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { errorText } from '@/lib/player'
+import { SettingsCard } from '@/features/settings/shell/settings-card'
 import type { ConfigField, DirectoryGrant } from '@/plugins/configuration-types'
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -25,7 +26,8 @@ export function ConfigurationField({
   save,
   reset,
   grants = [],
-  authorize
+  authorize,
+  reloadHint = '重载插件后生效'
 }: {
   field: ConfigField
   value: unknown
@@ -35,6 +37,7 @@ export function ConfigurationField({
   reset: (key: string) => Promise<void>
   grants?: DirectoryGrant[]
   authorize?: (key: string) => Promise<void>
+  reloadHint?: string
 }) {
   const id = useId()
   const [draft, setDraft] = useState(value)
@@ -273,71 +276,84 @@ export function ConfigurationField({
       </div>
     )
   }
+  const resetButton = (
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={blocked}
+      onClick={() => {
+        setSaving(true)
+        void reset(field.key)
+          .then(() => {
+            dirty.current = false
+            setDraft(field.default)
+            setError(undefined)
+          })
+          .catch((error) => {
+            reportCaughtError(
+              'app/src/features/settings/plugins/configuration-field.tsx:285',
+              error
+            )
+            return setError(errorText(error))
+          })
+          .finally(() => setSaving(false))
+      }}
+    >
+      恢复默认
+    </Button>
+  )
+  const controlWidth =
+    editor.kind === 'switch' ? 'w-32' : editor.kind === 'authorizedDirectory' ? 'w-96' : 'w-80'
+  const controlAlign =
+    editor.kind === 'textarea' || editor.kind === 'authorizedDirectory'
+      ? 'items-start'
+      : 'items-center'
+  const description =
+    field.apply === 'reload' ? `${field.description} · ${reloadHint}` : field.description
   return (
-    <section className="space-y-3 border-b border-border py-5 last:border-b-0">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h4 id={`${id}-title`} className="text-sm font-medium">
-            {field.title}
-          </h4>
-          <p
-            id={`${id}-description`}
-            className="mt-1 whitespace-pre-line text-xs leading-5 text-muted-foreground"
-          >
-            {field.description}
-          </p>
-          {field.apply === 'reload' && (
-            <p className="mt-1 text-xs text-muted-foreground">重载插件后生效</p>
+    <SettingsCard
+      titleId={`${id}-title`}
+      descriptionId={`${id}-description`}
+      title={field.title}
+      description={description}
+    >
+      <div className={`flex ${controlWidth} max-w-full flex-col items-end gap-2`}>
+        <div className={`flex w-full ${controlAlign} gap-2`}>
+          {editor.kind === 'switch' ? (
+            <>
+              {resetButton}
+              {control}
+            </>
+          ) : (
+            <>
+              <div className="min-w-0 flex-1">{control}</div>
+              {resetButton}
+            </>
           )}
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={blocked}
-          onClick={() => {
-            setSaving(true)
-            void reset(field.key)
-              .then(() => {
-                dirty.current = false
-                setDraft(field.default)
-                setError(undefined)
-              })
-              .catch((error) => {
-                reportCaughtError(
-                  'app/src/features/settings/plugins/configuration-field.tsx:285',
-                  error
-                )
-                return setError(errorText(error))
-              })
-              .finally(() => setSaving(false))
-          }}
-        >
-          恢复默认
-        </Button>
+        {(error || diagnostic) && <ErrorNotice error={error ?? diagnostic} />}
+        {error && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={blocked}
+            onClick={() => {
+              if (editor.kind === 'number' && String(draft).trim() === '') {
+                setError('请输入数字')
+                return
+              }
+              void commit(editor.kind === 'number' ? Number(draft) : draft)
+            }}
+          >
+            重试保存
+          </Button>
+        )}
+        {saving && (
+          <p role="status" className="text-xs text-muted-foreground">
+            正在保存…
+          </p>
+        )}
       </div>
-      <div className={editor.kind === 'switch' ? '' : 'max-w-md'}>{control}</div>
-      {(error || diagnostic) && <ErrorNotice error={error ?? diagnostic} />}
-      {error && (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={blocked}
-          onClick={() => {
-            if (editor.kind === 'number' && String(draft).trim() === '') {
-              setError('请输入数字')
-              return
-            }
-            void commit(editor.kind === 'number' ? Number(draft) : draft)
-          }}
-        >
-          重试保存
-        </Button>
-      )}
-      {saving && (
-        <p role="status" className="text-xs text-muted-foreground">
-          正在保存…
-        </p>
-      )}
-    </section>
+    </SettingsCard>
   )
 }

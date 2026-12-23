@@ -25,7 +25,7 @@ Manifest 增加 `"configuration": "configuration.json"`。配置字段需要 `co
 
 字段键直接映射到 `snapshot.values[key]`，点号也是键的一部分。每项必须声明标题、说明、JSON Schema 与有效默认值。可用编辑器：`text`、`textarea`、`number`、`switch`、`slider`、`select`、`multiselect`、`color`、`file`、`directory`。选择器的 `options` 为 `{label,value}` 数组。文件/目录编辑器保存路径字符串，不自动授予文件访问权。复杂对象或数组可声明无 editor 的字段，交由自定义页面编辑。
 
-开关和选择立即保存；文字与数字失焦或 Enter 保存；滑块松开后保存。失败保留草稿供重试。统一页面在停用状态也可编辑。`apply` 默认为 `live`；`reload` 会与加载时值比较并提示重载。
+开关和选择立即保存；文字与数字失焦或 Enter 保存；滑块松开后保存。失败保留草稿供重试。统一页面每项使用宿主 `SettingsCard`，在停用状态也可编辑。`apply` 默认为 `live`；`reload` 会与加载时值比较并提示重载。
 
 ## 自定义页面
 
