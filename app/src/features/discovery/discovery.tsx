@@ -66,6 +66,7 @@ import {
 } from '@/components/music/batch-toolbar'
 import { Cover } from '@/components/music/cover'
 import { InfiniteLoad } from '@/components/music/infinite-load'
+import { PlayButton } from '@/components/music/play-button'
 import { PlaylistCard } from '@/features/library/playlist/playlist-card'
 import { TrackList } from '@/components/music/track-list'
 import { useMusicNavigation, type MusicCollection } from '@/features/workspace/music-navigation'
@@ -528,16 +529,22 @@ export default function Discovery({
     <MusicPage className="discovery" aria-label="发现音乐">
       {daily ? (
         <>
-          <header className="mb-8 flex items-start justify-between gap-4">
-            <div>
-              <h1 className="library-heading">每日推荐</h1>
-              <p className="mt-2 text-sm text-muted-foreground">根据你的音乐口味，每日更新。</p>
-            </div>
+          <header className="mb-8">
+            <h1 className="library-heading">每日推荐</h1>
+            <p className="mt-2 text-sm text-muted-foreground">根据你的音乐口味，每日更新。</p>
             {profile && (
-              <BatchMenuButton
-                batch={selection.active}
-                onBatch={() => (selection.active ? selection.exit() : selection.enter())}
-              />
+              <div className="mt-4 flex items-center gap-2">
+                <PlayButton
+                  disabled={playing || !isTauri() || !songs.items.length}
+                  onClick={() => void playDaily(false)}
+                >
+                  {playing ? '正在加载…' : '播放'}
+                </PlayButton>
+                <BatchMenuButton
+                  batch={selection.active}
+                  onBatch={() => (selection.active ? selection.exit() : selection.enter())}
+                />
+              </div>
             )}
           </header>
           {!profile ? (
