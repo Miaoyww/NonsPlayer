@@ -19,7 +19,6 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
-import { useMusicSources } from '@/features/music/use-music-sources'
 import { usePagedList } from '@/lib/use-paged-list'
 import { nativeCall, usePlayer, type Track } from '@/lib/player'
 import { musicClient } from '@/features/music/client'
@@ -154,7 +153,6 @@ export default function AggregatePage({
   const { playlists, revision, reload } = useAggregateLibrary()
   const playlist = playlists.find((p) => p.id === id)
   const { navigate } = useMusicNavigation()
-  const { statuses } = useMusicSources()
   const [busy, setBusy] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [edit, setEdit] = useState<'rename' | 'delete' | 'unlink' | 'order'>()
@@ -269,23 +267,6 @@ export default function AggregatePage({
       setBusy(false)
     }
   }
-  const sourceName = (m: AggregateMember) =>
-    m.track.source.kind === 'local'
-      ? '本地'
-      : (statuses.find(
-          (s) =>
-            s.descriptor.source ===
-            (m.track.source.kind === 'online' ? m.track.source.track.reference.source : '')
-        )?.descriptor.displayName ?? '在线来源')
-  const reason = (m: AggregateMember) => {
-    if (m.unavailable) return m.unavailable
-    const source = m.track.source.kind === 'online' ? m.track.source.track.reference.source : null
-    if (source && !statuses.some((s) => s.enabled && s.descriptor.source === source))
-      return '来源不可用'
-    if (m.track.source.kind === 'online' && m.track.source.track.unavailableReason)
-      return `不可用：${m.track.source.track.unavailableReason}`
-    return ''
-  }
   return (
     <>
       <PlaylistPageShell
@@ -360,15 +341,6 @@ export default function AggregatePage({
           canRemoveFromSource={(track) => !!members.get(track.key)?.remote}
           removeLabel="从聚合歌单删除"
           removeFromSourceLabel="从原歌单删除"
-          renderSource={(track) => {
-            const m = members.get(track.key)!
-            return (
-              <span title={reason(m)}>
-                {sourceName(m)}
-                {reason(m) ? ` · ${reason(m)}` : ''}
-              </span>
-            )
-          }}
         />
         <InfiniteLoad more={list.more} busy={list.busy} error={list.error} onLoad={list.loadMore} />
         {!list.busy && !list.items.length && (
