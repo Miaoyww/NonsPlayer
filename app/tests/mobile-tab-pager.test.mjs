@@ -220,18 +220,30 @@ async function mountPager({
 
   const scroller = dom.window.document.querySelector('.tab-pager')
   const view = dom.window
-  const fire = (type, x, y, target = scroller) => {
-    // JSDOM has no Touch constructor, so the touch point is a plain object.
-    const touch = { identifier: 1, target, clientX: x, clientY: y }
+  const makeTouch = (identifier, x, y, target = scroller) => ({
+    identifier,
+    target,
+    clientX: x,
+    clientY: y
+  })
+  const fireTouches = (type, touches, changedTouches, target = scroller, timeStamp) => {
     const event = new view.Event(type, { bubbles: true, cancelable: true })
     Object.defineProperty(event, 'touches', {
-      value: type === 'touchend' ? [] : [touch]
+      value: touches
     })
     Object.defineProperty(event, 'changedTouches', {
-      value: [touch]
+      value: changedTouches
     })
+    if (timeStamp !== undefined) {
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+    }
     target.dispatchEvent(event)
     return event
+  }
+  const fire = (type, x, y, target = scroller, timeStamp) => {
+    // JSDOM has no Touch constructor, so the touch point is a plain object.
+    const touch = makeTouch(1, x, y, target)
+    return fireTouches(type, type === 'touchend' ? [] : [touch], [touch], target, timeStamp)
   }
   return {
     scroller,
@@ -244,6 +256,8 @@ async function mountPager({
     setDrawerAutoComplete: setAutoCompleteDrawer,
     dom,
     fire,
+    fireTouches,
+    makeTouch,
     setActiveIndex: async (nextIndex) => {
       currentIndex = nextIndex
       await React.act(async () => root.render(React.createElement(Probe)))
@@ -456,6 +470,125 @@ test('an opening release settles with velocity instead of hard-jumping to open',
     assert.equal(settle?.target, 1)
     assert.ok(settle?.options.velocity > 0)
     assert.equal(settingsDismissals.length, 0)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('pausing on the drawer for more than 80ms drops the stale release velocity', async () => {
+  const { fire, drawerChannel, cleanup } = await mountPager({
+    activeIndex: 0,
+    autoCompleteDrawer: false
+  })
+  try {
+    fire('touchstart', 40, 200, undefined, 1000)
+    fire('touchmove', 170, 200, undefined, 1016)
+    fire('touchend', 170, 200, undefined, 1100)
+
+    const settle = drawerChannel.animateToCalls.at(-1)
+    assert.equal(settle?.target, 1, 'progress past the open threshold still settles open')
+    assert.equal(settle?.options.velocity, 0, 'a long pause must not reuse the old finger velocity')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('pausing before releasing a sub-threshold pull settles closed instead of flinging open', async () => {
+  const { fire, drawerChannel, cleanup } = await mountPager({
+    activeIndex: 0,
+    autoCompleteDrawer: false
+  })
+  try {
+    fire('touchstart', 40, 200, undefined, 1000)
+    fire('touchmove', 120, 200, undefined, 1016)
+    fire('touchend', 120, 200, undefined, 1100)
+
+    const settle = drawerChannel.animateToCalls.at(-1)
+    assert.equal(settle?.target, 0, 'zero release velocity cannot qualify as a fling')
+    assert.equal(settle?.options.velocity, 0)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a release less than 80ms after the last move keeps the directional velocity', async () => {
+  const { fire, drawerChannel, cleanup } = await mountPager({
+    activeIndex: 0,
+    autoCompleteDrawer: false
+  })
+  try {
+    fire('touchstart', 40, 200, undefined, 1000)
+    fire('touchmove', 170, 200, undefined, 1016)
+    fire('touchend', 170, 200, undefined, 1044)
+
+    const settle = drawerChannel.animateToCalls.at(-1)
+    assert.equal(settle?.target, 1)
+    assert.ok(settle?.options.velocity > 0)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a second finger cannot reset or strand the primary drawer gesture arena', async () => {
+  const { fireTouches, makeTouch, settingsRequests, drawerChannel, arena, cleanup } =
+    await mountPager({ activeIndex: 0 })
+  try {
+    const primaryStart = makeTouch(1, 40, 200)
+    fireTouches('touchstart', [primaryStart], [primaryStart])
+    const primaryFirstMove = makeTouch(1, 90, 200)
+    fireTouches('touchmove', [primaryFirstMove], [primaryFirstMove])
+
+    assert.equal(settingsRequests.length, 1)
+    assert.equal(arena.current(), 'tab-pager')
+    const progressBefore = drawerChannel.value.get()
+
+    // The second finger lands while the drawer drag is still active.
+    const primaryHeld = makeTouch(1, 90, 200)
+    const secondaryDown = makeTouch(2, 250, 300)
+    fireTouches('touchstart', [primaryHeld, secondaryDown], [secondaryDown])
+    assert.equal(
+      settingsRequests.length,
+      1,
+      'a second touchstart must not reset the active gesture'
+    )
+    assert.equal(arena.current(), 'tab-pager')
+    assert.equal(drawerChannel.animateToCalls.length, 0)
+
+    // Moving only the second finger must not drive or cancel the drawer.
+    const secondaryMoved = makeTouch(2, 120, 300)
+    const secondaryMoveEvent = fireTouches(
+      'touchmove',
+      [primaryHeld, secondaryMoved],
+      [secondaryMoved]
+    )
+    assert.equal(drawerChannel.value.get(), progressBefore)
+    assert.equal(secondaryMoveEvent.defaultPrevented, false)
+
+    // The original finger still owns and advances the drawer.
+    const primarySecondMove = makeTouch(1, 200, 200)
+    fireTouches('touchmove', [primarySecondMove, secondaryMoved], [primarySecondMove])
+    assert.ok(drawerChannel.value.get() > progressBefore)
+
+    // Lifting only the second finger must neither finish nor release the primary.
+    fireTouches('touchend', [primarySecondMove], [secondaryMoved])
+    assert.equal(arena.current(), 'tab-pager')
+    assert.equal(drawerChannel.animateToCalls.length, 0)
+
+    // The primary finger finally lifts: the drawer settles and the arena is free.
+    fireTouches('touchend', [], [primarySecondMove])
+    assert.equal(arena.current(), null)
+    assert.equal(drawerChannel.animateToCalls.length, 1)
+    assert.equal(drawerChannel.animateToCalls[0].target, 1)
+
+    fireTouches('touchstart', [makeTouch(3, 40, 200)], [makeTouch(3, 40, 200)])
+    const nextMove = makeTouch(3, 100, 200)
+    fireTouches('touchmove', [nextMove], [nextMove])
+    fireTouches('touchend', [], [nextMove])
+    assert.equal(
+      settingsRequests.length,
+      2,
+      'a fresh single-finger swipe must still open the drawer'
+    )
   } finally {
     await cleanup()
   }

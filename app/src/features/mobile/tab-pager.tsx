@@ -50,6 +50,7 @@ const EDGE_AXIS_RATIO = 1.0
 /** Ignore the first few pixels so a sloppy tap is not an axis decision. */
 const EDGE_AXIS_SLOP = 6
 const TAB_PAGER_ARENA_OWNER = 'tab-pager'
+const DRAWER_RELEASE_VELOCITY_STALE_MS = 80
 
 const ADJACENT_DURATION_MS = 160
 const JUMP_DURATION_MS = 170
@@ -76,6 +77,18 @@ function hasHorizontalScrollAncestor(target: EventTarget | null, boundary: HTMLE
     current = current.parentElement
   }
   return false
+}
+
+function findTouchById(
+  touches: TouchList | null | undefined,
+  identifier: number | null
+): Touch | null {
+  if (identifier === null || !touches) return null
+  for (let index = 0; index < touches.length; index += 1) {
+    const touch = touches[index]
+    if (touch.identifier === identifier) return touch
+  }
+  return null
 }
 
 export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProps) {
@@ -318,6 +331,8 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     let lastT = 0
     let velocityX = 0
     let arenaPointerId: number | null = null
+    let activeTouchId: number | null = null
+    let touchActive = false
 
     const getDrawerWidth = () =>
       Math.min(320, (typeof window !== 'undefined' ? window.innerWidth : 320) * 0.84) || 320
@@ -329,13 +344,19 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     }
 
     const onTouchStart = (event: TouchEvent) => {
+      // One gesture, one primary finger. Extra fingers must never reset the
+      // active gesture or strand the arena claim held by the first finger.
+      if (touchActive || event.touches.length > 1) return
+      const touch = event.changedTouches?.[0] ?? event.touches[0]
+      if (!touch) return
+      touchActive = true
+      activeTouchId = touch.identifier
+      releaseArena()
       if (hasSwipeIgnoreAncestor(event.target, node)) {
         ignored = true
         return
       }
       ignored = false
-      const touch = event.touches[0]
-      if (!touch) return
       startX = touch.clientX
       startY = touch.clientY
       startT = event.timeStamp || Date.now()
@@ -359,8 +380,10 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     }
 
     const onTouchMove = (event: TouchEvent) => {
-      if (ignored) return
-      const touch = event.touches[0]
+      if (!touchActive || ignored) return
+      // Only the primary finger may drive this gesture. A second finger's
+      // touchmove must neither move the drawer nor refresh its velocity.
+      const touch = findTouchById(event.changedTouches, activeTouchId)
       if (!touch) return
       const dx = touch.clientX - startX
       const dy = touch.clientY - startY
@@ -437,14 +460,21 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     }
 
     const finishGesture = (event: TouchEvent) => {
+      if (!touchActive) return
+      const endedTouch = findTouchById(event.changedTouches, activeTouchId)
+      if (!endedTouch) return
+      releaseArena()
       if (ignored) {
         ignored = false
+        axis = null
         owner = 'none'
         requested = false
         travel = 0
+        velocityX = 0
+        touchActive = false
+        activeTouchId = null
         return
       }
-      releaseArena()
       if (owner === 'drawer') {
         const requestedAtRelease = requested
         setSettingsDrawerDragging(false)
@@ -458,13 +488,17 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
             onComplete: dismissAfterClose
           })
         } else {
-          const touch = event.changedTouches?.[0]
-          const endX = touch ? touch.clientX : drawerStartX + travel
+          const touch = endedTouch
+          const endX = touch.clientX
           const drawerDx = Math.max(0, endX - drawerStartX)
-          const dt = Math.max(1, (event.timeStamp || Date.now()) - startT)
-          const velocityXAtRelease = Math.abs(velocityX) > 0 ? velocityX : drawerDx / dt
-          const progressVelocity = (velocityXAtRelease / drawerWidth) * 1000
-          const velocity = drawerDx / dt
+          const releaseTime = event.timeStamp || Date.now()
+          const dt = Math.max(1, releaseTime - startT)
+          const releasedAfterPause =
+            lastT > 0 && releaseTime - lastT > DRAWER_RELEASE_VELOCITY_STALE_MS
+          const sampledVelocityX = Math.abs(velocityX) > 0 ? velocityX : drawerDx / dt
+          const releaseVelocityX = releasedAfterPause ? 0 : sampledVelocityX
+          const progressVelocity = (releaseVelocityX / drawerWidth) * 1000
+          const velocity = releaseVelocityX
           const progress = Math.min(1, Math.max(0, drawerDx / drawerWidth))
           const reachedThreshold = travel >= EDGE_TRIGGER_DISTANCE
           const isFling = velocity >= 0.25 && drawerDx >= 16
@@ -484,8 +518,7 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
           }
         }
       } else if (owner === 'tab') {
-        const touch = event.changedTouches?.[0]
-        const endX = touch ? touch.clientX : lastX
+        const endX = endedTouch.clientX
         const totalDx = endX - startX
         const totalDt = Math.max(1, (event.timeStamp || Date.now()) - startT)
         const avgVx = totalDx / totalDt
@@ -510,6 +543,11 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       owner = 'none'
       requested = false
       travel = 0
+      velocityX = 0
+      axis = null
+      ignored = false
+      touchActive = false
+      activeTouchId = null
     }
 
     node.addEventListener('touchstart', onTouchStart, { passive: true })
