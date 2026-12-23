@@ -173,6 +173,10 @@ for (const changedMetadata of [false, true])
       modules['@/features/music/client'].musicClient.query
     const account = load('../src/features/account/account-state.tsx', modules)
     modules['@/features/account/account'] = account
+    modules['@/features/library/music-library/use-music-library-controller'] = load(
+      '../src/features/library/music-library/use-music-library-controller.ts',
+      modules
+    )
     const { default: MusicLibrary } = load(
       '../src/features/library/music-library/music-library.tsx',
       modules
