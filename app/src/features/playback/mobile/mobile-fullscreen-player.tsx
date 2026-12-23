@@ -318,7 +318,7 @@ export function MobileFullscreenPlayer({
                   size="original"
                   loading="eager"
                   priority="high"
-                  className="mobile-fullscreen-cover rounded-xl shadow-2xl"
+                  className="mobile-fullscreen-cover rounded-xl"
                 />
               </div>
             </div>
