@@ -3,7 +3,8 @@ import { useEffect, useRef } from 'react'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import {
   dismissSettingsSheet,
-  settingsDrawerChannel
+  settingsDrawerChannel,
+  isOpenedFromDrawer
 } from '@/features/settings/shell/settings-sheet-state'
 import { MOTION_EASE, useMotionPolicy } from '@/motion'
 
@@ -16,7 +17,8 @@ import { MOTION_EASE, useMotionPolicy } from '@/motion'
 export function GlobalSettingsScrim() {
   const { page } = useMusicNavigation()
   const { mode, tokens } = useMotionPolicy()
-  const isSettingsSubpage = page.view === 'settings'
+  const isSettingsSubpage =
+    page.view === 'settings' || (page.view === 'accounts' && isOpenedFromDrawer())
   const ref = useRef<HTMLDivElement | null>(null)
   const subpageRef = useRef(isSettingsSubpage)
   subpageRef.current = isSettingsSubpage
