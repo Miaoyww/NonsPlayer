@@ -109,3 +109,87 @@ test('android-viewport fallback keeps portrait orientation when soft keyboard sh
     env.dom.window.close()
   }
 })
+
+test('mobile-navigation hides on keyboardOpen and uses left slide-out in landscape', () => {
+  let viewport = { orientation: 'portrait', keyboardOpen: false, landscapeCompact: false }
+  const jsx = (type, props) => ({ type, props })
+  const exports = {}
+  runInNewContext(transpile('../src/features/workspace/mobile-navigation.tsx'), {
+    exports,
+    require: (name) => {
+      if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
+      if (name === '@/motion') return { FloatingChromeSurface: 'FloatingChromeSurface' }
+      if (name === '@/lib/android-viewport') return { useAndroidViewportState: () => viewport }
+      if (name === './music-navigation-items') return { MusicNavigationItems: 'Items' }
+      return {}
+    }
+  })
+
+  const portrait = exports.MobileNavigation({ visible: true })
+  assert.equal(portrait.props.visible, true)
+  assert.equal(portrait.props.hiddenX, 0)
+  assert.equal(portrait.props.hiddenY, 24)
+
+  viewport = { orientation: 'landscape', keyboardOpen: false, landscapeCompact: true }
+  const landscape = exports.MobileNavigation({ visible: true })
+  assert.equal(landscape.props.visible, true)
+  assert.equal(landscape.props.hiddenX, -24)
+  assert.equal(landscape.props.hiddenY, 0)
+  assert.equal(landscape.props.dataSwipeIgnore, true)
+
+  viewport = { orientation: 'portrait', keyboardOpen: true, landscapeCompact: false }
+  const withKeyboard = exports.MobileNavigation({ visible: true })
+  assert.equal(withKeyboard.props.visible, false)
+})
+
+test('mobile-playback-bar hides on keyboardOpen and removes bottom nav offsetY in landscape', () => {
+  let viewport = { orientation: 'portrait', keyboardOpen: false, landscapeCompact: false }
+  const jsx = (type, props) => ({ type, props })
+  const exports = {}
+  runInNewContext(transpile('../src/features/playback/bar/mobile-playback-bar.tsx'), {
+    exports,
+    require: (name) => {
+      if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
+      if (name === 'lucide-react') return { Pause: 'Pause', Play: 'Play' }
+      if (name === 'motion/react') return { AnimatePresence: 'AP', motion: { button: 'button', span: 'span' } }
+      if (name === '@tauri-apps/api/core') return { isTauri: () => true }
+      if (name === '@/motion') {
+        return {
+          FloatingChromeSurface: 'FloatingChromeSurface',
+          useMotionPolicy: () => ({ mode: 'full', tokens: { tapScale: 0.96 } })
+        }
+      }
+      if (name === '@/lib/android-viewport') return { useAndroidViewportState: () => viewport }
+      if (name === '@/lib/player') {
+        return {
+          nativeCall: async () => {},
+          statusLabels: { idle: '空闲' },
+          usePlayer: () => ({ index: null, queue: [], status: 'idle', actualQuality: null }),
+          useProgress: () => ({ positionMs: 0, durationMs: 0 })
+        }
+      }
+      return {}
+    }
+  })
+
+  const baseProps = {
+    navVisible: true,
+    hidden: false,
+    onLyrics: () => {},
+    onQueue: () => {},
+    onError: () => {}
+  }
+
+  const portrait = exports.MobilePlaybackBar(baseProps)
+  assert.equal(portrait.props.visible, true)
+  assert.equal(portrait.props.offsetY, -56)
+
+  viewport = { orientation: 'landscape', keyboardOpen: false, landscapeCompact: true }
+  const landscape = exports.MobilePlaybackBar(baseProps)
+  assert.equal(landscape.props.visible, true)
+  assert.equal(landscape.props.offsetY, 0)
+
+  viewport = { orientation: 'portrait', keyboardOpen: true, landscapeCompact: false }
+  const withKeyboard = exports.MobilePlaybackBar(baseProps)
+  assert.equal(withKeyboard.props.visible, false)
+})

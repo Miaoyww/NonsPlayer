@@ -3,6 +3,7 @@ import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react'
 import { useLayoutEffect, useRef } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { FloatingChromeSurface, shouldCommitGesture, useGesture, useMotionPolicy } from '@/motion'
+import { useAndroidViewportState } from '@/lib/android-viewport'
 import {
   adjacentIndex,
   nativeCall,
@@ -114,6 +115,8 @@ export function MobilePlaybackBar({
   onError: (error: unknown) => void
 }) {
   const { mode: motionMode, tokens } = useMotionPolicy()
+  const { orientation, keyboardOpen } = useAndroidViewportState()
+  const landscape = orientation === 'landscape'
   const tapScale = tokens.tapScale
   const trackSwipeRef = useRef<HTMLButtonElement | null>(null)
   const viewportRef = useRef<HTMLSpanElement | null>(null)
@@ -256,9 +259,9 @@ export function MobilePlaybackBar({
       className="persistent-playback"
       dataMobileExpanded
       ariaLabel="播放控制"
-      visible={!hidden}
+      visible={!hidden && !keyboardOpen}
       centerX
-      offsetY={navVisible ? -56 : 0}
+      offsetY={!landscape && navVisible ? -56 : 0}
       hiddenY={24}
       hiddenScale={0.94}
       style={{ left: '50%' }}

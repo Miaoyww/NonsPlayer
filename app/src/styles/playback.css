@@ -1173,6 +1173,34 @@ button.now-playing-tag:focus-visible {
   > .relative.overflow-auto {
   padding-bottom: var(--mobile-playback-clearance);
 }
+:root[data-platform='android'][data-orientation='landscape']
+  .music-workspace:has(.persistent-playback[data-mobile-expanded]),
+:root[data-platform='android'][data-orientation='landscape']
+  .music-workspace[data-mobile-nav='visible'] {
+  --mobile-playback-clearance: calc(
+    68px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom))
+  );
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .music-workspace:has(.persistent-playback[data-mobile-expanded])
+  .tab-pager
+  .music-page {
+  --music-page-bottom: calc(
+    68px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom))
+  );
+}
+:root[data-platform='android'][data-keyboard-open='true']
+  .music-workspace:has(.persistent-playback[data-mobile-expanded]),
+:root[data-platform='android'][data-keyboard-open='true']
+  .music-workspace[data-mobile-nav='visible'] {
+  --mobile-playback-clearance: 16px;
+}
+:root[data-platform='android'][data-keyboard-open='true']
+  .music-workspace:has(.persistent-playback[data-mobile-expanded])
+  .tab-pager
+  .music-page {
+  --music-page-bottom: 16px;
+}
 @media (max-width: 359px) {
   .persistent-playback[data-mobile-expanded] {
     width: calc(100% - 16px);

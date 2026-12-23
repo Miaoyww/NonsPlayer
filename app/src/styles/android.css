@@ -1138,3 +1138,175 @@
 :root[data-mobile-batch='true'] .music-workspace #music-content > .relative.overflow-auto {
   padding-bottom: var(--mobile-playback-clearance);
 }
+/* Soft keyboard open: keep floating navigation and playback capsule out of the
+   shrunk viewport while allowing centered dialogs and search inputs to scroll. */
+:root[data-platform='android'][data-keyboard-open='true'] .mobile-navigation,
+:root[data-platform='android'][data-keyboard-open='true']
+  .persistent-playback[data-mobile-expanded] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Landscape adaptation: convert bottom nav to left vertical rail, compact the
+   floating playback capsule, expand content grids, and keep overlays scrollable. */
+:root[data-platform='android'][data-orientation='landscape'] .mobile-navigation {
+  top: calc(var(--mobile-topbar-height) + var(--nons-safe-area-top, env(safe-area-inset-top)) + 8px);
+  bottom: calc(8px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+  left: calc(8px + var(--nons-safe-area-left, env(safe-area-inset-left)));
+  right: auto;
+  width: 68px;
+  max-width: none;
+  min-height: 0;
+  margin-inline: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 4px;
+  border-radius: 24px;
+  overflow-x: visible;
+  overflow-y: auto;
+}
+:root[data-platform='android'][data-orientation='landscape'] .mobile-navigation-item {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  height: 50px;
+  padding: 6px 4px;
+  border-radius: 16px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .tab-pager {
+  padding-left: calc(80px + var(--nons-safe-area-left, env(safe-area-inset-left)));
+}
+:root[data-platform='android'][data-orientation='landscape'] .tab-pager .music-page {
+  padding-left: var(--music-page-inline);
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .persistent-playback[data-mobile-expanded] {
+  bottom: calc(8px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+  width: min(
+    440px,
+    calc(100% - 32px - var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px))
+  );
+  left: calc(
+    50% + (var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px)) / 2
+  ) !important;
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .music-workspace[data-mobile-nav='visible']
+  .persistent-playback[data-mobile-expanded] {
+  width: min(
+    440px,
+    calc(100% - 104px - var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px))
+  );
+  left: calc(
+    50% + (var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px) + 80px) / 2
+  ) !important;
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .persistent-playback[data-mobile-expanded]
+  .persistent-playback-surface {
+  height: 44px;
+}
+:root[data-platform='android'][data-orientation='landscape']
+  .persistent-playback[data-mobile-expanded]
+  .mobile-playback-cover {
+  width: 40px;
+  height: 40px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .library-cover-grid,
+:root[data-platform='android'][data-orientation='landscape'] .discover-playlist-grid,
+:root[data-platform='android'][data-orientation='landscape'] .nons-account-playlists {
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 16px 12px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-featured {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .discover-shortcuts {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+:root[data-platform='android'][data-orientation='landscape'] .local-tabs-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .local-tabs-row .music-tabs {
+  width: auto;
+  flex: 0 1 auto;
+}
+:root[data-platform='android'][data-orientation='landscape'] .queue-page-header {
+  grid-template-columns: auto minmax(180px, 1fr) auto;
+  gap: 12px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .queue-page-search {
+  grid-row: 1;
+  grid-column: 2;
+  min-height: 40px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .queue-page-tools > div {
+  grid-row: 1;
+  grid-column: 3;
+}
+:root[data-platform='android'][data-orientation='landscape'] .queue-page-tools button {
+  min-height: 40px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .library-detail-header {
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 20px;
+  --detail-cover-size: 120px;
+  margin-bottom: 20px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .library-detail-cover {
+  width: 120px;
+  max-width: 120px;
+  flex-shrink: 0;
+}
+:root[data-platform='android'][data-orientation='landscape'] .library-detail-info {
+  min-height: 120px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .library-detail-title {
+  font-size: clamp(22px, 3vw, 30px);
+}
+:root[data-platform='android'][data-orientation='landscape'] .library-detail-meta,
+:root[data-platform='android'][data-orientation='landscape'] .library-detail-description {
+  margin-top: 8px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .library-detail-actions {
+  padding-top: 12px;
+}
+:root[data-platform='android'][data-orientation='landscape'] .mobile-settings-detail {
+  max-width: 720px;
+  width: 100%;
+  margin-inline: auto;
+}
+:root[data-platform='android'][data-orientation='landscape']
+  :is([data-slot='dialog-content'], [role='dialog'][data-slot]) {
+  max-width: min(
+    520px,
+    calc(100vw - 32px - var(--nons-safe-area-left, 0px) - var(--nons-safe-area-right, 0px))
+  );
+}
+:root[data-platform='android'][data-orientation='landscape'] .song-context-menu {
+  max-height: calc(
+    100dvh - 32px - var(--nons-safe-area-top, 0px) - var(--nons-safe-area-bottom, 0px)
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Compact phone-landscape (<600dp height): tighten vertical chrome spacing. */
+:root[data-platform='android'][data-landscape-compact='true'] .music-page {
+  --music-page-top: 12px;
+}
+:root[data-platform='android'][data-landscape-compact='true'] .mobile-library-tabs-row,
+:root[data-platform='android'][data-landscape-compact='true'] .library-tabs-row {
+  margin: 12px 0 10px;
+}
+:root[data-platform='android'][data-landscape-compact='true'] .mobile-navigation-item {
+  min-height: 44px;
+  height: 44px;
+}

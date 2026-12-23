@@ -7,9 +7,11 @@ export interface FloatingChromeSurfaceProps {
   as?: 'div' | 'nav' | 'footer'
   visible: boolean
   offsetY?: number
+  hiddenX?: number
   hiddenY?: number
   hiddenScale?: number
   centerX?: boolean
+  dataSwipeIgnore?: boolean
   className?: string
   style?: CSSProperties
   ariaLabel?: string
@@ -25,9 +27,11 @@ export function FloatingChromeSurface({
   as = 'div',
   visible,
   offsetY = 0,
+  hiddenX = 0,
   hiddenY = 24,
   hiddenScale = 0.9,
   centerX = false,
+  dataSwipeIgnore = false,
   className,
   style,
   ariaLabel,
@@ -36,11 +40,14 @@ export function FloatingChromeSurface({
 }: FloatingChromeSurfaceProps) {
   const { mode, tokens } = useMotionPolicy()
   const baseX = centerX ? '-50%' : 0
+  const hiddenTargetX =
+    mode === 'off' ? baseX : centerX ? baseX : hiddenX
   const Element = as === 'nav' ? motion.nav : as === 'footer' ? motion.footer : motion.div
   return (
     <Element
       className={className}
       data-mobile-expanded={dataMobileExpanded ? '' : undefined}
+      data-swipe-ignore={dataSwipeIgnore ? '' : undefined}
       aria-label={ariaLabel}
       aria-hidden={!visible}
       inert={!visible}
@@ -49,7 +56,7 @@ export function FloatingChromeSurface({
         visible
           ? { x: baseX, y: offsetY, scale: 1, opacity: 1 }
           : {
-              x: baseX,
+              x: hiddenTargetX,
               y: mode === 'off' ? offsetY : hiddenY,
               scale: mode === 'off' ? 1 : hiddenScale,
               opacity: 0

@@ -37,3 +37,7 @@
   touch-action: none;
   overscroll-behavior: none;
 }
+
+:root[data-platform='android'][data-orientation='landscape'] .settings-sheet {
+  width: min(340px, 46vw);
+}
