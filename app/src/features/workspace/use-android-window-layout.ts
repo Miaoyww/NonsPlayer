@@ -18,13 +18,20 @@ export function useAndroidWindowLayout(immersive: boolean) {
   useEffect(() => {
     if (!isAndroid() || !isTauri()) return
     const apply = () => update(immersive)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') apply()
+    }
     const observer = new MutationObserver(apply)
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
     window.addEventListener('focus', apply)
+    window.addEventListener('orientationchange', apply)
+    document.addEventListener?.('visibilitychange', onVisibility)
     apply()
     return () => {
       observer.disconnect()
       window.removeEventListener('focus', apply)
+      window.removeEventListener('orientationchange', apply)
+      document.removeEventListener?.('visibilitychange', onVisibility)
       update(false)
     }
   }, [immersive])

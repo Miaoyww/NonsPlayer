@@ -7,8 +7,10 @@ import ts from 'typescript'
 function harness(android = true) {
   const calls = [],
     effects = [],
-    window = new EventTarget()
+    window = new EventTarget(),
+    documentEvents = new EventTarget()
   let dark = false,
+    visibilityState = 'visible',
     observer,
     release
   const exports = {}
@@ -27,7 +29,14 @@ function harness(android = true) {
       window,
       console,
       Promise,
-      document: { documentElement: { classList: { contains: () => dark } } },
+      document: {
+        documentElement: { classList: { contains: () => dark } },
+        get visibilityState() {
+          return visibilityState
+        },
+        addEventListener: (...args) => documentEvents.addEventListener(...args),
+        removeEventListener: (...args) => documentEvents.removeEventListener(...args)
+      },
       MutationObserver: class {
         constructor(callback) {
           this.callback = callback
@@ -66,6 +75,13 @@ function harness(android = true) {
     },
     focus() {
       window.dispatchEvent(new Event('focus'))
+    },
+    rotate() {
+      window.dispatchEvent(new Event('orientationchange'))
+    },
+    visibility(state) {
+      visibilityState = state
+      documentEvents.dispatchEvent(new Event('visibilitychange'))
     },
     finish() {
       release?.()
@@ -116,4 +132,36 @@ test('desktop does not configure Android system bars', async () => {
   assert.equal(app.mount(true), undefined)
   await settle()
   assert.equal(app.calls.length, 0)
+})
+
+test('Android re-applies immersive system bars on orientationchange and returning to visible', async () => {
+  const app = harness()
+  const close = app.mount(true)
+  await settle()
+  assert.equal(app.calls.length, 1)
+  app.finish()
+  await settle()
+
+  app.rotate()
+  await settle()
+  assert.equal(app.calls.length, 2)
+  assert.equal(app.calls[1].immersive, true)
+  app.finish()
+  await settle()
+
+  app.visibility('hidden')
+  await settle()
+  assert.equal(app.calls.length, 2, 'hiding the page must not re-invoke system bar sync')
+
+  app.visibility('visible')
+  await settle()
+  assert.equal(app.calls.length, 3, 'returning visible must re-apply immersive system bars')
+  assert.equal(app.calls[2].immersive, true)
+  app.finish()
+  await settle()
+
+  close()
+  await settle()
+  app.finish()
+  await settle()
 })

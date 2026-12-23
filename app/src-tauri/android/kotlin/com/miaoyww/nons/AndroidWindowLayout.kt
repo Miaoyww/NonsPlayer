@@ -66,13 +66,14 @@ class AndroidWindowLayout(private val activity: Activity, private val webView: W
         payload.put("right", maxOf(cutout.right, if (immersive) 0 else bars.right) / scale)
         payload.put("bottom", if (keyboard) 0f else maxOf(cutout.bottom, if (immersive) gestures.bottom else bars.bottom) / scale)
         payload.put("keyboard", keyboard)
+        payload.put("immersive", immersive)
         payload.put("orientation", if (isLandscape) "landscape" else "portrait")
         payload.put("landscapeCompact", landscapeCompact)
         val json = payload.toString()
         if (json == lastPayload) return
         lastPayload = json
         webView.evaluateJavascript(
-            "(()=>{const i=$json,r=document.documentElement;for(const k of ['top','right','bottom','left'])r.style.setProperty('--nons-safe-area-'+k,i[k]+'px');r.dataset.nativeViewport='true';r.dataset.keyboardOpen=i.keyboard?'true':'false';r.dataset.orientation=i.orientation;r.dataset.landscapeCompact=i.landscapeCompact?'true':'false'})()",
+            "(()=>{const i=$json,r=document.documentElement;for(const k of ['top','right','bottom','left'])r.style.setProperty('--nons-safe-area-'+k,i[k]+'px');r.dataset.nativeViewport='true';r.dataset.immersive=i.immersive?'true':'false';r.dataset.keyboardOpen=i.keyboard?'true':'false';r.dataset.orientation=i.orientation;r.dataset.landscapeCompact=i.landscapeCompact?'true':'false'})()",
             null
         )
     }
