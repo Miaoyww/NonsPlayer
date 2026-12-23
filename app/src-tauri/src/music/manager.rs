@@ -208,6 +208,7 @@ impl ResourceTicket {
             .try_into()
             .unwrap_or(u64::MAX)
     }
+    #[cfg(test)]
     pub(crate) fn valid_for_ms(&self) -> u64 {
         self.lease
             .valid_until

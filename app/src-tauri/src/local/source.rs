@@ -149,19 +149,6 @@ pub(crate) fn open(path: impl AsRef<Path>) -> io::Result<File> {
     File::open(path)
 }
 
-pub(crate) fn authorized(path: &Path) -> io::Result<()> {
-    if is_document(path) {
-        #[cfg(target_os = "android")]
-        return android::authorized(path);
-        #[cfg(not(target_os = "android"))]
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "文档目录仅支持 Android",
-        ));
-    }
-    Ok(())
-}
-
 pub(crate) fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     let path = path.as_ref();
     if is_document(path) {

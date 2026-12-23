@@ -26,7 +26,7 @@ $nonsMetadata = [ordered]@{
     ramBytes = $nonsHardware.TotalPhysicalMemory; gpu = @(Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name })
     soundDevices = @(Get-CimInstance Win32_SoundDevice | ForEach-Object { $_.Name })
     powerScheme = (& powercfg /getactivescheme | Out-String).Trim()
-    playbackEngine = 'WebAudio'
+    playbackEngine = 'FFmpeg/CPAL'
     runs = $Runs; sampleSeconds = $SampleSeconds; audioRuns = $AudioRuns; sampleIntervalMs = 1000
     workload = 'Release performance-probe; new isolated profile per run; 48kHz stereo 16bit silent WAV; local LRC; no online audio'
 }

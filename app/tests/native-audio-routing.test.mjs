@@ -13,18 +13,14 @@ const sources = Object.fromEntries(
   ])
 )
 
-function harness({ platform = 'Windows', tauri = true, readyError } = {}) {
+function harness({ platform = 'Windows', tauri = true } = {}) {
   const navigator = { userAgent: platform }
   const calls = []
   const required = []
   const registered = []
   const unlistened = []
   const listeners = new Map()
-  const applied = []
   const errors = []
-  let executors = 0
-  let disposed = 0
-  let sendFeedback
   const fm = { created: 0, updated: 0, disposed: 0 }
   const state = {
     sequence: 1,
@@ -43,7 +39,7 @@ function harness({ platform = 'Windows', tauri = true, readyError } = {}) {
       taskbarCover: false,
       autoplay: false
     },
-    deviceId: 'native-output-id',
+    deviceId: platform === 'Android' ? null : 'native-output-id',
     actualQuality: null,
     error: null,
     mediaError: null
@@ -59,20 +55,6 @@ function harness({ platform = 'Windows', tauri = true, readyError } = {}) {
     state,
     queue: { sequence: 1, queueRevision: 1, queue: [], shuffleOrder: [] },
     progress
-  }
-  const control = {
-    serial: 1,
-    source: null,
-    seekId: 0,
-    positionMs: 12000,
-    startMs: 0,
-    endMs: null,
-    playing: false,
-    volume: 1,
-    fades: true,
-    crossfadeMs: 6000,
-    deviceId: null,
-    next: null
   }
   function compile(path, modules = {}) {
     const exports = {}
@@ -103,16 +85,6 @@ function harness({ platform = 'Windows', tauri = true, readyError } = {}) {
         }
       }
     },
-    '@/features/playback/audio/web-audio': {
-      createWebAudio(send) {
-        executors++
-        sendFeedback = send
-        return {
-          apply: (value) => applied.push(value),
-          dispose: () => disposed++
-        }
-      }
-    },
     '@tauri-apps/api/core': { isTauri: () => tauri },
     '@tauri-apps/api/event': {
       async listen(name, listener) {
@@ -128,12 +100,8 @@ function harness({ platform = 'Windows', tauri = true, readyError } = {}) {
       reportCaughtError: (operation, cause) => errors.push({ operation, cause }),
       async diagnosticInvoke(command, args) {
         calls.push([command, args])
-        if (command === 'player_snapshot') return bootstrap
-        if (command === 'web_audio_ready') {
-          if (readyError) throw readyError
-          return control
-        }
-        assert.equal(command, 'web_audio_feedback')
+        assert.equal(command, 'player_snapshot')
+        return bootstrap
       }
     },
     react: {},
@@ -146,15 +114,10 @@ function harness({ platform = 'Windows', tauri = true, readyError } = {}) {
     registered,
     unlistened,
     listeners,
-    applied,
     errors,
     fm,
     state,
     progress,
-    control,
-    executors: () => executors,
-    disposed: () => disposed,
-    feedback: (value) => sendFeedback(value),
     emit(name, payload) {
       assert.ok(listeners.has(name), `missing listener: ${name}`)
       listeners.get(name)({ payload })
@@ -162,12 +125,11 @@ function harness({ platform = 'Windows', tauri = true, readyError } = {}) {
   }
 }
 
-for (const platform of ['Windows', 'Macintosh', 'Linux'])
-  test(`${platform} connects native playback state without loading a WebAudio executor`, async () => {
+for (const platform of ['Windows', 'Macintosh', 'Linux', 'Android'])
+  test(`${platform} connects playback state without a WebAudio executor`, async () => {
     const app = harness({ platform })
     const disconnect = await app.player.connectPlayer()
     try {
-      assert.equal(app.executors(), 0)
       assert.equal(app.required.includes('@/features/playback/audio/web-audio'), false)
       assert.equal(app.registered.includes('web-audio-control'), false)
       assert.deepEqual(
@@ -180,11 +142,11 @@ for (const platform of ['Windows', 'Macintosh', 'Linux'])
       app.emit('player-state', {
         ...app.state,
         sequence: 2,
-        volume: 0.3,
+        volume: platform === 'Android' ? 1 : 0.3,
         playbackOptions: { ...app.state.playbackOptions, autoplay: true }
       })
       app.emit('player-progress', { ...app.progress, sequence: 2, positionMs: 24000 })
-      assert.equal(app.player.getPlayer().volume, 0.3)
+      assert.equal(app.player.getPlayer().volume, platform === 'Android' ? 1 : 0.3)
       assert.equal(app.player.getPlayer().playbackOptions.autoplay, true)
       assert.equal(app.player.getProgress().positionMs, 24000)
       assert.deepEqual(app.errors, [])
@@ -194,53 +156,13 @@ for (const platform of ['Windows', 'Macintosh', 'Linux'])
     assert.equal(app.listeners.size, 0)
     assert.deepEqual(app.unlistened, app.registered)
     assert.equal(app.fm.disposed, 1)
-    assert.equal(app.disposed(), 0)
   })
-
-test('Android initializes WebAudio, forwards controls and feedback, and disposes on disconnect', async () => {
-  const app = harness({ platform: 'Android' })
-  const disconnect = await app.player.connectPlayer()
-  let listener
-  try {
-    assert.equal(app.executors(), 1)
-    assert.equal(app.required.includes('@/features/playback/audio/web-audio'), true)
-    assert.deepEqual(
-      app.calls.map(([command]) => command),
-      ['web_audio_ready', 'player_snapshot']
-    )
-    assert.deepEqual(app.applied, [app.control])
-    const next = { ...app.control, serial: 2, playing: true, fades: false, crossfadeMs: 3000 }
-    listener = app.listeners.get('web-audio-control')
-    app.emit('web-audio-control', next)
-    assert.equal(app.applied.at(-1), next)
-    const feedback = {
-      serial: 2,
-      sequence: 1,
-      kind: 'playing',
-      positionMs: 12000,
-      durationMs: 180000
-    }
-    await app.feedback(feedback)
-    assert.equal(app.calls.at(-1)[0], 'web_audio_feedback')
-    assert.equal(app.calls.at(-1)[1].feedback, feedback)
-    assert.equal(app.player.getPlayer().playbackOptions.crossfadeDurationMs, 6000)
-    assert.deepEqual(app.errors, [])
-  } finally {
-    disconnect()
-  }
-  assert.equal(app.disposed(), 1)
-  assert.equal(app.listeners.size, 0)
-  assert.deepEqual(app.unlistened, app.registered)
-  listener({ payload: { ...app.control, serial: 3 } })
-  assert.equal(app.applied.length, 2)
-})
 
 for (const platform of ['Windows', 'Android'])
   test(`${platform} observer windows synchronize without owning an audio executor`, async () => {
     const app = harness({ platform })
     const disconnect = await app.player.connectPlayer({ observerOnly: true })
     try {
-      assert.equal(app.executors(), 0)
       assert.equal(app.required.includes('@/features/playback/audio/web-audio'), false)
       assert.equal(app.listeners.has('web-audio-control'), false)
       assert.deepEqual(
@@ -255,27 +177,10 @@ for (const platform of ['Windows', 'Android'])
     assert.equal(app.listeners.size, 0)
   })
 
-test('Android releases the executor and its listener when WebAudio initialization fails', async () => {
-  const error = Error('WebAudio initialization failed')
-  const app = harness({ platform: 'Android', readyError: error })
-  await assert.rejects(app.player.connectPlayer(), (cause) => cause === error)
-  assert.equal(app.executors(), 1)
-  assert.equal(app.disposed(), 1)
-  assert.equal(app.listeners.size, 0)
-  assert.deepEqual(app.unlistened, ['web-audio-control'])
-  assert.deepEqual(
-    app.calls.map(([command]) => command),
-    ['web_audio_ready']
-  )
-  assert.equal(app.fm.disposed, 1)
-  assert.equal(app.errors.at(-1).cause, error)
-})
-
-test('a browser preview does not connect either audio executor', async () => {
+test('a browser preview does not connect to native playback state', async () => {
   const app = harness({ platform: 'Android', tauri: false })
   const disconnect = await app.player.connectPlayer()
   disconnect()
-  assert.equal(app.executors(), 0)
   assert.equal(app.fm.created, 0)
   assert.deepEqual(app.calls, [])
   assert.deepEqual(app.registered, [])

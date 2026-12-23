@@ -16,10 +16,8 @@ const compiled = ts.transpileModule(
 
 async function harness({
   platform = 'Windows',
-  supportsDevices = true,
   deviceId = null,
   deviceList = [],
-  chooseAudioOutput,
   persist = async () => {}
 } = {}) {
   const dom = new JSDOM('<div id="root"></div>')
@@ -48,7 +46,6 @@ async function harness({
   let devices = deviceList
   const listeners = new Set()
   const calls = []
-  const browserCalls = []
   const required = []
   const modules = {
     react: React,
@@ -60,9 +57,6 @@ async function harness({
       isWindows: () => platform === 'Windows'
     },
     '@/components/error-notice': errorNoticeModule,
-    '@/components/ui/button': {
-      Button: ({ variant: _variant, size: _size, ...props }) => React.createElement('button', props)
-    },
     '@/components/ui/switch': {
       Switch: ({ onCheckedChange, ...props }) =>
         React.createElement('input', {
@@ -137,19 +131,6 @@ async function harness({
         }
       })
     },
-    '@/features/playback/audio/audio-output': {
-      browserOutput: () => {
-        browserCalls.push(['browserOutput'])
-        return { supportsDevices }
-      },
-      browserOutputDevices: async () => {
-        browserCalls.push(['browserOutputDevices'])
-        return devices
-      },
-      selectBrowserOutput: async (id) => {
-        browserCalls.push(['selectBrowserOutput', id])
-      }
-    },
     '@/features/playback/track/use-track-double-click': {
       useTrackDoubleClickSettings: () => [doubleClickSettings, () => {}]
     },
@@ -181,7 +162,7 @@ async function harness({
   const exports = {}
   runInNewContext(compiled, {
     exports,
-    navigator: { userAgent: platform, mediaDevices: { selectAudioOutput: chooseAudioOutput } },
+    navigator: { userAgent: platform },
     require(name) {
       required.push(name)
       assert.ok(Object.hasOwn(modules, name), `unexpected dependency: ${name}`)
@@ -204,7 +185,6 @@ async function harness({
     change,
     calls,
     musicUpdates,
-    browserCalls,
     required,
     state: () => state,
     setDevices: (value) => {
@@ -335,15 +315,10 @@ for (const platform of ['Windows', 'Macintosh', 'Linux'])
       { id: '{0.0.0.00000000}.{6f6b2f86-02}', name: 'USB Audio' }
     ]
     let pending
-    let chooserCalls = 0
     const app = await harness({
       platform,
       deviceId: devices[0].id,
       deviceList: devices,
-      chooseAudioOutput: async () => {
-        chooserCalls++
-        return { deviceId: 'browser-only-id' }
-      },
       persist: () =>
         new Promise((resolve, reject) => {
           pending = { resolve, reject }
@@ -388,103 +363,23 @@ for (const platform of ['Windows', 'Macintosh', 'Linux'])
       assert.equal(app.calls.at(-1)[0], 'player_devices')
       assert.equal(app.select().options.length, 4)
       assert.equal(app.select().options[3].value, connected.id)
-      assert.equal(chooserCalls, 0)
-      assert.deepEqual(app.browserCalls, [])
       assert.equal(app.required.includes('@/features/playback/audio/audio-output'), false)
     } finally {
       await app.dispose()
     }
   })
 
-test('Android retains browser device selection, refresh and rollback on persistence failure', async () => {
-  const devices = [
-    { id: 'browser-saved', name: 'Headphones' },
-    { id: 'browser-next', name: 'Speakers' }
-  ]
-  let fail = true
-  const app = await harness({
-    platform: 'Android',
-    deviceId: devices[0].id,
-    deviceList: devices,
-    persist: async () => {
-      if (fail) throw Error('无法保存输出设备')
-    }
-  })
+test('Android follows the system output without device selection', async () => {
+  const app = await harness({ platform: 'Android', deviceId: null, deviceList: [] })
   try {
-    assert.deepEqual(app.calls, [])
-    assert.equal(app.select().value, devices[0].id)
-    assert.equal(app.select().disabled, false)
-    assert.equal(app.input('启用播放/暂停渐变').disabled, false)
-    assert.equal(app.input('启用交叉淡入淡出').disabled, false)
-    await app.change(app.select(), devices[1].id)
-    assert.deepEqual(app.browserCalls, [
-      ['browserOutput'],
-      ['browserOutputDevices'],
-      ['selectBrowserOutput', devices[1].id],
-      ['selectBrowserOutput', devices[0].id]
-    ])
-    assert.equal(app.calls.at(-1)[1].deviceId, devices[1].id)
-    assert.equal(app.select().value, devices[0].id)
-    assert.equal(app.select().disabled, false)
-    assert.match(document.querySelector('[role="alert"]').textContent, /无法保存输出设备/)
-    fail = false
-    await app.change(app.select(), devices[1].id)
-    assert.equal(app.select().value, devices[1].id)
-    await app.change(app.select(), '')
-    assert.equal(app.browserCalls.at(-1)[1], null)
-    assert.equal(app.calls.at(-1)[1].deviceId, null)
-    assert.equal(app.state().deviceId, null)
-    app.setDevices([...devices, { id: 'browser-hotplug', name: 'USB' }])
-    await app.refresh()
-    assert.equal(app.browserCalls.at(-1)[0], 'browserOutputDevices')
-    assert.equal(app.select().options[3].value, 'browser-hotplug')
+    assert.equal(app.card('输出设备'), null)
     assert.equal(
-      app.calls.some(([command]) => command === 'player_devices'),
+      app.calls.some(([command]) => command === 'player_devices' || command === 'player_device'),
       false
     )
-  } finally {
-    await app.dispose()
-  }
-})
-
-test('Android requests browser output permission from the chooser click', async () => {
-  let chooserCalls = 0
-  let app
-  app = await harness({
-    platform: 'Android',
-    chooseAudioOutput: async () => {
-      chooserCalls++
-      app.setDevices([{ id: 'browser-permitted', name: 'Permitted output' }])
-      return { deviceId: 'browser-permitted' }
-    }
-  })
-  try {
-    const button = app.card('输出设备').querySelector('button')
-    assert.ok(button)
-    assert.equal(chooserCalls, 0)
-    await React.act(async () => button.click())
-    assert.equal(chooserCalls, 1)
-    assert.equal(app.state().deviceId, 'browser-permitted')
-    assert.equal(app.select().value, 'browser-permitted')
-    assert.deepEqual(app.browserCalls.slice(-2), [
-      ['selectBrowserOutput', 'browser-permitted'],
-      ['browserOutputDevices']
-    ])
-    assert.equal(app.calls.at(-1)[0], 'player_device')
-    assert.equal(app.calls.at(-1)[1].deviceId, 'browser-permitted')
-  } finally {
-    await app.dispose()
-  }
-})
-
-test('Android without browser device support disables only output selection', async () => {
-  const app = await harness({ platform: 'Android', supportsDevices: false })
-  try {
-    assert.equal(app.select().disabled, true)
-    assert.match(app.card('输出设备').textContent, /不支持输出设备选择/)
     assert.equal(app.input('启用播放/暂停渐变').disabled, false)
     assert.equal(app.input('启用交叉淡入淡出').disabled, false)
-    assert.deepEqual(app.calls, [])
+    assert.equal(app.required.includes('@/features/playback/audio/audio-output'), false)
   } finally {
     await app.dispose()
   }

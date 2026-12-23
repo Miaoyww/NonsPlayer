@@ -29,6 +29,36 @@ struct Session {
     output_failed: Arc<AtomicBool>,
     latency_ms: Arc<AtomicU64>,
     drained_at: Option<Instant>,
+    #[cfg(target_os = "android")]
+    running: bool,
+}
+
+#[cfg(target_os = "android")]
+impl Session {
+    fn set_running(&mut self, running: bool) {
+        if self.running == running {
+            return;
+        }
+        let Some(stream) = &self.stream else {
+            return;
+        };
+        let result = if running {
+            stream.play()
+        } else {
+            stream.pause()
+        };
+        match result {
+            Ok(()) => self.running = running,
+            Err(error) => crate::infrastructure::diagnostics::warn(
+                if running {
+                    "playback.audio.android_resume"
+                } else {
+                    "playback.audio.android_pause"
+                },
+                error,
+            ),
+        }
+    }
 }
 
 impl Drop for Session {
@@ -268,6 +298,8 @@ impl AudioEngine {
 
     pub fn recover_output(&mut self, _app: &tauri::AppHandle) -> AppResult<()> {
         let (device, supported) = select_device_and_config(self.control.device_id.as_deref())?;
+        #[cfg(target_os = "android")]
+        let playing = self.control.playing;
         let session = self.session.as_mut().ok_or("当前音频尚未启动")?;
         let (rate, channels) = {
             let mixer = session.mixer.lock().unwrap();
@@ -289,6 +321,10 @@ impl AudioEngine {
             .play()
             .map_err(|error| format!("恢复音频输出失败：{error}"))?;
         session.stream = Some(stream);
+        #[cfg(target_os = "android")]
+        if !playing {
+            session.set_running(false);
+        }
         self.last_status = None;
         self.last_consumed = 0;
         self.last_consumed_at = Instant::now();
@@ -332,6 +368,8 @@ impl AudioEngine {
         if let Some(session) = &mut self.session {
             session.mixer.lock().unwrap().intent(playing, volume as f32);
             session.drained_at = None;
+            #[cfg(target_os = "android")]
+            session.set_running(playing);
         }
         Ok(())
     }
@@ -498,7 +536,15 @@ impl AudioEngine {
             output_failed,
             latency_ms,
             drained_at: None,
+            #[cfg(target_os = "android")]
+            running: true,
         });
+        #[cfg(target_os = "android")]
+        if !playing {
+            if let Some(session) = &mut self.session {
+                session.set_running(false);
+            }
+        }
         self.control.serial = self.control.serial.wrapping_add(1);
         self.last_sequence = 0;
         self.last_status = None;
@@ -570,6 +616,7 @@ fn select_device(selected: Option<&str>) -> AppResult<cpal::Device> {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) fn output_devices() -> AppResult<Vec<super::engine::OutputDevice>> {
     Ok(cpal::default_host()
         .output_devices()

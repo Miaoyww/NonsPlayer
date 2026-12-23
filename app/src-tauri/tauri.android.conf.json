@@ -16,6 +16,9 @@
     ]
   },
   "bundle": {
+    "android": {
+      "minSdkVersion": 26
+    },
     "resources": []
   }
 }

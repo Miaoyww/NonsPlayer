@@ -1,6 +1,4 @@
 use serde::{Deserialize, Serialize};
-#[cfg(target_os = "android")]
-use tauri::Emitter;
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,12 +55,5 @@ pub enum FeedbackKind {
     PreloadError,
     DeviceDefault,
     OutputStalled,
-    #[cfg(not(target_os = "android"))]
     DeviceError,
-}
-
-#[cfg(target_os = "android")]
-pub fn emit_web_audio(app: &tauri::AppHandle, control: &Control) -> crate::model::AppResult<()> {
-    app.emit_to("main", "web-audio-control", control)
-        .map_err(|e| e.to_string())
 }

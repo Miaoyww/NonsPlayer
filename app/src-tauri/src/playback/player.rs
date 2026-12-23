@@ -22,8 +22,6 @@ use std::{
 use tauri::{Emitter, Manager};
 
 pub enum Command {
-    WebReady(mpsc::Sender<AppResult<super::engine::Control>>),
-    WebFeedback(super::engine::Feedback),
     SourceAttempt {
         generation: u64,
         index: usize,
@@ -243,9 +241,10 @@ fn prefers_local(
 }
 
 fn restore_player(mut state: PlayerSnapshot) -> PlayerSnapshot {
-    // Android volume is controlled by the system, including for older saved sessions.
+    // Android volume and output routing are controlled by the system, including for older saved sessions.
     if cfg!(target_os = "android") {
         state.volume = 1.0;
+        state.device_id = None;
     }
     state.deduplicate_queue();
     state.status = PlaybackStatus::Stopped;
@@ -495,14 +494,6 @@ impl Player {
         Ok(())
     }
 
-    pub fn web_ready(&self) -> AppResult<super::engine::Control> {
-        let (sender, receiver) = mpsc::channel();
-        self.send(Command::WebReady(sender))?;
-        receiver
-            .recv_timeout(Duration::from_secs(3))
-            .map_err(|_| "浏览器播放核心未响应".to_string())?
-    }
-
     pub fn shutdown(&self) {
         let _ = (self.sender.send(Command::Shutdown)).inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("playback.shutdown.enqueue", error);
@@ -662,7 +653,7 @@ impl Actor {
         Ok(())
     }
 
-    fn web_feedback(&mut self, feedback: super::engine::Feedback) -> AppResult<()> {
+    fn engine_feedback(&mut self, feedback: super::engine::Feedback) -> AppResult<()> {
         use super::engine::FeedbackKind;
         if !self.audio_engine.accepts(&feedback) {
             return Ok(());
@@ -674,20 +665,15 @@ impl Actor {
             return Ok(());
         }
         if feedback.kind == FeedbackKind::DeviceDefault {
-            #[cfg(not(target_os = "android"))]
-            {
-                self.state.position_ms =
-                    crate::audio::track_position(self.state.current(), feedback.position_ms);
-            }
+            self.state.position_ms =
+                crate::audio::track_position(self.state.current(), feedback.position_ms);
             let result = self.select_device(None);
-            #[cfg(not(target_os = "android"))]
             if let Err(error) = result {
                 return self.stop_with_output_error(error);
             }
             return result;
         }
         if feedback.kind == FeedbackKind::OutputStalled {
-            #[cfg(not(target_os = "android"))]
             {
                 log::warn!(
                     target: "nons::playback",
@@ -894,7 +880,6 @@ impl Actor {
                 self.skip_failed(error)?;
                 return Ok(());
             }
-            #[cfg(not(target_os = "android"))]
             FeedbackKind::DeviceError => {
                 return self.stop_with_output_error(
                     feedback
@@ -1031,9 +1016,8 @@ impl Actor {
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
-            #[cfg(not(target_os = "android"))]
             if let Some(feedback) = self.audio_engine.poll() {
-                if let Err(error) = self.web_feedback(feedback) {
+                if let Err(error) = self.engine_feedback(feedback) {
                     self.state.error = Some(error);
                     self.publish();
                 }
@@ -1068,8 +1052,6 @@ impl Actor {
             Command::Resolved { .. }
                 | Command::SourceAttempt { .. }
                 | Command::CollectionReady { .. }
-                | Command::WebFeedback(_)
-                | Command::WebReady(_)
         ) {
             self.failed_keys.clear();
         }
@@ -1189,17 +1171,6 @@ impl Actor {
                     thumbar.set_theme(theme)?;
                 }
             }
-            Command::WebReady(reply) => {
-                self.audio_engine.intent(
-                    &self.app,
-                    self.desired_playing,
-                    self.state.volume,
-                    Some(self.state.position_ms),
-                )?;
-
-                let _ = reply.send(Ok(self.audio_engine.control()));
-            }
-            Command::WebFeedback(feedback) => self.web_feedback(feedback)?,
             Command::Retry { revision, key } => {
                 if let Some((index, position)) = retry_position(&self.state, revision, &key) {
                     let play_instance_id = self.play_instance_id.clone();
@@ -1891,9 +1862,6 @@ impl Actor {
                                 self.desired_playing,
                                 self.state.volume,
                             ) {
-                                #[cfg(target_os = "android")]
-                                self.skip_failed(error)?;
-                                #[cfg(not(target_os = "android"))]
                                 self.stop_with_output_error(error)?;
                                 return Ok(());
                             }
@@ -1986,7 +1954,6 @@ impl Actor {
         Ok(())
     }
 
-    #[cfg(not(target_os = "android"))]
     fn stop_with_output_error(&mut self, error: String) -> AppResult<()> {
         self.cancel_jobs();
         self.audio_engine.stop(&self.app)?;
@@ -2584,7 +2551,11 @@ impl Actor {
     }
 
     fn select_device(&mut self, id: Option<String>) -> AppResult<()> {
-        #[cfg(not(target_os = "android"))]
+        let id = if cfg!(target_os = "android") {
+            None
+        } else {
+            id
+        };
         {
             if let Some(job) = self.next_job.take() {
                 job.abort();

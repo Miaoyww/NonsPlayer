@@ -19,6 +19,12 @@ $env:JAVA_HOME = $JavaHome
 $env:ANDROID_HOME = Join-Path $nonsAndroid 'sdk'
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 $env:NDK_HOME = Join-Path $env:ANDROID_HOME "ndk/$nonsNdkVersion"
+$nonsNdkHost = Join-Path $env:NDK_HOME 'toolchains/llvm/prebuilt/windows-x86_64'
+$nonsNdkSysroot = (Join-Path $nonsNdkHost 'sysroot').Replace('\', '/')
+$nonsClangResource = Get-ChildItem (Join-Path $nonsNdkHost 'lib/clang') -Directory |
+    Sort-Object Name -Descending | Select-Object -First 1
+$nonsClangInclude = (Join-Path $nonsClangResource.FullName 'include').Replace('\', '/')
+$env:BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android = "--sysroot=$nonsNdkSysroot --target=aarch64-linux-android26 -isystem $nonsClangInclude"
 $env:GRADLE_USER_HOME = Join-Path $nonsAndroid 'gradle'
 $env:CARGO_PROFILE_DEV_DEBUG = '0'
 # Android release ships without native debug data; desktop release keeps its
@@ -44,9 +50,9 @@ try {
         exit $LASTEXITCODE
     }
     if ($Task -eq 'check') {
-        $nonsClang = Join-Path $env:NDK_HOME 'toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android24-clang.cmd'
+        $nonsClang = Join-Path $nonsNdkHost 'bin/aarch64-linux-android26-clang.cmd'
         $env:CC_aarch64_linux_android = $nonsClang
-        $env:AR_aarch64_linux_android = Join-Path $env:NDK_HOME 'toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe'
+        $env:AR_aarch64_linux_android = Join-Path $nonsNdkHost 'bin/llvm-ar.exe'
         $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $nonsClang
         & cargo check --manifest-path app/src-tauri/Cargo.toml --lib --target aarch64-linux-android
     } else {
@@ -98,7 +104,7 @@ try {
         $nonsSignature = & (Join-Path $env:ANDROID_HOME 'build-tools/37.0.0/apksigner.bat') verify --verbose --print-certs $nonsApk
         if ($LASTEXITCODE -ne 0) { throw "Android $nonsBuildType APK signature verification failed with exit code $LASTEXITCODE" }
         $nonsSignature | Write-Host
-        # Default verification starts at minSdk 24 and can skip the V1 scheme.
+        # Default verification starts at minSdk 26 and can skip the V1 scheme.
         # Verify at API 23 as well to explicitly test the JAR signature.
         $nonsJarSignature = & (Join-Path $env:ANDROID_HOME 'build-tools/37.0.0/apksigner.bat') verify --verbose --min-sdk-version 23 $nonsApk 2>$null
         if ($LASTEXITCODE -ne 0) { throw "Android $nonsBuildType APK legacy signature verification failed with exit code $LASTEXITCODE" }

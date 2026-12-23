@@ -17,25 +17,14 @@ pub(crate) fn output_devices() -> AppResult<Vec<OutputDevice>> {
 
 #[cfg(target_os = "android")]
 pub(crate) fn output_devices() -> AppResult<Vec<OutputDevice>> {
+    // Android routes audio through the system default output only.
     Ok(Vec::new())
 }
 
-pub(crate) use super::control::{Control, Feedback, FeedbackKind};
+pub(crate) use super::control::{Feedback, FeedbackKind};
 
-#[cfg(target_os = "android")]
-pub(crate) use super::web_audio::WebAudio as AudioEngine;
-
-#[cfg(not(target_os = "android"))]
 pub(crate) use super::native_audio::AudioEngine;
 
-#[cfg(target_os = "android")]
-pub(crate) fn create(
-    _sender: std::sync::mpsc::SyncSender<super::player::Command>,
-) -> AppResult<AudioEngine> {
-    AudioEngine::new()
-}
-
-#[cfg(not(target_os = "android"))]
 pub(crate) fn create(
     _sender: std::sync::mpsc::SyncSender<super::player::Command>,
 ) -> AppResult<AudioEngine> {

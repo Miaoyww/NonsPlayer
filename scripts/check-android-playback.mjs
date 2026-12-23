@@ -111,11 +111,15 @@ try {
     encoding: 'utf8',
     maxBuffer: 8 * 1024 * 1024
   })
-  const skew = (log.match(/correct clock skew/g) ?? []).length
-  const starvation = (log.match(/No segment available/g) ?? []).length
-  console.log(JSON.stringify({ backgroundAdvanceMs: advance, skew, starvation }))
-  assert.equal(starvation, 0, 'OpenSL ES output ran out of segments')
-  assert.equal(skew, 0, 'output repeatedly inserted/dropped samples for clock skew')
+  const streamErrors = (log.match(/operation=playback\.audio\.stream_error/g) ?? []).length
+  const recoveries = (log.match(/operation=playback_output_recover/g) ?? []).length
+  const focusFailures = (log.match(/operation=android\.audio\.focus/g) ?? []).length
+  console.log(
+    JSON.stringify({ backgroundAdvanceMs: advance, streamErrors, recoveries, focusFailures })
+  )
+  assert.equal(streamErrors, 0, 'native audio output reported stream errors')
+  assert.equal(recoveries, 0, 'audio output required recovery during background playback')
+  assert.equal(focusFailures, 0, 'audio focus was rejected during background playback')
   await call('player_action', { action: 'pause' })
   await sleep(1000)
   assert.ok(

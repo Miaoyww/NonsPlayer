@@ -5,7 +5,6 @@ import type { MusicWriteChange } from '@/features/music/change-events'
 import { ScopedMusicQueries } from '@/features/music/scoped-query'
 import { isAndroid } from '@/lib/platform'
 import { createPrivateFm } from '@/features/discovery/private-fm'
-import type { AudioControl } from '@/features/playback/audio/web-audio'
 import { isTauri, convertFileSrc } from '@tauri-apps/api/core'
 import { diagnosticInvoke as invoke } from '@/lib/diagnostics'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
@@ -392,20 +391,6 @@ export async function connectPlayer(options: { observerOnly?: boolean } = {}): P
       })
   }
   try {
-    if (!options.observerOnly && isAndroid() && typeof navigator !== 'undefined') {
-      const { createWebAudio } = await import('@/features/playback/audio/web-audio')
-      const webAudio = createWebAudio(
-        (feedback) => invoke('web_audio_feedback', { feedback }),
-        (cause, operation) => reportCaughtError(operation ?? 'webAudio', cause)
-      )
-      listeners.push(() => webAudio.dispose())
-      listeners.push(
-        await listen<AudioControl>('web-audio-control', ({ payload }) => {
-          if (!disposed) webAudio.apply(payload)
-        })
-      )
-      webAudio.apply(await invoke<AudioControl>('web_audio_ready'))
-    }
     listeners.push(
       await listen<PlayerStateEvent>('player-state', ({ payload }) => {
         if (disposed) return

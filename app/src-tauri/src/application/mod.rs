@@ -689,30 +689,6 @@ fn player_devices() -> AppResult<Vec<crate::playback::engine::OutputDevice>> {
     crate::playback::engine::output_devices()
 }
 #[tauri::command]
-async fn web_audio_ready(
-    webview: tauri::Webview,
-    backend: State<'_, Backend>,
-) -> AppResult<crate::playback::engine::Control> {
-    if webview.label() != "main" {
-        return Err("音频执行端仅允许主窗口连接".into());
-    }
-    let player = backend.player.clone();
-    tauri::async_runtime::spawn_blocking(move || player.web_ready())
-        .await
-        .map_err(|e| e.to_string())?
-}
-#[tauri::command]
-fn web_audio_feedback(
-    feedback: crate::playback::engine::Feedback,
-    webview: tauri::Webview,
-    backend: State<'_, Backend>,
-) -> AppResult<()> {
-    if webview.label() != "main" {
-        return Err("音频执行端仅允许主窗口连接".into());
-    }
-    backend.player.send(Command::WebFeedback(feedback))
-}
-#[tauri::command]
 async fn set_playback_options(
     options: model::PlaybackOptions,
     backend: State<'_, Backend>,
@@ -1494,8 +1470,6 @@ pub fn run() {
             player_device,
             player_devices,
             set_playback_options,
-            web_audio_ready,
-            web_audio_feedback,
             track_lyrics,
             crate::lyrics::correction::lyric_correction,
             crate::lyrics::correction::lyric_candidates,

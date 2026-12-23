@@ -1,7 +1,6 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { Switch } from '@/components/ui/switch'
-import { Button } from '@/components/ui/button'
 import { useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { errorText, nativeCall, usePlayer, type OutputDevice } from '@/lib/player'
@@ -23,15 +22,7 @@ export function PlaybackPage() {
   const state = usePlayer('deviceId', 'playbackOptions')
   const [doubleClick, updateDoubleClick] = useTrackDoubleClickSettings()
   const android = isAndroid()
-  const chooseAudioOutput =
-    !android || typeof navigator === 'undefined'
-      ? undefined
-      : (
-          navigator.mediaDevices as
-            (MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> }) | undefined
-        )?.selectAudioOutput
   const { options, busy, error: optionsError, update } = useMusicOptions()
-  const [browserDevicesSupported, setBrowserDevicesSupported] = useState(true)
   const [devices, setDevices] = useState<OutputDevice[]>([])
   const [error, setError] = useState<string>()
   const [switching, setSwitching] = useState(false)
@@ -48,23 +39,12 @@ export function PlaybackPage() {
       .finally(() => setSavingOptions(false))
   }
   useEffect(() => {
-    if (!isTauri()) {
+    if (!isTauri() || android) {
       setDevices([])
       return
     }
     let disposed = false
-    const fetchDevices = android
-      ? import('@/features/playback/audio/audio-output').then(async (module) => {
-          if (disposed) return []
-          const supported = module.browserOutput(reportCaughtError).supportsDevices
-          if (!disposed) setBrowserDevicesSupported(supported)
-          return module.browserOutputDevices(reportCaughtError)
-        })
-      : nativeCall<OutputDevice[]>('player_devices').then((value) => {
-          if (!disposed) setBrowserDevicesSupported(true)
-          return value
-        })
-    void fetchDevices
+    void nativeCall<OutputDevice[]>('player_devices')
       .then((value) => {
         if (!disposed) setDevices(value)
       })
@@ -76,7 +56,7 @@ export function PlaybackPage() {
     return () => {
       disposed = true
     }
-  }, [])
+  }, [android])
   const items = [
     { value: null, label: '跟随系统默认' },
     ...devices.map((device) => ({ value: device.id, label: device.name }))
@@ -239,112 +219,60 @@ export function PlaybackPage() {
           </ToggleGroup>
         </SettingsCard>
       </section>
-      <section aria-labelledby="playback-output-heading" className="flex flex-col gap-8">
-        <h3 id="playback-output-heading" className="text-base font-semibold">
-          输出设备
-        </h3>
-        <SettingsCard
-          searchId="output-device"
-          title="输出设备"
-          description={
-            !browserDevicesSupported
-              ? '系统 WebView 不支持输出设备选择。'
-              : '选择播放设备，或跟随系统默认输出。'
-          }
-        >
-          <Select
-            items={items}
-            value={state.deviceId}
-            disabled={!isTauri() || switching || !browserDevicesSupported}
-            onOpenChange={(open) => {
-              if (open)
-                void (
-                  android
-                    ? import('@/features/playback/audio/audio-output').then((module) =>
-                        module.browserOutputDevices(reportCaughtError)
-                      )
-                    : nativeCall<OutputDevice[]>('player_devices')
-                )
-                  .then(setDevices)
+      {!android && (
+        <section aria-labelledby="playback-output-heading" className="flex flex-col gap-8">
+          <h3 id="playback-output-heading" className="text-base font-semibold">
+            输出设备
+          </h3>
+          <SettingsCard
+            searchId="output-device"
+            title="输出设备"
+            description="选择播放设备，或跟随系统默认输出。"
+          >
+            <Select
+              items={items}
+              value={state.deviceId}
+              disabled={!isTauri() || switching}
+              onOpenChange={(open) => {
+                if (open)
+                  void nativeCall<OutputDevice[]>('player_devices')
+                    .then(setDevices)
+                    .catch((cause) => {
+                      reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
+                      return setError(errorText(cause))
+                    })
+              }}
+              onValueChange={(deviceId) => {
+                setSwitching(true)
+                setError(undefined)
+                void nativeCall('player_device', { deviceId })
                   .catch((cause) => {
                     reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
                     return setError(errorText(cause))
                   })
-            }}
-            onValueChange={(deviceId) => {
-              setSwitching(true)
-              setError(undefined)
-              void (async () => {
-                const module = android
-                  ? await import('@/features/playback/audio/audio-output')
-                  : undefined
-                if (module) await module.selectBrowserOutput(deviceId, reportCaughtError)
-                try {
-                  await nativeCall('player_device', { deviceId })
-                } catch (cause) {
-                  if (module) await module.selectBrowserOutput(state.deviceId, reportCaughtError)
-                  throw cause
-                }
-              })()
-                .catch((cause) => {
-                  reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
-                  return setError(errorText(cause))
-                })
-                .finally(() => setSwitching(false))
-            }}
-          >
-            <SelectTrigger className="w-60" aria-label="输出设备">
-              <SelectValue>
-                {state.deviceId
-                  ? (devices.find((d) => d.id === state.deviceId)?.name ?? '当前输出设备')
-                  : '跟随系统默认'}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                {items.map(({ value, label }) => (
-                  <SelectItem key={value ?? 'default'} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {chooseAudioOutput && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="w-fit"
-              disabled={switching}
-              onClick={() => {
-                setSwitching(true)
-                setError(undefined)
-                // Request permission directly from the user's click.
-                void chooseAudioOutput
-                  .call(navigator.mediaDevices)
-                  .then(async (selected) => {
-                    const module = await import('@/features/playback/audio/audio-output')
-                    await module.selectBrowserOutput(selected.deviceId, reportCaughtError)
-                    try {
-                      await nativeCall('player_device', { deviceId: selected.deviceId })
-                    } catch (cause) {
-                      await module.selectBrowserOutput(state.deviceId, reportCaughtError)
-                      throw cause
-                    }
-                    setDevices(await module.browserOutputDevices(reportCaughtError))
-                  })
-                  .catch((cause) => {
-                    reportCaughtError('playback.output.choose', cause)
-                    setError(errorText(cause))
-                  })
                   .finally(() => setSwitching(false))
               }}
             >
-              选择其他设备
-            </Button>
-          )}
-        </SettingsCard>
-      </section>
+              <SelectTrigger className="w-60" aria-label="输出设备">
+                <SelectValue>
+                  {state.deviceId
+                    ? (devices.find((d) => d.id === state.deviceId)?.name ?? '当前输出设备')
+                    : '跟随系统默认'}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {items.map(({ value, label }) => (
+                    <SelectItem key={value ?? 'default'} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </SettingsCard>
+        </section>
+      )}
       {savingOptions && (
         <p role="status" className="text-sm text-muted-foreground">
           正在保存播放设置…

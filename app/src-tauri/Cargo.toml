@@ -86,17 +86,18 @@ jsonschema = { version = "0.46", default-features = false }
 cap-std = "4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp"] }
 jxl-oxide = { version = "0.12", default-features = false, features = ["image"] }
+ffmpeg_audio = { git = "https://github.com/Miaoyww/ffmpeg-audio.git", branch = "main", default-features = false, features = ["http", "tracing"] }
+crossbeam-queue = "0.3.14"
 
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-android-fs = { version = "=30.2.0", default-features = false }
+cpal = { version = "0.18.2", default-features = false, features = ["realtime"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 amll-lyric = { version = "0.3", default-features = false, features = ["lrc", "qrc", "yrc"] }
 ttml_processor = { path = "vendor/ttml_processor" }
-ffmpeg_audio = { git = "https://github.com/Miaoyww/ffmpeg-audio.git", branch = "main", default-features = false, features = ["http", "tracing"] }
 cpal = { version = "0.18.2", default-features = false, features = ["pipewire", "pulseaudio"] }
 notify-rust = "4.19"
-crossbeam-queue = "0.3.14"
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-global-shortcut = "2"
