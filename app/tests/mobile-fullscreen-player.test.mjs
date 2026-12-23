@@ -28,6 +28,7 @@ function harness() {
     'lucide-react': {},
     '@/components/music/action-button': { ActionButton: 'button' },
     '@/components/music/cover': { Cover: 'cover' },
+    '@/components/music/mobile-song-sheet': { MobileSongMenuSheet: 'MobileSongMenuSheet' },
     '@/components/music/music-links': { TrackArtists: 'artists' },
     '@/components/ui/dot-nav': { DotNav: 'DotNav' },
     '@/components/music/song-actions': {
@@ -47,7 +48,6 @@ function harness() {
     '@/lib/player': { usePlayer: () => ({ repeatMode: 'off', shuffle: false }) },
     '../now-playing/current-track-like': { CurrentTrackLike: 'like' },
     '../now-playing/music-options': { QualitySelect: 'quality' },
-    '../now-playing/now-playing-menu': { NowPlayingMenu: 'menu' },
     '../controls/playback-timeline': { PlaybackTimeline: 'timeline' },
     '../controls/playback-transport': { PlaybackTransport: 'transport' }
   }
@@ -124,6 +124,9 @@ test('dot navigation switches between cover and lyrics, keeps lyrics rendered, a
     find(view, (node) => node.props?.['aria-label'] === '查看歌词'),
     undefined
   )
+  const menu = find(view, (node) => node.type === 'MobileSongMenuSheet')
+  assert.equal(menu.props.track, app.track)
+  assert.equal(typeof menu.props.onRefresh, 'function')
   find(view, (node) => node.type === 'DotNav').props.onSelect(1)
   view = app.render()
   assert.equal(view.props['data-mobile-view'], 'lyrics')
@@ -160,6 +163,7 @@ function swipeHarness({ lyricsPage: initialLyrics = false } = {}) {
     },
     '@/components/music/action-button': { ActionButton: 'button' },
     '@/components/music/cover': { Cover: 'cover' },
+    '@/components/music/mobile-song-sheet': { MobileSongMenuSheet: 'MobileSongMenuSheet' },
     '@/components/music/music-links': { TrackArtists: 'artists' },
     '@/components/ui/dot-nav': { DotNav: 'DotNav' },
     '@/features/lyrics/use-mobile-lyrics-page': {
@@ -175,7 +179,6 @@ function swipeHarness({ lyricsPage: initialLyrics = false } = {}) {
     },
     '../now-playing/current-track-like': { CurrentTrackLike: 'like' },
     '../now-playing/music-options': { QualitySelect: 'quality' },
-    '../now-playing/now-playing-menu': { NowPlayingMenu: 'menu' },
     '../controls/playback-timeline': { PlaybackTimeline: 'timeline' },
     '../controls/playback-transport': { PlaybackTransport: 'transport' }
   }

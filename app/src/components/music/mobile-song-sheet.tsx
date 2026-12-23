@@ -8,6 +8,7 @@ import {
   FolderPlus,
   Heart,
   Info,
+  Link2Off,
   ListMinus,
   ListPlus,
   LocateFixed,
@@ -77,6 +78,12 @@ function trackArtistChoices(track: Track, separators: string[]): ArtistChoice[] 
 export function MobileSongMenuSheet({
   track,
   busy = false,
+  loading = false,
+  onRefresh,
+  mvLinked = false,
+  mvBusy = false,
+  onMvMenuOpen,
+  onUnlinkMv,
   onRemove,
   removeLabel = '从列表删除',
   onRemoveFromSource,
@@ -85,6 +92,12 @@ export function MobileSongMenuSheet({
 }: {
   track: Track
   busy?: boolean
+  loading?: boolean
+  onRefresh?: () => void
+  mvLinked?: boolean
+  mvBusy?: boolean
+  onMvMenuOpen?: () => void
+  onUnlinkMv?: () => void
   onRemove?: () => void | Promise<unknown>
   removeLabel?: string
   onRemoveFromSource?: () => void | Promise<unknown>
@@ -164,7 +177,13 @@ export function MobileSongMenuSheet({
     actions.run(work, notice)
   }
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (next) onMvMenuOpen?.()
+      }}
+    >
       <Dialog.Trigger
         render={
           <ActionButton
@@ -382,6 +401,30 @@ export function MobileSongMenuSheet({
                   更多信息
                 </SheetAction>
               </>
+            )}
+            {mvLinked && onUnlinkMv && (
+              <SheetAction
+                disabled={mvBusy}
+                onClick={() => {
+                  close()
+                  onUnlinkMv()
+                }}
+              >
+                <Link2Off aria-hidden="true" />
+                {mvBusy ? '正在解除 MV 绑定…' : '解除 MV 绑定'}
+              </SheetAction>
+            )}
+            {onRefresh && (
+              <SheetAction
+                disabled={loading}
+                onClick={() => {
+                  close()
+                  onRefresh()
+                }}
+              >
+                <RefreshCw aria-hidden="true" />
+                {loading ? '正在获取歌词…' : '刷新歌词'}
+              </SheetAction>
             )}
             {onRemoveFromSource && !unavailable && (
               <SheetAction

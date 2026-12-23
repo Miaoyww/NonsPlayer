@@ -38,6 +38,7 @@ test('keeps the lyric renderer mounted and rendering while the cover is visible'
     },
     '@/components/music/action-button': { ActionButton: 'button' },
     '@/components/music/cover': { Cover: () => null },
+    '@/components/music/mobile-song-sheet': { MobileSongMenuSheet: () => null },
     '@/components/music/music-links': { TrackArtists: () => null },
     '@/components/music/song-actions': { useSongActions: () => ({ details() {} }) },
     '@/components/ui/dot-nav': {
@@ -70,7 +71,6 @@ test('keeps the lyric renderer mounted and rendering while the cover is visible'
     '@/lib/player': { usePlayer: () => ({ repeatMode: 'off', shuffle: false }) },
     '../now-playing/current-track-like': { CurrentTrackLike: () => null },
     '../now-playing/music-options': { QualitySelect: () => null },
-    '../now-playing/now-playing-menu': { NowPlayingMenu: () => null },
     '../controls/playback-timeline': { PlaybackTimeline: () => null },
     '../controls/playback-transport': {
       PlaybackTransport: ({ leadingControl }) => leadingControl ?? null

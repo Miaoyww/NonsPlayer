@@ -1,9 +1,10 @@
 import './mobile-fullscreen-player.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Captions, ChevronDown, Clapperboard, MessageSquareText } from 'lucide-react'
+import { Captions, ChevronDown, Clapperboard, Ellipsis, MessageSquareText } from 'lucide-react'
 import { animate, useMotionValue } from 'motion/react'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
+import { MobileSongMenuSheet } from '@/components/music/mobile-song-sheet'
 import { Spinner } from '@/components/ui/spinner'
 import { DotNav } from '@/components/ui/dot-nav'
 import { TrackArtists } from '@/components/music/music-links'
@@ -12,7 +13,6 @@ import { useMobileLyricsPage } from '@/features/lyrics/use-mobile-lyrics-page'
 import type { Track } from '@/lib/player'
 import { CurrentTrackLike } from '../now-playing/current-track-like'
 import { QualitySelect } from '../now-playing/music-options'
-import { NowPlayingMenu } from '../now-playing/now-playing-menu'
 import { PlaybackTimeline } from '../controls/playback-timeline'
 import { PlaybackTransport } from '../controls/playback-transport'
 
@@ -236,16 +236,21 @@ export function MobileFullscreenPlayer({
   const trackActions = (
     <>
       <CurrentTrackLike track={track} onError={onError} />
-      <NowPlayingMenu
-        track={track}
-        loading={loading}
-        onRefresh={onRefresh}
-        showLike={false}
-        mvLinked={mvLinked}
-        mvBusy={mvBusy}
-        onMvMenuOpen={onMvMenuOpen}
-        onUnlinkMv={onUnlinkMv}
-      />
+      {track ? (
+        <MobileSongMenuSheet
+          track={track}
+          loading={loading}
+          onRefresh={onRefresh}
+          mvLinked={mvLinked}
+          mvBusy={mvBusy}
+          onMvMenuOpen={onMvMenuOpen}
+          onUnlinkMv={onUnlinkMv}
+        />
+      ) : (
+        <ActionButton variant="ghost" size="icon-sm" aria-label="歌曲菜单" disabled>
+          <Ellipsis aria-hidden="true" />
+        </ActionButton>
+      )}
     </>
   )
   return (
