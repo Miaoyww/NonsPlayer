@@ -229,7 +229,7 @@ const TrackRow = memo(function TrackRow({
     (event: React.MouseEvent<HTMLTableRowElement>) => {
       if (
         (event.target as HTMLElement).closest(
-          'button, a, input, [role="button"], [role="checkbox"]'
+          'button, a, input, [role="button"], [role="checkbox"], .track-menu-cell'
         )
       )
         return
@@ -411,7 +411,12 @@ const TrackRow = memo(function TrackRow({
         </td>
       )}
       {mobile && (
-        <td className="track-menu-cell">
+        <td
+          className="track-menu-cell"
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
           <MobileSongMenuSheet
             track={track}
             busy={busy}

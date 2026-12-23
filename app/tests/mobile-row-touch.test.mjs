@@ -194,6 +194,18 @@ test('a finger tap on the row plays it with the visible list as the queue', asyn
   }
 })
 
+test('tapping the menu cell does not play the row', async () => {
+  const app = await harness(true)
+  try {
+    const cell = app.row(0).querySelector('.track-menu-cell')
+    assert.ok(cell)
+    await React.act(async () => cell.click())
+    assert.deepEqual(app.plays, [])
+  } finally {
+    await app.cleanup()
+  }
+})
+
 test('desktop keeps the row inert so a double click owns playback', async () => {
   const app = await harness(false)
   try {
