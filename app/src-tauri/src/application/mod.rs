@@ -1210,7 +1210,6 @@ pub fn run() {
                 mv_proxy,
                 saved_mvs,
             });
-            #[cfg(desktop)]
             nons_account::setup(app)?;
             #[cfg(desktop)]
             let open_api = {
