@@ -117,67 +117,63 @@ export function PlaybackPage() {
           title="允许音质降级"
           description="所选音质不可用时自动降级。"
         >
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={options.allowDowngrade}
-              disabled={!isTauri() || busy}
-              onCheckedChange={(checked) => update({ allowDowngrade: checked })}
-            />
-            不可用时允许降低音质
-          </label>
+          <Switch
+            aria-label="允许音质降级"
+            checked={options.allowDowngrade}
+            disabled={!isTauri() || busy}
+            onCheckedChange={(checked) => update({ allowDowngrade: checked })}
+          />
         </SettingsCard>
         <SettingsCard
           searchId="playback-fades"
           title="播放/暂停渐变"
           description="播放、继续与暂停使用 200 毫秒渐变。"
         >
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={state.playbackOptions.fades}
-              disabled={!isTauri() || savingOptions}
-              onCheckedChange={(checked) => updatePlaybackOptions({ fades: checked })}
-            />
-            启用播放/暂停渐变
-          </label>
+          <Switch
+            aria-label="播放/暂停渐变"
+            checked={state.playbackOptions.fades}
+            disabled={!isTauri() || savingOptions}
+            onCheckedChange={(checked) => updatePlaybackOptions({ fades: checked })}
+          />
         </SettingsCard>
         <SettingsCard
           searchId="crossfade"
           title="交叉淡入淡出"
           description="自动切歌时重叠播放两首歌曲。"
         >
-          <label className="flex items-center gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <Switch
+              aria-label="交叉淡入淡出"
               checked={state.playbackOptions.crossfade}
               disabled={!isTauri() || savingOptions}
               onCheckedChange={(checked) => updatePlaybackOptions({ crossfade: checked })}
             />
-            启用交叉淡入淡出
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            过渡时长
-            <Select
-              value={state.playbackOptions.crossfadeDurationMs ?? 3000}
-              disabled={!state.playbackOptions.crossfade || savingOptions}
-              onValueChange={(value) => {
-                if (value) updatePlaybackOptions({ crossfadeDurationMs: value })
-              }}
-            >
-              <SelectTrigger className="w-28" aria-label="交叉淡入淡出时长">
-                <SelectValue>
-                  {(state.playbackOptions.crossfadeDurationMs ?? 3000) / 1000} 秒
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {Array.from({ length: 12 }, (_, i) => (i + 1) * 1000).map((duration) => (
-                    <SelectItem key={duration} value={duration}>
-                      {duration / 1000} 秒
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </label>
+            <label className="flex items-center gap-2 text-sm">
+              过渡时长
+              <Select
+                value={state.playbackOptions.crossfadeDurationMs ?? 3000}
+                disabled={!state.playbackOptions.crossfade || savingOptions}
+                onValueChange={(value) => {
+                  if (value) updatePlaybackOptions({ crossfadeDurationMs: value })
+                }}
+              >
+                <SelectTrigger className="w-28" aria-label="交叉淡入淡出时长">
+                  <SelectValue>
+                    {(state.playbackOptions.crossfadeDurationMs ?? 3000) / 1000} 秒
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectGroup>
+                    {Array.from({ length: 12 }, (_, i) => (i + 1) * 1000).map((duration) => (
+                      <SelectItem key={duration} value={duration}>
+                        {duration / 1000} 秒
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </label>
+          </div>
         </SettingsCard>
       </section>
       <section aria-labelledby="playback-song-actions-heading" className="flex flex-col gap-8">

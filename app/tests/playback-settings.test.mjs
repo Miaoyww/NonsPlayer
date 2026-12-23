@@ -194,6 +194,7 @@ async function harness({
       [...document.querySelectorAll('label')]
         .find((element) => element.textContent.includes(label))
         .querySelector('input'),
+    toggle: (title) => card(title).querySelector('input'),
     async refresh() {
       await React.act(async () => select().focus())
     },
@@ -270,22 +271,22 @@ test('playback fades and crossfade wait for persistence and retain the previous 
       })
   })
   try {
-    assert.equal(app.input('启用播放/暂停渐变').checked, false)
-    assert.equal(app.input('启用交叉淡入淡出').checked, false)
-    await React.act(async () => app.input('启用播放/暂停渐变').click())
-    assert.equal(app.input('启用播放/暂停渐变').checked, false)
-    assert.equal(app.input('启用交叉淡入淡出').disabled, true)
+    assert.equal(app.toggle('播放/暂停渐变').checked, false)
+    assert.equal(app.toggle('交叉淡入淡出').checked, false)
+    await React.act(async () => app.toggle('播放/暂停渐变').click())
+    assert.equal(app.toggle('播放/暂停渐变').checked, false)
+    assert.equal(app.toggle('交叉淡入淡出').disabled, true)
     assert.match(document.querySelector('[role="status"]').textContent, /正在保存/)
     await React.act(async () => pending.resolve())
-    assert.equal(app.input('启用播放/暂停渐变').checked, true)
-    await React.act(async () => app.input('启用交叉淡入淡出').click())
+    assert.equal(app.toggle('播放/暂停渐变').checked, true)
+    await React.act(async () => app.toggle('交叉淡入淡出').click())
     await React.act(async () => pending.reject(Error('无法保存设置')))
-    assert.equal(app.input('启用交叉淡入淡出').checked, false)
+    assert.equal(app.toggle('交叉淡入淡出').checked, false)
     assert.match(document.querySelector('[role="alert"]').textContent, /无法保存设置/)
-    await React.act(async () => app.input('启用交叉淡入淡出').click())
+    await React.act(async () => app.toggle('交叉淡入淡出').click())
     await React.act(async () => pending.resolve())
-    assert.equal(app.input('启用交叉淡入淡出').checked, true)
-    assert.equal(app.input('启用播放/暂停渐变').checked, true)
+    assert.equal(app.toggle('交叉淡入淡出').checked, true)
+    assert.equal(app.toggle('播放/暂停渐变').checked, true)
     const duration = app.card('交叉淡入淡出').querySelector('select')
     await app.change(duration, '6000')
     assert.equal(duration.value, '3000')
@@ -328,8 +329,8 @@ for (const platform of ['Windows', 'Macintosh', 'Linux'])
       assert.equal(app.card('播放引擎'), null)
       assert.equal(app.card('无缝播放（Gapless）'), null)
       assert.equal(app.select().disabled, false)
-      assert.equal(app.input('启用播放/暂停渐变').disabled, false)
-      assert.equal(app.input('启用交叉淡入淡出').disabled, false)
+      assert.equal(app.toggle('播放/暂停渐变').disabled, false)
+      assert.equal(app.toggle('交叉淡入淡出').disabled, false)
       assert.deepEqual(app.calls, [['player_devices', undefined]])
       assert.deepEqual(
         [...app.select().options].map((option) => [option.value, option.textContent]),
@@ -377,8 +378,8 @@ test('Android follows the system output without device selection', async () => {
       app.calls.some(([command]) => command === 'player_devices' || command === 'player_device'),
       false
     )
-    assert.equal(app.input('启用播放/暂停渐变').disabled, false)
-    assert.equal(app.input('启用交叉淡入淡出').disabled, false)
+    assert.equal(app.toggle('播放/暂停渐变').disabled, false)
+    assert.equal(app.toggle('交叉淡入淡出').disabled, false)
     assert.equal(app.required.includes('@/features/playback/audio/audio-output'), false)
   } finally {
     await app.dispose()
