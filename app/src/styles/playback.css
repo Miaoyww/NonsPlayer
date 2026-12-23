@@ -1025,6 +1025,7 @@ button.now-playing-tag:focus-visible {
 }
 
 /* Page density follows the same preference as song rows. Player clearance stays independent. */
+.persistent-playback[data-mobile-expanded] {
   left: var(--mobile-playback-center-x, 50%);
   width: calc(100% - 24px);
   bottom: calc(12px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
