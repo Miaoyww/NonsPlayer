@@ -350,10 +350,12 @@ function PrivateFM({ onError }: { onError: (cause: unknown) => void }) {
               <SkipForward aria-hidden="true" />
             </ActionButton>
           </div>
-          <span className="discover-fm-label">
-            <Radio aria-hidden="true" />
-            私人 FM
-          </span>
+          {!isAndroid() && (
+            <span className="discover-fm-label">
+              <Radio aria-hidden="true" />
+              私人 FM
+            </span>
+          )}
         </div>
         {profile && !track && !error && !busy && (
           <p role="status" className="mt-2 text-sm text-muted-foreground">
@@ -472,6 +474,56 @@ export default function Discovery({
   }
   const hour = new Date().getHours()
   const greeting = hour < 6 ? '夜深了' : hour < 12 ? '上午好' : hour < 18 ? '下午好' : '晚上好'
+  const shortcuts = (
+    <div className="discover-shortcuts">
+      <CollectionContextMenu
+        name="每日推荐"
+        busy={playing}
+        onPlay={profile ? () => void playDaily(false) : undefined}
+        onNext={profile ? () => void playDaily(true) : undefined}
+        render={
+          <button
+            type="button"
+            className="discover-shortcut"
+            onClick={() => navigate('discover', 'daily')}
+          />
+        }
+      >
+        {!isAndroid() && (
+          <Cover size="small" cover={profile?.avatarUrl} className="discover-shortcut-cover" />
+        )}
+        <span className="discover-shortcut-copy">
+          <span className="discover-shortcut-title">
+            <CalendarDays aria-hidden="true" />
+            <strong>每日推荐</strong>
+          </span>
+          <span className="discover-shortcut-desc">根据你的音乐口味</span>
+        </span>
+        <ChevronRight className="discover-shortcut-arrow" aria-hidden="true" />
+      </CollectionContextMenu>
+      <CollectionContextMenu
+        item={radarInfo}
+        busy={playing || !profile}
+        render={
+          <button
+            type="button"
+            className="discover-shortcut"
+            onClick={() => navigate('collection', '', radarInfo)}
+          />
+        }
+      >
+        {!isAndroid() && <Cover cover={radarInfo.cover} className="discover-shortcut-cover" />}
+        <span className="discover-shortcut-copy">
+          <span className="discover-shortcut-title">
+            <Radio aria-hidden="true" />
+            <strong>私人雷达</strong>
+          </span>
+          <span className="discover-shortcut-desc">发现你独特的音乐品味</span>
+        </span>
+        <ChevronRight className="discover-shortcut-arrow" aria-hidden="true" />
+      </CollectionContextMenu>
+    </div>
+  )
   return (
     <MusicPage className="discovery" aria-label="发现音乐">
       {daily ? (
@@ -548,63 +600,20 @@ export default function Discovery({
           <MusicPageHeader title={`${greeting}${profile ? `，${profile.nickname}` : '，音乐相伴'}`}>
             <GreetingQuote />
           </MusicPageHeader>
-          <div className="discover-featured">
-            <div className="discover-shortcuts">
-              <CollectionContextMenu
-                name="每日推荐"
-                busy={playing}
-                onPlay={profile ? () => void playDaily(false) : undefined}
-                onNext={profile ? () => void playDaily(true) : undefined}
-                render={
-                  <button
-                    type="button"
-                    className="discover-shortcut"
-                    onClick={() => navigate('discover', 'daily')}
-                  />
-                }
-              >
-                {!isAndroid() && (
-                  <Cover
-                    size="small"
-                    cover={profile?.avatarUrl}
-                    className="discover-shortcut-cover"
-                  />
-                )}
-                <span className="discover-shortcut-copy">
-                  <span className="discover-shortcut-title">
-                    <CalendarDays aria-hidden="true" />
-                    <strong>每日推荐</strong>
-                  </span>
-                  <span className="discover-shortcut-desc">根据你的音乐口味 · 每日更新</span>
-                </span>
-                <ChevronRight className="discover-shortcut-arrow" aria-hidden="true" />
-              </CollectionContextMenu>
-              <CollectionContextMenu
-                item={radarInfo}
-                busy={playing || !profile}
-                render={
-                  <button
-                    type="button"
-                    className="discover-shortcut"
-                    onClick={() => navigate('collection', '', radarInfo)}
-                  />
-                }
-              >
-                {!isAndroid() && (
-                  <Cover cover={radarInfo.cover} className="discover-shortcut-cover" />
-                )}
-                <span className="discover-shortcut-copy">
-                  <span className="discover-shortcut-title">
-                    <Radio aria-hidden="true" />
-                    <strong>私人雷达</strong>
-                  </span>
-                  <span className="discover-shortcut-desc">发现你独特的音乐品味</span>
-                </span>
-                <ChevronRight className="discover-shortcut-arrow" aria-hidden="true" />
-              </CollectionContextMenu>
+          {isAndroid() ? (
+            <>
+              <div className="discover-featured">{shortcuts}</div>
+              <div className="music-page-section-bar">
+                <h2>私人 FM</h2>
+              </div>
+              <PrivateFM onError={onError} />
+            </>
+          ) : (
+            <div className="discover-featured">
+              {shortcuts}
+              <PrivateFM onError={onError} />
             </div>
-            <PrivateFM onError={onError} />
-          </div>
+          )}
           <Tabs
             value={section}
             onValueChange={(value) => navigate('discover', value === 'square' ? 'square' : '')}

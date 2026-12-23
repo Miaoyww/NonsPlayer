@@ -20,6 +20,7 @@ import { CollectionContent } from '@/features/library/collection/collection-cont
 import { ActionButton } from '@/components/music/action-button'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
 import { MusicPage, MusicPageHeader } from '@/components/music/music-page'
+import { isAndroid } from '@/lib/platform'
 
 export function TextSkeleton() {
   return (
@@ -180,6 +181,51 @@ export function LibraryPageSkeleton() {
   )
 }
 
+function DiscoverFmSkeleton() {
+  return (
+    <article className="discover-fm">
+      <Skeleton className="discover-fm-cover shrink-0" />
+      <div className="discover-fm-info">
+        <h2>
+          <Skeleton className="h-[1.3em] w-56 max-w-full" />
+        </h2>
+        <div className="discover-fm-meta">
+          <UserRound />
+          <Skeleton className="h-4 w-36" />
+        </div>
+        <div className="discover-fm-meta">
+          <Disc3 />
+          <Skeleton className="h-4 w-24" />
+        </div>
+        <div className="discover-fm-bottom">
+          <div className="discover-fm-controls">
+            <ActionButton variant="ghost" size="icon-lg" disabled aria-label="不喜欢这首歌">
+              <ThumbsDown />
+            </ActionButton>
+            <ActionButton
+              className="discover-fm-play"
+              size="icon-lg"
+              disabled
+              aria-label="播放私人 FM"
+            >
+              <Play />
+            </ActionButton>
+            <ActionButton variant="ghost" size="icon-lg" disabled aria-label="下一首">
+              <SkipForward />
+            </ActionButton>
+          </div>
+          {!isAndroid() && (
+            <span className="discover-fm-label">
+              <Radio />
+              私人 FM
+            </span>
+          )}
+        </div>
+      </div>
+    </article>
+  )
+}
+
 export function MusicPageSkeleton({
   tracks = false,
   view = 'search',
@@ -223,52 +269,23 @@ export function MusicPageSkeleton({
                     <strong>{name}</strong>
                   </div>
                   <div className="discover-shortcut-desc">
-                    {i === 0 ? '根据你的音乐口味 · 每日更新' : '发现你独特的音乐品味'}
+                    {i === 0 ? '根据你的音乐口味' : '发现你独特的音乐品味'}
                   </div>
                 </div>
                 <Skeleton className="size-8 rounded-full" />
               </div>
             ))}
           </div>
-          <article className="discover-fm">
-            <Skeleton className="discover-fm-cover shrink-0" />
-            <div className="discover-fm-info">
-              <h2>
-                <Skeleton className="h-[1.3em] w-56 max-w-full" />
-              </h2>
-              <div className="discover-fm-meta">
-                <UserRound />
-                <Skeleton className="h-4 w-36" />
-              </div>
-              <div className="discover-fm-meta">
-                <Disc3 />
-                <Skeleton className="h-4 w-24" />
-              </div>
-              <div className="discover-fm-bottom">
-                <div className="discover-fm-controls">
-                  <ActionButton variant="ghost" size="icon-lg" disabled aria-label="不喜欢这首歌">
-                    <ThumbsDown />
-                  </ActionButton>
-                  <ActionButton
-                    className="discover-fm-play"
-                    size="icon-lg"
-                    disabled
-                    aria-label="播放私人 FM"
-                  >
-                    <Play />
-                  </ActionButton>
-                  <ActionButton variant="ghost" size="icon-lg" disabled aria-label="下一首">
-                    <SkipForward />
-                  </ActionButton>
-                </div>
-                <span className="discover-fm-label">
-                  <Radio />
-                  私人 FM
-                </span>
-              </div>
-            </div>
-          </article>
+          {!isAndroid() && <DiscoverFmSkeleton />}
         </div>
+        {isAndroid() && (
+          <>
+            <div className="music-page-section-bar">
+              <Skeleton className="h-8 w-24" />
+            </div>
+            <DiscoverFmSkeleton />
+          </>
+        )}
         <div className="music-page-section-bar">
           <h2>发现更多</h2>
           <div className="music-tabs flex items-center gap-3">
