@@ -1,6 +1,6 @@
 # 可比较的 Windows Release 性能基线
 
-性能探测使用真实 WebView、播放 Actor、WebAudio 与系统 WebView；CPU／内存覆盖 Nons 及可追踪的全部 WebView 子进程。只在显式编译 `performance-probe` 且设置绝对路径 `NONS_PERFORMANCE_ROOT` 时启用，普通启动不运行场景。每轮创建独立数据目录，关闭匿名统计与自动检查更新，不读取用户账号、曲库或队列。
+性能探测使用真实 WebView、播放 Actor、原生音频输出与系统 WebView；CPU／内存覆盖 Nons 及可追踪的全部 WebView 子进程。只在显式编译 `performance-probe` 且设置绝对路径 `NONS_PERFORMANCE_ROOT` 时启用，普通启动不运行场景。每轮创建独立数据目录，关闭匿名统计与自动检查更新，不读取用户账号、曲库或队列。
 
 ## 构建和测量
 
