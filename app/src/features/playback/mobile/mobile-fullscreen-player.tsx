@@ -1,9 +1,11 @@
 import './mobile-fullscreen-player.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Captions, ChevronDown, Clapperboard, MessageSquareText } from 'lucide-react'
+import { animate, useMotionValue } from 'motion/react'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
 import { Spinner } from '@/components/ui/spinner'
+import { DotNav } from '@/components/ui/dot-nav'
 import { TrackArtists } from '@/components/music/music-links'
 import { OVERLAY_PRIORITY, useGesture, useMotionPolicy, useOverlayLayer } from '@/motion'
 import { useMobileLyricsPage } from '@/features/lyrics/use-mobile-lyrics-page'
@@ -13,6 +15,9 @@ import { QualitySelect } from '../now-playing/music-options'
 import { NowPlayingMenu } from '../now-playing/now-playing-menu'
 import { PlaybackTimeline } from '../controls/playback-timeline'
 import { PlaybackTransport } from '../controls/playback-transport'
+
+const PAGE_SWIPE_DISTANCE = 56
+const PAGE_SWIPE_VELOCITY = 0.45
 
 export function MobileFullscreenPlayer({
   track,
@@ -64,11 +69,50 @@ export function MobileFullscreenPlayer({
   mvLyricCard?: ReactNode
 }) {
   const { lyricsPage, showLyricsPage, showOverview } = useMobileLyricsPage(present)
-  const [lyricsVisited, setLyricsVisited] = useState(false)
   const [lyricsDimmed, setLyricsDimmed] = useState(false)
-  const { mode: motionMode } = useMotionPolicy()
+  const { mode: motionMode, tokens } = useMotionPolicy()
   const player = useRef<HTMLDivElement | null>(null)
+  const trackRef = useRef<HTMLDivElement | null>(null)
+  const pageProgress = useMotionValue(lyricsPage ? -1 : 0)
+  const dragOrigin = useRef(pageProgress.get())
   const mvMode = mvActive || mvOpen
+  const pageTransition =
+    tokens.sheetSpring.type === 'spring'
+      ? {
+          type: 'spring' as const,
+          stiffness: tokens.sheetSpring.stiffness,
+          damping: tokens.sheetSpring.damping,
+          mass: tokens.sheetSpring.mass
+        }
+      : {
+          type: 'tween' as const,
+          duration: tokens.sheetSpring.duration,
+          ease: tokens.sheetSpring.ease
+        }
+
+  const settlePage = (target: number) => {
+    pageProgress.stop()
+    if (!present || motionMode === 'off') {
+      pageProgress.set(target)
+      return
+    }
+    animate(pageProgress, target, pageTransition)
+  }
+
+  useEffect(() => {
+    const apply = (value: number) => {
+      if (trackRef.current) {
+        trackRef.current.style.transform = `translate3d(${value * 100}%, 0, 0)`
+      }
+    }
+    apply(pageProgress.get())
+    return pageProgress.on('change', apply)
+  }, [pageProgress])
+
+  useEffect(() => {
+    settlePage(lyricsPage ? -1 : 0)
+    return () => pageProgress.stop()
+  }, [lyricsPage, present, motionMode, pageProgress, tokens.sheetSpring])
 
   // Ambient dim: fade surrounding chrome after 4.5s idle in lyrics view.
   useEffect(() => {
@@ -93,23 +137,37 @@ export function MobileFullscreenPlayer({
     }
   }, [present, lyricsPage, mvMode, motionMode])
 
-  // Horizontal cover <-> lyrics flip using the L1 GestureArena.
+  // Horizontal cover <-> lyrics pager using the L1 GestureArena.
   // Vertical drag-to-dismiss is owned by the parent DismissibleSheetSurface on a single MotionValue.
   useGesture({
     ownerId: 'mobile-player-flip',
     target: player,
-    enabled: present,
+    enabled: present && !mvMode,
     axis: 'x',
     ignoreSelector:
-      '[data-swipe-ignore], input, textarea, button, a, [role="slider"], [role="button"], .mobile-fullscreen-controls, .mobile-timeline-slot, .mobile-lyric-controls, .now-playing-lyrics',
-    onEnd: ({ dx, cancelled }) => {
-      if (cancelled || Math.abs(dx) < 56) return
-      if (dx < 0 && !lyricsPage) {
-        setLyricsVisited(true)
+      '[data-swipe-ignore], input, textarea, button, a, [role="slider"], [role="button"], .mobile-fullscreen-header-slot, .mobile-fullscreen-bottom, .mobile-lyric-controls',
+    onStart: () => {
+      pageProgress.stop()
+      dragOrigin.current = pageProgress.get()
+    },
+    onMove: ({ dx }) => {
+      const width = Math.max(1, trackRef.current?.clientWidth ?? 0)
+      const next = dragOrigin.current - dx / width
+      pageProgress.set(Math.max(-1, Math.min(0, next)))
+    },
+    onEnd: ({ dx, velocity, cancelled }) => {
+      const committed =
+        !cancelled &&
+        (Math.abs(dx) >= PAGE_SWIPE_DISTANCE || Math.abs(velocity) >= PAGE_SWIPE_VELOCITY)
+      if (committed && dx < 0 && !lyricsPage && trackRef.current) {
         showLyricsPage()
-      } else if (dx > 0 && lyricsPage) {
-        showOverview()
+        return
       }
+      if (committed && dx > 0 && lyricsPage) {
+        showOverview()
+        return
+      }
+      settlePage(lyricsPage ? -1 : 0)
     }
   })
 
@@ -191,6 +249,19 @@ export function MobileFullscreenPlayer({
     >
       {mvActive && mvStage ? mvStage : background}
       <div className="mobile-fullscreen-header-slot">
+        {!mvMode && (
+          <DotNav
+            compact
+            className="mobile-fullscreen-dots"
+            ariaLabel="封面与歌词"
+            activeIndex={lyricsPage ? 1 : 0}
+            items={[
+              { key: 'cover', label: '封面' },
+              { key: 'lyrics', label: '歌词', disabled: !track }
+            ]}
+            onSelect={(index) => (index === 0 ? showOverview() : showLyricsPage())}
+          />
+        )}
         {lyricsPage ? (
           <header className="mobile-fullscreen-header">
             <ActionButton variant="ghost" size="icon-lg" aria-label="返回音乐" onClick={onClose}>
@@ -229,52 +300,26 @@ export function MobileFullscreenPlayer({
       </div>
       <div className="mobile-fullscreen-content">
         <div className="mobile-fullscreen-stage">
-          <div className="mobile-fullscreen-artwork" aria-hidden="true">
-            <Cover
-              cover={track?.cover}
-              size="original"
-              loading="eager"
-              priority="high"
-              className="mobile-fullscreen-cover rounded-xl shadow-2xl"
-            />
-          </div>
-
-          {lyricsVisited && (
+          <div ref={trackRef} className="mobile-fullscreen-track">
+            <div className="mobile-fullscreen-page" aria-hidden={lyricsPage} inert={lyricsPage}>
+              <div className="mobile-fullscreen-artwork" aria-hidden="true">
+                <Cover
+                  cover={track?.cover}
+                  size="original"
+                  loading="eager"
+                  priority="high"
+                  className="mobile-fullscreen-cover rounded-xl shadow-2xl"
+                />
+              </div>
+            </div>
             <div
-              className="mobile-fullscreen-lyrics now-playing-lyrics"
-              data-active={lyricsPage}
+              className="mobile-fullscreen-page mobile-fullscreen-lyrics now-playing-lyrics"
               aria-hidden={!lyricsPage}
               inert={!lyricsPage}
-              role="button"
-              tabIndex={lyricsPage ? 0 : -1}
-              aria-label="返回封面与播放控制"
-              onClick={(event) => {
-                // Lyrics lines own their own taps (they seek); only the empty area goes back.
-                if ((event.target as Element | null)?.closest?.('.lyric-renderer')) return
-                showOverview()
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault()
-                  showOverview()
-                }
-              }}
             >
-              {renderLyrics(lyricsPage && present)}
+              {renderLyrics(present)}
             </div>
-          )}
-          {!lyricsPage && !mvActive && !mvOpen && (
-            <button
-              type="button"
-              className="mobile-fullscreen-open-lyrics"
-              aria-label="查看歌词"
-              disabled={!track}
-              onClick={() => {
-                setLyricsVisited(true)
-                showLyricsPage()
-              }}
-            />
-          )}
+          </div>
           {mvActive && mvLyricCard && <div className="mobile-mv-lyric-slot">{mvLyricCard}</div>}
           {mvOpen && mvPanel && (
             <div className="mobile-mv-panel-overlay" data-swipe-ignore>

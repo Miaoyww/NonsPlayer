@@ -66,33 +66,7 @@
 }
 
 .welcome-steps {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
   padding: 0 0 18px;
-}
-
-.welcome-step {
-  width: 8px;
-  height: 8px;
-  padding: 0;
-  border-radius: 999px;
-  background: color-mix(in oklch, var(--muted-foreground) 22%, transparent);
-  transition:
-    width 180ms ease,
-    background-color 180ms ease;
-}
-
-.welcome-step.is-active {
-  width: 30px;
-  background: var(--music-accent);
-}
-
-.welcome-step-marker {
-  display: block;
-  width: 100%;
-  height: 100%;
 }
 
 .welcome-step-panel {
@@ -227,10 +201,6 @@
 @media (max-width: 760px) {
   .welcome-page {
     padding-inline: 24px;
-  }
-
-  .welcome-steps {
-    gap: 8px;
   }
 
   .welcome-step-line {

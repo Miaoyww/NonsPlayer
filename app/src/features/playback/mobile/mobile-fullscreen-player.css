@@ -16,9 +16,6 @@
   display: grid;
   place-items: center;
   pointer-events: none;
-  transition:
-    opacity 260ms ease,
-    transform 260ms ease;
 }
 .mobile-fullscreen-cover {
   width: min(100cqw, 100cqh, 320px);
@@ -30,14 +27,18 @@
 .mobile-fullscreen-cover img {
   object-fit: contain;
 }
-.mobile-fullscreen-player[data-mobile-view='lyrics'] .mobile-fullscreen-artwork {
-  opacity: 0;
-  transform: translateY(-8px);
-}
 .mobile-fullscreen-header-slot {
   position: relative;
   flex-shrink: 0;
-  height: calc(76px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+  height: calc(96px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+}
+.mobile-fullscreen-dots {
+  position: absolute;
+  top: calc(68px + var(--nons-safe-area-top, env(safe-area-inset-top)));
+  left: 50%;
+  z-index: 4;
+  height: 28px;
+  transform: translateX(-50%);
 }
 .mobile-cover-dismiss {
   width: 44px;
@@ -101,19 +102,22 @@
   position: relative;
   flex: 1 0 120px;
   min-height: 120px;
+  overflow: hidden;
+  touch-action: pan-y;
 }
-.mobile-fullscreen-open-lyrics {
-  position: absolute;
-  inset: 0;
+.mobile-fullscreen-track {
+  display: flex;
   width: 100%;
   height: 100%;
-  cursor: pointer;
-  border-radius: 12px;
+  will-change: transform;
 }
-.mobile-fullscreen-open-lyrics:focus-visible,
-.mobile-fullscreen-lyrics:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+.mobile-fullscreen-page {
+  position: relative;
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
 }
 .mobile-fullscreen-bottom {
   position: relative;
@@ -194,27 +198,10 @@
   width: 180px;
 }
 .mobile-fullscreen-player .mobile-fullscreen-lyrics {
-  position: absolute;
-  inset: 0;
   min-height: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  cursor: pointer;
-  transition:
-    opacity 260ms ease,
-    transform 260ms ease,
-    visibility 0s;
-}
-.mobile-fullscreen-lyrics[data-active='false'] {
-  opacity: 0;
-  transform: translateY(12px);
-  transition:
-    opacity 260ms ease,
-    transform 260ms ease,
-    visibility 0s 260ms;
-  visibility: hidden;
-  pointer-events: none;
 }
 .mobile-lyric-controls {
   position: absolute;
@@ -275,8 +262,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mobile-fullscreen-artwork,
-  .mobile-fullscreen-lyrics,
   .mobile-cover-identity {
     transition: none !important;
   }

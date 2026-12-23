@@ -7,6 +7,7 @@ import ts from 'typescript'
 function harness() {
   let lyricsPage = false
   let rendered = 0
+  let lyricsActive
   let visited = false
   let closed = 0
   const details = []
@@ -28,6 +29,7 @@ function harness() {
     '@/components/music/action-button': { ActionButton: 'button' },
     '@/components/music/cover': { Cover: 'cover' },
     '@/components/music/music-links': { TrackArtists: 'artists' },
+    '@/components/ui/dot-nav': { DotNav: 'DotNav' },
     '@/components/music/song-actions': {
       useSongActions: () => ({ details: (track) => details.push(track) })
     },
@@ -72,6 +74,9 @@ function harness() {
     get rendered() {
       return rendered
     },
+    get lyricsActive() {
+      return lyricsActive
+    },
     render: () =>
       exports.MobileFullscreenPlayer({
         track,
@@ -83,8 +88,9 @@ function harness() {
         onClose() {
           closed++
         },
-        renderLyrics() {
+        renderLyrics(active) {
           rendered++
+          lyricsActive = active
           return 'lyrics'
         }
       })
@@ -92,7 +98,15 @@ function harness() {
 }
 
 function find(node, predicate) {
-  if (!node || typeof node !== 'object') return
+  if (!node) return
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = find(child, predicate)
+      if (found) return found
+    }
+    return
+  }
+  if (typeof node !== 'object') return
   if (predicate(node)) return node
   for (const child of [node.props?.children, node.props?.leadingControl].flat()) {
     const found = find(child, predicate)
@@ -100,10 +114,23 @@ function find(node, predicate) {
   }
 }
 
-test('lyrics header down arrow closes the fullscreen player instead of switching back to the cover', () => {
+test('dot navigation switches between cover and lyrics, keeps lyrics rendered, and close still closes', () => {
   const app = harness()
-  find(app.render(), (node) => node.props?.['aria-label'] === '查看歌词').props.onClick()
-  find(app.render(), (node) => node.props?.['aria-label'] === '返回音乐').props.onClick()
+  let view = app.render()
+  assert.equal(view.props['data-mobile-view'], 'overview')
+  assert.equal(app.rendered, 1)
+  assert.equal(app.lyricsActive, true)
+  assert.equal(
+    find(view, (node) => node.props?.['aria-label'] === '查看歌词'),
+    undefined
+  )
+  find(view, (node) => node.type === 'DotNav').props.onSelect(1)
+  view = app.render()
+  assert.equal(view.props['data-mobile-view'], 'lyrics')
+  assert.equal(app.lyricsActive, true)
+  find(view, (node) => node.type === 'DotNav').props.onSelect(0)
+  view = app.render()
+  assert.equal(view.props['data-mobile-view'], 'overview')
+  find(view, (node) => node.props?.['aria-label'] === '返回音乐').props.onClick()
   assert.equal(app.closed, 1)
-  assert.equal(app.render().props['data-mobile-view'], 'lyrics')
 })

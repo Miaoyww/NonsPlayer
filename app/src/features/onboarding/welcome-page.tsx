@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import appIcon from '../../../app-icon.png'
 import { Button } from '@/components/ui/button'
+import { DotNav } from '@/components/ui/dot-nav'
 import { ExtensionStore } from '@/features/settings/extensions/extension-store'
 import { PersonalizationControls } from '@/features/settings/appearance/personalization-controls'
 import {
@@ -87,24 +88,19 @@ export function WelcomePage({ onComplete }: { onComplete: () => void }) {
   return (
     <main className="welcome-page" aria-label="欢迎页">
       <div className="welcome-shell">
-        <nav className="welcome-steps" aria-label="欢迎页步骤">
-          {steps.map((item, index) => {
-            const active = index === currentIndex
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`welcome-step ${active ? 'is-active' : ''}`}
-                aria-label={`第 ${index + 1} 步：${item.title}`}
-                aria-current={active ? 'step' : undefined}
-                disabled={storeBusy || !canVisit(index)}
-                onClick={() => setStep(item.id)}
-              >
-                <span className="welcome-step-marker" />
-              </button>
-            )
-          })}
-        </nav>
+        <DotNav
+          className="welcome-steps"
+          ariaLabel="欢迎页步骤"
+          current="step"
+          activeIndex={currentIndex}
+          items={steps.map((item, index) => ({
+            key: item.id,
+            label: item.title,
+            ariaLabel: `第 ${index + 1} 步：${item.title}`,
+            disabled: storeBusy || !canVisit(index)
+          }))}
+          onSelect={(index) => setStep(steps[index].id)}
+        />
 
         <section className="welcome-step-panel" aria-labelledby="welcome-step-title">
           {intro ? null : (

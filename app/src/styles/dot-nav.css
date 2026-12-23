@@ -1,0 +1,82 @@
+.dot-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.dot-nav-item {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--muted-foreground) 22%, transparent);
+  transition:
+    width 180ms ease,
+    background-color 180ms ease;
+}
+
+.dot-nav-item.is-active {
+  width: 30px;
+  background: var(--music-accent);
+}
+
+.dot-nav-marker {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.dot-nav-item:disabled {
+  cursor: default;
+}
+
+.dot-nav-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.dot-nav-compact .dot-nav-item {
+  display: grid;
+  width: 16px;
+  height: 28px;
+  place-items: center;
+  background: transparent;
+}
+
+.dot-nav-compact {
+  gap: 0;
+}
+
+.dot-nav-compact .dot-nav-marker {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--foreground) 28%, transparent);
+  transition:
+    width 180ms ease,
+    background-color 180ms ease;
+}
+
+.dot-nav-compact .dot-nav-item.is-active {
+  width: 16px;
+  background: transparent;
+}
+
+.dot-nav-compact .dot-nav-item.is-active .dot-nav-marker {
+  width: 14px;
+  background: var(--foreground);
+}
+
+.dot-nav-compact .dot-nav-item:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-nav-item,
+  .dot-nav-compact .dot-nav-marker {
+    transition: none;
+  }
+}
