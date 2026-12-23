@@ -1,6 +1,7 @@
 package com.miaoyww.nons
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.os.Build
 import android.view.View
 import android.view.WindowManager
@@ -55,17 +56,23 @@ class AndroidWindowLayout(private val activity: Activity, private val webView: W
         val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
         val gestures = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
         val keyboard = insets.isVisible(WindowInsetsCompat.Type.ime())
+        val config = activity.resources.configuration
+        val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val landscapeCompact = isLandscape && config.screenHeightDp < 600
         val scale = webView.resources.displayMetrics.density
         val payload = JSObject()
         payload.put("top", maxOf(cutout.top, if (immersive) 0 else bars.top) / scale)
         payload.put("left", maxOf(cutout.left, if (immersive) 0 else bars.left) / scale)
         payload.put("right", maxOf(cutout.right, if (immersive) 0 else bars.right) / scale)
         payload.put("bottom", if (keyboard) 0f else maxOf(cutout.bottom, if (immersive) gestures.bottom else bars.bottom) / scale)
+        payload.put("keyboard", keyboard)
+        payload.put("orientation", if (isLandscape) "landscape" else "portrait")
+        payload.put("landscapeCompact", landscapeCompact)
         val json = payload.toString()
         if (json == lastPayload) return
         lastPayload = json
         webView.evaluateJavascript(
-            "(()=>{const i=$json;for(const k of ['top','right','bottom','left'])document.documentElement.style.setProperty('--nons-safe-area-'+k,i[k]+'px')})()",
+            "(()=>{const i=$json,r=document.documentElement;for(const k of ['top','right','bottom','left'])r.style.setProperty('--nons-safe-area-'+k,i[k]+'px');r.dataset.nativeViewport='true';r.dataset.keyboardOpen=i.keyboard?'true':'false';r.dataset.orientation=i.orientation;r.dataset.landscapeCompact=i.landscapeCompact?'true':'false'})()",
             null
         )
     }

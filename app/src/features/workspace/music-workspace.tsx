@@ -30,6 +30,7 @@ import { useInterfaceDensity } from '@/features/settings/appearance/use-interfac
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { sourceLabel } from '@/features/music/source-label'
 import { useAndroidBack } from './use-android-back'
+import { installAndroidViewportSync } from '@/lib/android-viewport'
 import { isAndroid } from '@/lib/platform'
 import { usePrimaryMusicPage } from './use-primary-music-page'
 import { MobilePageHeader } from './mobile-page-header'
@@ -238,6 +239,7 @@ export function MusicWorkspace({
     previousPageView.current = page.view
     previousPageQuery.current = page.query
   }, [page.query, page.view])
+  useEffect(() => installAndroidViewportSync(), [])
   useAndroidBack({
     nowPlaying,
     closePlayer: () => onNowPlayingChange(false),
