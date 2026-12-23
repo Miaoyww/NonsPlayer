@@ -69,8 +69,17 @@ export function useGesture(options: UseGestureOptions) {
     let lockedAxis: GestureAxis | null = null
     let samples: GestureSample[] = []
     let suppressClickUntil = 0
+    let capturedPointerId: number | null = null
 
     const release = () => {
+      if (capturedPointerId !== null) {
+        try {
+          node.releasePointerCapture(capturedPointerId)
+        } catch {
+          // Synthetic pointers and browsers without Pointer Capture have nothing to release.
+        }
+        capturedPointerId = null
+      }
       if (activePointerId !== null) {
         globalGestureArena.release(optsRef.current.ownerId, activePointerId)
       }
@@ -109,6 +118,12 @@ export function useGesture(options: UseGestureOptions) {
         if (!globalGestureArena.claim(optsRef.current.ownerId, event.pointerId)) {
           release()
           return
+        }
+        try {
+          node.setPointerCapture(event.pointerId)
+          capturedPointerId = event.pointerId
+        } catch {
+          // Window-level move/up/cancel listeners still keep the gesture alive.
         }
         if (optsRef.current.onStart?.(candidate, event) === false) {
           release()
@@ -158,15 +173,18 @@ export function useGesture(options: UseGestureOptions) {
     }
 
     node.addEventListener('pointerdown', onDown, { passive: true })
-    node.addEventListener('pointermove', onMove, { passive: true })
-    node.addEventListener('pointerup', onUp, { passive: true })
-    node.addEventListener('pointercancel', onCancel, { passive: true })
+    // Once the gesture is locked the pointer is captured by `node`. Listening on
+    // window as well keeps pointerup/pointercancel reachable when capture is
+    // unavailable (older WebViews), so the drawer can never be left half-open.
+    window.addEventListener('pointermove', onMove, { passive: true })
+    window.addEventListener('pointerup', onUp, { passive: true })
+    window.addEventListener('pointercancel', onCancel, { passive: true })
     node.addEventListener('click', onClickCapture, true)
     return () => {
       node.removeEventListener('pointerdown', onDown)
-      node.removeEventListener('pointermove', onMove)
-      node.removeEventListener('pointerup', onUp)
-      node.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
       node.removeEventListener('click', onClickCapture, true)
       release()
     }
