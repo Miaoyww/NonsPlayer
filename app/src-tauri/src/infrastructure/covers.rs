@@ -255,8 +255,22 @@ impl CoverRuntime {
                             return Err("封面来源状态已变化".into());
                         }
                         let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
-                        let parsed = url::Url::parse(&url).map_err(|e| e.to_string())?;
-                        let result = download(parsed, &client)
+                        let resolved = if crate::music::cover_handles::is_cover_handle(&url) {
+                            Some(
+                                adapters
+                                    .resolve_cover(&url)
+                                    .await
+                                    .map_err(|e| e.to_string())?,
+                            )
+                        } else {
+                            None
+                        };
+                        let (download_url, headers) = match resolved {
+                            Some(resource) => (resource.url, resource.headers),
+                            None => (url.clone(), Vec::new()),
+                        };
+                        let parsed = url::Url::parse(&download_url).map_err(|e| e.to_string())?;
+                        let result = download_with_headers(parsed, &client, &headers)
                             .await
                             .with_context(|| format!("runtime_cover request={request}"))
                             .inspect_err(|error| {
@@ -340,9 +354,21 @@ pub(crate) async fn read(
 }
 
 #[tracing::instrument(target = "nons::covers", skip_all)]
+#[cfg(test)]
 async fn download(parsed: url::Url, client: &reqwest::Client) -> anyhow::Result<Downloaded> {
-    let mut response = client
-        .get(parsed)
+    download_with_headers(parsed, client, &[]).await
+}
+
+async fn download_with_headers(
+    parsed: url::Url,
+    client: &reqwest::Client,
+    headers: &[(String, String)],
+) -> anyhow::Result<Downloaded> {
+    let mut request = client.get(parsed);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    let mut response = request
         .send()
         .await
         .context("covers.http.send")?

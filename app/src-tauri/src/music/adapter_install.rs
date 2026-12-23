@@ -1457,7 +1457,7 @@ mod tests {
         let new = directory.path().join("new");
         fs::create_dir(&new).unwrap();
         manifest["version"] = "1.1.0".into();
-        manifest["descriptor"]["contractVersion"] = crate::music::CONTRACT_VERSION.into();
+        manifest["descriptor"]["contractVersion"] = 2.into();
         fs::write(
             new.join("manifest.json"),
             serde_json::to_vec(&manifest).unwrap(),
@@ -1496,7 +1496,7 @@ mod tests {
             .err()
             .unwrap()
             .contains("契约版本不兼容"));
-        manifest["descriptor"]["contractVersion"] = crate::music::CONTRACT_VERSION.into();
+        manifest["descriptor"]["contractVersion"] = 2.into();
         fs::write(
             new.join("manifest.json"),
             serde_json::to_vec(&manifest).unwrap(),

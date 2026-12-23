@@ -500,6 +500,7 @@ export function coverSource(input: CoverInput): string | undefined {
   const cover = coverOriginal(input)
   if (!cover) return undefined
   if (cover.startsWith('https://') || cover.startsWith('http://')) return cover
+  if (cover.startsWith('nons-cover://')) return undefined
   return isTauri() ? convertFileSrc(cover) : undefined
 }
 

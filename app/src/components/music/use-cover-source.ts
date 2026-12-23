@@ -59,7 +59,7 @@ export function useCoverImageSource(
   const index = attempt?.identity === identity ? attempt.index : 0
   const url = candidates[index] ?? ''
   const { showCovers } = useLocalOptions()
-  const remote = /^https?:\/\//.test(url)
+  const remote = /^https?:\/\//.test(url) || /^nons-cover:\/\//.test(url)
   const visible = enabled && !!url && (remote || showCovers)
   const [loaded, setLoaded] = useState<LoadedCover>()
   const [refresh, setRefresh] = useState(0)

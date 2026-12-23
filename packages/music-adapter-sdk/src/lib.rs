@@ -14,9 +14,9 @@ pub mod resource;
 pub mod settings;
 use serde::{Deserialize, Serialize};
 
-pub const CONTRACT_VERSION: u32 = 2;
+pub const CONTRACT_VERSION: u32 = 3;
 pub fn supports_contract_version(version: u32) -> bool {
-    version == CONTRACT_VERSION
+    matches!(version, 2 | CONTRACT_VERSION)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

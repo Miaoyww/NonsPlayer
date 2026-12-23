@@ -47,6 +47,12 @@ struct WireResource {
     #[serde(default)]
     backup_urls: Vec<String>,
 }
+#[derive(Deserialize)]
+struct WireCover {
+    url: String,
+    #[serde(default)]
+    headers: Vec<(String, String)>,
+}
 
 pub struct ExternalAdapter {
     descriptor: SourceDescriptor,
@@ -544,6 +550,26 @@ impl MusicAdapter for ExternalAdapter {
                 )
                 .await?;
             self.wire_resource(wire, "adapter.playback_url_permissions")
+        })
+    }
+    fn resolve_cover<'a>(
+        &'a self,
+        request: &'a nons_music_adapter_sdk::cover::CoverRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, nons_music_adapter_sdk::cover::CoverResource> {
+        Box::pin(async move {
+            request.validate()?;
+            let wire: WireCover = self
+                .invoke(
+                    "music.resolve-cover",
+                    &self.arguments(request, context)?,
+                    Some(context),
+                )
+                .await?;
+            Ok(nons_music_adapter_sdk::cover::CoverResource {
+                url: wire.url,
+                headers: wire.headers,
+            })
         })
     }
 }

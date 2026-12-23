@@ -1,3 +1,4 @@
+use super::MediaCover;
 use crate::{
     model::{AppResult, PlaybackStatus, PlayerSnapshot, RepeatMode, Track, TrackSource},
     player::Command,
@@ -31,7 +32,11 @@ pub struct MediaControls {
 }
 
 impl MediaControls {
-    pub fn new(_: isize, sender: SyncSender<Command>) -> AppResult<Self> {
+    pub fn new(
+        _: isize,
+        sender: SyncSender<Command>,
+        cover: Option<super::MediaCover>,
+    ) -> AppResult<Self> {
         let pending = Arc::new(Pending::default());
         let shared = Arc::new(Shared::default());
         let stopped = Arc::new(AtomicBool::new(false));
@@ -48,6 +53,7 @@ impl MediaControls {
                     worker_stopped,
                     sender,
                     ready_tx,
+                    cover,
                 );
             })
             .map_err(|error| format!("启动 MPRIS 线程失败：{error}"))?;
@@ -208,7 +214,7 @@ struct TrackSnapshot {
     artists: Vec<String>,
     album: String,
     duration_ms: u64,
-    art_url: Option<String>,
+    cover: String,
     local_url: Option<String>,
 }
 
@@ -233,12 +239,12 @@ impl TrackSnapshot {
             artists,
             album: track.album.clone(),
             duration_ms: track.duration_ms,
-            art_url: uri(track.cover.url(CoverSize::Exlarge)),
+            cover: track.cover.url(CoverSize::Exlarge).to_owned(),
             local_url,
         }
     }
 
-    fn metadata(&self) -> Metadata {
+    fn metadata(&self, art_url: Option<String>) -> Metadata {
         let mut builder = Metadata::builder()
             .trackid(self.id.clone())
             .title(self.title.clone())
@@ -251,7 +257,7 @@ impl TrackSnapshot {
         if !self.album.is_empty() {
             builder = builder.album(self.album.clone());
         }
-        if let Some(url) = &self.art_url {
+        if let Some(url) = &art_url {
             builder = builder.art_url(url.clone());
         }
         if let Some(url) = &self.local_url {
@@ -275,6 +281,7 @@ fn run(
     stopped: Arc<AtomicBool>,
     sender: SyncSender<Command>,
     ready: SyncSender<AppResult<()>>,
+    cover: Option<MediaCover>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -306,7 +313,9 @@ fn run(
             let notified = pending.notify.notified();
             if let Some(snapshot) = pending.take().or_else(|| retry.take()) {
                 retry = None;
-                if let Err(error) = apply(&player, &shared, &snapshot, &mut last).await {
+                if let Err(error) =
+                    apply(&player, &shared, &snapshot, &mut last, cover.as_ref()).await
+                {
                     let message = format!("MPRIS 同步失败：{error}");
                     crate::infrastructure::diagnostics::warn("mpris.apply", &message);
                     shared.set_error(message);
@@ -402,6 +411,7 @@ async fn apply(
     shared: &Shared,
     snapshot: &Snapshot,
     last: &mut LastState,
+    cover: Option<&MediaCover>,
 ) -> AppResult<()> {
     player
         .set_playback_status(map_status(snapshot.status, last.status))
@@ -435,8 +445,21 @@ async fn apply(
     if let Some(track) = &snapshot.track {
         if last.track_id.as_ref() != Some(&track.id) {
             let id = track.id.clone();
+            let art_url = if nons_music_adapter_sdk::cover::is_host_cover_url(&track.cover) {
+                match cover {
+                    Some(cover) => cover
+                        .runtime
+                        .fetch(track.cover.clone(), &cover.app)
+                        .await
+                        .ok()
+                        .and_then(|path| file_uri(&path)),
+                    None => None,
+                }
+            } else {
+                uri(&track.cover)
+            };
             player
-                .set_metadata(track.metadata())
+                .set_metadata(track.metadata(art_url))
                 .await
                 .map_err(|error| format!("同步歌曲信息失败：{error}"))?;
             shared.set_track_id(Some(id.clone()));

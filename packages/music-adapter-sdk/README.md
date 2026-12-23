@@ -8,6 +8,6 @@
 
 `settings` 定义适配器可声明的非敏感生成式设置，不包含密码、文件或目录控件。`connection` 定义可选连接方式：表单、二维码挑战、进度以及账号记录和不透明凭据的后端返回。旧 `account` 登录类型保持不变；适配器按需实现 `connection_methods`、`connection` 与 `configure`，未声明时宿主不改变原流程。
 
-`SourceDescriptor` 与 `ResourceProviderDescriptor` 不含主机清单。封面、资源地址和账号头像只校验 HTTP(S) 与有效主机，允许任意主机、端口和 URL 凭证，不设 URL 长度上限；`checked_url` 不接收主机集合。契约版本为 2，crate 版本为 2.0.0。
+`SourceDescriptor` 与 `ResourceProviderDescriptor` 不含主机清单。封面、资源地址和账号头像只校验 HTTP(S) 与有效主机，允许任意主机、端口和 URL 凭证，不设 URL 长度上限；`checked_url` 不接收主机集合。当前契约版本为 3，兼容版本 2，crate 版本为 2.0.0。
 
-共享契约没有平台 SDK、播放引擎、Tauri、账号存储或插件管理器依赖。契约版本为 `2`。详细接口与限制见 [音乐适配器文档](../../docs/music-adapters.md)。
+共享契约没有平台 SDK、播放引擎、Tauri、账号存储或插件管理器依赖。当前契约版本为 `3`，宿主继续接受未使用封面引用的版本 `2` 适配器。详细接口与限制见 [音乐适配器文档](../../docs/music-adapters.md)。

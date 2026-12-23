@@ -74,7 +74,7 @@ read_track(EntityRef, RequestContext) -> MusicTrack
 resolve_playback(ResolveRequest, RequestContext) -> PlaybackResource
 ```
 
-返回异步 `Send` future，不依赖 WebUI 挂载，不在音频线程运行。`SourceDescriptor` 声明版本与可选能力组：搜索、浏览、账号、用户曲库、媒体库、收藏、歌单写入、推荐、私人 FM、歌词、歌词匹配和下载。可选组的方法随业务迁移确定；声明能力并不表示阶段一已实现该业务。描述符版本必须与宿主契约版本完全一致；当前拒绝未知版本，不套用功能插件的 `pluginApi` 版本。外部包 Manifest、WIT/ABI 及升级协商留到阶段四，内部和外部将共用语义与契约测试。
+返回异步 `Send` future，不依赖 WebUI 挂载，不在音频线程运行。`SourceDescriptor` 声明版本与可选能力组：搜索、浏览、账号、用户曲库、媒体库、收藏、歌单写入、推荐、私人 FM、歌词、歌词匹配和下载。可选组的方法随业务迁移确定；声明能力并不表示阶段一已实现该业务。当前契约版本为 3，宿主继续接受仅使用公开封面 URL 的版本 2 适配器；当前拒绝其它未知版本，不套用功能插件的 `pluginApi` 版本。外部包 Manifest、WIT/ABI 及升级协商留到阶段四，内部和外部将共用语义与契约测试。
 
 `OperationAvailability` 单独表达当前账号/曲目是否可执行及不可用错误码。缺少能力返回 `unsupported`；支持收藏但未登录返回 `unauthenticated`，不能把“平台支持”当作“当前可以操作”。平台特有能力作为后续可选扩展，不扩大基础接口。
 
@@ -269,7 +269,7 @@ Tokio 的 future 丢弃／期限语义经 Context7 核对；ncm-api-rs 的响应
 
 ### 受限外部 ABI v2
 
-Component transport 复用 `plugins/wit/plugin.wit` 的 `nons:plugin@1.0.0`：initialize、call、shutdown 的签名不变；音乐契约版本为 `SourceDescriptor.contractVersion = 2`，与功能插件版本协商分开。外部桥只调用下表方法：
+Component transport 复用 `plugins/wit/plugin.wit` 的 `nons:plugin@1.0.0`：initialize、call、shutdown 的签名不变；新适配器的 `SourceDescriptor.contractVersion = 3`，与功能插件版本协商分开，宿主仍可加载版本 2 适配器。外部桥只调用下表方法：
 
 | method                 | args                                 | 成功 data                                 |
 | ---------------------- | ------------------------------------ | ----------------------------------------- |
@@ -277,6 +277,7 @@ Component transport 复用 `plugins/wit/plugin.wit` 的 `nons:plugin@1.0.0`：in
 | music.read-track       | 请求封套，request 为 EntityRef       | MusicTrack                                |
 | music.business         | 请求封套，request 为 BusinessRequest | BusinessResponse，继续使用 type/data      |
 | music.resolve-playback | 请求封套，request 为 ResolveRequest  | 后端 WireResource：metadata、url、headers |
+| music.resolve-cover    | 请求封套，request 为 CoverRequest    | 后端 CoverResource：url、headers          |
 
 请求封套为 `{ request, session: { source, account, generation }, adapterGeneration }`，不包含凭据、文件路径或宿主 deadline。会话不是 guest 可自行选择的权限；管理器构造并在执行期间及发布时核对它。成功封套为 `{ "status": "ok", "data": ... }`，业务失败为 `{ "status": "error", "data": { "code": "notFound", "retryAfterMs": null } }`。transport 字符串错误或 trap 转为稳定 internal，不交付 guest 原始错误文本；无效 JSON、无效封套或 DTO 错误返回 invalidData。响应 JSON 不设固定字节上限。
 
@@ -363,5 +364,9 @@ Wasmtime 的 epoch interruption 与 `epoch_deadline_async_yield_and_update` 经 
 可选能力 `mediaLibrary` 表示适配器向宿主"媒体库"页面提供服务器音乐资料库，独立于流媒体平台的当前来源和"我的音乐库"。此类适配器同时声明 `account` 时，宿主只展示已连接账号对应的提供者；连接和账号操作不切换流媒体当前来源，搜索能力仍可参与聚合搜索与播放。
 
 媒体库提供者通过 `libraryCollections { kind, filter, page }` 返回专辑、艺人和歌单分页，通过 `libraryTracks { page }` 返回全部歌曲分页；两者接受 `userLibrary` 或 `mediaLibrary` 能力授权。`favoritesRead` 提供者可通过 `favoritesTracks { page }` 返回带完整元数据的喜欢／星标歌曲分页（响应类型 `tracks`），用于媒体库的"喜欢"标签；`favoritesPage` 继续只返回歌曲引用用于全局收藏状态。所有操作遵守账号归属、游标绑定、分页上限和缓存失效规则，`setFavorite` 写入同时失效 `favoritesTracks` 查询。
+
+### 适配器封面
+
+轨道、专辑、艺人和歌单的 `cover` 可以是公网 URL 变体，也可以是 `{ "reference": "..." }` 形式的不透明适配器封面引用。适配器通过可选 `music.resolve-cover` 方法接收 `{ reference, size }`，由自身 client 注入平台认证后返回宿主内部使用的 `{ url, headers }` 请求描述；宿主校验地址与请求头后按来源、账号、引用和尺寸写入现有有界在线封面缓存。发给 WebView 的 `nons-cover://cover/<尺寸>/<随机句柄>` 不编码引用或账号，宿主通过持久映射还原来源、账号、会话和引用；平台凭据或带认证参数的地址不进入前端。重新登录后旧句柄不能继续使用，失效句柄需要从适配器重新取得元数据。所有内置适配器的歌曲与集合封面均使用该解析链路；头像和 MV 等不要求适配器认证的公网封面继续保留 URL 变体。
 
 来源未声明 `favorites`／`favoritesRead`，但具有 `userLibrary` 和 `browse` 时，宿主从 `librarySummary.likedPlaylist.reference` 指定的歌单逐页读取 `tracks` 并提取同来源歌曲引用；不按名字猜测，不使用首页预览作为完整收藏状态。专门收藏能力请求失败不静默切换路径。QQ 不再声明 `favoritesRead`，复用喜欢歌单读取，每页由适配器限制为 25 首；系统目录 `dirId=201` 在普通歌单分页前排除，同名普通歌单保留。网易云继续通过 `likelist` 获取红心 ID，同时在摘要 `likedPlaylist` 填写带来源的特殊歌单引用，预览失败也保留该引用。摘要没有喜欢歌单且无读取错误时视为空收藏；读取中或失败不发布部分集合，列表保留重试入口。查询复用现有 `music_query` 账号作用域缓存，账号／适配器变化和收藏写入沿用既有失效机制，不另存完整喜欢歌曲详情。

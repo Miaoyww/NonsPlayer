@@ -338,7 +338,7 @@ async fn external_descriptor_version_and_identity_are_verified_before_registrati
         ErrorCode::InvalidData
     );
     let mut wrong = descriptor();
-    wrong.contract_version = 3;
+    wrong.contract_version = 4;
     assert_eq!(
         load(wrong).await.err().unwrap().code,
         ErrorCode::Unsupported

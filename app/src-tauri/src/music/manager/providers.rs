@@ -426,12 +426,19 @@ impl AdapterManager {
             )
             .await?;
         page.validate(&request.page)?;
-        for track in &page.items {
+        for track in &mut page.items {
             if track.reference.source != request.platform {
                 return Err(ErrorCode::InvalidData.into());
             }
             track.validate(&track.reference)?;
             track.cover.validate_adapter()?;
+            let cover = std::mem::take(&mut track.cover);
+            track.cover = self.cover_handles.rewrite_cover(
+                cover,
+                &track.reference.source,
+                context.session.account.as_ref(),
+                context.session.generation,
+            );
         }
         encode_cursor(&mut page.next_cursor, &scope)?;
         // Account for the cursor envelope as well as the guest's page.

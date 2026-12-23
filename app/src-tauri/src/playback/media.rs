@@ -6,13 +6,28 @@ use crate::{
 };
 use std::sync::mpsc::SyncSender;
 
+#[derive(Clone)]
+pub(crate) struct MediaCover {
+    pub runtime: crate::infrastructure::covers::CoverRuntime,
+    pub app: tauri::AppHandle,
+}
+
 #[cfg(target_os = "linux")]
 mod linux;
 
 #[cfg(windows)]
 pub struct MediaControls {
-    requests: Option<SyncSender<(SmtcSnapshot, SyncSender<AppResult<()>>)>>,
+    requests: Option<SyncSender<SmtcRequest>>,
     worker: Option<std::thread::JoinHandle<()>>,
+    cover: Option<MediaCover>,
+    resolved_covers: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    pending_covers: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+}
+
+#[cfg(windows)]
+enum SmtcRequest {
+    Snapshot(SmtcSnapshot, SyncSender<AppResult<()>>),
+    Cover { key: String, cover: String },
 }
 
 #[cfg(windows)]
@@ -40,14 +55,18 @@ struct SmtcInner {
     button_token: i64,
     seek_token: i64,
     last_key: Option<String>,
+    last_cover: Option<String>,
 }
 
 #[cfg(windows)]
 impl MediaControls {
-    pub fn new(hwnd: isize, sender: SyncSender<Command>) -> AppResult<Self> {
+    pub fn new(
+        hwnd: isize,
+        sender: SyncSender<Command>,
+        cover: Option<MediaCover>,
+    ) -> AppResult<Self> {
         let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<AppResult<()>>(1);
-        let (req_tx, req_rx) =
-            std::sync::mpsc::sync_channel::<(SmtcSnapshot, SyncSender<AppResult<()>>)>(1);
+        let (req_tx, req_rx) = std::sync::mpsc::sync_channel::<SmtcRequest>(1);
         let worker = std::thread::Builder::new()
             .name("nons-smtc".into())
             .spawn(move || {
@@ -70,8 +89,20 @@ impl MediaControls {
                         return;
                     }
                 };
-                while let Ok((state, reply)) = req_rx.recv() {
-                    let _ = reply.send(inner.update(&state));
+                while let Ok(request) = req_rx.recv() {
+                    match request {
+                        SmtcRequest::Snapshot(state, reply) => {
+                            let _ = reply.send(inner.update(&state));
+                        }
+                        SmtcRequest::Cover { key, cover } => {
+                            if let Err(error) = inner.update_cover(&key, &cover) {
+                                crate::infrastructure::diagnostics::warn(
+                                    "smtc.cover.update",
+                                    error,
+                                );
+                            }
+                        }
+                    }
                 }
                 drop(inner);
                 unsafe { CoUninitialize() };
@@ -81,6 +112,13 @@ impl MediaControls {
             Ok(Ok(())) => Ok(Self {
                 requests: Some(req_tx),
                 worker: Some(worker),
+                cover,
+                resolved_covers: std::sync::Arc::new(std::sync::Mutex::new(
+                    std::collections::HashMap::new(),
+                )),
+                pending_covers: std::sync::Arc::new(std::sync::Mutex::new(
+                    std::collections::HashSet::new(),
+                )),
             }),
             Ok(Err(error)) => {
                 let _ = worker.join();
@@ -94,33 +132,91 @@ impl MediaControls {
     }
 
     pub fn update(&mut self, state: &PlayerSnapshot) -> AppResult<()> {
-        let Some(requests) = &self.requests else {
+        let Some(requests) = self.requests.clone() else {
             return Err("系统媒体控制已停止".into());
         };
         let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
-        let snapshot = SmtcSnapshot {
-            status: state.status,
-            can_next: state.following(true).is_some(),
-            can_previous: state.previous().is_some(),
-            track: state.current().map(|track| SmtcTrack {
+        let mut pending_fetch: Option<(String, String)> = None;
+        let track = state.current().map(|track| {
+            let mut cover = track
+                .cover
+                .url(nons_music_adapter_sdk::cover::CoverSize::Exlarge)
+                .to_owned();
+            if nons_music_adapter_sdk::cover::is_host_cover_url(&cover) {
+                let cached = self
+                    .resolved_covers
+                    .lock()
+                    .ok()
+                    .and_then(|covers| covers.get(&cover).cloned());
+                if let Some(path) = cached {
+                    cover = path;
+                } else {
+                    let url = cover.clone();
+                    let should_fetch = self
+                        .pending_covers
+                        .lock()
+                        .map(|mut pending| pending.insert(url.clone()))
+                        .unwrap_or(false);
+                    if should_fetch {
+                        pending_fetch = Some((track.key.clone(), url));
+                    }
+                    cover.clear();
+                }
+            }
+            SmtcTrack {
                 key: track.key.clone(),
                 title: track.title.clone(),
                 artist: track.artist.clone(),
                 album: track.album.clone(),
-                cover: track
-                    .cover
-                    .url(nons_music_adapter_sdk::cover::CoverSize::Exlarge)
-                    .to_owned(),
-            }),
+                cover,
+            }
+        });
+        let snapshot = SmtcSnapshot {
+            status: state.status,
+            can_next: state.following(true).is_some(),
+            can_previous: state.previous().is_some(),
+            track,
             duration_ms: state.duration_ms,
             position_ms: state.position_ms,
         };
         requests
-            .send((snapshot, reply_tx))
+            .send(SmtcRequest::Snapshot(snapshot, reply_tx))
             .map_err(|_| "系统媒体控制线程已断开".to_string())?;
         reply_rx
             .recv()
-            .map_err(|_| "系统媒体控制线程未响应".to_string())?
+            .map_err(|_| "系统媒体控制线程未响应".to_string())??;
+        if let Some((key, url)) = pending_fetch {
+            if let Some(cover) = self.cover.clone() {
+                let requests = requests.clone();
+                let resolved = self.resolved_covers.clone();
+                let pending = self.pending_covers.clone();
+                tauri::async_runtime::spawn(async move {
+                    let result = cover.runtime.fetch(url.clone(), &cover.app).await;
+                    if let Ok(path) = &result {
+                        if let Ok(mut covers) = resolved.lock() {
+                            covers.insert(url.clone(), path.clone());
+                        }
+                    }
+                    if let Ok(mut pending) = pending.lock() {
+                        pending.remove(&url);
+                    }
+                    if let Ok(path) = result {
+                        if requests
+                            .try_send(SmtcRequest::Cover { key, cover: path })
+                            .is_err()
+                        {
+                            crate::infrastructure::diagnostics::warn(
+                                "smtc.cover.send",
+                                "系统媒体控制线程已断开",
+                            );
+                        }
+                    }
+                });
+            } else if let Ok(mut pending) = self.pending_covers.lock() {
+                pending.remove(&url);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -220,6 +316,7 @@ impl SmtcInner {
             button_token,
             seek_token,
             last_key: None,
+            last_cover: None,
         })
     }
 
@@ -249,7 +346,9 @@ impl SmtcInner {
             .SetIsPreviousEnabled(state.can_previous)
             .map_err(|e| format!("SetIsPreviousEnabled: {e}"))?;
         if let Some(track) = &state.track {
-            if self.last_key.as_deref() != Some(&track.key) {
+            if self.last_key.as_deref() != Some(&track.key)
+                || self.last_cover.as_deref() != Some(track.cover.as_str())
+            {
                 let updater = controls
                     .DisplayUpdater()
                     .map_err(|e| format!("DisplayUpdater: {e}"))?;
@@ -279,6 +378,7 @@ impl SmtcInner {
                 }
                 updater.Update().map_err(|e| format!("Update: {e}"))?;
                 self.last_key = Some(track.key.clone());
+                self.last_cover = Some(track.cover.clone());
             }
         } else if self.last_key.take().is_some() {
             let updater = controls
@@ -286,6 +386,7 @@ impl SmtcInner {
                 .map_err(|e| format!("DisplayUpdater: {e}"))?;
             updater.ClearAll().map_err(|e| format!("ClearAll: {e}"))?;
             updater.Update().map_err(|e| format!("Update: {e}"))?;
+            self.last_cover = None;
         }
         let timeline = SystemMediaTransportControlsTimelineProperties::new()
             .map_err(|e| format!("SystemMediaTransportControlsTimelineProperties::new: {e}"))?;
@@ -310,6 +411,24 @@ impl SmtcInner {
         controls
             .UpdateTimelineProperties(&timeline)
             .map_err(|e| format!("UpdateTimelineProperties: {e}"))
+    }
+
+    fn update_cover(&mut self, key: &str, cover: &str) -> AppResult<()> {
+        if self.last_key.as_deref() != Some(key) || self.last_cover.as_deref() == Some(cover) {
+            return Ok(());
+        }
+        let updater = self
+            .controls
+            .DisplayUpdater()
+            .map_err(|e| format!("DisplayUpdater: {e}"))?;
+        if let Some(thumbnail) = thumbnail(cover)? {
+            updater
+                .SetThumbnail(&thumbnail)
+                .map_err(|e| format!("SetThumbnail: {e}"))?;
+            updater.Update().map_err(|e| format!("Update: {e}"))?;
+            self.last_cover = Some(cover.to_owned());
+        }
+        Ok(())
     }
 }
 
@@ -364,7 +483,7 @@ mod tests {
         };
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let (sender, _) = std::sync::mpsc::sync_channel(1);
-        let result = MediaControls::new(0, sender);
+        let result = MediaControls::new(0, sender, None);
         unsafe { CoUninitialize() };
         if let Err(error) = result {
             assert!(
@@ -397,7 +516,7 @@ impl Drop for SmtcInner {
 pub struct MediaControls;
 #[cfg(all(not(windows), not(target_os = "android"), not(target_os = "linux")))]
 impl MediaControls {
-    pub fn new(_: isize, _: SyncSender<Command>) -> AppResult<Self> {
+    pub fn new(_: isize, _: SyncSender<Command>, _: Option<MediaCover>) -> AppResult<Self> {
         Ok(Self)
     }
     pub fn update(&mut self, _: &PlayerSnapshot) -> AppResult<()> {
@@ -415,7 +534,7 @@ pub struct MediaControls {
 }
 #[cfg(target_os = "android")]
 impl MediaControls {
-    pub fn new(_: isize, sender: SyncSender<Command>) -> AppResult<Self> {
+    pub fn new(_: isize, sender: SyncSender<Command>, _: Option<MediaCover>) -> AppResult<Self> {
         crate::platform::android::playback::initialize(sender)?;
         Ok(Self {
             last: None,

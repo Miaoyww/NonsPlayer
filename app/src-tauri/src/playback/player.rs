@@ -3,7 +3,7 @@ use super::publication::{PlayerBootstrap, Publication};
 use super::thumbar::ThumbarControls;
 use crate::model::RepeatMode;
 use crate::{
-    media::MediaControls,
+    media::{MediaControls, MediaCover},
     model::{
         AppResult, PlaybackMode, PlaybackOptions, PlaybackStatus, PlayerSnapshot, ResolvedTrack,
         Track, TrackSource,
@@ -348,6 +348,7 @@ impl Player {
         let actor_history = Arc::clone(&history);
         let (sender, receiver) = mpsc::sync_channel(64);
         let actor_sender = sender.clone();
+        let media_cover_runtime = cover_runtime.clone();
         let thumbar = app
             .get_webview_window("main")
             .ok_or_else(|| "主窗口不可用".to_string())
@@ -365,6 +366,7 @@ impl Player {
                     actor_sender,
                     hwnd,
                     thumbar,
+                    media_cover_runtime,
                 );
                 match result {
                     Ok(mut actor) => actor.run(receiver),
@@ -929,6 +931,7 @@ impl Actor {
         sender: SyncSender<Command>,
         hwnd: isize,
         thumbar: AppResult<ThumbarControls>,
+        media_cover_runtime: crate::infrastructure::covers::CoverRuntime,
     ) -> AppResult<Self> {
         let mut state = shared
             .read()
@@ -938,7 +941,14 @@ impl Actor {
             .map_err(|_| "播放状态不可用")?
             .snapshot
             .clone();
-        let media = match MediaControls::new(hwnd, sender.clone()) {
+        let media = match MediaControls::new(
+            hwnd,
+            sender.clone(),
+            Some(MediaCover {
+                runtime: media_cover_runtime,
+                app: app.clone(),
+            }),
+        ) {
             Ok(m) => Some(m),
             Err(e) => {
                 log::error!(target: "nons::media", "operation=initialize reason={e}");

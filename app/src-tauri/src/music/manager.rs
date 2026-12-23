@@ -78,6 +78,7 @@ pub struct AdapterManager {
     resources: Mutex<BTreeMap<String, Weak<ResourceTicket>>>,
     configuration: Mutex<BTreeMap<SourceId, serde_json::Map<String, serde_json::Value>>>,
     preference_store: Mutex<Option<Arc<crate::storage::Store>>>,
+    cover_handles: super::cover_handles::CoverHandleRegistry,
     next_handle: AtomicU64,
 }
 /// This ownership token is backend-only. Access is never serialized or logged.
@@ -220,6 +221,7 @@ const PLAYBACK_TICKET_MAX_TTL_MS: u64 = 30 * 60 * 1000;
 
 impl AdapterManager {
     pub(crate) fn attach_preference_store(&self, store: Arc<crate::storage::Store>) {
+        self.cover_handles.attach_store(store.clone());
         if let Ok(mut slot) = self.preference_store.lock().inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("music.preference_store_lock", error);
         }) {
@@ -682,6 +684,29 @@ impl AdapterManager {
     }
     /// Authorization is checked even for public cache hits. Stamp changes on disable/reload.
     pub fn cover_access(&self, url: &str) -> MusicResult<String> {
+        if let Some(path) = super::cover_handles::parse_cover_handle(url) {
+            let handle = self
+                .cover_handles
+                .resolve(&path)
+                .ok_or(ErrorCode::InvalidData)?;
+            let entry = self.entry(&handle.source)?;
+            let generation = entry.generation.load(Ordering::Acquire);
+            let context = Self::context(&entry);
+            if generation.is_multiple_of(2)
+                || context.session.account != handle.account
+                || context.session.generation != handle.session_generation
+            {
+                return Err(ErrorCode::PermissionDenied.into());
+            }
+            return serde_json::to_string(&(
+                "cover",
+                handle.source,
+                generation,
+                context.session.account,
+                context.session.generation,
+            ))
+            .map_err(|_| ErrorCode::InvalidData.into());
+        }
         let entries = self
             .entries
             .lock()
@@ -725,6 +750,41 @@ impl AdapterManager {
                 crate::infrastructure::diagnostics::warn("music.cover_scope_encode", error);
             })
             .map_err(|_| ErrorCode::InvalidData.into())
+    }
+    pub async fn resolve_cover(
+        &self,
+        url: &str,
+    ) -> MusicResult<nons_music_adapter_sdk::cover::CoverResource> {
+        use nons_music_adapter_sdk::cover::CoverRequest;
+        let path = super::cover_handles::parse_cover_handle(url).ok_or(ErrorCode::InvalidData)?;
+        let handle = self
+            .cover_handles
+            .resolve(&path)
+            .ok_or(ErrorCode::InvalidData)?;
+        let entry = self.entry(&handle.source)?;
+        let context = Self::context(&entry);
+        if entry.generation.load(Ordering::Acquire).is_multiple_of(2)
+            || context.session.account != handle.account
+            || context.session.generation != handle.session_generation
+        {
+            return Err(ErrorCode::PermissionDenied.into());
+        }
+        entry.check(&context)?;
+        let request = CoverRequest {
+            reference: handle.reference,
+            size: path.size,
+        };
+        request.validate()?;
+        let resource = self
+            .run(
+                &entry,
+                &context,
+                entry.adapter.resolve_cover(&request, &context),
+            )
+            .await?;
+        validate_cover_resource(&resource)?;
+        entry.check(&context)?;
+        Ok(resource)
     }
     pub fn descriptors(&self) -> MusicResult<Vec<SourceDescriptor>> {
         Ok(self
@@ -796,6 +856,7 @@ impl AdapterManager {
         Self::probe_library_collections(source, request, &result);
         Self::probe_playlist_tracks(source, request, &result);
         result.validate(request, source)?;
+        self.rewrite_business_covers(&mut result, source, &context);
         if let BusinessResponse::Summary(summary) = &result {
             if context.session.account.as_ref() != Some(&summary.account.reference.id) {
                 return Err(ErrorCode::InvalidData.into());
@@ -1368,7 +1429,7 @@ impl AdapterManager {
         let _permit = entry
             .admit(&entry.reads, &context, "music.track_read_admission")
             .await?;
-        let track = self
+        let mut track = self
             .run(
                 &entry,
                 &context,
@@ -1377,6 +1438,12 @@ impl AdapterManager {
             .await?;
         track.validate(reference)?;
         track.cover.validate_adapter()?;
+        track.cover = self.cover_handles.rewrite_cover(
+            track.cover,
+            &reference.source,
+            context.session.account.as_ref(),
+            context.session.generation,
+        );
         entry.check(&context)?;
         Ok(track)
     }
@@ -1436,13 +1503,19 @@ impl AdapterManager {
         let _permit = entry
             .admit(&entry.reads, context, "music.mv_search_admission")
             .await?;
-        let page = self
+        let mut page = self
             .run(entry, context, entry.adapter.search_mvs(request, context))
             .await?;
         page.validate(&request.page)?;
-        for candidate in &page.items {
+        for candidate in &mut page.items {
             candidate.validate(&entry.adapter.descriptor().source)?;
             candidate.cover.validate_adapter()?;
+            candidate.cover = self.cover_handles.rewrite_cover(
+                candidate.cover.clone(),
+                &entry.adapter.descriptor().source,
+                context.session.account.as_ref(),
+                context.session.generation,
+            );
         }
         entry.check(context)?;
         Ok(page)
@@ -1757,6 +1830,62 @@ fn validate_access(access: &ResourceAccess) -> MusicResult<()> {
     Ok(())
 }
 
+fn validate_cover_resource(
+    resource: &nons_music_adapter_sdk::cover::CoverResource,
+) -> MusicResult<()> {
+    let url = url::Url::parse(&resource.url).map_err(|_| ErrorCode::InvalidData)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !valid_audio_headers(&resource.headers)
+    {
+        return Err(ErrorCode::InvalidData.into());
+    }
+    Ok(())
+}
+
+impl AdapterManager {
+    fn rewrite_business_covers(
+        &self,
+        response: &mut super::business::BusinessResponse,
+        source: &SourceId,
+        context: &RequestContext,
+    ) {
+        use super::business::BusinessResponse;
+        let rewrite = |cover: &mut nons_music_adapter_sdk::cover::CoverImage| {
+            let current = std::mem::take(cover);
+            *cover = self.cover_handles.rewrite_cover(
+                current,
+                source,
+                context.session.account.as_ref(),
+                context.session.generation,
+            );
+        };
+        match response {
+            BusinessResponse::Tracks(page) => {
+                for track in &mut page.page.items {
+                    rewrite(&mut track.cover);
+                }
+            }
+            BusinessResponse::Entities(page) => {
+                for item in &mut page.items {
+                    rewrite(&mut item.cover);
+                }
+            }
+            BusinessResponse::Entity(item) => rewrite(&mut item.cover),
+            BusinessResponse::Detail(detail) => rewrite(&mut detail.item.cover),
+            BusinessResponse::Summary(summary) => {
+                if let Some(item) = &mut summary.liked_playlist {
+                    rewrite(&mut item.cover);
+                }
+                for track in &mut summary.liked_tracks {
+                    rewrite(&mut track.cover);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn valid_audio_headers(headers: &[(String, String)]) -> bool {
     headers.iter().all(|(name, value)| {
         http::header::HeaderName::from_bytes(name.as_bytes()).is_ok()
@@ -1790,6 +1919,7 @@ mod tests {
         calls: Arc<AtomicU64>,
         wrong_identity: bool,
         expiry: Option<u64>,
+        cover_reference: bool,
     }
     impl MusicAdapter for TestAdapter {
         fn account<'a>(
@@ -1944,7 +2074,11 @@ mod tests {
                     album: "album".into(),
                     album_reference: None,
                     duration_ms: 1000,
-                    cover: Default::default(),
+                    cover: if self.cover_reference {
+                        nons_music_adapter_sdk::cover::CoverImage::reference("al-1")
+                    } else {
+                        Default::default()
+                    },
                     associations: vec![],
                     lyric_identifiers: vec![],
                     unavailable_reason: None,
@@ -1967,6 +2101,21 @@ mod tests {
                         url: "https://example.com/audio?secret=hidden".into(),
                         headers: vec![],
                     }),
+                })
+            })
+        }
+        fn resolve_cover<'a>(
+            &'a self,
+            request: &'a nons_music_adapter_sdk::cover::CoverRequest,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, nons_music_adapter_sdk::cover::CoverResource> {
+            Box::pin(async move {
+                if !self.cover_reference || request.reference != "al-1" {
+                    return Err(ErrorCode::Unsupported.into());
+                }
+                Ok(nons_music_adapter_sdk::cover::CoverResource {
+                    url: "https://img.example/al-1.png".into(),
+                    headers: vec![("Referer".into(), "https://music.example".into())],
                 })
             })
         }
@@ -2037,6 +2186,7 @@ mod tests {
             calls: Default::default(),
             wrong_identity: false,
             expiry: None,
+            cover_reference: false,
         }
     }
     fn setup(adapter: TestAdapter) -> (Arc<AdapterManager>, Arc<AtomicU64>, Arc<TestAdapter>) {
@@ -2123,6 +2273,59 @@ mod tests {
         assert!(manager.cover_access(url).is_err());
         manager.set_enabled(&source(), true).unwrap();
         assert_ne!(manager.cover_access(url).unwrap(), initial);
+    }
+    #[tokio::test]
+    async fn cover_references_become_host_handles_and_resolve_through_the_adapter() {
+        let mut fixture = adapter(false);
+        fixture.cover_reference = true;
+        let (manager, session_generation, _) = setup(fixture);
+        let track = manager
+            .read_track(&reference_for("opaque:01/track"))
+            .await
+            .unwrap();
+        let url = track
+            .cover
+            .url(nons_music_adapter_sdk::cover::CoverSize::Exlarge)
+            .to_owned();
+        assert!(url.starts_with("nons-cover://cover/exlarge/"));
+        assert!(!url.contains("al-1"));
+        let resource = manager.resolve_cover(&url).await.unwrap();
+        assert_eq!(resource.url, "https://img.example/al-1.png");
+        assert_eq!(
+            resource.headers,
+            vec![("Referer".to_owned(), "https://music.example".to_owned())]
+        );
+        assert!(manager.cover_access(&url).is_ok());
+        let mut response =
+            super::super::business::BusinessResponse::Tracks(super::super::business::TrackPage {
+                page: super::super::adapter::Page {
+                    items: vec![track],
+                    next_cursor: None,
+                },
+                total: None,
+                description: None,
+            });
+        let context = RequestContext {
+            session: SessionContext {
+                source: source(),
+                account: None,
+                generation: 0,
+            },
+            adapter_generation: 1,
+            deadline: None,
+            cancellation: Cancellation::default(),
+        };
+        manager.rewrite_business_covers(&mut response, &source(), &context);
+        let super::super::business::BusinessResponse::Tracks(page) = response else {
+            panic!("tracks response");
+        };
+        assert!(page.page.items[0]
+            .cover
+            .url(nons_music_adapter_sdk::cover::CoverSize::Normal)
+            .starts_with("nons-cover://cover/normal/"));
+        session_generation.fetch_add(1, Ordering::AcqRel);
+        assert!(manager.cover_access(&url).is_err());
+        assert!(manager.resolve_cover(&url).await.is_err());
     }
     #[tokio::test]
     async fn registry_validates_and_never_overwrites_a_source() {

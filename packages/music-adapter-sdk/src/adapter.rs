@@ -397,6 +397,13 @@ pub trait MusicAdapter: Send + Sync {
         request: &'a ResolveRequest,
         context: &'a RequestContext,
     ) -> AdapterFuture<'a, PlaybackResource>;
+    fn resolve_cover<'a>(
+        &'a self,
+        _request: &'a super::cover::CoverRequest,
+        _context: &'a RequestContext,
+    ) -> AdapterFuture<'a, super::cover::CoverResource> {
+        Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+    }
 }
 
 #[cfg(test)]

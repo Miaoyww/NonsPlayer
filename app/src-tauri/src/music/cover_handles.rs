@@ -1,0 +1,352 @@
+use super::identity::{OpaqueId, SourceId};
+use crate::storage::{CoverHandleRecord, Store};
+use nons_music_adapter_sdk::cover::{is_host_cover_url, CoverImage, CoverSize, CoverVariants};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+use uuid::Uuid;
+
+const SCHEME: &str = "nons-cover";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HostCoverHandle {
+    pub(crate) source: SourceId,
+    pub(crate) account: Option<OpaqueId>,
+    pub(crate) session_generation: u64,
+    pub(crate) reference: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CoverHandlePath {
+    pub(crate) token: String,
+    pub(crate) size: CoverSize,
+}
+
+#[derive(Default)]
+pub(crate) struct CoverHandleRegistry {
+    state: Mutex<RegistryState>,
+}
+
+#[derive(Default)]
+struct RegistryState {
+    store: Option<Arc<Store>>,
+    by_token: BTreeMap<String, HostCoverHandle>,
+    by_lookup: BTreeMap<String, String>,
+}
+
+fn size_slug(size: CoverSize) -> &'static str {
+    match size {
+        CoverSize::Small => "small",
+        CoverSize::Normal => "normal",
+        CoverSize::Large => "large",
+        CoverSize::Exlarge => "exlarge",
+        CoverSize::Original => "original",
+    }
+}
+
+fn parse_size(value: &str) -> Option<CoverSize> {
+    match value {
+        "small" => Some(CoverSize::Small),
+        "normal" => Some(CoverSize::Normal),
+        "large" => Some(CoverSize::Large),
+        "exlarge" => Some(CoverSize::Exlarge),
+        "original" => Some(CoverSize::Original),
+        _ => None,
+    }
+}
+
+fn valid_token(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub(crate) fn is_cover_handle(value: &str) -> bool {
+    is_host_cover_url(value)
+}
+
+fn host_cover_url(size: CoverSize, token: &str) -> String {
+    format!("{SCHEME}://cover/{}/{token}", size_slug(size))
+}
+
+pub(crate) fn parse_cover_handle(value: &str) -> Option<CoverHandlePath> {
+    let parsed = url::Url::parse(value).ok()?;
+    if parsed.scheme() != SCHEME || parsed.host_str()? != "cover" {
+        return None;
+    }
+    let mut segments = parsed.path_segments()?;
+    let size = parse_size(segments.next()?)?;
+    let token = segments.next()?;
+    if segments.next().is_some() || !valid_token(token) {
+        return None;
+    }
+    Some(CoverHandlePath {
+        token: token.to_owned(),
+        size,
+    })
+}
+
+fn lookup_key(
+    source: &SourceId,
+    account: Option<&OpaqueId>,
+    session_generation: u64,
+    reference: &str,
+) -> Option<String> {
+    let value = serde_json::to_vec(&(
+        source.as_str(),
+        account.map(OpaqueId::as_str),
+        session_generation,
+        reference,
+    ))
+    .ok()?;
+    Some(format!("{:x}", Sha256::digest(value)))
+}
+
+fn stored_record(
+    source: &SourceId,
+    account: Option<&OpaqueId>,
+    session_generation: u64,
+    reference: &str,
+) -> Option<CoverHandleRecord> {
+    Some(CoverHandleRecord {
+        lookup_key: lookup_key(source, account, session_generation, reference)?,
+        source: source.as_str().to_owned(),
+        account: account.map(|value| value.as_str().to_owned()),
+        session_generation: i64::try_from(session_generation).ok()?,
+        reference: reference.to_owned(),
+    })
+}
+
+fn handle_from_record(record: CoverHandleRecord) -> Option<HostCoverHandle> {
+    let source = SourceId::try_from(record.source).ok()?;
+    let account = record.account.map(OpaqueId::try_from).transpose().ok()?;
+    let session_generation = u64::try_from(record.session_generation).ok()?;
+    CoverImage::reference(record.reference.clone())
+        .validate_adapter()
+        .ok()?;
+    Some(HostCoverHandle {
+        source,
+        account,
+        session_generation,
+        reference: record.reference,
+    })
+}
+
+impl CoverHandleRegistry {
+    pub(crate) fn attach_store(&self, store: Arc<Store>) {
+        if let Ok(mut state) = self.state.lock().inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("music.cover_handle_store_lock", error);
+        }) {
+            state.store = Some(store);
+        }
+    }
+
+    fn token_for(
+        &self,
+        source: &SourceId,
+        account: Option<&OpaqueId>,
+        session_generation: u64,
+        reference: &str,
+    ) -> Option<String> {
+        let record = stored_record(source, account, session_generation, reference)?;
+        let lookup = record.lookup_key.clone();
+        let mut state = self
+            .state
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("music.cover_handle_lock", error);
+            })
+            .ok()?;
+        if let Some(token) = state.by_lookup.get(&lookup).cloned() {
+            return Some(token);
+        }
+        if let Some(store) = state.store.clone() {
+            match store.cover_handle_by_lookup(&lookup) {
+                Ok(Some((token, saved))) if saved.lookup_key == lookup && valid_token(&token) => {
+                    if let Some(handle) = handle_from_record(saved) {
+                        state.by_token.insert(token.clone(), handle);
+                        state.by_lookup.insert(lookup, token.clone());
+                        return Some(token);
+                    }
+                    crate::infrastructure::diagnostics::warn(
+                        "music.cover_handle_load",
+                        "stored cover handle is invalid",
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    crate::infrastructure::diagnostics::warn("music.cover_handle_load", error);
+                }
+            }
+        }
+        let token = Uuid::new_v4().simple().to_string();
+        let handle = HostCoverHandle {
+            source: source.clone(),
+            account: account.cloned(),
+            session_generation,
+            reference: reference.to_owned(),
+        };
+        state.by_token.insert(token.clone(), handle);
+        state.by_lookup.insert(lookup, token.clone());
+        if let Some(store) = &state.store {
+            if let Err(error) = store.store_cover_handle(&token, &record) {
+                crate::infrastructure::diagnostics::warn("music.cover_handle_save", error);
+            }
+        }
+        Some(token)
+    }
+
+    pub(crate) fn rewrite_cover(
+        &self,
+        cover: CoverImage,
+        source: &SourceId,
+        account: Option<&OpaqueId>,
+        session_generation: u64,
+    ) -> CoverImage {
+        let CoverImage::Reference(reference) = cover else {
+            return cover;
+        };
+        let Some(token) = self.token_for(source, account, session_generation, &reference.reference)
+        else {
+            crate::infrastructure::diagnostics::warn(
+                "music.cover_handle_create",
+                "cover handle reference is not encodable",
+            );
+            return CoverImage::default();
+        };
+        CoverImage::Variants(CoverVariants {
+            original: host_cover_url(CoverSize::Original, &token),
+            small: host_cover_url(CoverSize::Small, &token),
+            normal: host_cover_url(CoverSize::Normal, &token),
+            large: host_cover_url(CoverSize::Large, &token),
+            exlarge: host_cover_url(CoverSize::Exlarge, &token),
+        })
+    }
+
+    pub(crate) fn resolve(&self, path: &CoverHandlePath) -> Option<HostCoverHandle> {
+        let mut state = self
+            .state
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("music.cover_handle_lock", error);
+            })
+            .ok()?;
+        if let Some(handle) = state.by_token.get(&path.token).cloned() {
+            return Some(handle);
+        }
+        let store = state.store.clone()?;
+        match store.cover_handle_by_token(&path.token) {
+            Ok(Some(record)) if valid_token(&path.token) => {
+                let lookup = record.lookup_key.clone();
+                let handle = handle_from_record(record).or_else(|| {
+                    crate::infrastructure::diagnostics::warn(
+                        "music.cover_handle_load",
+                        "stored cover handle is invalid",
+                    );
+                    None
+                })?;
+                state.by_token.insert(path.token.clone(), handle.clone());
+                state.by_lookup.insert(lookup, path.token.clone());
+                Some(handle)
+            }
+            Ok(_) => None,
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("music.cover_handle_load", error);
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source() -> SourceId {
+        SourceId::try_from("subsonic".to_owned()).unwrap()
+    }
+
+    #[test]
+    fn host_cover_handles_are_opaque_and_cover_all_semantic_sizes() {
+        let registry = CoverHandleRegistry::default();
+        let account = OpaqueId::try_from("account / 1".to_owned()).unwrap();
+        let cover = registry.rewrite_cover(
+            CoverImage::reference("https://user:secret@example.test/art"),
+            &source(),
+            Some(&account),
+            7,
+        );
+        for size in [
+            CoverSize::Original,
+            CoverSize::Small,
+            CoverSize::Normal,
+            CoverSize::Large,
+            CoverSize::Exlarge,
+        ] {
+            let url = cover.url(size);
+            assert!(is_cover_handle(url));
+            assert!(!url.contains("secret"));
+            assert!(!url.contains("account"));
+            let parsed = parse_cover_handle(url).unwrap();
+            assert_eq!(parsed.size, size);
+            let handle = registry.resolve(&parsed).unwrap();
+            assert_eq!(handle.source, source());
+            assert_eq!(handle.account, Some(account.clone()));
+            assert_eq!(handle.session_generation, 7);
+            assert_eq!(handle.reference, "https://user:secret@example.test/art");
+        }
+    }
+
+    #[test]
+    fn session_changes_get_a_new_handle_and_malformed_handles_are_rejected() {
+        let registry = CoverHandleRegistry::default();
+        let first = registry.rewrite_cover(CoverImage::reference("al-1"), &source(), None, 1);
+        let second = registry.rewrite_cover(CoverImage::reference("al-1"), &source(), None, 2);
+        assert_ne!(
+            parse_cover_handle(first.url(CoverSize::Normal))
+                .unwrap()
+                .token,
+            parse_cover_handle(second.url(CoverSize::Normal))
+                .unwrap()
+                .token
+        );
+        assert!(parse_cover_handle("https://example.com/a.jpg").is_none());
+        assert!(parse_cover_handle("nons-cover://subsonic/invalid/-/eA").is_none());
+        assert!(parse_cover_handle("nons-cover://cover/small/not-a-token").is_none());
+    }
+
+    #[test]
+    fn opaque_handles_survive_registry_restart_without_reencoding_the_reference() {
+        let directory = crate::test_support::TestDir::new();
+        let store = Arc::new(Store::open(&directory.0.join("handles.sqlite3")).unwrap());
+        let first = CoverHandleRegistry::default();
+        first.attach_store(store.clone());
+        let cover = first.rewrite_cover(
+            CoverImage::reference("private reference"),
+            &source(),
+            None,
+            9,
+        );
+        let url = cover.url(CoverSize::Normal).to_owned();
+        drop(first);
+
+        let reopened = CoverHandleRegistry::default();
+        reopened.attach_store(store);
+        let parsed = parse_cover_handle(&url).unwrap();
+        assert_eq!(
+            reopened.resolve(&parsed).unwrap().reference,
+            "private reference"
+        );
+        assert_eq!(
+            reopened
+                .rewrite_cover(
+                    CoverImage::reference("private reference"),
+                    &source(),
+                    None,
+                    9,
+                )
+                .url(CoverSize::Normal),
+            url
+        );
+    }
+}

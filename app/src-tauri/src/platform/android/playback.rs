@@ -292,7 +292,10 @@ pub(crate) fn artwork(key: String, url: String) {
         let Some(backend) = app.try_state::<crate::Backend>() else {
             return;
         };
-        let path = if url.starts_with("http://") || url.starts_with("https://") {
+        let path = if url.starts_with("http://")
+            || url.starts_with("https://")
+            || nons_music_adapter_sdk::cover::is_host_cover_url(&url)
+        {
             crate::infrastructure::covers::fetch(url.clone(), &backend, &app)
                 .await
                 .inspect_err(|error| {

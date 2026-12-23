@@ -23,11 +23,18 @@ pub struct CoverVariants {
     pub exlarge: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoverReference {
+    pub reference: String,
+}
+
 /// Artwork metadata always uses semantic sizes, including host-owned local paths.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum CoverImage {
     Variants(CoverVariants),
+    Reference(CoverReference),
 }
 impl Default for CoverImage {
     fn default() -> Self {
@@ -67,6 +74,17 @@ impl PartialEq<&str> for CoverImage {
     }
 }
 impl CoverImage {
+    pub fn reference(value: impl Into<String>) -> Self {
+        Self::Reference(CoverReference {
+            reference: value.into(),
+        })
+    }
+    pub fn as_reference(&self) -> Option<&str> {
+        match self {
+            Self::Variants(_) => None,
+            Self::Reference(reference) => Some(&reference.reference),
+        }
+    }
     pub fn url(&self, size: CoverSize) -> &str {
         match self {
             Self::Variants(value) => match size {
@@ -76,9 +94,10 @@ impl CoverImage {
                 CoverSize::Exlarge => &value.exlarge,
                 CoverSize::Original => &value.original,
             },
+            Self::Reference(_) => "",
         }
     }
-    /// Live adapters return either empty artwork or valid URLs for every semantic size.
+    /// Public artwork uses complete URL variants; authenticated artwork is resolved by the host.
     pub fn validate_adapter(&self) -> MusicResult<()> {
         match self {
             Self::Variants(value) => {
@@ -108,8 +127,50 @@ impl CoverImage {
                 }
                 Ok(())
             }
+            Self::Reference(reference) => {
+                if valid_reference(&reference.reference) {
+                    Ok(())
+                } else {
+                    Err(ErrorCode::InvalidData.into())
+                }
+            }
         }
     }
+}
+
+fn valid_reference(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 2048 && !value.chars().any(char::is_control)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CoverRequest {
+    pub reference: String,
+    pub size: CoverSize,
+}
+impl CoverRequest {
+    pub fn validate(&self) -> MusicResult<()> {
+        if valid_reference(&self.reference) {
+            Ok(())
+        } else {
+            Err(ErrorCode::InvalidData.into())
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct CoverResource {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+}
+impl std::fmt::Debug for CoverResource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("CoverResource([redacted])")
+    }
+}
+
+pub fn is_host_cover_url(value: &str) -> bool {
+    value.starts_with("nons-cover://")
 }
 
 #[cfg(test)]
@@ -126,6 +187,11 @@ mod tests {
         .is_err());
         assert!(serde_json::from_str::<CoverImage>(r#""https://cdn.example/old""#).is_err());
         assert!(CoverImage::default().validate_adapter().is_ok());
+        let reference = CoverImage::reference("cover-art-1");
+        assert!(reference.validate_adapter().is_ok());
+        assert_eq!(reference.as_reference(), Some("cover-art-1"));
+        assert_eq!(reference.url(CoverSize::Original), "");
+        assert!(CoverImage::reference(" ").validate_adapter().is_err());
         let local = CoverImage::from("C:/covers/local.png");
         assert_eq!(
             serde_json::to_value(&local).unwrap()["original"],

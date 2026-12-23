@@ -180,6 +180,18 @@ test('list covers still wait for intersection before requesting images', () => {
   assert.equal(h.requests.length, 0)
 })
 
+test('host cover handles use the native resolver without exposing adapter credentials', async () => {
+  const handle = 'nons-cover://subsonic/large/-/YWwtMQ'
+  const h = harness()
+  h.render(handle)
+  assert.equal(h.requests.length, 1)
+  assert.equal(h.requests[0].command, 'runtime_cover')
+  assert.equal(h.requests[0].args.url, handle)
+  h.requests[0].resolve('asset://cache/host.jpg')
+  await settle()
+  assert.match(h.render(handle).source, /^asset:\/\/cache\/host\.jpg/)
+})
+
 test('the actual Cover component shows a placeholder after its cached image and reread fail', async () => {
   const h = harness()
   h.renderCover(cover)

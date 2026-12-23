@@ -173,7 +173,10 @@ impl ThumbarControls {
             self.apply_cover(generation, None);
             return;
         }
-        if !source.starts_with("http://") && !source.starts_with("https://") {
+        if !source.starts_with("http://")
+            && !source.starts_with("https://")
+            && !nons_music_adapter_sdk::cover::is_host_cover_url(&source)
+        {
             self.apply_cover(
                 generation,
                 Some(tauri_plugin_thumbar::Cover::from_path(source)),
