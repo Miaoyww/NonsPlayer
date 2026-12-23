@@ -32,14 +32,12 @@ export function TaskbarSettings() {
         title="任务栏封面"
         description="任务栏悬停缩略图显示当前歌曲封面。"
       >
-        <label className="flex items-center gap-2 text-sm">
-          <Switch
-            checked={state.playbackOptions.taskbarCover}
-            disabled={!isTauri() || saving}
-            onCheckedChange={setTaskbarCover}
-          />
-          显示歌曲封面
-        </label>
+        <Switch
+          aria-label="任务栏封面"
+          checked={state.playbackOptions.taskbarCover}
+          disabled={!isTauri() || saving}
+          onCheckedChange={setTaskbarCover}
+        />
       </SettingsCard>
       {error && <ErrorNotice error={error} />}
     </>

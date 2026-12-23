@@ -130,14 +130,12 @@ export function LocalCachePage() {
           title="显示本地歌曲封面"
           description="显示内嵌封面，关闭可减少图片加载。"
         >
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={showCovers}
-              disabled={busy || !desktop}
-              onCheckedChange={(checked) => void perform(() => setShowCovers(checked))}
-            />
-            显示内嵌封面
-          </label>
+          <Switch
+            aria-label="显示本地歌曲封面"
+            checked={showCovers}
+            disabled={busy || !desktop}
+            onCheckedChange={(checked) => void perform(() => setShowCovers(checked))}
+          />
         </SettingsCard>
         <SettingsCard
           searchId="artist-separators"
@@ -176,19 +174,17 @@ export function LocalCachePage() {
           title="保存歌词缓存"
           description="保存歌词正文，加快加载并支持离线读取。"
         >
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={options?.enabled ?? true}
-              disabled={disabled}
-              onCheckedChange={(checked) => {
-                const enabled = checked
-                void perform(() =>
-                  nativeCall('set_local_cache_options', { options: { ...options, enabled } })
-                )
-              }}
-            />
-            保存歌词缓存
-          </label>
+          <Switch
+            aria-label="保存歌词缓存"
+            checked={options?.enabled ?? true}
+            disabled={disabled}
+            onCheckedChange={(checked) => {
+              const enabled = checked
+              void perform(() =>
+                nativeCall('set_local_cache_options', { options: { ...options, enabled } })
+              )
+            }}
+          />
         </SettingsCard>
         <SettingsCard
           searchId="cache-limit"

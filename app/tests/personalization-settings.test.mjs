@@ -114,6 +114,7 @@ async function harness({ platform = 'Windows', persist = async () => {} } = {}) 
     [...document.querySelectorAll('label')]
       .find((element) => element.textContent.includes(label))
       .querySelector('input')
+  const toggle = (title) => card(title).querySelector('input')
   await React.act(async () =>
     root.render(
       React.createElement(pageExports.PersonalizationPage, {
@@ -125,6 +126,7 @@ async function harness({ platform = 'Windows', persist = async () => {} } = {}) 
   return {
     card,
     input,
+    toggle,
     calls,
     diagnostics,
     async dispose() {
@@ -141,8 +143,8 @@ async function harness({ platform = 'Windows', persist = async () => {} } = {}) 
 test('taskbar cover is opt-in and Windows only', async () => {
   const windows = await harness()
   try {
-    assert.equal(windows.input('显示歌曲封面').checked, false)
-    await React.act(async () => windows.input('显示歌曲封面').click())
+    assert.equal(windows.toggle('任务栏封面').checked, false)
+    await React.act(async () => windows.toggle('任务栏封面').click())
     const [, args] = windows.calls[0]
     assert.equal(args.options.taskbarCover, true)
   } finally {
@@ -167,11 +169,11 @@ test('taskbar cover reports persistence failures and remains disabled until the 
       })
   })
   try {
-    await React.act(async () => app.input('显示歌曲封面').click())
-    assert.equal(app.input('显示歌曲封面').checked, false)
-    assert.equal(app.input('显示歌曲封面').disabled, true)
+    await React.act(async () => app.toggle('任务栏封面').click())
+    assert.equal(app.toggle('任务栏封面').checked, false)
+    assert.equal(app.toggle('任务栏封面').disabled, true)
     await React.act(async () => reject(Error('无法保存任务栏设置')))
-    assert.equal(app.input('显示歌曲封面').disabled, false)
+    assert.equal(app.toggle('任务栏封面').disabled, false)
     assert.match(document.querySelector('[role="alert"]').textContent, /无法保存任务栏设置/)
     assert.equal(app.diagnostics.length, 1)
     assert.equal(

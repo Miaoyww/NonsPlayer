@@ -84,20 +84,18 @@ export function SongCacheSettings() {
         title="缓存在线歌曲"
         description="播放 20 秒后保存当前歌曲，并提前缓存下一首；再次播放时优先读取本地缓存，最多同时缓存两首。"
       >
-        <label className="flex items-center gap-2 text-sm">
-          <Switch
-            checked={options?.enabled ?? true}
-            disabled={disabled}
-            onCheckedChange={(checked) => {
-              void perform(() =>
-                nativeCall('set_song_cache_options', {
-                  options: { ...options, enabled: checked }
-                })
-              )
-            }}
-          />
-          缓存在线歌曲
-        </label>
+        <Switch
+          aria-label="缓存在线歌曲"
+          checked={options?.enabled ?? true}
+          disabled={disabled}
+          onCheckedChange={(checked) => {
+            void perform(() =>
+              nativeCall('set_song_cache_options', {
+                options: { ...options, enabled: checked }
+              })
+            )
+          }}
+        />
       </SettingsCard>
       <SettingsCard
         searchId="song-cache-limit"

@@ -76,14 +76,12 @@ export function PlaybackPage() {
           title="自动播放"
           description="进入 Nons 后自动播放当前音乐。"
         >
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={state.playbackOptions.autoplay}
-              disabled={!isTauri() || savingOptions}
-              onCheckedChange={(checked) => updatePlaybackOptions({ autoplay: checked })}
-            />
-            启动后自动播放
-          </label>
+          <Switch
+            aria-label="自动播放"
+            checked={state.playbackOptions.autoplay}
+            disabled={!isTauri() || savingOptions}
+            onCheckedChange={(checked) => updatePlaybackOptions({ autoplay: checked })}
+          />
         </SettingsCard>
         <SettingsCard
           searchId="quality-preference"

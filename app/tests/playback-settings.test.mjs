@@ -253,8 +253,8 @@ test('playback settings group controls, song actions and output devices', async 
 test('startup autoplay is opt-in and saved with playback options', async () => {
   const app = await harness()
   try {
-    assert.equal(app.input('启动后自动播放').checked, false)
-    await React.act(async () => app.input('启动后自动播放').click())
+    assert.equal(app.toggle('自动播放').checked, false)
+    await React.act(async () => app.toggle('自动播放').click())
     const [, args] = app.calls.find(([command]) => command === 'set_playback_options')
     assert.equal(args.options.autoplay, true)
   } finally {

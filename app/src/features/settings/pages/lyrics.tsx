@@ -310,28 +310,24 @@ export function LyricsPage() {
           title="AMLL DB"
           description="优先获取 TTML 逐字歌词，失败时尝试下一来源。"
         >
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={sources.amll}
-              disabled={!ready || busy}
-              onCheckedChange={(checked) => void setSources({ ...sources, amll: checked })}
-            />
-            从 AMLL DB 获取歌词
-          </label>
+          <Switch
+            aria-label="AMLL DB"
+            checked={sources.amll}
+            disabled={!ready || busy}
+            onCheckedChange={(checked) => void setSources({ ...sources, amll: checked })}
+          />
         </SettingsCard>
         <SettingsCard
           searchId="lyrics-qq"
           title="QQ 音乐"
           description="匹配歌曲信息，未命中时使用网易云音乐。"
         >
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={sources.qq}
-              disabled={!ready || busy}
-              onCheckedChange={(checked) => void setSources({ ...sources, qq: checked })}
-            />
-            从 QQ 音乐获取歌词
-          </label>
+          <Switch
+            aria-label="QQ 音乐"
+            checked={sources.qq}
+            disabled={!ready || busy}
+            onCheckedChange={(checked) => void setSources({ ...sources, qq: checked })}
+          />
         </SettingsCard>
         {error && <ErrorNotice error={error} />}
       </section>

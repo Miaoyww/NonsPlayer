@@ -275,14 +275,12 @@ export function DownloadPage() {
           title="保存在线 MV"
           description="保存后优先使用本地文件"
         >
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={mvSettings?.enabled ?? !isAndroid()}
-              disabled={busy || !isTauri() || !mvSettings}
-              onCheckedChange={(checked) => void updateMvSaving(checked)}
-            />
-            保存在线 MV
-          </label>
+          <Switch
+            aria-label="保存在线 MV"
+            checked={mvSettings?.enabled ?? !isAndroid()}
+            disabled={busy || !isTauri() || !mvSettings}
+            onCheckedChange={(checked) => void updateMvSaving(checked)}
+          />
         </SettingsCard>
         <SettingsCard
           searchId="mv-save-directory"
