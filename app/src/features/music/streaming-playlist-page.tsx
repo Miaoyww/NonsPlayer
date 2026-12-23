@@ -4,7 +4,7 @@ import { reportCaughtError } from '@/lib/diagnostics'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { PlaylistCollectionHeader } from '@/features/library/playlist/playlist-collection-header'
+import { CollectionHeader } from '@/features/library/collection/collection-header'
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
 import { PlaylistTrackList } from '@/features/library/playlist/playlist-track-list'
 import { usePlaylistLocate } from '@/features/library/playlist/use-playlist-locate'
@@ -321,7 +321,7 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
       searchable={!selection.active}
       locate={locate}
       header={
-        <PlaylistCollectionHeader
+        <CollectionHeader
           collection={detail}
           description={description}
           actions={

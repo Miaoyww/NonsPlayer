@@ -2,7 +2,7 @@ import { presentationKey } from '@/lib/runtime-cache'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { TrackListSkeleton } from '@/components/music/loading'
-import { PlaylistCollectionHeader } from '@/features/library/playlist/playlist-collection-header'
+import { CollectionHeader } from '@/features/library/collection/collection-header'
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
 import { PlaylistTrackList } from '@/features/library/playlist/playlist-track-list'
 import { usePlaylistLocate } from '@/features/library/playlist/use-playlist-locate'
@@ -136,7 +136,7 @@ export default function LocalPlaylistPage({
         searchable={!selection.active}
         locate={locate}
         header={
-          <PlaylistCollectionHeader
+          <CollectionHeader
             collection={collection}
             total={collection.trackCount}
             busy={playing}

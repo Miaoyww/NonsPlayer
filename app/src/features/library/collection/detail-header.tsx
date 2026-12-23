@@ -1,12 +1,10 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from 'react'
 
 export function DetailHeader({
   children,
-  className = ''
-}: {
-  children: ReactNode
-  className?: string
-}) {
+  className = '',
+  ...rest
+}: HTMLAttributes<HTMLElement> & { children: ReactNode }) {
   const header = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const element = header.current
@@ -27,7 +25,7 @@ export function DetailHeader({
     }
   }, [])
   return (
-    <header ref={header} className={`library-detail-header ${className}`}>
+    <header ref={header} className={`library-detail-header ${className}`} {...rest}>
       {children}
     </header>
   )

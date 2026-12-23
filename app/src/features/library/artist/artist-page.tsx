@@ -7,6 +7,8 @@ import { collectionReference } from '@/features/music/references'
 import { musicCollection } from '@/features/music/entities'
 import { DetailHeader } from '@/features/library/collection/detail-header'
 import { DetailDescription } from '@/features/library/collection/detail-description'
+import { MobileArtistHeader } from '@/features/library/artist/mobile-artist-header'
+import { useMediaQuery } from '@/lib/use-media-query'
 import { MusicPage } from '@/components/music/music-page'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
@@ -45,6 +47,7 @@ export default function ArtistPage({
   onNotice: (message: string) => void
 }) {
   const { navigate } = useMusicNavigation()
+  const mobile = useMediaQuery('(max-width: 700px)')
   const [tab, setTab] = useState<'songs' | 'albums'>('songs')
   const [refresh, setRefresh] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -105,6 +108,18 @@ export default function ArtistPage({
     }
   }
   const openAlbum = (item: MusicCollection) => navigate('album', '', item)
+  function playSongs() {
+    void nativeCall('play_queue', {
+      keys: songs.items.map((track) => track.key),
+      index: collectionStartIndex(songs.items.length)
+    }).catch(onError)
+  }
+  const batchMenu = tab === 'songs' && (
+    <BatchMenuButton
+      batch={selection.active}
+      onBatch={() => (selection.active ? selection.exit() : selection.enter())}
+    />
+  )
   function tabKey(event: KeyboardEvent, index: number) {
     const next =
       event.key === 'Home'
@@ -121,37 +136,38 @@ export default function ArtistPage({
   }
   return (
     <MusicPage className="artist-page" aria-label="歌手详情">
-      <DetailHeader>
-        <Cover size="large" cover={artist.cover} className="library-detail-cover rounded-full" />
-        <div className="library-detail-info">
-          <h1 className="library-detail-title">{artist.name}</h1>
-          <div className="library-detail-meta">
-            <p className="mt-1 text-xs text-muted-foreground">
-              {artist.trackCount} 首歌曲
-              {detail?.albumCount != null && ` · ${detail.albumCount} 张专辑`}
-            </p>
+      {mobile ? (
+        <MobileArtistHeader
+          artist={artist}
+          albumCount={detail?.albumCount}
+          description={detail?.description}
+          disabled={playing || !songs.items.length || !isTauri()}
+          onPlay={playSongs}
+          actions={batchMenu}
+        />
+      ) : (
+        <DetailHeader>
+          <Cover size="large" cover={artist.cover} className="library-detail-cover rounded-full" />
+          <div className="library-detail-info">
+            <h1 className="library-detail-title">{artist.name}</h1>
+            <div className="library-detail-meta">
+              <p className="mt-1 text-xs text-muted-foreground">
+                {artist.trackCount} 首歌曲
+                {detail?.albumCount != null && ` · ${detail.albumCount} 张专辑`}
+              </p>
+            </div>
+            <DetailDescription description={detail?.description} />
+            <div className="library-detail-actions">
+              <PlayButton
+                className="library-detail-play"
+                disabled={playing || !songs.items.length || !isTauri()}
+                onClick={playSongs}
+              ></PlayButton>
+              {batchMenu}
+            </div>
           </div>
-          <DetailDescription description={detail?.description} />
-          <div className="library-detail-actions">
-            <PlayButton
-              className="library-detail-play"
-              disabled={playing || !songs.items.length || !isTauri()}
-              onClick={() => {
-                void nativeCall('play_queue', {
-                  keys: songs.items.map((track) => track.key),
-                  index: collectionStartIndex(songs.items.length)
-                }).catch(onError)
-              }}
-            ></PlayButton>
-            {tab === 'songs' && (
-              <BatchMenuButton
-                batch={selection.active}
-                onBatch={() => (selection.active ? selection.exit() : selection.enter())}
-              />
-            )}
-          </div>
-        </div>
-      </DetailHeader>
+        </DetailHeader>
+      )}
       {busy && <TextSkeleton />}
       {error && (
         <div className="mb-5 flex items-center gap-3 text-sm text-destructive">

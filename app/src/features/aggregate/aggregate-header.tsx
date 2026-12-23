@@ -32,7 +32,7 @@ export function AggregateHeader({
         collection={{ ...aggregateCollection(playlist), subtitle: '' }}
         kindLabel="聚合歌单"
         total={playlist.trackCount}
-        metadata={
+        status={
           playlist.link && (
             <span role="status">
               {sync.progress?.running

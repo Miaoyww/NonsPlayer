@@ -6,10 +6,12 @@ import type { MusicCollection } from '@/features/workspace/music-navigation'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
 import { ArtistLinks } from '@/components/music/music-links'
+import { useMediaQuery } from '@/lib/use-media-query'
 import { CollectionKind } from './collection-kind'
 import { CollectionSearch } from './collection-content'
+import { MobileCollectionHeader } from './mobile-collection-header'
 
-interface Props {
+export interface CollectionHeaderProps {
   collection: MusicCollection
   description?: string | null
   total: number
@@ -20,10 +22,11 @@ interface Props {
   kindLabel?: string
   credits?: ReactNode
   metadata?: ReactNode
+  status?: ReactNode
   onPlay: () => void
 }
 
-export function CollectionHeader({
+function DesktopCollectionHeader({
   collection,
   description,
   total,
@@ -34,8 +37,9 @@ export function CollectionHeader({
   actions,
   kindLabel,
   credits,
-  metadata
-}: Props) {
+  metadata,
+  status
+}: CollectionHeaderProps) {
   const author =
     credits ??
     (collection.kind === 'album' && (collection.artists?.length || collection.subtitle) ? (
@@ -62,6 +66,7 @@ export function CollectionHeader({
             {total} 首{collection.kind === 'artist' ? '热门歌曲' : ''}
           </span>
           {metadata}
+          {status}
         </div>
         <DetailDescription description={description} />
         <div className="library-detail-actions flex flex-wrap items-center gap-2">
@@ -80,4 +85,9 @@ export function CollectionHeader({
       </div>
     </DetailHeader>
   )
+}
+
+export function CollectionHeader(props: CollectionHeaderProps) {
+  const mobile = useMediaQuery('(max-width: 700px)')
+  return mobile ? <MobileCollectionHeader {...props} /> : <DesktopCollectionHeader {...props} />
 }
