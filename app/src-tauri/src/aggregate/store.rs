@@ -1,11 +1,11 @@
 use crate::music::{account::AccountRef, identity::EntityRef};
 use crate::{
     model::{AppResult, Track, TrackSource},
-    storage::{now_seconds, Store},
+    storage::{now_millis, now_seconds, Store},
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) const MAX_TRACKS: usize = 10000;
 pub(crate) fn queue(store: &Store, id: &str) -> AppResult<(Vec<Track>, u32)> {
@@ -32,7 +32,23 @@ pub(crate) fn queue(store: &Store, id: &str) -> AppResult<(Vec<Track>, u32)> {
 }
 pub(crate) fn initialize(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("CREATE INDEX IF NOT EXISTS aggregate_member_order ON local_playlist_tracks(playlist_id,position);
-        CREATE TABLE IF NOT EXISTS aggregate_links(playlist_id INTEGER PRIMARY KEY, source TEXT NOT NULL, account TEXT NOT NULL, entity TEXT NOT NULL, reference TEXT NOT NULL, last_success INTEGER NOT NULL DEFAULT 0, last_attempt INTEGER NOT NULL DEFAULT 0, error TEXT, UNIQUE(source,account,entity));")
+        CREATE TABLE IF NOT EXISTS aggregate_links(playlist_id INTEGER PRIMARY KEY, source TEXT NOT NULL, account TEXT NOT NULL, entity TEXT NOT NULL, reference TEXT NOT NULL, last_success INTEGER NOT NULL DEFAULT 0, last_attempt INTEGER NOT NULL DEFAULT 0, error TEXT, UNIQUE(source,account,entity));")?;
+    let format: Option<String> = db
+        .query_row(
+            "SELECT value FROM settings WHERE key='aggregateSyncSnapshotFormat'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if format.as_deref() != Some("2") {
+        db.execute_batch(
+            "INSERT INTO settings(key,value) VALUES('aggregateSyncSnapshotFormat','2')
+               ON CONFLICT(key) DO UPDATE SET value=excluded.value;
+             UPDATE account_sync_state SET playlists_modified_at=MAX(playlists_modified_at,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER))
+               WHERE id=1 AND EXISTS(SELECT 1 FROM aggregate_links);",
+        )?;
+    }
+    Ok(())
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -86,8 +102,14 @@ pub(crate) struct SyncPlaylist {
     pub id: String,
     pub name: String,
     pub tracks: Vec<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link: Option<Link>,
+    #[serde(default, deserialize_with = "deserialize_sync_link")]
+    pub link: Option<Option<Link>>,
+}
+fn deserialize_sync_link<'de, D>(deserializer: D) -> Result<Option<Option<Link>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<Link>::deserialize(deserializer).map(Some)
 }
 #[derive(Deserialize)]
 #[serde(
@@ -668,7 +690,7 @@ pub(crate) fn sync_snapshot(store: &Store) -> AppResult<(i64, Vec<SyncPlaylist>)
             id: sync_id,
             name,
             tracks: values,
-            link: linked(&db, &local_id)?,
+            link: Some(linked(&db, &local_id)?),
         });
     }
     Ok((modified_at, playlists))
@@ -682,6 +704,7 @@ pub(crate) fn apply_sync_snapshot(
     let mut db = store.0.lock().map_err(|_| "曲库锁不可用")?;
     let tx = db.transaction().map_err(|e| e.to_string())?;
     let mut retained = HashSet::new();
+    let mut needs_upload = false;
     for playlist in playlists {
         if playlist.tracks.len() > MAX_TRACKS {
             return Err("云歌单超过 10000 首，未应用同步".into());
@@ -713,39 +736,66 @@ pub(crate) fn apply_sync_snapshot(
             .map_err(|e| e.to_string())?;
             tx.last_insert_rowid().to_string()
         };
+        let legacy_remote = if playlist.link.is_none() {
+            tx.prepare("SELECT key,remote FROM local_playlist_tracks WHERE playlist_id=?1")
+                .map_err(|e| e.to_string())?
+                .query_map([&local_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+                })
+                .map_err(|e| e.to_string())?
+                .collect::<Result<HashMap<String, bool>, _>>()
+                .map_err(|e| e.to_string())?
+        } else {
+            HashMap::new()
+        };
         tx.execute(
             "DELETE FROM local_playlist_tracks WHERE playlist_id=?1",
             [&local_id],
         )
         .map_err(|e| e.to_string())?;
-        tx.execute(
-            "DELETE FROM aggregate_links WHERE playlist_id=?1",
-            [&local_id],
-        )
-        .map_err(|e| e.to_string())?;
-        if let Some(link) = &playlist.link {
-            tx.execute(
-                "INSERT OR REPLACE INTO aggregate_links(playlist_id,source,account,entity,reference,last_success,last_attempt,error) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![
-                    local_id,
-                    link.reference.source.as_str(),
-                    link.account.id.as_str(),
-                    link.reference.id.as_str(),
-                    serde_json::to_string(&link.reference).map_err(|e| e.to_string())?,
-                    link.last_success,
-                    link.last_attempt,
-                    link.error
-                ],
-            )
-            .map_err(|e| e.to_string())?;
+        match &playlist.link {
+            Some(link) => {
+                tx.execute(
+                    "DELETE FROM aggregate_links WHERE playlist_id=?1",
+                    [&local_id],
+                )
+                .map_err(|e| e.to_string())?;
+                if let Some(link) = link {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO aggregate_links(playlist_id,source,account,entity,reference,last_success,last_attempt,error) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                        params![
+                            local_id,
+                            link.reference.source.as_str(),
+                            link.account.id.as_str(),
+                            link.reference.id.as_str(),
+                            serde_json::to_string(&link.reference).map_err(|e| e.to_string())?,
+                            link.last_success,
+                            link.last_attempt,
+                            link.error
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+            None => {
+                if linked(&tx, &local_id)?.is_some() {
+                    needs_upload = true;
+                }
+            }
         }
         let mut position = 0_i64;
         for value in &playlist.tracks {
             let track: Track = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-            let remote = value
-                .get("remote")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
+            let remote = match value.get("remote").and_then(serde_json::Value::as_bool) {
+                Some(remote) => remote,
+                None => {
+                    let remote = legacy_remote.get(&track.key).copied().unwrap_or(false);
+                    if remote {
+                        needs_upload = true;
+                    }
+                    remote
+                }
+            };
             let stored_value = match &track.source {
                 TrackSource::Local { .. } => {
                     let Some(existing) = tx
@@ -805,5 +855,12 @@ pub(crate) fn apply_sync_snapshot(
         [updated_at],
     )
     .map_err(|e| e.to_string())?;
+    if needs_upload {
+        tx.execute(
+            "UPDATE account_sync_state SET playlists_modified_at=MAX(playlists_modified_at,?1) WHERE id=1",
+            [now_millis()],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     tx.commit().map_err(|e| e.to_string())
 }

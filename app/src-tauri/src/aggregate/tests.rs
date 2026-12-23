@@ -123,7 +123,13 @@ fn cloud_sync_preserves_source_link_and_remote_members() {
 
     let (_, snapshot) = sync_snapshot(&first).unwrap();
     assert_eq!(
-        snapshot[0].link.as_ref().unwrap().reference,
+        snapshot[0]
+            .link
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .reference,
         link().reference
     );
     let remote_of = |key: &str| {
@@ -166,6 +172,151 @@ fn cloud_sync_preserves_source_link_and_remote_members() {
             .unwrap()
             .remote
     );
+}
+
+#[test]
+fn cloud_sync_backfills_missing_link_and_remote_from_local_state() {
+    let first_dir = TestDir::new();
+    let first = Store::open(&first_dir.0.join("first.sqlite")).unwrap();
+    let derived = song(1);
+    let TrackSource::Online {
+        track: mut identity,
+    } = song(2).source
+    else {
+        unreachable!()
+    };
+    identity.reference.source = "qqmusic".to_owned().try_into().unwrap();
+    let manual = Track::from_music(*identity).unwrap();
+    first
+        .save_tracks(&[derived.clone(), manual.clone()])
+        .unwrap();
+    let id = apply(&first, None, &link(), "派生", &[derived.clone()]).unwrap();
+    write(
+        &first,
+        &Write::Add {
+            id,
+            keys: vec![manual.key.clone()],
+        },
+    )
+    .unwrap();
+    let (_, snapshot) = sync_snapshot(&first).unwrap();
+
+    let second_dir = TestDir::new();
+    let second = Store::open(&second_dir.0.join("second.sqlite")).unwrap();
+    apply_sync_snapshot(&second, 123456, &snapshot).unwrap();
+    let restored = playlists(&second).unwrap();
+    let restored_id = restored[0].id.clone();
+
+    let mut legacy_value = serde_json::to_value(&snapshot[0]).unwrap();
+    legacy_value.as_object_mut().unwrap().remove("link");
+    for value in legacy_value["tracks"].as_array_mut().unwrap() {
+        value.as_object_mut().unwrap().remove("remote");
+    }
+    let legacy: SyncPlaylist = serde_json::from_value(legacy_value).unwrap();
+    assert!(legacy.link.is_none());
+    apply_sync_snapshot(&second, 222222, std::slice::from_ref(&legacy)).unwrap();
+    assert_eq!(
+        playlist(&second, &restored_id)
+            .unwrap()
+            .link
+            .unwrap()
+            .reference,
+        link().reference
+    );
+    let members = tracks(&second, &restored_id, 0, false).unwrap().items;
+    assert!(
+        members
+            .iter()
+            .find(|member| member.track.key == derived.key)
+            .unwrap()
+            .remote
+    );
+    assert!(
+        !members
+            .iter()
+            .find(|member| member.track.key == manual.key)
+            .unwrap()
+            .remote
+    );
+    let state: (i64, i64) = second
+        .0
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT playlists_modified_at,synced_playlists_at FROM account_sync_state WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(state.0 > state.1);
+
+    let mut detached_value = serde_json::to_value(&snapshot[0]).unwrap();
+    detached_value["link"] = serde_json::Value::Null;
+    let detached: SyncPlaylist = serde_json::from_value(detached_value).unwrap();
+    assert!(matches!(detached.link, Some(None)));
+    apply_sync_snapshot(&second, 333333, std::slice::from_ref(&detached)).unwrap();
+    assert!(playlist(&second, &restored_id).unwrap().link.is_none());
+    assert!(serde_json::to_value(&detached)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("link")
+        .is_some_and(serde_json::Value::is_null));
+}
+
+#[test]
+fn upgrade_marks_linked_playlists_for_snapshot_backfill_once() {
+    let dir = TestDir::new();
+    let path = dir.0.join("upgrade.sqlite");
+    let store = Store::open(&path).unwrap();
+    apply(&store, None, &link(), "派生", &[song(1)]).unwrap();
+    {
+        let db = store.0.lock().unwrap();
+        db.execute(
+            "DELETE FROM settings WHERE key='aggregateSyncSnapshotFormat'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE account_sync_state SET playlists_modified_at=1000,synced_playlists_at=1000 WHERE id=1",
+            [],
+        )
+        .unwrap();
+    }
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    let (modified, synced): (i64, i64) = store
+        .0
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT playlists_modified_at,synced_playlists_at FROM account_sync_state WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(modified > synced);
+    {
+        let db = store.0.lock().unwrap();
+        db.execute(
+            "UPDATE account_sync_state SET playlists_modified_at=2000,synced_playlists_at=2000 WHERE id=1",
+            [],
+        )
+        .unwrap();
+    }
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    let (modified, synced): (i64, i64) = store
+        .0
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT playlists_modified_at,synced_playlists_at FROM account_sync_state WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((modified, synced), (2000, 2000));
 }
 
 #[test]
