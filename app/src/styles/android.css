@@ -53,6 +53,10 @@
   /* Kill the 300ms double-tap-to-zoom wait without disabling ordinary single taps. */
   touch-action: manipulation;
 }
+/* Let the playback song info claim horizontal swipes while vertical panning stays native. */
+:root[data-platform='android'] .mobile-playback-track {
+  touch-action: pan-y;
+}
 /* Keep the native scroll chain inside the app instead of bouncing the page behind it. */
 :root[data-platform='android'] :is(#music-content, .music-library) {
   overscroll-behavior-y: contain;
