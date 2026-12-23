@@ -110,28 +110,23 @@ export function AdapterSettingsPage({
       {!snapshot && !error && <TextSkeleton />}
       {snapshot && (
         <div className="space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <div>
+          {!embedded && (
+            <div className="flex items-center justify-between gap-3">
               <h3 className="text-sm font-semibold">适配器设置</h3>
-              {embedded && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  修改后自动保存，仅包含非敏感偏好。
-                </p>
-              )}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  void change({ reset: definition.fields.map((field) => field.key) })
+                    .then(() => setResetEpoch((value) => value + 1))
+                    .catch(() => {})
+                }}
+              >
+                全部恢复默认
+              </Button>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                void change({ reset: definition.fields.map((field) => field.key) })
-                  .then(() => setResetEpoch((value) => value + 1))
-                  .catch(() => {})
-              }}
-            >
-              全部恢复默认
-            </Button>
-          </div>
+          )}
           {groups.map((group) => (
             <div key={group} className="flex flex-col gap-4">
               {group && <h3 className="text-sm font-semibold">{group}</h3>}
