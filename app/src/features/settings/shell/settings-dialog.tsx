@@ -28,12 +28,12 @@ import { nativeCall } from '@/lib/player'
 import { isDesktop } from '@/lib/platform'
 import { SettingsHome } from './settings-home'
 import {
-  getLastHandledSettingsSheetRequest,
   recordHandledSettingsSheetRequest,
   resetSettingsDrawer,
   settingsDrawerChannel,
   useSettingsSheetRequest,
-  useSettingsSheetDismiss
+  useSettingsSheetDismiss,
+  isSettingsDrawerDragging
 } from './settings-sheet-state'
 import { SettingsSearch } from './settings-search'
 import { SettingsSearchDestination, type SettingsSearchTarget } from './settings-search-destination'
@@ -41,22 +41,20 @@ import { DrawerSurface, useMotionPolicy } from '@/motion'
 
 export function SettingsDialog({
   onOpenPage,
-  trigger
+  trigger,
+  openEnabled = true
 }: {
   onOpenPage?: (section?: string) => void
   trigger?: ReactElement
+  /** Disable edge-swipe open requests (Android player mode or a non-primary page). */
+  openEnabled?: boolean
 } = {}) {
   const openPage = useRef(onOpenPage)
   openPage.current = onOpenPage
+  const openEnabledRef = useRef(openEnabled)
+  openEnabledRef.current = openEnabled
   const sheetRequest = useSettingsSheetRequest()
-  const initialOpen =
-    Boolean(onOpenPage) &&
-    sheetRequest > 0 &&
-    sheetRequest > (getLastHandledSettingsSheetRequest?.() ?? sheetRequest)
-  const [open, setOpen] = useState(initialOpen)
-  if (initialOpen) {
-    recordHandledSettingsSheetRequest?.(sheetRequest)
-  }
+  const [open, setOpen] = useState(false)
   const [pluginId, setPluginId] = useState<string>()
   const [searchTarget, setSearchTarget] = useState<SettingsSearchTarget>()
   const searchRequest = useRef(0)
@@ -129,9 +127,7 @@ export function SettingsDialog({
   // gesture does not have to thread a callback through the header. The request is a
   // monotonic counter, so closing the sheet (by swipe, X, or back) never leaves the
   // store stuck open and every new right-swipe is a fresh request.
-  const handledRequest = useRef(
-    initialOpen ? sheetRequest : (getLastHandledSettingsSheetRequest?.() ?? sheetRequest)
-  )
+  const handledRequest = useRef(sheetRequest)
   useEffect(() => {
     // Only a NEW request from the swipe may open the sheet. `onOpenPage` is an inline
     // arrow and changes identity on every render, so leaving it in the dependency list
@@ -141,8 +137,12 @@ export function SettingsDialog({
     if (sheetRequest === handledRequest.current) return
     handledRequest.current = sheetRequest
     recordHandledSettingsSheetRequest?.(sheetRequest)
+    if (!openEnabledRef.current) return
     setOpen(true)
   }, [sheetRequest])
+  useEffect(() => {
+    if (!openEnabled) setOpen(false)
+  }, [openEnabled])
   const sheetDismiss = typeof useSettingsSheetDismiss === 'function' ? useSettingsSheetDismiss() : 0
   const handledDismiss = useRef(sheetDismiss)
   useEffect(() => {
@@ -188,6 +188,7 @@ export function SettingsDialog({
           id="settings-drawer"
           open={open}
           channel={settingsDrawerChannel}
+          dragging={isSettingsDrawerDragging()}
           linkedSelector=".app-shell"
           disableBackdrop
           portal

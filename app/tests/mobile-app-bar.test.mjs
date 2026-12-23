@@ -57,3 +57,19 @@ test('settings selection navigates into the requested section', () => {
     .props.onOpenPage('playback')
   assert.deepEqual(navigations, [['settings', 'playback']])
 })
+
+test('the Android settings drawer stays mounted on subpages and in player mode', () => {
+  const subpage = harness({ primaryPage: false })
+  const subpageDialog = flatten(subpage.exports.AndroidTitlebar({ playerMode: false })).find(
+    (node) => node.type === 'SettingsDialog'
+  )
+  assert.ok(subpageDialog, 'a subpage must not unmount the settings drawer mid-exit')
+  assert.equal(subpageDialog.props.openEnabled, false, 'subpages must disable edge-swipe opening')
+
+  const player = harness({ playerMode: true })
+  const playerDialog = flatten(player.exports.AndroidTitlebar({ playerMode: true })).find(
+    (node) => node.type === 'SettingsDialog'
+  )
+  assert.ok(playerDialog, 'player mode must keep the same drawer instance mounted')
+  assert.equal(playerDialog.props.openEnabled, false, 'player mode must disable edge-swipe opening')
+})

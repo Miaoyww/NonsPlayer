@@ -36,7 +36,33 @@ test('the open effect only depends on the request counter, not the inline callba
   assert.ok(effectStart > 0 && effectEnd > effectStart, 'must find the request effect')
   const effect = source.slice(effectStart, effectEnd)
   assert.match(effect, /}, \[sheetRequest\]\)/, 'onOpenPage must not be in the dependency list')
+  assert.match(
+    effect,
+    /recordHandledSettingsSheetRequest\?\.\(sheetRequest\)/,
+    'the handled request must only be committed from the effect'
+  )
   assert.doesNotMatch(effect, /if \(!onOpenPage \|\| sheetRequest === 0\) return/)
+})
+
+test('SettingsDialog no longer writes external state during render or compensates for remounts', () => {
+  assert.doesNotMatch(
+    source,
+    /\binitialOpen\b/,
+    'remount compensation must be gone from render state'
+  )
+  assert.doesNotMatch(
+    source,
+    /getLastHandledSettingsSheetRequest/,
+    'the always-mounted Android dialog must not read the remount-only pending marker'
+  )
+  const functionStart = source.indexOf('export function SettingsDialog')
+  const firstEffect = source.indexOf('useEffect(', functionStart)
+  assert.ok(functionStart > 0 && firstEffect > functionStart)
+  assert.doesNotMatch(
+    source.slice(functionStart, firstEffect),
+    /recordHandledSettingsSheetRequest/,
+    'render must be pure with respect to the settings sheet store'
+  )
 })
 
 test('a monotonic request counter stays non-zero after the first swipe', () => {

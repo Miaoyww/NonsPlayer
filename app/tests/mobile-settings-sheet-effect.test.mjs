@@ -35,7 +35,7 @@ async function mount() {
   globalThis.document = dom.window.document
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-  const store = { request: 0, listeners: new Set() }
+  const store = { request: 0, listeners: new Set(), recorded: [] }
   const sheetOpens = []
   let lastOnOpenChange = () => {}
 
@@ -74,7 +74,9 @@ async function mount() {
           () => 0
         ),
       useSettingsSheetDismiss: () => 0,
-      resetSettingsDrawer() {}
+      resetSettingsDrawer() {},
+      isSettingsDrawerDragging: () => false,
+      recordHandledSettingsSheetRequest: (id) => store.recorded.push(id)
     },
     '@/motion': {
       DrawerSurface: (props) => {
@@ -99,12 +101,13 @@ async function mount() {
   const root = createRoot(dom.window.document.getElementById('root'))
   const trigger = React.createElement('button', { 'aria-label': 'settings' })
   // A FRESH inline arrow each time, exactly like AndroidTitlebar's render.
-  const render = async () =>
+  const render = async (extraProps = {}) =>
     React.act(async () =>
       root.render(
         React.createElement(exports.SettingsDialog, {
           onOpenPage: () => {},
-          trigger
+          trigger,
+          ...extraProps
         })
       )
     )
@@ -125,6 +128,7 @@ async function mount() {
     request,
     userClose,
     isOpen: () => sheetOpens.at(-1),
+    recorded: store.recorded,
     cleanup: async () => React.act(async () => root.unmount())
   }
 }
@@ -165,6 +169,42 @@ test('a second genuine request still opens the sheet after a close', async () =>
 
     await app.request()
     assert.equal(app.isOpen(), true, 'a new request must still work after closing')
+  } finally {
+    await app.cleanup()
+  }
+})
+
+test('edge-swipe requests are ignored while the Android shell disables the drawer', async () => {
+  const app = await mount()
+  try {
+    await app.render({ openEnabled: false })
+    await app.request()
+    assert.equal(app.isOpen(), false, 'a disabled shell must not open the settings drawer')
+    assert.deepEqual(app.recorded, [1], 'the ignored request must still be marked handled')
+
+    await app.render({ openEnabled: true })
+    assert.equal(
+      app.isOpen(),
+      false,
+      're-entering a primary page without a fresh request must not pop the drawer open'
+    )
+
+    await app.request()
+    assert.equal(app.isOpen(), true, 'a fresh request after re-enabling must open the drawer')
+  } finally {
+    await app.cleanup()
+  }
+})
+
+test('disabling the drawer while it is open closes it without remounting the component', async () => {
+  const app = await mount()
+  try {
+    await app.render()
+    await app.request()
+    assert.equal(app.isOpen(), true)
+
+    await app.render({ openEnabled: false })
+    assert.equal(app.isOpen(), false, 'player mode or a subpage must dismiss an open drawer')
   } finally {
     await app.cleanup()
   }
