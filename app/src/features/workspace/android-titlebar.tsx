@@ -14,7 +14,6 @@ export function AndroidTitlebar({ playerMode = false }: { playerMode?: boolean }
       {!playerMode && primaryPage && (
         <SettingsDialog
           onOpenPage={(section = '') => navigate('settings', section)}
-          onOpenAccounts={() => navigate('accounts')}
           trigger={<span hidden aria-hidden="true" />}
         />
       )}

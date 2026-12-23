@@ -33,8 +33,7 @@ import {
   resetSettingsDrawer,
   settingsDrawerChannel,
   useSettingsSheetRequest,
-  useSettingsSheetDismiss,
-  markOpenedFromDrawer
+  useSettingsSheetDismiss
 } from './settings-sheet-state'
 import { SettingsSearch } from './settings-search'
 import { SettingsSearchDestination, type SettingsSearchTarget } from './settings-search-destination'
@@ -42,11 +41,9 @@ import { DrawerSurface, useMotionPolicy } from '@/motion'
 
 export function SettingsDialog({
   onOpenPage,
-  onOpenAccounts,
   trigger
 }: {
   onOpenPage?: (section?: string) => void
-  onOpenAccounts?: () => void
   trigger?: ReactElement
 } = {}) {
   const openPage = useRef(onOpenPage)
@@ -214,11 +211,9 @@ export function SettingsDialog({
             </Button>
           </div>
           <SettingsHome
-            onSelect={(view, query) => {
-              markOpenedFromDrawer()
+            onSelect={(query) => {
               setOpen(false)
-              if (view === 'accounts') onOpenAccounts?.()
-              else onOpenPage(query)
+              onOpenPage(query)
             }}
           />
         </DrawerSurface>

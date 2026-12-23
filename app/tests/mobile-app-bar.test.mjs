@@ -56,8 +56,4 @@ test('settings selection navigates into the requested section', () => {
     .find((node) => node.type === 'SettingsDialog')
     .props.onOpenPage('playback')
   assert.deepEqual(navigations, [['settings', 'playback']])
-  flatten(tree)
-    .find((node) => node.type === 'SettingsDialog')
-    .props.onOpenAccounts()
-  assert.deepEqual(navigations.at(-1), ['accounts', undefined])
 })

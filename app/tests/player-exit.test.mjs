@@ -179,8 +179,6 @@ function harness(initialMode = 'collapsible', storage) {
     '@/features/settings/shell/settings-sections': { settingsSections: [] },
     '@/features/settings/shell/settings-sheet-state': {
       requestSettingsSheet() {},
-      isOpenedFromDrawer: () => false,
-      clearOpenedFromDrawer() {},
       hasPendingSettingsSheetRequest: () => false
     },
     '@/lib/platform': { isAndroid: () => false },

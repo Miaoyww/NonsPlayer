@@ -49,8 +49,6 @@ import { TabPager } from '@/features/mobile/tab-pager'
 import { TabRootSlot } from '@/features/mobile/tab-root-slot'
 import {
   requestSettingsSheet,
-  isOpenedFromDrawer,
-  clearOpenedFromDrawer,
   hasPendingSettingsSheetRequest
 } from '@/features/settings/shell/settings-sheet-state'
 import { mobileTabOrder, swipeTargets, useMobileTabs } from '@/features/mobile/mobile-tabs'
@@ -213,11 +211,8 @@ export function MusicWorkspace({
       page.query === 'download-manager' &&
       downloadOpenedFromOutside.current
     const isSettings = page.view === 'settings' && !isExternalDownload
-    const isAccountsFromDrawer = page.view === 'accounts' && isOpenedFromDrawer()
-    const shouldReopenDrawer = isSettings || isAccountsFromDrawer
     const result = back()
-    if (shouldReopenDrawer && result !== false) {
-      clearOpenedFromDrawer()
+    if (isSettings && result !== false) {
       requestSettingsSheet()
     }
     return result
@@ -230,16 +225,10 @@ export function MusicWorkspace({
       previousPageQuery.current === 'download-manager' &&
       downloadOpenedFromOutside.current
     const wasSettings = previousPageView.current === 'settings' && !wasExternalDownload
-    const wasAccountsFromDrawer = previousPageView.current === 'accounts' && isOpenedFromDrawer()
     if (wasExternalDownload && !(page.view === 'settings' && page.query === 'download-manager')) {
       downloadOpenedFromOutside.current = false
     }
-    if (
-      (wasSettings || wasAccountsFromDrawer) &&
-      page.view !== 'settings' &&
-      page.view !== 'accounts'
-    ) {
-      clearOpenedFromDrawer()
+    if (wasSettings && page.view !== 'settings') {
       if (!hasPendingSettingsSheetRequest()) {
         requestSettingsSheet()
       }
@@ -284,7 +273,6 @@ export function MusicWorkspace({
   useEffect(() => {
     const openDownloads = () => {
       downloadOpenedFromOutside.current = true
-      clearOpenedFromDrawer()
       navigate('settings', 'download-manager')
     }
     window.addEventListener('nons-open-download-manager', openDownloads)

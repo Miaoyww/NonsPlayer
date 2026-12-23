@@ -42,19 +42,6 @@ const listeners = new Set<() => void>()
 let requestId = 0
 let lastHandledRequestId = 0
 let dismissId = 0
-let openedFromDrawer = false
-
-export function markOpenedFromDrawer() {
-  openedFromDrawer = true
-}
-
-export function clearOpenedFromDrawer() {
-  openedFromDrawer = false
-}
-
-export function isOpenedFromDrawer() {
-  return openedFromDrawer
-}
 
 export function getLastHandledSettingsSheetRequest() {
   return lastHandledRequestId
@@ -82,7 +69,6 @@ export function resetSettingsSheetStateForTests() {
   requestId = 0
   lastHandledRequestId = 0
   dismissId = 0
-  openedFromDrawer = false
   resetSettingsDrawer()
   listeners.clear()
 }

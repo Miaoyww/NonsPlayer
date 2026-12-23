@@ -104,7 +104,6 @@ async function mount() {
       root.render(
         React.createElement(exports.SettingsDialog, {
           onOpenPage: () => {},
-          onOpenAccounts: () => {},
           trigger
         })
       )

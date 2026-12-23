@@ -28,7 +28,7 @@ export default function SettingsPage() {
           pluginId={pluginParts.join('/') || undefined}
         />
       ) : (
-        <SettingsHome onSelect={(view, query) => navigate(view, query)} />
+        <SettingsHome onSelect={(query) => navigate('settings', query)} />
       )}
     </MusicPage>
   )

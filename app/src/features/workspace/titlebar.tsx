@@ -190,10 +190,7 @@ export function Titlebar({
         data-subpage={isAndroid() && !primaryPage && !playerMode}
       >
         {isAndroid() && (
-          <SettingsDialog
-            onOpenPage={(section = '') => navigate('settings', section)}
-            onOpenAccounts={() => navigate('accounts')}
-          />
+          <SettingsDialog onOpenPage={(section = '') => navigate('settings', section)} />
         )}
         <div className={`flex h-full min-w-0 ${playerMode ? 'flex-1' : 'items-center'}`}>
           <div
