@@ -9,6 +9,7 @@ import {
   type StoreEntry
 } from '@/features/settings/extensions/extension-store-state'
 import { useTheme } from '@/features/settings/appearance/use-theme'
+import { isAndroid } from '@/lib/platform'
 import { PrivacyPolicyStep } from './privacy-policy'
 import { markWelcomeCompleted } from './welcome-state'
 
@@ -18,9 +19,9 @@ function uninstalledEntry(entry: StoreEntry) {
   return !entry.installedVersion && !entry.bundled && !unavailableReason(entry)
 }
 
-const steps: {
+const allSteps: {
   id: WelcomeStep
-  eyebrow?: string
+  kicker?: string
   title: string
   description: string
 }[] = [
@@ -31,25 +32,25 @@ const steps: {
   },
   {
     id: 'privacy',
-    eyebrow: 'STEP 02 / PRIVACY',
+    kicker: 'PRIVACY',
     title: '隐私协议',
     description: '请阅读以下隐私政策，勾选同意后继续。'
   },
   {
     id: 'adapters',
-    eyebrow: 'STEP 03 / MUSIC SOURCES',
+    kicker: 'MUSIC SOURCES',
     title: '安装你的音乐适配器',
     description: '从适配器商店选择音乐来源。安装前会显示包的权限和信任信息。'
   },
   {
     id: 'plugins',
-    eyebrow: 'STEP 04 / EXTENSIONS',
+    kicker: 'EXTENSIONS',
     title: '挑选需要的插件',
     description: '插件可以扩展播放器的工作方式。你可以安装多个插件，之后也能在设置中管理。'
   },
   {
     id: 'personalization',
-    eyebrow: 'STEP 05 / PERSONALIZATION',
+    kicker: 'PERSONALIZATION',
     title: '调整成你的样子',
     description: '设置主题、毛玻璃效果、字体、播放栏和界面密度，所有选择都会立即保存。'
   }
@@ -61,6 +62,7 @@ export function WelcomePage({ onComplete }: { onComplete: () => void }) {
   const [privacyAccepted, setPrivacyAccepted] = useState(false)
   const [theme, setTheme] = useTheme()
 
+  const steps = isAndroid() ? allSteps.filter((item) => item.id !== 'plugins') : allSteps
   const currentIndex = steps.findIndex((item) => item.id === step)
   const current = steps[currentIndex]
   const intro = step === 'welcome'
@@ -108,7 +110,11 @@ export function WelcomePage({ onComplete }: { onComplete: () => void }) {
           {intro ? null : (
             <div className="welcome-panel-heading">
               <div>
-                <p className="welcome-section-kicker">{current.eyebrow}</p>
+                <p className="welcome-section-kicker">
+                  {current.kicker
+                    ? `STEP ${String(currentIndex + 1).padStart(2, '0')} / ${current.kicker}`
+                    : null}
+                </p>
                 <h2 id="welcome-step-title">{current.title}</h2>
                 <p>{current.description}</p>
               </div>

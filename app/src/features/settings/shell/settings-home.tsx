@@ -25,7 +25,7 @@ export const SettingsHome = memo(function SettingsHome({
     <Button
       key={id}
       variant="secondary"
-      className={`mobile-settings-category ${id === 'about' || id === 'plugins' ? 'glass-surface' : ''}`}
+      className="mobile-settings-category"
       onClick={() => onSelect('settings', id)}
     >
       <Icon aria-hidden="true" />
@@ -58,17 +58,6 @@ export const SettingsHome = memo(function SettingsHome({
         <section className="settings-home-group" aria-label="一般设置">
           <h2 className="settings-home-heading">一般设置</h2>
           <nav aria-label="设置分类" className="mobile-settings-categories">
-            <Button
-              variant="secondary"
-              className="mobile-settings-category"
-              onClick={() => onSelect('settings', 'download-manager')}
-            >
-              <Download aria-hidden="true" />
-              <span className="flex-1 text-left">
-                下载管理{activeDownloads > 0 ? `（${activeDownloads}）` : ''}
-              </span>
-              <ChevronRight aria-hidden="true" />
-            </Button>
             {settingsSections
               .filter(
                 (item) =>
@@ -81,8 +70,20 @@ export const SettingsHome = memo(function SettingsHome({
           </nav>
         </section>
       </div>
-      <nav aria-label="插件与关于" className="settings-home-footer">
-        {['about', 'plugins'].map((id) => card(settingsSections.find((item) => item.id === id)!))}
+      <nav aria-label="关于与下载" className="settings-home-footer">
+        {card(settingsSections.find((item) => item.id === 'about')!)}
+        <Button
+          key="download-manager"
+          variant="secondary"
+          className="mobile-settings-category"
+          onClick={() => onSelect('settings', 'download-manager')}
+        >
+          <Download aria-hidden="true" />
+          <span className="flex-1 text-left">
+            下载{activeDownloads > 0 ? `（${activeDownloads}）` : ''}
+          </span>
+          <ChevronRight aria-hidden="true" />
+        </Button>
       </nav>
     </div>
   )

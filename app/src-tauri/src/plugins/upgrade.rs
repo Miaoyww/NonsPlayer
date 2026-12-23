@@ -176,6 +176,9 @@ impl PluginManager {
         confirmed: bool,
         expected_manifest: Option<Manifest>,
     ) -> AppResult<()> {
+        if cfg!(target_os = "android") {
+            return Err("Android 不提供功能插件".into());
+        }
         let manager = self.clone();
         // Dropping an IPC future must not cancel a transaction after stopping the old instance.
         tauri::async_runtime::spawn(async move {

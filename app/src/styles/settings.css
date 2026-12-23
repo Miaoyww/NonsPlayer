@@ -20,25 +20,23 @@
   font-size: 1rem;
 }
 .settings-home-content {
-  position: relative;
   min-height: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
 }
 .settings-home-scroll {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 16px calc(104px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
+  padding: 0 16px;
 }
 .settings-home-footer {
-  position: absolute;
-  inset: auto 0 0;
+  flex-shrink: 0;
   display: flex;
   flex-direction: row;
   gap: 12px;
   padding: 16px 16px calc(16px + var(--nons-safe-area-bottom, env(safe-area-inset-bottom)));
-  background: transparent;
 }
 .settings-home-footer .mobile-settings-category {
   flex: 1;
@@ -48,9 +46,6 @@
 }
 .settings-home-footer .mobile-settings-category > svg:last-child {
   display: none;
-}
-.settings-home-footer .mobile-settings-category:is(:hover, :focus-visible) {
-  background: color-mix(in oklch, var(--background) 70%, transparent);
 }
 .settings-sheet {
   padding-top: var(--nons-safe-area-top, env(safe-area-inset-top));

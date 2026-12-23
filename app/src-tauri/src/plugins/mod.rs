@@ -330,6 +330,9 @@ impl PluginManager {
         }
     }
     pub fn discover(&self) -> AppResult<()> {
+        if cfg!(target_os = "android") {
+            return Ok(());
+        }
         let mut records = self.lock()?;
         for entry in std::fs::read_dir(&self.root).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;

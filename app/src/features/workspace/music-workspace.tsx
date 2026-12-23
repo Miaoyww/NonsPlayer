@@ -736,9 +736,9 @@ export function MusicWorkspace({
                             <Suspense fallback={<MusicPageSkeleton view="accounts" />}>
                               <AccountLoginPage />
                             </Suspense>
-                          ) : view === 'tools' ? (
+                          ) : view === 'tools' && !isAndroid() ? (
                             <ToolsPage />
-                          ) : view === 'plugin' ? (
+                          ) : view === 'plugin' && !isAndroid() ? (
                             <MusicPage>
                               <PluginPageHost path={page.query} />
                             </MusicPage>

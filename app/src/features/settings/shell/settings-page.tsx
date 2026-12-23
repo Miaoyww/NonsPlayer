@@ -12,7 +12,8 @@ export default function SettingsPage() {
   const [sectionId, ...pluginParts] = page.query.split('/')
   const section = settingsSections.find(
     (item) =>
-      item.id === sectionId && !(isAndroid() && ['shortcuts', 'network-services'].includes(item.id))
+      item.id === sectionId &&
+      !(isAndroid() && ['shortcuts', 'network-services', 'plugins'].includes(item.id))
   )
   return (
     <MusicPage
