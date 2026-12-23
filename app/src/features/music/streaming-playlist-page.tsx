@@ -356,6 +356,16 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
           busy={busy || removing}
           onInvert={selection.invert}
           onDone={selection.exit}
+          onError={onError}
+          onNotice={onNotice}
+          onRemove={writable && detail.creatorId === profile?.userId ? removeSelected : undefined}
+          removeLabel="从歌单移除"
+          removeDisabled={
+            busy ||
+            removing ||
+            !selection.selectedCount ||
+            !selection.selectedTracks.every(canRemove)
+          }
         >
           {writable && detail.creatorId === profile?.userId && (
             <ActionButton
@@ -391,6 +401,10 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
         locateKey={currentKey}
         locateRequest={locate.locateRequest}
         selection={selection.active ? selection.selection : undefined}
+        batch={{
+          active: selection.active,
+          onToggle: () => (selection.active ? selection.exit() : selection.enter())
+        }}
         onPlay={(index, items) => {
           const start = Math.max(0, index - 999)
           void nativeCall('play_queue', {

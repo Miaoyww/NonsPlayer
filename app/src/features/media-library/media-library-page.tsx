@@ -269,7 +269,11 @@ function Results({ provider, sectionTitle, kind, keyword, list, onError, onNotic
                       <Play aria-hidden="true" />
                     </ActionButton>
                   </div>
-                  <button type="button" className="library-cover-title" onClick={open}>
+                  <button
+                    type="button"
+                    className={`library-cover-title${kind === 'playlist' ? ' playlist-title' : ''}`}
+                    onClick={open}
+                  >
                     {item.name}
                   </button>
                   <p className="library-cover-subtitle">
@@ -701,6 +705,8 @@ export default function MediaLibraryPage({
                 busy={!isTauri()}
                 onInvert={selection.invert}
                 onDone={selection.exit}
+                onError={onError}
+                onNotice={onNotice}
               />
             )}
             {detailList.busy && !detailList.items.length ? (
@@ -714,6 +720,10 @@ export default function MediaLibraryPage({
                 hasMore={detailList.more}
                 busy={!isTauri()}
                 selection={selection.active ? selection.selection : undefined}
+                batch={{
+                  active: selection.active,
+                  onToggle: () => (selection.active ? selection.exit() : selection.enter())
+                }}
                 currentKey={player.index === null ? undefined : player.queue[player.index]?.key}
                 onPlay={(index, tracks) => {
                   const start = index >= 1000 ? index : 0

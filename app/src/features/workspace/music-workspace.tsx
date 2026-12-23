@@ -52,6 +52,7 @@ import {
   hasPendingSettingsSheetRequest
 } from '@/features/settings/shell/settings-sheet-state'
 import { mobileTabOrder, swipeTargets, useMobileTabs } from '@/features/mobile/mobile-tabs'
+import { useMobileBatchActive } from '@/features/mobile/mobile-batch-state'
 
 const PerformanceProbe = lazy(() => import('@/features/performance/performance-probe'))
 const MediaLibraryPage = lazy(() => import('@/features/media-library/media-library-page'))
@@ -415,6 +416,7 @@ export function MusicWorkspace({
   )
 
   const { tabs: mobileTabs } = useMobileTabs()
+  const mobileBatchActive = useMobileBatchActive()
   const pagerTabs = swipeTargets(mobileTabs).map((id) => ({
     id,
     view: mobileTabOrder.find((tab) => tab.id === id)!.view
@@ -900,7 +902,7 @@ export function MusicWorkspace({
                 <PersistentPlaybackBar
                   notice={notice}
                   navVisible={primaryPage && !nowPlaying}
-                  hidden={view === 'settings' || nowPlaying}
+                  hidden={view === 'settings' || nowPlaying || mobileBatchActive}
                   onLyrics={() => onNowPlayingChange(true)}
                   onQueue={openQueue}
                   onError={onError}

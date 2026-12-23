@@ -173,6 +173,7 @@ function harness(initialMode = 'collapsible', storage) {
       swipeTargets: (tabs) => tabs.filter((tab) => tab.supported).map((tab) => tab.id),
       useMobileTabs: () => ({ tabs: [], active: 'library' })
     },
+    '@/features/mobile/mobile-batch-state': { useMobileBatchActive: () => false },
     '@/components/music/track-search-context': {
       TrackSearchContext: { Provider: 'TrackSearchContext' }
     },

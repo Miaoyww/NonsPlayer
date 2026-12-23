@@ -1418,6 +1418,7 @@ pub fn run() {
             local_library::delete_local_playlist,
             local_library::add_local_playlist_track,
             local_library::remove_local_playlist_track,
+            local_library::reorder_local_playlist,
             local_library::check_local_duplicates,
             local_library::dedupe_local_tracks,
             local_library::delete_local_track,

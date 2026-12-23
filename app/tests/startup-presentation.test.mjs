@@ -92,6 +92,7 @@ test('unresolved startup source renders the actual library shell instead of the 
       swipeTargets: (tabs) => tabs.filter((tab) => tab.supported).map((tab) => tab.id),
       useMobileTabs: () => ({ tabs: [], active: 'library' })
     },
+    '@/features/mobile/mobile-batch-state': { useMobileBatchActive: () => false },
     '@/features/settings/shell/settings-sections': { settingsSections: [] },
     '@/features/music/use-music-sources': {
       useMusicSources: () => ({ statuses: [], loading: true, revision: 0, error: '' })

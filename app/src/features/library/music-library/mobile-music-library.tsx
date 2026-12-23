@@ -66,12 +66,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { ActionButton } from '@/components/music/action-button'
-import {
-  BatchDownloadButton,
-  BatchMenuButton,
-  BatchToolbar,
-  useTrackBatch
-} from '@/components/music/batch-toolbar'
+import { BatchDownloadButton, BatchToolbar, useTrackBatch } from '@/components/music/batch-toolbar'
 import { useAccount } from '@/features/account/account'
 import { Cover } from '@/components/music/cover'
 import { PlayingIndicator } from '@/components/music/playing-indicator'
@@ -184,6 +179,7 @@ export default function MobileMusicLibrary({
   const [week, setWeek] = useState(true)
   const collection = page.collection
   const [playing, setPlaying] = useState(false)
+  const [removing, setRemoving] = useState(false)
   const playRequest = useRef(0)
   const [refresh, setRefresh] = useState(0)
   const showingDetail = page.view === 'collection' && !!collection
@@ -453,6 +449,36 @@ export default function MobileMusicLibrary({
     reloadLikes()
     setRefresh((value) => value + 1)
   }
+  async function removeSelected() {
+    if (removing || !selection.selectedTracks.length || !collection) return
+    const playlist = collectionReference(collection)
+    setRemoving(true)
+    try {
+      let removed = 0
+      for (const track of selection.selectedTracks) {
+        const reference = onlineReference(track)
+        if (!reference || reference.source !== playlist.source) continue
+        await musicClient.write(playlist.source, {
+          operation: 'playlistTrack',
+          playlist,
+          track: reference,
+          add: false
+        })
+        removed++
+      }
+      if (removed) {
+        reloadLikes()
+        setRefresh((value) => value + 1)
+        onNotice(`已从歌单移除 ${removed} 首歌曲。`)
+        selection.exit()
+      }
+    } catch (cause) {
+      reportCaughtError('app/src/features/library/music-library/mobile-music-library.tsx', cause)
+      onError(cause)
+    } finally {
+      setRemoving(false)
+    }
+  }
   const liked = summary?.likedPlaylist
   const featuredTracks = summary?.likedTracks.slice(0, 12) ?? []
   const retry = (
@@ -491,10 +517,6 @@ export default function MobileMusicLibrary({
                     onError={onError}
                   />
                 )}
-                <BatchMenuButton
-                  batch={selection.active}
-                  onBatch={() => (selection.active ? selection.exit() : selection.enter())}
-                />
               </>
             }
             total={detailList.metadata?.total ?? collection.trackCount}
@@ -514,9 +536,20 @@ export default function MobileMusicLibrary({
               {selection.active && (
                 <BatchToolbar
                   tracks={selection.selectedTracks}
-                  busy={playing}
+                  busy={playing || removing}
                   onInvert={selection.invert}
                   onDone={selection.exit}
+                  onError={onError}
+                  onNotice={onNotice}
+                  onRemove={
+                    !readOnly &&
+                    collection.kind === 'playlist' &&
+                    collection.creatorId === profile.userId
+                      ? removeSelected
+                      : undefined
+                  }
+                  removeLabel={collection.kind === 'playlist' ? '从歌单删除' : '从列表删除'}
+                  removeDisabled={removing || !selection.selectedCount}
                 >
                   <BatchDownloadButton
                     tracks={selection.selectedTracks}
@@ -537,6 +570,10 @@ export default function MobileMusicLibrary({
                 currentKey={currentKey}
                 busy={playing}
                 selection={selection.active ? selection.selection : undefined}
+                batch={{
+                  active: selection.active,
+                  onToggle: () => (selection.active ? selection.exit() : selection.enter())
+                }}
                 onPlay={(index, tracks) => playPage(tracks, index)}
                 onAppend={append}
                 removeLabel={collection.kind === 'playlist' ? '从歌单删除' : '从列表删除'}

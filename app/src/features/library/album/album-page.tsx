@@ -116,6 +116,8 @@ export default function AlbumPage({
                 busy={playing}
                 onInvert={selection.invert}
                 onDone={selection.exit}
+                onError={onError}
+                onNotice={onNotice}
               >
                 <BatchDownloadButton
                   tracks={selection.selectedTracks}
@@ -134,6 +136,10 @@ export default function AlbumPage({
               currentKey={currentKey}
               busy={playing}
               selection={selection.active ? selection.selection : undefined}
+              batch={{
+                active: selection.active,
+                onToggle: () => (selection.active ? selection.exit() : selection.enter())
+              }}
               onPlay={(index, tracks) => {
                 void nativeCall('play_queue', {
                   keys: tracks.map((track) => track.key),

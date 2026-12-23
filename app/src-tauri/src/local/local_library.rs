@@ -1090,6 +1090,21 @@ fn remove_playlist_track(store: &Store, id: String, key: String) -> AppResult<()
     .map(|_| ())
 }
 
+#[tauri::command]
+pub fn reorder_local_playlist(
+    id: String,
+    keys: Vec<String>,
+    app: tauri::AppHandle,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
+    reorder_playlist(&backend.store, id, keys)?;
+    emit_library_change(&app);
+    Ok(())
+}
+fn reorder_playlist(store: &Store, id: String, keys: Vec<String>) -> AppResult<()> {
+    crate::aggregate::write(store, &crate::aggregate::Write::Reorder { id, keys }).map(|_| ())
+}
+
 fn emit_library_change(app: &tauri::AppHandle) {
     let _ = (app.emit(
         "local-library-updated",
@@ -1574,6 +1589,41 @@ mod tests {
             .is_empty());
         assert!(store.track("local:a").is_ok());
         assert!(store.track("local:b").is_ok());
+    }
+    #[test]
+    fn local_playlist_reorder_updates_order_and_rejects_mismatched_keys() {
+        let dir = crate::test_support::TestDir::new();
+        let store = Store::open(&dir.0.join("library.sqlite")).unwrap();
+        store
+            .save_tracks(&[
+                track("local:a", "A", "cover"),
+                track("local:b", "B", "cover"),
+                track("local:c", "C", "cover"),
+            ])
+            .unwrap();
+        let id = create_playlist(&store, "收藏".into()).unwrap();
+        for key in ["local:a", "local:b", "local:c"] {
+            add_playlist_track(&store, id.clone(), key.into()).unwrap();
+        }
+        let reorder = |keys: Vec<&str>| {
+            reorder_playlist(
+                &store,
+                id.clone(),
+                keys.into_iter().map(String::from).collect(),
+            )
+        };
+        reorder(vec!["local:a", "local:c", "local:b"]).unwrap();
+        assert_eq!(
+            entity_tracks(&store, "playlist".into(), id.clone(), "".into(), 0)
+                .unwrap()
+                .items
+                .iter()
+                .map(|t| t.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["local:a", "local:c", "local:b"]
+        );
+        assert!(reorder(vec!["local:a", "local:b"]).is_err());
+        assert!(reorder(vec!["local:a", "local:b", "local:missing"]).is_err());
     }
     #[test]
     fn separators_are_literal_and_deduplicated() {

@@ -264,7 +264,8 @@ export async function nativeCall<T>(command: string, args?: Record<string, unkno
       'rename_local_playlist',
       'delete_local_playlist',
       'add_local_playlist_track',
-      'remove_local_playlist_track'
+      'remove_local_playlist_track',
+      'reorder_local_playlist'
     ].includes(command)
   )
     invalidateAggregateCache(String(args?.id ?? result), 'refresh', `nativeCall.${command}`)
@@ -341,6 +342,7 @@ export async function nativeCall<T>(command: string, args?: Record<string, unkno
     delete_local_playlist: ['local_entities', 'local_entity_detail', 'local_entity_tracks'],
     add_local_playlist_track: ['local_entities', 'local_entity_detail', 'local_entity_tracks'],
     remove_local_playlist_track: ['local_entities', 'local_entity_detail', 'local_entity_tracks'],
+    reorder_local_playlist: ['local_entities', 'local_entity_detail', 'local_entity_tracks'],
     clear_local_cache: ['track_lyrics'],
     set_local_cache_options: ['track_lyrics'],
     music_select_account: [...cachedCommands],

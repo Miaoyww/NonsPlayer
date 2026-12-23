@@ -12,6 +12,7 @@ import {
   Ellipsis,
   Heart,
   ListPlus,
+  ListChecks,
   Play,
   Search,
   ArrowUpDown,
@@ -115,6 +116,15 @@ interface Props {
     onToggleAll: (keys: string[], checked: boolean) => void
     onVisibleChange?: (keys: string[]) => void
   }
+  batch?: {
+    active: boolean
+    disabled?: boolean
+    onToggle: () => void
+  }
+  reorder?: {
+    busy?: boolean
+    onReorder: (orderedKeys: string[]) => void | Promise<unknown>
+  }
   sortable?: boolean
   searchable?: boolean
   hasMore?: boolean
@@ -149,6 +159,9 @@ interface TrackRowProps {
   removeLabel?: string
   removeFromSourceLabel?: string
   hasAppend: boolean
+  dragSource: boolean
+  dragEdge?: 'before' | 'after'
+  dragOffset?: number
   measureRow?: (node: HTMLTableRowElement | null) => void
   onPlayIndex: (playIndex: number) => void
   onDoubleClickIndex: (playIndex: number) => void
@@ -179,6 +192,9 @@ const TrackRow = memo(function TrackRow({
   removeLabel,
   removeFromSourceLabel,
   hasAppend,
+  dragSource,
+  dragEdge,
+  dragOffset,
   measureRow,
   onPlayIndex,
   onDoubleClickIndex,
@@ -279,6 +295,13 @@ const TrackRow = memo(function TrackRow({
           className="track-row group"
           data-current={current}
           aria-current={current ? 'true' : undefined}
+          data-drag-source={dragSource ? 'true' : undefined}
+          data-drag-edge={dragEdge}
+          style={
+            dragSource && dragOffset !== undefined
+              ? { transform: `translate3d(0, ${dragOffset}px, 0)` }
+              : undefined
+          }
         />
       }
     >
@@ -453,6 +476,8 @@ export const TrackList = memo(function TrackList({
   removeFromSourceLabel,
   extraColumns = EMPTY_EXTRA_COLUMNS,
   selection,
+  batch,
+  reorder,
   sortable = false,
   searchable = false,
   hasMore = false,
@@ -686,6 +711,215 @@ export const TrackList = memo(function TrackList({
       cancelAnimationFrame(frame)
     }
   }, [findTarget])
+  const reorderEnabled = Boolean(
+    reorder && selection && !reorder.busy && sort === 'default' && !searchQuery.trim()
+  )
+  const entriesRef = useRef(entries)
+  entriesRef.current = entries
+  const [drag, setDrag] = useState<{
+    keys: string[]
+    beforeVirtual: number
+    afterVirtual: number
+    startY: number
+    pointerY: number
+  } | null>(null)
+  const dragCleanup = useRef<(() => void) | null>(null)
+  useEffect(
+    () => () => {
+      dragCleanup.current?.()
+    },
+    []
+  )
+  useEffect(() => {
+    if (reorderEnabled) return
+    dragCleanup.current?.()
+    setDrag(null)
+  }, [reorderEnabled])
+  const measureDrop = useCallback((pointerY: number, dragged: Set<string>) => {
+    const tbody = body.current
+    if (!tbody) return { insertIndex: 0, beforeVirtual: -1, afterVirtual: -1 }
+    const list = entriesRef.current
+    const remainingBefore = (virtualIndex: number) => {
+      let count = 0
+      for (let index = 0; index < virtualIndex && index < list.length; index++) {
+        const item = list[index]
+        if (item && !dragged.has(item.track.key)) count++
+      }
+      return count
+    }
+    let insertIndex: number | undefined
+    let beforeVirtual = -1
+    let lastVirtual = -1
+    for (const row of tbody.querySelectorAll<HTMLTableRowElement>('tr[data-index]')) {
+      const virtualIndex = Number(row.dataset.index)
+      const entry = list[virtualIndex]
+      if (!entry || dragged.has(entry.track.key)) continue
+      const rect = row.getBoundingClientRect()
+      if (insertIndex === undefined && pointerY < rect.top + rect.height / 2) {
+        insertIndex = remainingBefore(virtualIndex)
+        beforeVirtual = virtualIndex
+      }
+      lastVirtual = virtualIndex
+    }
+    const afterLast = lastVirtual < 0 ? 0 : remainingBefore(lastVirtual) + 1
+    if (insertIndex === undefined) insertIndex = afterLast
+    return {
+      insertIndex,
+      beforeVirtual,
+      afterVirtual: beforeVirtual < 0 ? lastVirtual : -1
+    }
+  }, [])
+  const applyReorder = useCallback(
+    (keys: string[], insertIndex: number) => {
+      if (!reorder) return
+      const dragged = new Set(keys)
+      const ordered = tracks.filter((track) => dragged.has(track.key)).map((track) => track.key)
+      const remaining = tracks.filter((track) => !dragged.has(track.key)).map((track) => track.key)
+      const at = Math.max(0, Math.min(insertIndex, remaining.length))
+      remaining.splice(at, 0, ...ordered)
+      if (remaining.every((key, index) => key === tracks[index]?.key)) return
+      void reorder.onReorder(remaining)
+    },
+    [reorder, tracks]
+  )
+  const beginDrag = useCallback(
+    (keys: string[], startY: number, pointerY: number, pointerId: number) => {
+      const dragged = new Set(keys)
+      let lastY = pointerY
+      let lastDrop = measureDrop(pointerY, dragged)
+      suppressRowClick()
+      setDrag({ keys, ...lastDrop, startY, pointerY })
+      const move = (event: PointerEvent) => {
+        if (event.pointerId !== pointerId) return
+        lastY = event.clientY
+        lastDrop = measureDrop(lastY, dragged)
+        setDrag((previous) =>
+          previous
+            ? {
+                ...previous,
+                pointerY: lastY,
+                beforeVirtual: lastDrop.beforeVirtual,
+                afterVirtual: lastDrop.afterVirtual
+              }
+            : previous
+        )
+      }
+      let frame = 0
+      const autoScroll = () => {
+        const container = body.current?.closest<HTMLElement>('.track-table-container')
+        const scroll = container ? scrollParent(container) : null
+        if (scroll) {
+          const rect = scroll.getBoundingClientRect()
+          let delta = 0
+          if (lastY < rect.top + 56) delta = -14
+          else if (lastY > rect.bottom - 56) delta = 14
+          if (delta) {
+            scroll.scrollTop += delta
+            lastDrop = measureDrop(lastY, dragged)
+            setDrag((previous) =>
+              previous
+                ? {
+                    ...previous,
+                    beforeVirtual: lastDrop.beforeVirtual,
+                    afterVirtual: lastDrop.afterVirtual
+                  }
+                : previous
+            )
+          }
+        }
+        frame = requestAnimationFrame(autoScroll)
+      }
+      frame = requestAnimationFrame(autoScroll)
+      const preventScroll = (event: TouchEvent) => {
+        if (event.cancelable) event.preventDefault()
+      }
+      const finish = (event: PointerEvent) => {
+        if (event.pointerId !== pointerId) return
+        cleanup()
+        suppressRowClick()
+        setDrag(null)
+        if (event.type === 'pointerup') applyReorder(keys, lastDrop.insertIndex)
+      }
+      const cleanup = () => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', finish)
+        window.removeEventListener('pointercancel', finish)
+        window.removeEventListener('touchmove', preventScroll)
+        cancelAnimationFrame(frame)
+        dragCleanup.current = null
+      }
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', finish)
+      window.addEventListener('pointercancel', finish)
+      window.addEventListener('touchmove', preventScroll, { passive: false })
+      dragCleanup.current = cleanup
+    },
+    [applyReorder, measureDrop, suppressRowClick]
+  )
+  const handleTablePointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!reorderEnabled || dragCleanup.current) return
+      if (event.pointerType === 'mouse' && event.button !== 0) return
+      if (event.isPrimary === false) return
+      const target = event.target as HTMLElement
+      if (
+        target.closest(
+          'button, a, input, select, textarea, [role="button"], [role="checkbox"], [role="menuitem"]'
+        )
+      )
+        return
+      const row = target.closest<HTMLTableRowElement>('tr[data-index]')
+      if (!row) return
+      const virtualIndex = Number(row.dataset.index)
+      const entry = entriesRef.current[virtualIndex]
+      if (!entry || !selection) return
+      const keys = selection.keys.has(entry.track.key)
+        ? entriesRef.current
+            .filter((item) => selection.keys.has(item.track.key))
+            .map((item) => item.track.key)
+        : [entry.track.key]
+      if (!keys.length) return
+      const pointerType = event.pointerType
+      const pointerId = event.pointerId
+      const startX = event.clientX
+      const startY = event.clientY
+      let started = false
+      let timer: number | undefined
+      let listening = true
+      const cleanupPending = () => {
+        if (!listening) return
+        listening = false
+        if (timer !== undefined) window.clearTimeout(timer)
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+        window.removeEventListener('pointercancel', onUp)
+      }
+      const start = (clientY: number) => {
+        if (started) return
+        started = true
+        cleanupPending()
+        beginDrag(keys, startY, clientY, pointerId)
+      }
+      const onMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return
+        const distance = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY)
+        if (pointerType === 'mouse') {
+          if (distance > 6) start(moveEvent.clientY)
+        } else if (distance > 10) {
+          cleanupPending()
+        }
+      }
+      const onUp = (upEvent: PointerEvent) => {
+        if (upEvent.pointerId !== pointerId) return
+        cleanupPending()
+      }
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+      window.addEventListener('pointercancel', onUp)
+      if (pointerType !== 'mouse') timer = window.setTimeout(() => start(startY), 420)
+    },
+    [beginDrag, reorderEnabled, selection]
+  )
   const showLikes =
     !mobile && (likesColumn ?? tracks.some((track) => onlineReference(track) !== null))
   const hasSelection = Boolean(selection)
@@ -759,6 +993,15 @@ export const TrackList = memo(function TrackList({
         }}
         className="track-table-container"
         data-mobile={mobile}
+        data-dragging={drag ? 'true' : undefined}
+        onPointerDown={reorderEnabled ? handleTablePointerDown : undefined}
+        onDragStart={
+          reorderEnabled
+            ? (event) => {
+                event.preventDefault()
+              }
+            : undefined
+        }
       >
         <table
           className="track-list w-full table-fixed text-left text-sm"
@@ -910,7 +1153,22 @@ export const TrackList = memo(function TrackList({
                 )}
                 {mobile && (
                   <th scope="col">
-                    <span className="sr-only">操作</span>
+                    {batch ? (
+                      <ActionButton
+                        variant="ghost"
+                        size="icon-sm"
+                        className="track-batch-button"
+                        aria-label={batch.active ? '完成批量操作' : '批量操作'}
+                        aria-pressed={batch.active}
+                        title={batch.active ? '完成批量操作' : '批量操作'}
+                        disabled={batch.disabled}
+                        onClick={batch.onToggle}
+                      >
+                        <ListChecks aria-hidden="true" />
+                      </ActionButton>
+                    ) : (
+                      <span className="sr-only">操作</span>
+                    )}
                   </th>
                 )}
               </tr>
@@ -980,6 +1238,14 @@ export const TrackList = memo(function TrackList({
               rows.map((row) => {
                 const entry = entries[row.index]
                 const { index, track, rowKey } = entry
+                const dragSource = Boolean(drag?.keys.includes(track.key))
+                const dragEdge = drag
+                  ? row.index === drag.beforeVirtual
+                    ? ('before' as const)
+                    : row.index === drag.afterVirtual
+                      ? ('after' as const)
+                      : undefined
+                  : undefined
                 const account = getAccount(onlineReference(track)?.source ?? '')
                 const current = isCurrentTrack
                   ? isCurrentTrack(track)
@@ -1011,6 +1277,9 @@ export const TrackList = memo(function TrackList({
                     removeLabel={removeLabel}
                     removeFromSourceLabel={removeFromSourceLabel}
                     hasAppend={hasAppend}
+                    dragSource={dragSource}
+                    dragEdge={dragEdge}
+                    dragOffset={dragSource && drag ? drag.pointerY - drag.startY : undefined}
                     measureRow={mobile ? undefined : measureRow}
                     onPlayIndex={onPlayIndex}
                     onDoubleClickIndex={doubleClickPlay}

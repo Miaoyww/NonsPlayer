@@ -48,6 +48,8 @@ export default function LocalPlaylistPage({
   const [saving, setSaving] = useState(false)
   const [dialogError, setDialogError] = useState<string>()
   const [playing, setPlaying] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const [reordering, setReordering] = useState(false)
   useEffect(() => setDialogError(undefined), [editing])
   useEffect(() => {
     if (!isTauri() || editing === 'delete') return
@@ -105,6 +107,49 @@ export default function LocalPlaylistPage({
       onError(cause)
     } finally {
       setPlaying(false)
+    }
+  }
+  async function removeSelected() {
+    if (removing || !selection.selectedTracks.length) return
+    setRemoving(true)
+    try {
+      for (const track of selection.selectedTracks)
+        await nativeCall('remove_local_playlist_track', { id, key: track.key })
+      setRevision((value) => value + 1)
+      onNotice(`已从歌单移除 ${selection.selectedTracks.length} 首歌曲。`)
+      selection.exit()
+    } catch (cause) {
+      reportCaughtError('app/src/features/local/local-playlist-page.tsx', cause)
+      onError(cause)
+    } finally {
+      setRemoving(false)
+    }
+  }
+  async function reorderTracks(nextLoadedKeys: string[]) {
+    if (reordering) return
+    setReordering(true)
+    try {
+      const all: string[] = []
+      for (let offset = 0; offset <= 10000; offset += 100) {
+        const page = await nativeCall<{ items: Track[]; more: boolean }>('local_entity_tracks', {
+          kind: 'playlist',
+          id,
+          keyword: '',
+          offset
+        })
+        all.push(...page.items.map((track) => track.key))
+        if (!page.more) break
+      }
+      const loaded = new Set(list.items.map((track) => track.key))
+      let cursor = 0
+      const merged = all.map((key) => (loaded.has(key) ? (nextLoadedKeys[cursor++] ?? key) : key))
+      await nativeCall('reorder_local_playlist', { id, keys: merged })
+      setRevision((value) => value + 1)
+    } catch (cause) {
+      reportCaughtError('app/src/features/local/local-playlist-page.tsx', cause)
+      onError(cause)
+    } finally {
+      setReordering(false)
     }
   }
   async function save() {
@@ -181,9 +226,14 @@ export default function LocalPlaylistPage({
         {selection.active && (
           <BatchToolbar
             tracks={selection.selectedTracks}
-            busy={!isTauri()}
+            busy={!isTauri() || removing || reordering}
             onInvert={selection.invert}
             onDone={selection.exit}
+            onError={onError}
+            onNotice={onNotice}
+            onRemove={removeSelected}
+            removeLabel="从歌单移除"
+            removeDisabled={removing || !selection.selectedCount}
           />
         )}
         {list.busy && !list.items.length ? (
@@ -195,6 +245,11 @@ export default function LocalPlaylistPage({
             hasMore={list.more}
             busy={!isTauri()}
             selection={selection.active ? selection.selection : undefined}
+            batch={{
+              active: selection.active,
+              onToggle: () => (selection.active ? selection.exit() : selection.enter())
+            }}
+            reorder={{ busy: reordering || !isTauri(), onReorder: reorderTracks }}
             currentKey={currentKey}
             locateKey={currentKey}
             locateRequest={locate.locateRequest}

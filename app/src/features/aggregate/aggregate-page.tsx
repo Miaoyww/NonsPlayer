@@ -1,6 +1,6 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Plus, Trash2, ArrowUpDown } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { isTauri } from '@tauri-apps/api/core'
 import { MusicPage } from '@/components/music/music-page'
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
@@ -155,9 +155,8 @@ export default function AggregatePage({
   const { navigate } = useMusicNavigation()
   const [busy, setBusy] = useState(false)
   const [playing, setPlaying] = useState(false)
-  const [edit, setEdit] = useState<'rename' | 'delete' | 'unlink' | 'order'>()
+  const [edit, setEdit] = useState<'rename' | 'delete' | 'unlink'>()
   const [name, setName] = useState('')
-  const [position, setPosition] = useState('1')
   const player = usePlayer('queue', 'index')
   const currentKey = player.index === null ? undefined : player.queue[player.index]?.key
   const loader = useCallback(
@@ -267,6 +266,23 @@ export default function AggregatePage({
       setBusy(false)
     }
   }
+  async function reorderTracks(nextLoadedKeys: string[]) {
+    if (busy) return
+    setBusy(true)
+    try {
+      const all = (await allAggregateTracks(id)).map((member) => member.track.key)
+      const loaded = new Set(list.items.map((member) => member.track.key))
+      let cursor = 0
+      const merged = all.map((key) => (loaded.has(key) ? (nextLoadedKeys[cursor++] ?? key) : key))
+      await writeAggregate({ operation: 'reorder', id, keys: merged })
+      await reload()
+    } catch (cause) {
+      reportCaughtError('aggregate.playlist.reorder', cause)
+      onError(cause)
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <>
       <PlaylistPageShell
@@ -295,6 +311,11 @@ export default function AggregatePage({
             busy={busy}
             onInvert={selection.invert}
             onDone={selection.exit}
+            onError={onError}
+            onNotice={onNotice}
+            onRemove={() => void mutate('remove')}
+            removeLabel="移除"
+            removeDisabled={busy || !selection.selectedCount}
           >
             <ActionButton
               disabled={busy || !selection.selectedCount}
@@ -304,14 +325,6 @@ export default function AggregatePage({
             >
               <Trash2 aria-hidden="true" />
               移除
-            </ActionButton>
-            <ActionButton
-              disabled={busy || !selection.selectedCount}
-              variant="outline"
-              onClick={() => setEdit('order')}
-            >
-              <ArrowUpDown aria-hidden="true" />
-              移动到位置
             </ActionButton>
             <BatchDownloadButton
               tracks={selection.selectedTracks}
@@ -330,6 +343,11 @@ export default function AggregatePage({
           searchable={!selection.active}
           hasMore={list.more}
           selection={selection.active ? selection.selection : undefined}
+          batch={{
+            active: selection.active,
+            onToggle: () => (selection.active ? selection.exit() : selection.enter())
+          }}
+          reorder={{ busy, onReorder: reorderTracks }}
           onPlay={(index, items) => {
             void playAggregate(id, items[index]?.key).catch(onError)
           }}
@@ -359,8 +377,7 @@ export default function AggregatePage({
               {
                 rename: '修改歌单名称',
                 delete: '删除本机歌单',
-                unlink: '解除同步关联',
-                order: '移动选中歌曲'
+                unlink: '解除同步关联'
               }[edit ?? 'rename']
             }
           </DialogTitle>
@@ -369,26 +386,14 @@ export default function AggregatePage({
               ? '只删除本机歌单和同步关联，原平台歌单及音频文件保留。'
               : edit === 'unlink'
                 ? '保留当前歌曲，转为独立聚合歌单并恢复原平台入口。'
-                : edit === 'order'
-                  ? '选中歌曲按当前歌单顺序整体移动，位置从 1 开始。'
-                  : '名称需要 1–100 个字符。'}
+                : '名称需要 1–100 个字符。'}
           </DialogDescription>
           <form
             className="flex flex-col gap-3"
             onSubmit={(e) => {
               e.preventDefault()
               void run(async () => {
-                if (edit === 'order') {
-                  const all = (await allAggregateTracks(id)).map((m) => m.track.key)
-                  const moving = all.filter((k) => selection.selected.has(k))
-                  const rest = all.filter((k) => !selection.selected.has(k))
-                  const target = Number(position)
-                  if (!Number.isInteger(target) || target < 1 || target > rest.length + 1)
-                    throw new Error(`位置需要为 1–${rest.length + 1}`)
-                  rest.splice(target - 1, 0, ...moving)
-                  await writeAggregate({ operation: 'reorder', id, keys: rest })
-                } else if (edit === 'rename')
-                  await writeAggregate({ operation: 'rename', id, name })
+                if (edit === 'rename') await writeAggregate({ operation: 'rename', id, name })
                 else if (edit) await writeAggregate({ operation: edit, id })
                 setEdit(undefined)
                 if (edit === 'delete') navigate('library')
@@ -401,16 +406,6 @@ export default function AggregatePage({
                 maxLength={100}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-              />
-            )}
-            {edit === 'order' && (
-              <Input
-                aria-label="目标位置"
-                type="number"
-                min={1}
-                max={playlist.trackCount}
-                value={position}
-                onChange={(e) => setPosition(e.target.value)}
               />
             )}
             <ActionButton type="submit" disabled={busy || (edit === 'rename' && !name.trim())}>
