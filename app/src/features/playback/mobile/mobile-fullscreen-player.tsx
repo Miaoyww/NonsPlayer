@@ -9,6 +9,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { DotNav } from '@/components/ui/dot-nav'
 import { TrackArtists } from '@/components/music/music-links'
 import { OVERLAY_PRIORITY, useGesture, useMotionPolicy, useOverlayLayer } from '@/motion'
+import { useAndroidViewportState } from '@/lib/android-viewport'
 import {
   useMobileLyricsPage,
   type MobileFullscreenPage
@@ -83,6 +84,7 @@ export function MobileFullscreenPlayer({
   const [lyricsDimmed, setLyricsDimmed] = useState(false)
   const [informationVisited, setInformationVisited] = useState(false)
   const { mode: motionMode, tokens } = useMotionPolicy()
+  const { orientation } = useAndroidViewportState()
   const player = useRef<HTMLDivElement | null>(null)
   const trackRef = useRef<HTMLDivElement | null>(null)
   const pageIndex = PAGE_INDEX[page]
@@ -90,6 +92,9 @@ export function MobileFullscreenPlayer({
   const pageProgress = useMotionValue(-pageIndex)
   const dragOrigin = useRef(pageProgress.get())
   const mvMode = mvActive || mvOpen
+  const splitLandscape = orientation === 'landscape' && !mvMode
+  const lyricsShown = lyricsPage || splitLandscape
+  const identityShown = !lyricsPage || splitLandscape
   const pageTransition =
     tokens.sheetSpring.type === 'spring'
       ? {
@@ -117,6 +122,13 @@ export function MobileFullscreenPlayer({
     const apply = (value: number) => {
       const track = trackRef.current
       if (!track) return
+      if (splitLandscape) {
+        track.style.transform = ''
+        for (let index = 0; index < track.children.length; index++) {
+          ;(track.children[index] as HTMLElement).style.visibility = ''
+        }
+        return
+      }
       track.style.transform = `translate3d(${value * 100}%, 0, 0)`
       // A page that is fully outside the stage must not stay painted: Android WebView can
       // still composite its shadow/edges into the visible neighbour. Keep it in layout
@@ -128,12 +140,16 @@ export function MobileFullscreenPlayer({
     }
     apply(pageProgress.get())
     return pageProgress.on('change', apply)
-  }, [pageProgress])
+  }, [pageProgress, splitLandscape])
 
   useEffect(() => {
+    if (splitLandscape) {
+      pageProgress.stop()
+      return
+    }
     settlePage(-pageIndex)
     return () => pageProgress.stop()
-  }, [pageIndex, present, motionMode, pageProgress, tokens.sheetSpring])
+  }, [pageIndex, present, motionMode, pageProgress, tokens.sheetSpring, splitLandscape])
 
   useEffect(() => {
     if (informationPage) setInformationVisited(true)
@@ -145,7 +161,7 @@ export function MobileFullscreenPlayer({
 
   // Ambient dim: fade surrounding chrome after 4.5s idle in lyrics view.
   useEffect(() => {
-    const active = present && lyricsPage && !mvMode && motionMode !== 'off'
+    const active = present && lyricsPage && !mvMode && !splitLandscape && motionMode !== 'off'
     if (!active) {
       setLyricsDimmed(false)
       return
@@ -164,14 +180,14 @@ export function MobileFullscreenPlayer({
       window.clearTimeout(timer)
       node.removeEventListener('pointerdown', wake, options)
     }
-  }, [present, lyricsPage, mvMode, motionMode])
+  }, [present, lyricsPage, mvMode, splitLandscape, motionMode])
 
   // Horizontal cover / lyrics / song information pager using the L1 GestureArena.
   // Vertical drag-to-dismiss is owned by the parent DismissibleSheetSurface on a single MotionValue.
   useGesture({
     ownerId: 'mobile-player-flip',
     target: player,
-    enabled: present && !mvMode,
+    enabled: present && !mvMode && !splitLandscape,
     axis: 'x',
     thresholds: { axisSlop: 6, axisRatio: 1 },
     ignoreSelector:
@@ -279,13 +295,14 @@ export function MobileFullscreenPlayer({
       ref={player}
       className="mobile-fullscreen-player"
       data-mobile-view={page}
+      data-landscape-split={splitLandscape ? 'true' : undefined}
       data-lyrics-dimmed={lyricsDimmed ? 'true' : 'false'}
       data-mv-active={mvActive ? 'true' : undefined}
       data-mv-open={mvOpen ? 'true' : undefined}
     >
       {mvActive && mvStage ? mvStage : background}
       <div className="mobile-fullscreen-header-slot">
-        {!mvMode && (
+        {!mvMode && !splitLandscape && (
           <DotNav
             compact
             className="mobile-fullscreen-dots"
@@ -302,7 +319,7 @@ export function MobileFullscreenPlayer({
             }}
           />
         )}
-        {lyricsPage ? (
+        {lyricsPage && !splitLandscape ? (
           <header className="mobile-fullscreen-header">
             <ActionButton variant="ghost" size="icon-lg" aria-label="返回音乐" onClick={onClose}>
               <ChevronDown aria-hidden="true" />
@@ -323,7 +340,7 @@ export function MobileFullscreenPlayer({
             {mvControls}
             {trackActions}
           </header>
-        ) : informationPage ? (
+        ) : informationPage && !splitLandscape ? (
           <header className="mobile-fullscreen-header">
             <ActionButton variant="ghost" size="icon-lg" aria-label="返回音乐" onClick={onClose}>
               <ChevronDown aria-hidden="true" />
@@ -357,8 +374,8 @@ export function MobileFullscreenPlayer({
           <div ref={trackRef} className="mobile-fullscreen-track">
             <div
               className="mobile-fullscreen-page"
-              aria-hidden={page !== 'overview'}
-              inert={page !== 'overview'}
+              aria-hidden={page !== 'overview' && !splitLandscape}
+              inert={page !== 'overview' && !splitLandscape}
             >
               <div className="mobile-fullscreen-artwork" aria-hidden="true">
                 <Cover
@@ -372,16 +389,17 @@ export function MobileFullscreenPlayer({
             </div>
             <div
               className="mobile-fullscreen-page mobile-fullscreen-lyrics now-playing-lyrics"
-              aria-hidden={!lyricsPage}
-              inert={!lyricsPage}
+              data-active={lyricsShown}
+              aria-hidden={!lyricsShown}
+              inert={!lyricsShown}
             >
               {renderLyrics(present)}
             </div>
             <div
               key={track?.key}
               className="mobile-fullscreen-page mobile-fullscreen-information"
-              aria-hidden={!informationPage}
-              inert={!informationPage}
+              aria-hidden={!informationPage || splitLandscape}
+              inert={!informationPage || splitLandscape}
             >
               {(informationVisited || informationPage) && <NowPlayingInformation track={track} />}
             </div>
@@ -396,9 +414,9 @@ export function MobileFullscreenPlayer({
         <div className="mobile-fullscreen-bottom">
           <div
             className="mobile-cover-identity"
-            data-active={page === 'overview'}
-            aria-hidden={page !== 'overview'}
-            inert={page !== 'overview'}
+            data-active={identityShown}
+            aria-hidden={!identityShown}
+            inert={!identityShown}
           >
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-xl font-semibold tracking-tight">
@@ -412,7 +430,7 @@ export function MobileFullscreenPlayer({
           </div>
           <div className="mobile-fullscreen-controls now-playing-controls">
             <div className="mobile-timeline-slot">
-              {lyricsPage && !mvActive && (
+              {lyricsShown && !mvActive && (
                 <div className="mobile-lyric-controls">{lyricControls}</div>
               )}
               <PlaybackTimeline

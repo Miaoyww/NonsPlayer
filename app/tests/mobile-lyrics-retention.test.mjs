@@ -62,6 +62,13 @@ test('keeps the lyric renderer mounted and rendering while the cover is visible'
           )
         )
     },
+    '@/lib/android-viewport': {
+      useAndroidViewportState: () => ({
+        orientation: 'portrait',
+        keyboardOpen: false,
+        landscapeCompact: false
+      })
+    },
     '@/features/lyrics/use-mobile-lyrics-page': {
       useMobileLyricsPage() {
         const [page, setPage] = useState('overview')

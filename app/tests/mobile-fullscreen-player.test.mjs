@@ -4,12 +4,13 @@ import { runInNewContext } from './helpers/diagnostic-vm.mjs'
 import { test } from 'node:test'
 import ts from 'typescript'
 
-function harness() {
+function harness({ orientation = 'portrait' } = {}) {
   let page = 'overview'
   let rendered = 0
   let lyricsActive
   let closed = 0
   const details = []
+  const gestures = []
   const jsx = (type, props) => ({ type, props })
   const modules = {
     react: {
@@ -20,6 +21,19 @@ function harness() {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@tauri-apps/api/core': { isTauri: () => true },
     'lucide-react': {},
+    '@/motion': {
+      OVERLAY_PRIORITY: { sheetPanel: 30 },
+      useMotionPolicy: () => ({ mode: 'full' }),
+      useOverlayLayer: () => {},
+      useGesture: (config) => gestures.push(config)
+    },
+    '@/lib/android-viewport': {
+      useAndroidViewportState: () => ({
+        orientation,
+        keyboardOpen: false,
+        landscapeCompact: orientation === 'landscape'
+      })
+    },
     '@/components/music/action-button': { ActionButton: 'button' },
     '@/components/music/cover': { Cover: 'cover' },
     '@/components/music/mobile-song-sheet': { MobileSongMenuSheet: 'MobileSongMenuSheet' },
@@ -72,6 +86,7 @@ function harness() {
   const track = { key: 'test', title: '测试歌曲', artist: '测试歌手', cover: 'cover.jpg' }
   return {
     details,
+    gestures,
     track,
     get page() {
       return page
@@ -332,4 +347,18 @@ test('song information is the rightmost page and swipes back to lyrics', () => {
   )
   app.gesture.onEnd({ dx: 100, velocity: 0.5, cancelled: false })
   assert.equal(app.page, 'lyrics')
+})
+
+test('landscape mode enables split lyrics state and disables horizontal cover-lyrics flip gesture', () => {
+  const app = harness({ orientation: 'landscape' })
+  const tree = app.render()
+  assert.equal(tree.props['data-landscape-split'], 'true')
+  assert.equal(app.rendered, 1, 'landscape split must mount lyrics immediately')
+  const flipGesture = app.gestures.find((g) => g.ownerId === 'mobile-player-flip')
+  assert.equal(flipGesture?.enabled, false, 'horizontal flip gesture must be disabled in landscape split')
+  assert.equal(
+    find(tree, (node) => node.props?.['aria-label'] === '查看歌词'),
+    undefined,
+    'open-lyrics overlay trigger must be omitted in landscape split'
+  )
 })
