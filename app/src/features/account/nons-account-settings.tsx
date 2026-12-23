@@ -255,15 +255,11 @@ export function NonsAccountSettings() {
                   <span className="flex items-center gap-2 text-sm font-semibold">
                     {provider.label}
                   </span>
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    {bound
-                      ? displayed
-                        ? '账户卡片使用此平台资料'
-                        : '已绑定到当前 Nons 账号'
-                      : canBind
-                        ? '可绑定到当前 Nons 账号'
-                        : '请先绑定另一个平台'}
-                  </span>
+                  {!bound && (
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      {canBind ? '可绑定到当前 Nons 账号' : '请先绑定另一个平台'}
+                    </span>
+                  )}
                 </span>
                 {bound && !displayed && (
                   <Button
