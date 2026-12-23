@@ -20,12 +20,14 @@ export function AdapterSettingsPage({
   source,
   name,
   back,
-  definition
+  definition,
+  embedded = false
 }: {
   source: string
   name: string
-  back: () => void
+  back?: () => void
   definition: AdapterSettingsDefinition
+  embedded?: boolean
 }) {
   const [snapshot, setSnapshot] = useState<PreferenceSnapshot>()
   const [error, setError] = useState<string>()
@@ -91,21 +93,32 @@ export function AdapterSettingsPage({
   }
   const groups = [...new Set(definition.fields.map((field) => field.group ?? ''))]
   return (
-    <div className="space-y-6">
-      <div>
-        <Button variant="ghost" size="sm" className="-ml-3 mb-4" disabled={busy} onClick={back}>
-          <ArrowLeft aria-hidden="true" />
-          返回适配器列表
-        </Button>
-        <h2 className="text-xl font-bold">{name} · 设置</h2>
-        <p className="mt-2 text-sm text-muted-foreground">修改后自动保存，仅包含非敏感偏好。</p>
-      </div>
+    <div className={embedded ? 'space-y-5' : 'space-y-6'} aria-label={`${name}设置`}>
+      {!embedded && (
+        <div>
+          {back && (
+            <Button variant="ghost" size="sm" className="-ml-3 mb-4" disabled={busy} onClick={back}>
+              <ArrowLeft aria-hidden="true" />
+              返回适配器列表
+            </Button>
+          )}
+          <h2 className="text-xl font-bold">{name} · 设置</h2>
+          <p className="mt-2 text-sm text-muted-foreground">修改后自动保存，仅包含非敏感偏好。</p>
+        </div>
+      )}
       {error && <ErrorNotice error={error} />}
       {!snapshot && !error && <TextSkeleton />}
       {snapshot && (
         <div className="space-y-5">
           <div className="flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold">适配器设置</h3>
+            <div>
+              <h3 className="text-sm font-semibold">适配器设置</h3>
+              {embedded && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  修改后自动保存，仅包含非敏感偏好。
+                </p>
+              )}
+            </div>
             <Button
               variant="outline"
               size="sm"

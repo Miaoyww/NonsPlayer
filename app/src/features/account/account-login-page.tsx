@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input'
 import { musicClient } from '@/features/music/client'
 import type { ConnectionPresentation } from '@/features/music/types'
 import { sourcePreferences } from '@/features/music/source-preferences'
+import { AdapterSettingsPage } from '@/features/settings/adapters/adapter-settings-page'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import { errorText } from '@/lib/player'
 import { AccountAvatar } from './account-avatar'
@@ -235,12 +236,24 @@ export function AdapterLoginCard({
       </div>
     </div>
   ) : adapter.current ? (
-    <div className="flex flex-1 flex-col">
-      <div className="my-auto flex flex-col items-center gap-3 py-6 text-center">
-        <p className="text-sm text-muted-foreground">当前平台已登录</p>
+    adapter.settings ? (
+      <div className="flex flex-1 flex-col py-2">
+        <AdapterSettingsPage
+          source={source}
+          name={displayName}
+          definition={adapter.settings}
+          embedded
+        />
         {message && <ErrorNotice error={message} />}
       </div>
-    </div>
+    ) : (
+      <div className="flex flex-1 flex-col">
+        <div className="my-auto flex flex-col items-center gap-3 py-6 text-center">
+          <p className="text-sm text-muted-foreground">当前平台已登录</p>
+          {message && <ErrorNotice error={message} />}
+        </div>
+      </div>
+    )
   ) : (
     <div className="flex flex-1 flex-col">
       <div className="my-auto flex flex-col items-center gap-3 py-4 text-center">

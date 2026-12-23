@@ -3,12 +3,17 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { musicClient } from '@/features/music/client'
-import type { AccountRecord, SourceDescriptor } from '@/features/music/types'
+import type {
+  AccountRecord,
+  AdapterSettingsDefinition,
+  SourceDescriptor
+} from '@/features/music/types'
 import { errorText, nativeCall } from '@/lib/player'
 
 export interface AccountAdapter {
   descriptor: SourceDescriptor
   connectionMethods?: { id: string; label: string }[]
+  settings?: AdapterSettingsDefinition
   enabled: boolean
   current: AccountRecord | null
 }

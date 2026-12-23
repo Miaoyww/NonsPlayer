@@ -83,6 +83,16 @@ const base = {
     AccountAvatar: ({ avatar }) => React.createElement('img', { src: avatar || undefined, alt: '' })
   },
   './saved-accounts': { SavedAccounts: () => null },
+  '@/features/settings/adapters/adapter-settings-page': {
+    AdapterSettingsPage: ({ source, name, definition, embedded }) =>
+      React.createElement(
+        'section',
+        { 'aria-label': `${name}设置`, 'data-embedded': String(!!embedded) },
+        definition.fields.map((field) =>
+          React.createElement('p', { key: field.key }, `${source}:${field.title}`)
+        )
+      )
+  },
   '@/lib/player': { errorText: String }
 }
 
@@ -215,6 +225,76 @@ test('logged-in platform shows the connected hint and does not start another log
     assert.equal(requests.length, 0)
     assert.equal(document.querySelector('[alt="Other登录二维码"]'), null)
     assert.match(document.body.textContent, /当前平台已登录/)
+  })
+})
+
+test('logged-in adapter with settings shows its settings instead of the connected hint', async () => {
+  await withDom(async (root) => {
+    let accountCalls = 0
+    const adapters = [
+      {
+        descriptor: {
+          source: 'subsonic',
+          displayName: 'Subsonic',
+          capabilities: ['account', 'mediaLibrary']
+        },
+        settings: {
+          version: 1,
+          fields: [
+            {
+              key: 'max-bitrate',
+              title: '播放码率',
+              description: '选择服务器转码码率。',
+              schema: { type: 'string', enum: ['0', '320'] },
+              default: '0',
+              apply: 'live',
+              editor: {
+                kind: 'select',
+                options: [
+                  { label: '原始文件', value: '0' },
+                  { label: '320 kbps', value: '320' }
+                ]
+              }
+            }
+          ]
+        },
+        enabled: true,
+        current: { reference: { source: 'subsonic', id: 'user' }, displayName: 'User' }
+      }
+    ]
+    const Page = load(
+      '../src/features/account/account-login-page.tsx',
+      {
+        ...base,
+        './use-account-adapters': {
+          useAccountAdapters: () => ({ adapters, loading: false, error: '', refresh() {} })
+        },
+        '@/features/workspace/music-navigation': {
+          useMusicNavigation: () => ({
+            page: { view: 'accounts', query: 'subsonic' },
+            navigate() {}
+          })
+        },
+        '@/features/music/client': {
+          musicClient: {
+            cancelLogin: async () => {},
+            account: async () => {
+              accountCalls++
+              return { type: 'challenge', data: { key: 'new', image: '' } }
+            }
+          }
+        }
+      },
+      { setTimeout, clearTimeout }
+    ).default
+    await act(async () => root.render(React.createElement(Page)))
+    assert.equal(accountCalls, 0)
+    assert.doesNotMatch(document.body.textContent, /当前平台已登录/)
+    assert.match(document.body.textContent, /subsonic:播放码率/)
+    assert.equal(
+      document.querySelector('[aria-label="Subsonic设置"]').getAttribute('data-embedded'),
+      'true'
+    )
   })
 })
 
