@@ -94,6 +94,80 @@ fn cloud_sync_sanitizes_local_paths_and_restores_portable_tracks() {
         .unwrap();
     assert_eq!(first_count, 2);
 }
+
+#[test]
+fn cloud_sync_preserves_source_link_and_remote_members() {
+    let first_dir = TestDir::new();
+    let first = Store::open(&first_dir.0.join("first.sqlite")).unwrap();
+    let derived = song(1);
+    let TrackSource::Online {
+        track: mut identity,
+    } = song(2).source
+    else {
+        unreachable!()
+    };
+    identity.reference.source = "qqmusic".to_owned().try_into().unwrap();
+    let manual = Track::from_music(*identity).unwrap();
+    first
+        .save_tracks(&[derived.clone(), manual.clone()])
+        .unwrap();
+    let id = apply(&first, None, &link(), "派生", &[derived.clone()]).unwrap();
+    write(
+        &first,
+        &Write::Add {
+            id: id.clone(),
+            keys: vec![manual.key.clone()],
+        },
+    )
+    .unwrap();
+
+    let (_, snapshot) = sync_snapshot(&first).unwrap();
+    assert_eq!(
+        snapshot[0].link.as_ref().unwrap().reference,
+        link().reference
+    );
+    let remote_of = |key: &str| {
+        snapshot[0]
+            .tracks
+            .iter()
+            .find(|track| track["key"] == key)
+            .and_then(|track| track.get("remote"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    assert!(remote_of(&derived.key));
+    assert!(!remote_of(&manual.key));
+
+    let second_dir = TestDir::new();
+    let second = Store::open(&second_dir.0.join("second.sqlite")).unwrap();
+    apply_sync_snapshot(&second, 123456, &snapshot).unwrap();
+    let restored = playlists(&second).unwrap();
+    let restored_id = &restored[0].id;
+    assert_eq!(
+        playlist(&second, restored_id)
+            .unwrap()
+            .link
+            .unwrap()
+            .reference,
+        link().reference
+    );
+    let members = tracks(&second, restored_id, 0, false).unwrap().items;
+    assert!(
+        members
+            .iter()
+            .find(|member| member.track.key == derived.key)
+            .unwrap()
+            .remote
+    );
+    assert!(
+        !members
+            .iter()
+            .find(|member| member.track.key == manual.key)
+            .unwrap()
+            .remote
+    );
+}
+
 #[test]
 fn cloud_sync_canonicalizes_legacy_track_fields() {
     let dir = TestDir::new();

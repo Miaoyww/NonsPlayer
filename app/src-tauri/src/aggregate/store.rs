@@ -86,6 +86,8 @@ pub(crate) struct SyncPlaylist {
     pub id: String,
     pub name: String,
     pub tracks: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Link>,
 }
 #[derive(Deserialize)]
 #[serde(
@@ -641,24 +643,32 @@ pub(crate) fn sync_snapshot(store: &Store) -> AppResult<(i64, Vec<SyncPlaylist>)
         };
         let tracks = db
             .prepare(
-                "SELECT value FROM local_playlist_tracks WHERE playlist_id=?1 AND excluded=0 ORDER BY position,key",
+                "SELECT value,remote FROM local_playlist_tracks WHERE playlist_id=?1 AND excluded=0 ORDER BY position,key",
             )
             .map_err(|e| e.to_string())?
-            .query_map([&local_id], |row| row.get::<_, String>(0))
+            .query_map([&local_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })
             .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
+            .collect::<Result<Vec<(String, bool)>, _>>()
             .map_err(|e| e.to_string())?;
         let mut values = Vec::with_capacity(tracks.len());
-        for raw in tracks {
+        for (raw, remote) in tracks {
             let track: Track = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
             let mut value = serde_json::to_value(&track).map_err(|e| e.to_string())?;
             sanitize_cloud_value(&mut value);
+            if remote {
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("remote".into(), true.into());
+                }
+            }
             values.push(value);
         }
         playlists.push(SyncPlaylist {
             id: sync_id,
             name,
             tracks: values,
+            link: linked(&db, &local_id)?,
         });
     }
     Ok((modified_at, playlists))
@@ -708,9 +718,34 @@ pub(crate) fn apply_sync_snapshot(
             [&local_id],
         )
         .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM aggregate_links WHERE playlist_id=?1",
+            [&local_id],
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(link) = &playlist.link {
+            tx.execute(
+                "INSERT OR REPLACE INTO aggregate_links(playlist_id,source,account,entity,reference,last_success,last_attempt,error) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![
+                    local_id,
+                    link.reference.source.as_str(),
+                    link.account.id.as_str(),
+                    link.reference.id.as_str(),
+                    serde_json::to_string(&link.reference).map_err(|e| e.to_string())?,
+                    link.last_success,
+                    link.last_attempt,
+                    link.error
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         let mut position = 0_i64;
         for value in &playlist.tracks {
             let track: Track = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            let remote = value
+                .get("remote")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
             let stored_value = match &track.source {
                 TrackSource::Local { .. } => {
                     let Some(existing) = tx
@@ -732,8 +767,8 @@ pub(crate) fn apply_sync_snapshot(
                 }
             };
             tx.execute(
-                "INSERT INTO local_playlist_tracks(playlist_id,key,position,manual,remote,excluded,value) VALUES(?1,?2,?3,1,0,0,?4)",
-                params![local_id, track.key, position, stored_value],
+                "INSERT INTO local_playlist_tracks(playlist_id,key,position,manual,remote,excluded,value) VALUES(?1,?2,?3,?4,?5,0,?6)",
+                params![local_id, track.key, position, !remote, remote, stored_value],
             )
             .map_err(|e| e.to_string())?;
             position += 1;
