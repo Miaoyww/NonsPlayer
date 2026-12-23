@@ -304,6 +304,11 @@
 .song-sheet-menu [role='menuitem'].song-menu-remove {
   color: var(--destructive);
 }
+.song-sheet-menu [role='separator'] {
+  height: 1px;
+  margin: 5px 10px;
+  background: var(--border);
+}
 .song-sheet-track {
   display: flex;
   align-items: center;

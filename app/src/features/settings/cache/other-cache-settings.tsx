@@ -18,22 +18,19 @@ const cacheItems: {
   kind: OtherCacheKind
   title: string
   description: string
-  estimated?: boolean
 }[] = [
   { kind: 'covers', title: '在线封面', description: '本机最多保存 256 MiB，清理后按需重新加载。' },
   {
     kind: 'queries',
     title: '查询与展示结果',
-    description: '清理页面查询结果与音乐库启动预览。',
-    estimated: true
+    description: '清理页面查询结果与音乐库启动预览。'
   },
   {
     kind: 'collections',
     title: '在线歌单曲目列表',
-    description: '清理本机保存的在线歌单列表，保留曲库、播放队列和本地歌单。',
-    estimated: true
+    description: '清理本机保存的在线歌单列表，保留曲库、播放队列和本地歌单。'
   },
-  { kind: 'metadata', title: '歌曲信息', description: '清理插件共享的歌曲信息。', estimated: true },
+  { kind: 'metadata', title: '歌曲信息', description: '清理插件共享的歌曲信息。' },
   {
     kind: 'compiled',
     title: '插件编译缓存',
@@ -127,15 +124,16 @@ export function OtherCacheSettings() {
                   key={item.kind}
                   searchId={`other-cache-${item.kind}`}
                   title={item.title}
-                  description={`${
-                    usage
-                      ? `${item.estimated ? '估算 ' : ''}${(usage.usedBytes / 1024 / 1024).toFixed(2)} MB · ${usage.entries} 项。`
-                      : desktop
-                        ? '正在统计占用…'
-                        : '请在应用中管理。'
-                  }${item.description}`}
+                  description={item.description}
                 >
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {usage
+                        ? `${(usage.usedBytes / 1024 / 1024).toFixed(2)} MB`
+                        : desktop
+                          ? '正在统计占用…'
+                          : '请在应用中管理。'}
+                    </span>
                     {item.kind === 'logs' && !isAndroid() && (
                       <Button
                         variant="outline"

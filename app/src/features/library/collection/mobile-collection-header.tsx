@@ -45,7 +45,11 @@ export function MobileCollectionHeader({
         )}
         <div className="library-detail-info">
           <CollectionKind collection={collection} label={kindLabel} />
-          <h1 className="library-detail-title">{collection.name}</h1>
+          <h1
+            className={`library-detail-title${collection.kind === 'playlist' ? ' playlist-title' : ''}`}
+          >
+            {collection.name}
+          </h1>
           <div className="library-detail-meta">
             {author && <span className="mobile-collection-author">by {author}</span>}
             <span>

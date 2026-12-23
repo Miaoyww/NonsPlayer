@@ -129,7 +129,7 @@ function PlaylistPickerRow({
       onClick={() => void open()}
     >
       <Cover cover={row.cover} className="size-10 shrink-0" />
-      <span className="min-w-0 truncate">{row.name}</span>
+      <span className="playlist-title min-w-0 flex-1">{row.name}</span>
       <span className="ml-auto shrink-0 text-xs text-muted-foreground">{row.subtitle}</span>
     </ActionButton>
   )

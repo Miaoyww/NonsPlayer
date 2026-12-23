@@ -625,6 +625,11 @@
 :root[data-platform='android'] .library-cover-title {
   font-size: 14px;
 }
+:root[data-platform='android'] .library-cover-more {
+  width: 44px;
+  height: 44px;
+  margin: -4px -8px -4px 0;
+}
 :root[data-platform='android'] .library-cover-subtitle {
   font-size: 12px;
 }

@@ -364,6 +364,7 @@ test('aggregate detail reuses the platform header and keeps deletion and refresh
     '@/components/music/action-button': { ActionButton: 'Button' },
     '@/components/error-notice': { ErrorNotice: 'Error' },
     '@/features/library/collection/collection-header': { CollectionHeader: 'SharedHeader' },
+    '@/features/library/playlist/playlist-menu': { PlaylistActionMenu: 'PlaylistActionMenu' },
     '@/features/workspace/music-navigation': {
       useMusicNavigation: () => ({ navigate: (...args) => calls.push(args) })
     },
@@ -406,18 +407,15 @@ test('aggregate detail reuses the platform header and keeps deletion and refresh
     actions.filter((node) => node.type === 'Button').map((node) => node.props.children[1]),
     ['解除关联']
   )
-  const trigger = actions.find((node) => node.type === 'Menu.Trigger')
-  assert.equal(trigger.props.render.props['aria-label'], '歌单菜单')
-  assert.equal(trigger.props.children.type, 'Ellipsis')
-  const item = (label) =>
-    label === '批量操作'
-      ? actions.find((node) => node.type === 'BatchMenuItem')
-      : actions.find((node) => node.type === 'Menu.Item' && node.props.children[1] === label)
-  item('批量操作').props.onClick()
+  const actionMenu = actions.find((node) => node.type === 'PlaylistActionMenu')
+  assert.ok(actionMenu)
+  assert.equal(actionMenu.props.disabled, false)
+  const item = (label) => actionMenu.props.items.find((entry) => entry.label === label)
+  item('批量操作').onClick()
   assert.ok(calls.some((call) => call[0] === 'batch'))
-  item('删除本机歌单').props.onClick()
-  item('从原歌单更新').props.onClick()
-  item('查看原歌单').props.onClick()
+  item('删除本机歌单').onClick()
+  item('从原歌单更新').onClick()
+  item('查看原歌单').onClick()
   assert.deepEqual(edits, ['delete'])
   assert.ok(calls.some((call) => call[0] === 'refresh' && call[1] === true))
   const origin = calls.find((call) => call[0] === 'collection')[2]
@@ -426,26 +424,75 @@ test('aggregate detail reuses the platform header and keeps deletion and refresh
   assert.equal(origin.id, 'original')
 })
 
-test('ordinary playlist menu exposes only derivation for owned playlists and opens the native version', async () => {
+test('unified playlist menu exposes owned derivation and shared actions for other playlists', async () => {
   const jsx = (type, props) => ({ type, props })
   const calls = []
-  const { PlatformPlaylistMenu } = load('../src/features/aggregate/platform-playlist-menu.tsx', {
+  const actions = {
+    busy: false,
+    link: (item) => `https://example.test/playlist/${item.id}`,
+    play: (...args) => calls.push(['play', ...args]),
+    copy: (item) => calls.push(['copy', item]),
+    manageAggregate() {},
+    edit() {},
+    remove() {},
+    onError: (cause) => {
+      throw cause
+    },
+    onNotice() {}
+  }
+  const { PlaylistMenu } = load('../src/features/library/playlist/playlist-menu.tsx', {
     react: {
+      Fragment: 'Fragment',
       useState: () => [false, () => {}],
       useRef: (current) => ({ current }),
       useEffect() {}
     },
-    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react/jsx-runtime': { Fragment: 'Fragment', jsx, jsxs: jsx },
     '@base-ui/react/menu': {
       Menu: Object.fromEntries(
         ['Root', 'Trigger', 'Portal', 'Positioner', 'Popup', 'Item'].map((name) => [name, name])
       )
     },
-    'lucide-react': { Ellipsis: 'Ellipsis', GitBranch: 'GitBranch', ListChecks: 'ListChecks' },
+    '@base-ui/react/dialog': { Dialog: {} },
+    'lucide-react': { Ellipsis: 'Ellipsis' },
     '@/components/music/action-button': { ActionButton: 'Button' },
-    '@/components/music/batch-toolbar': batchModule(),
+    '@/components/music/cover': { Cover: 'Cover' },
+    '@/features/account/account': {
+      useAccount: () => ({
+        profile: { userId: '42', reference: { source: 'netease', id: '42' } }
+      })
+    },
+    '@/features/music/use-music-sources': { useMusicSources: () => ({ statuses: [] }) },
+    '@/features/library/collection/collection-actions': {
+      useCollectionActions: () => actions,
+      collectionMenuItems: ({ item, derive }) => [
+        {
+          id: 'play',
+          label: '播放',
+          icon: 'play',
+          onClick: () => actions.play(item)
+        },
+        {
+          id: 'copy',
+          label: '复制链接',
+          icon: 'copy',
+          onClick: () => actions.copy(item)
+        },
+        ...(derive
+          ? [
+              {
+                id: 'derive',
+                label: '派生为聚合歌单',
+                icon: 'derive',
+                disabled: derive.busy,
+                onClick: derive.onDerive
+              }
+            ]
+          : [])
+      ],
+      CollectionMenuIcon: ({ icon }) => jsx('Icon', { icon })
+    },
     '@/features/music/references': {
-      collectionReference: (item) => item.reference,
       optionalCollectionReference: (item) => item.reference
     },
     '@/features/music/client': {
@@ -454,16 +501,18 @@ test('ordinary playlist menu exposes only derivation for owned playlists and ope
     '@/features/workspace/music-navigation': {
       useMusicNavigation: () => ({ navigate: (...args) => calls.push(args) })
     },
-    './playlist-targets': {
+    '@/features/aggregate/playlist-targets': {
       derivePlaylist: async (ref) => {
         calls.push(['derive', ref.id])
         return 'local'
       }
     },
-    './aggregate-library': {
+    '@/features/aggregate/aggregate-library': {
       useAggregateLibrary: () => ({ reload: async () => calls.push(['reload']) }),
       aggregateCollection: (p) => ({ ...p, localId: p.id })
-    }
+    },
+    '@/lib/platform': { isAndroid: () => false },
+    '@/lib/diagnostics': { reportCaughtError: () => {} }
   })
   const props = {
     collection: {
@@ -474,26 +523,25 @@ test('ordinary playlist menu exposes only derivation for owned playlists and ope
       trackCount: 3,
       reference: { source: 'netease', kind: 'playlist', id: 'p' }
     },
-    account: { source: 'netease', id: '42' },
     onError: (cause) => {
       throw cause
     }
   }
-  const flat = (node) =>
-    Array.isArray(node)
-      ? node.flatMap(flat)
-      : node && typeof node === 'object'
-        ? [node, ...flat(node.props?.children)]
-        : []
-  const items = flat(PlatformPlaylistMenu(props)).filter((node) => node.type === 'Item')
-  assert.equal(items.length, 1)
-  assert.equal(items[0].props.children[1], '派生为聚合歌单')
-  items[0].props.onClick()
+  const ownMenu = PlaylistMenu(props)
+  assert.deepEqual(
+    ownMenu.props.items.map((entry) => entry.label),
+    ['播放', '复制链接', '派生为聚合歌单']
+  )
+  ownMenu.props.items[2].onClick()
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(calls.at(-1)[0], 'aggregate-playlist')
   assert.equal(calls.at(-1)[2].localId, 'local')
-  assert.equal(
-    PlatformPlaylistMenu({ ...props, collection: { ...props.collection, creatorId: 'other' } }),
-    null
+  const otherMenu = PlaylistMenu({
+    ...props,
+    collection: { ...props.collection, creatorId: 'other' }
+  })
+  assert.deepEqual(
+    otherMenu.props.items.map((entry) => entry.label),
+    ['播放', '复制链接']
   )
 })

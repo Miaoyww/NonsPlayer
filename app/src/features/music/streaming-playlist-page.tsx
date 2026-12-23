@@ -8,7 +8,7 @@ import { CollectionHeader } from '@/features/library/collection/collection-heade
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
 import { PlaylistTrackList } from '@/features/library/playlist/playlist-track-list'
 import { usePlaylistLocate } from '@/features/library/playlist/use-playlist-locate'
-import { PlatformPlaylistMenu } from '@/features/aggregate/platform-playlist-menu'
+import { PlaylistMenu } from '@/features/library/playlist/playlist-menu'
 import { playLibraryCollection } from '@/features/library/shared/library-api'
 import {
   reportCollectionDetailView,
@@ -24,7 +24,6 @@ import { InfiniteLoad } from '@/components/music/infinite-load'
 import { errorText, nativeCall, usePlayer, type Track } from '@/lib/player'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
 import { Trash2 } from 'lucide-react'
-import { isDesktop } from '@/lib/platform'
 import { musicCollection } from './entities'
 import { musicClient } from './client'
 import type { MusicWriteChange } from './change-events'
@@ -325,13 +324,13 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
           collection={detail}
           description={description}
           actions={
-            <PlatformPlaylistMenu
+            <PlaylistMenu
               key={`${reference.source}:${profile?.reference?.id}:${reference.id}`}
               collection={detail}
-              account={profile?.reference}
+              busy={playing}
               onError={onError}
               batch={selection.active}
-              onBatch={isDesktop() ? toggleBatch : undefined}
+              onBatch={toggleBatch}
             />
           }
           total={total || detail.trackCount}

@@ -1,9 +1,9 @@
-import { Menu } from '@base-ui/react/menu'
-import { Ellipsis, Unlink, Trash2, Pencil, ExternalLink, RefreshCw, X } from 'lucide-react'
+import { Unlink } from 'lucide-react'
 import { ActionButton } from '@/components/music/action-button'
-import { BatchMenuItem } from '@/components/music/batch-toolbar'
 import { ErrorNotice } from '@/components/error-notice'
+import type { CollectionMenuItem } from '@/features/library/collection/collection-actions'
 import { CollectionHeader } from '@/features/library/collection/collection-header'
+import { PlaylistActionMenu } from '@/features/library/playlist/playlist-menu'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import { aggregateCollection, type AggregatePlaylist } from './aggregate-library'
 import { AggregateCover } from './aggregate-cover'
@@ -26,6 +26,62 @@ export function AggregateHeader({
 }) {
   const { navigate } = useMusicNavigation()
   const sync = usePlaylistSync(playlist.id, !!playlist.link)
+  const menuItems: CollectionMenuItem[] = []
+  if (onBatch) {
+    menuItems.push({
+      id: 'batch',
+      label: batch ? '完成批量操作' : '批量操作',
+      icon: 'batch',
+      onClick: onBatch
+    })
+  }
+  if (!playlist.link) {
+    menuItems.push({
+      id: 'rename',
+      label: '修改名称',
+      icon: 'edit',
+      onClick: () => onEdit('rename')
+    })
+  } else {
+    menuItems.push(
+      {
+        id: 'origin',
+        label: '查看原歌单',
+        icon: 'external',
+        onClick: () =>
+          navigate('collection', '', {
+            ...aggregateCollection(playlist),
+            id: playlist.link!.reference.id,
+            localId: undefined,
+            reference: playlist.link!.reference,
+            bypassAggregate: true
+          })
+      },
+      {
+        id: 'refresh',
+        label: '从原歌单更新',
+        icon: 'refresh',
+        disabled: sync.starting || sync.progress?.running,
+        onClick: () => void sync.start(true)
+      }
+    )
+    if (sync.progress?.running) {
+      menuItems.push({
+        id: 'cancel',
+        label: '取消更新',
+        icon: 'cancel',
+        onClick: () => void sync.cancel()
+      })
+    }
+  }
+  menuItems.push({
+    id: 'delete',
+    label: '删除本机歌单',
+    icon: 'delete',
+    destructive: true,
+    separatorBefore: !!playlist.link,
+    onClick: () => onEdit('delete')
+  })
   return (
     <>
       <CollectionHeader
@@ -55,70 +111,11 @@ export function AggregateHeader({
                 解除关联
               </ActionButton>
             )}
-            <Menu.Root>
-              <Menu.Trigger
-                disabled={busy}
-                render={
-                  <ActionButton
-                    variant="ghost"
-                    size="icon"
-                    aria-label="歌单菜单"
-                    title="歌单菜单"
-                  />
-                }
-              >
-                <Ellipsis aria-hidden="true" />
-              </Menu.Trigger>
-              <Menu.Portal>
-                <Menu.Positioner className="z-[70]" side="bottom" align="end" sideOffset={6}>
-                  <Menu.Popup className="song-context-menu" aria-label="歌单操作">
-                    <BatchMenuItem batch={batch} onClick={() => onBatch?.()} />
-                    {!playlist.link && (
-                      <Menu.Item onClick={() => onEdit('rename')}>
-                        <Pencil aria-hidden="true" />
-                        修改名称
-                      </Menu.Item>
-                    )}
-                    {playlist.link && (
-                      <>
-                        <Menu.Item
-                          onClick={() =>
-                            navigate('collection', '', {
-                              ...aggregateCollection(playlist),
-                              id: playlist.link!.reference.id,
-                              localId: undefined,
-                              reference: playlist.link!.reference,
-                              bypassAggregate: true
-                            })
-                          }
-                        >
-                          <ExternalLink aria-hidden="true" />
-                          查看原歌单
-                        </Menu.Item>
-                        <Menu.Item
-                          disabled={sync.starting || sync.progress?.running}
-                          onClick={() => void sync.start(true)}
-                        >
-                          <RefreshCw aria-hidden="true" />
-                          从原歌单更新
-                        </Menu.Item>
-                        {sync.progress?.running && (
-                          <Menu.Item onClick={() => void sync.cancel()}>
-                            <X aria-hidden="true" />
-                            取消更新
-                          </Menu.Item>
-                        )}
-                        <Menu.Separator />
-                      </>
-                    )}
-                    <Menu.Item className="song-menu-remove" onClick={() => onEdit('delete')}>
-                      <Trash2 aria-hidden="true" />
-                      删除本机歌单
-                    </Menu.Item>
-                  </Menu.Popup>
-                </Menu.Positioner>
-              </Menu.Portal>
-            </Menu.Root>
+            <PlaylistActionMenu
+              collection={aggregateCollection(playlist)}
+              items={menuItems}
+              disabled={busy}
+            />
           </>
         }
       />

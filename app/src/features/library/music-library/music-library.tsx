@@ -1,4 +1,4 @@
-import { PlatformPlaylistMenu } from '@/features/aggregate/platform-playlist-menu'
+import { PlaylistMenu } from '@/features/library/playlist/playlist-menu'
 import { mergeLibraryPlaylists } from '@/features/aggregate/playlist-targets'
 import { CreateAggregatePlaylist } from '@/features/aggregate/aggregate-page'
 import {
@@ -482,20 +482,21 @@ export default function MusicLibrary({
             collection={collection}
             description={detail.description}
             actions={
-              <>
-                {collection.kind === 'playlist' && (
-                  <PlatformPlaylistMenu
-                    key={`${account?.source}:${account?.id}:${collection.id}`}
-                    collection={collection}
-                    account={account}
-                    onError={onError}
-                  />
-                )}
+              collection.kind === 'playlist' ? (
+                <PlaylistMenu
+                  key={`${account?.source}:${account?.id}:${collection.id}`}
+                  collection={collection}
+                  busy={playing}
+                  batch={selection.active}
+                  onBatch={() => (selection.active ? selection.exit() : selection.enter())}
+                  onError={onError}
+                />
+              ) : (
                 <BatchMenuButton
                   batch={selection.active}
                   onBatch={() => (selection.active ? selection.exit() : selection.enter())}
                 />
-              </>
+              )
             }
             total={detailList.metadata?.total ?? collection.trackCount}
             busy={playing}
@@ -641,6 +642,16 @@ export default function MusicLibrary({
               >
                 <Play aria-hidden="true" />
               </ActionButton>
+              {liked && (
+                <div className="library-liked-more">
+                  <PlaylistMenu
+                    collection={{ ...liked, name: '我喜欢的音乐', liked: true }}
+                    busy={playing}
+                    onError={onError}
+                    compact
+                  />
+                </div>
+              )}
             </CollectionContextMenu>
             <div className="library-featured-songs">
               {!profile && !accountLoading ? (

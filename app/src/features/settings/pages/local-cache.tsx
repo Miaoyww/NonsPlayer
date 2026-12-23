@@ -207,18 +207,15 @@ export function LocalCachePage() {
             }}
           />
         </SettingsCard>
-        <SettingsCard
-          searchId="cache-cleanup"
-          title="歌词缓存占用与清理"
-          description={
-            status
-              ? `歌词占用 ${(status.usedBytes / 1024 / 1024).toFixed(2)} MB · ${status.entries} 份歌词`
-              : desktop
-                ? '正在统计缓存占用…'
-                : '歌词占用 0 MB'
-          }
-        >
-          <div className="flex gap-2">
+        <SettingsCard searchId="cache-cleanup" title="歌词缓存占用与清理">
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">
+              {status
+                ? `${(status.usedBytes / 1024 / 1024).toFixed(2)} MB`
+                : desktop
+                  ? '正在统计占用…'
+                  : '0 MB'}
+            </span>
             <Button
               variant="ghost"
               size="icon-sm"
@@ -237,7 +234,7 @@ export function LocalCachePage() {
                 void perform(() => nativeCall('clear_local_cache'), '歌词缓存已清空。')
               }
             >
-              清空歌词缓存
+              清空
             </Button>
           </div>
         </SettingsCard>

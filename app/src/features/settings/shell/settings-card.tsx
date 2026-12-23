@@ -6,7 +6,7 @@ type SettingsCardProps = {
   titleId?: string
   descriptionId?: string
   title?: string
-  description: string
+  description?: string
   className?: string
   children: ReactNode
 }
@@ -35,12 +35,14 @@ export function SettingsCard({
             {title}
           </h3>
         )}
-        <p
-          id={descriptionId}
-          className="settings-card-description mt-1 text-xs leading-relaxed whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]"
-        >
-          {description}
-        </p>
+        {description && (
+          <p
+            id={descriptionId}
+            className="settings-card-description mt-1 text-xs leading-relaxed whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]"
+          >
+            {description}
+          </p>
+        )}
       </div>
       <div className="shrink-0">{children}</div>
     </div>

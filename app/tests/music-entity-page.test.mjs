@@ -62,6 +62,55 @@ test('uniform details retain cursor and rows on failure, reload only their own s
     '@/features/workspace/music-navigation': {
       useMusicNavigation: () => ({ navigate: (...args) => navigation.push(args) })
     },
+    '@/features/aggregate/playlist-targets': {
+      derivePlaylist: async (reference) => {
+        derivations.push(reference)
+        return 'local-version'
+      }
+    },
+    '@/features/aggregate/aggregate-library': {
+      useAggregateLibrary: () => ({ reload: async () => {} }),
+      aggregateCollection: (p) => ({ ...p, localId: p.id })
+    },
+    '@/features/library/collection/collection-actions': {
+      useCollectionActions: () => ({
+        busy: false,
+        link: () => '',
+        play() {},
+        copy() {},
+        manageAggregate() {},
+        edit() {},
+        remove() {},
+        onError() {},
+        onNotice() {}
+      }),
+      collectionMenuItems: ({ batch, derive }) => [
+        { id: 'play', label: '播放', icon: 'play', onClick() {} },
+        ...(batch
+          ? [
+              {
+                id: 'batch',
+                label: batch.active ? '完成批量操作' : '批量操作',
+                icon: 'batch',
+                onClick: batch.onBatch
+              }
+            ]
+          : []),
+        ...(derive
+          ? [
+              {
+                id: 'derive',
+                label: '派生为聚合歌单',
+                icon: 'derive',
+                disabled: derive.busy,
+                onClick: derive.onDerive
+              }
+            ]
+          : [])
+      ],
+      CollectionMenuIcon: () => null
+    },
+    '@base-ui/react/dialog': { Dialog: {} },
     './playlist-targets': {
       derivePlaylist: async (reference) => {
         derivations.push(reference)
@@ -160,7 +209,7 @@ test('uniform details retain cursor and rows on failure, reload only their own s
       Download: () => null,
       Trash2: () => null
     },
-    '@/lib/platform': { isDesktop: () => true, isWindows: () => true },
+    '@/lib/platform': { isAndroid: () => false, isDesktop: () => true, isWindows: () => true },
     '@/features/downloads/download-provider': {
       useDownloads: () => ({
         startMany: async (tracks) => {
@@ -268,8 +317,8 @@ test('uniform details retain cursor and rows on failure, reload only their own s
   })
   for (const [name, file] of [
     [
-      '@/features/aggregate/platform-playlist-menu',
-      '../src/features/aggregate/platform-playlist-menu.tsx'
+      '@/features/library/playlist/playlist-menu',
+      '../src/features/library/playlist/playlist-menu.tsx'
     ],
     [
       '@/features/library/collection/collection-header',

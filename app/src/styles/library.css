@@ -99,6 +99,11 @@
 .library-liked-top {
   flex: 1;
 }
+.library-liked-more {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
 .library-lyric-excerpt {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -296,13 +301,33 @@
   opacity: 1;
   transform: translateY(0);
 }
-.library-cover-title {
+.library-cover-title,
+.playlist-title {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  text-overflow: ellipsis;
   overflow-wrap: anywhere;
   text-align: left;
+  white-space: normal;
+}
+.library-cover-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 10px;
+}
+.library-cover-heading .library-cover-title {
+  min-width: 0;
+  flex: 1;
+  margin-top: 0;
+}
+.library-cover-more {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.library-cover-title {
   font-size: 16px;
   line-height: 1.3;
   font-weight: 600;

@@ -7,10 +7,23 @@ import { collectionReference } from '@/features/music/references'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { TextSkeleton } from '@/components/music/loading'
 import { ContextMenu } from '@base-ui/react/context-menu'
-import { Copy, ListPlus, Pencil, Play, Trash2, FolderOpen } from 'lucide-react'
+import {
+  Copy,
+  ExternalLink,
+  FolderOpen,
+  GitBranch,
+  ListChecks,
+  ListPlus,
+  Pencil,
+  Play,
+  RefreshCw,
+  Trash2,
+  X
+} from 'lucide-react'
 import {
   cloneElement,
   createContext,
+  Fragment,
   useContext,
   useEffect,
   useRef,
@@ -34,7 +47,7 @@ import { Button as ActionButton } from '@/components/ui/button'
 import { useAccount } from '@/features/account/account'
 import { useMusicNavigation, type MusicCollection } from '@/features/workspace/music-navigation'
 
-const CollectionActions = createContext<{
+export type CollectionActionsValue = {
   link: (item: MusicCollection) => string
   revision: number
   changed: () => void
@@ -44,7 +57,10 @@ const CollectionActions = createContext<{
   manageAggregate: (item: MusicCollection) => void
   copy: (item: MusicCollection) => void
   busy: boolean
-} | null>(null)
+  onError: (error: unknown) => void
+  onNotice: (message: string) => void
+}
+const CollectionActions = createContext<CollectionActionsValue | null>(null)
 export function useCollectionActions() {
   const value = useContext(CollectionActions)
   if (!value) throw new Error('CollectionActionsProvider is required')
@@ -177,6 +193,8 @@ export function CollectionActionsProvider({
           void play(item, next)
         },
         busy,
+        onError,
+        onNotice,
         copy: (item) => {
           const url = link(item)
           if (!url) return
@@ -263,6 +281,188 @@ export function CollectionActionsProvider({
     </CollectionActions.Provider>
   )
 }
+
+export type CollectionMenuIconName =
+  | 'play'
+  | 'next'
+  | 'batch'
+  | 'copy'
+  | 'derive'
+  | 'manage'
+  | 'edit'
+  | 'delete'
+  | 'external'
+  | 'refresh'
+  | 'cancel'
+
+export interface CollectionMenuItem {
+  id: string
+  label: string
+  icon: CollectionMenuIconName
+  onClick: () => void
+  separatorBefore?: boolean
+  disabled?: boolean
+  destructive?: boolean
+}
+
+type CollectionMenuProfile = {
+  userId: string
+  reference: { source: string }
+}
+
+type CollectionMenuSource = {
+  enabled: boolean
+  descriptor: { source: string; capabilities: readonly string[] }
+}
+
+export function collectionMenuItems({
+  item,
+  busy,
+  actions,
+  profile,
+  statuses,
+  onPlay,
+  onNext,
+  batch,
+  derive
+}: {
+  item?: MusicCollection
+  busy: boolean
+  actions: Pick<
+    CollectionActionsValue,
+    'busy' | 'link' | 'play' | 'copy' | 'manageAggregate' | 'edit' | 'remove'
+  >
+  profile?: CollectionMenuProfile | null
+  statuses: readonly CollectionMenuSource[]
+  onPlay?: () => void
+  onNext?: () => void
+  batch?: { active: boolean; onBatch: () => void }
+  derive?: { busy?: boolean; onDerive: () => void }
+}): CollectionMenuItem[] {
+  const unavailable = busy || actions.busy || !isTauri()
+  const editable =
+    !!item &&
+    !item.localId &&
+    !!profile &&
+    item.reference?.source === profile.reference.source &&
+    statuses.some(
+      (value) =>
+        value.enabled &&
+        value.descriptor.source === item.reference?.source &&
+        value.descriptor.capabilities.includes('playlistWrite')
+    ) &&
+    item.creatorId === profile.userId &&
+    !item.liked
+  const items: CollectionMenuItem[] = []
+  let separator = false
+  if (!unavailable && (item || onPlay)) {
+    items.push({
+      id: 'play',
+      label: '播放',
+      icon: 'play',
+      onClick: () => {
+        if (onPlay) onPlay()
+        else if (item) actions.play(item)
+      }
+    })
+  }
+  if (!unavailable && (item || onNext)) {
+    items.push({
+      id: 'next',
+      label: '下一首播放',
+      icon: 'next',
+      onClick: () => {
+        if (onNext) onNext()
+        else if (item) actions.play(item, true)
+      }
+    })
+  }
+  if (batch) {
+    items.push({
+      id: 'batch',
+      label: batch.active ? '完成批量操作' : '批量操作',
+      icon: 'batch',
+      onClick: batch.onBatch
+    })
+  }
+  if (!unavailable && item) separator = items.length > 0
+  const push = (entry: CollectionMenuItem) => {
+    if (separator) {
+      entry.separatorBefore = true
+      separator = false
+    }
+    items.push(entry)
+  }
+  if (item && actions.link(item)) {
+    push({
+      id: 'copy',
+      label: '复制链接',
+      icon: 'copy',
+      onClick: () => actions.copy(item)
+    })
+  }
+  if (derive) {
+    push({
+      id: 'derive',
+      label: '派生为聚合歌单',
+      icon: 'derive',
+      disabled: derive.busy,
+      onClick: derive.onDerive
+    })
+  }
+  if (item?.localId && !unavailable) {
+    push({
+      id: 'manage',
+      label: item.playlistType === 'local' ? '管理本地歌单' : '管理聚合歌单',
+      icon: 'manage',
+      onClick: () => actions.manageAggregate(item)
+    })
+  }
+  if (item?.kind === 'playlist' && editable && !unavailable) {
+    push({
+      id: 'edit',
+      label: '编辑歌单信息',
+      icon: 'edit',
+      onClick: () => actions.edit(item)
+    })
+    push({
+      id: 'delete',
+      label: '删除歌单',
+      icon: 'delete',
+      destructive: true,
+      onClick: () => actions.remove(item)
+    })
+  }
+  return items
+}
+
+export function CollectionMenuIcon({ icon }: { icon: CollectionMenuIconName }) {
+  switch (icon) {
+    case 'play':
+      return <Play aria-hidden="true" />
+    case 'next':
+      return <ListPlus aria-hidden="true" />
+    case 'batch':
+      return <ListChecks aria-hidden="true" />
+    case 'copy':
+      return <Copy aria-hidden="true" />
+    case 'derive':
+      return <GitBranch aria-hidden="true" />
+    case 'manage':
+      return <FolderOpen aria-hidden="true" />
+    case 'edit':
+      return <Pencil aria-hidden="true" />
+    case 'delete':
+      return <Trash2 aria-hidden="true" />
+    case 'external':
+      return <ExternalLink aria-hidden="true" />
+    case 'refresh':
+      return <RefreshCw aria-hidden="true" />
+    case 'cancel':
+      return <X aria-hidden="true" />
+  }
+}
+
 export function CollectionContextMenu({
   item,
   name,
@@ -283,22 +483,8 @@ export function CollectionContextMenu({
   const actions = useCollectionActions()
   const { profile } = useAccount()
   const { statuses } = useMusicSources()
-  const unavailable = busy || actions.busy || !isTauri()
-  if (item?.kind === 'artist' || (!item && ((!onPlay && !onNext) || unavailable)))
-    return cloneElement(render, undefined, children)
-  const editable =
-    !!item &&
-    !item.localId &&
-    !!profile &&
-    item.reference?.source === profile.reference.source &&
-    statuses.some(
-      (value) =>
-        value.enabled &&
-        value.descriptor.source === item.reference?.source &&
-        value.descriptor.capabilities.includes('playlistWrite')
-    ) &&
-    item.creatorId === profile.userId &&
-    !item.liked
+  const items = collectionMenuItems({ item, busy, actions, profile, statuses, onPlay, onNext })
+  if (item?.kind === 'artist' || !items.length) return cloneElement(render, undefined, children)
   return (
     <ContextMenu.Root disabled={isAndroid()}>
       <ContextMenu.Trigger render={render} tabIndex={0}>
@@ -310,53 +496,19 @@ export function CollectionContextMenu({
             className="song-context-menu"
             aria-label={`${name ?? item?.name} 的菜单`}
           >
-            {!unavailable && (item || onPlay) && (
-              <ContextMenu.Item
-                onClick={() => {
-                  if (onPlay) onPlay()
-                  else if (item) actions.play(item)
-                }}
-              >
-                <Play aria-hidden="true" />
-                播放
-              </ContextMenu.Item>
-            )}
-            {!unavailable && (item || onNext) && (
-              <ContextMenu.Item
-                onClick={() => {
-                  if (onNext) onNext()
-                  else if (item) actions.play(item, true)
-                }}
-              >
-                <ListPlus aria-hidden="true" />
-                下一首播放
-              </ContextMenu.Item>
-            )}
-            {!unavailable && item && <ContextMenu.Separator />}
-            {item && actions.link(item) && (
-              <ContextMenu.Item onClick={() => actions.copy(item)}>
-                <Copy aria-hidden="true" />
-                复制链接
-              </ContextMenu.Item>
-            )}
-            {item?.localId && !unavailable && (
-              <ContextMenu.Item onClick={() => actions.manageAggregate(item)}>
-                <FolderOpen aria-hidden="true" />
-                {item.playlistType === 'local' ? '管理本地歌单' : '管理聚合歌单'}
-              </ContextMenu.Item>
-            )}
-            {item?.kind === 'playlist' && editable && !unavailable && (
-              <>
-                <ContextMenu.Item onClick={() => actions.edit(item)}>
-                  <Pencil aria-hidden="true" />
-                  编辑歌单信息
+            {items.map((entry) => (
+              <Fragment key={entry.id}>
+                {entry.separatorBefore && <ContextMenu.Separator />}
+                <ContextMenu.Item
+                  className={entry.destructive ? 'song-menu-remove' : undefined}
+                  disabled={entry.disabled}
+                  onClick={entry.onClick}
+                >
+                  <CollectionMenuIcon icon={entry.icon} />
+                  {entry.label}
                 </ContextMenu.Item>
-                <ContextMenu.Item className="song-menu-remove" onClick={() => actions.remove(item)}>
-                  <Trash2 aria-hidden="true" />
-                  删除歌单
-                </ContextMenu.Item>
-              </>
-            )}
+              </Fragment>
+            ))}
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
       </ContextMenu.Portal>

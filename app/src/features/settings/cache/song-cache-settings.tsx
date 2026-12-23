@@ -117,18 +117,15 @@ export function SongCacheSettings() {
           }}
         />
       </SettingsCard>
-      <SettingsCard
-        searchId="song-cache-cleanup"
-        title="歌曲缓存占用与清理"
-        description={
-          status
-            ? `歌曲缓存占用 ${(status.usedBytes / 1024 / 1024).toFixed(2)} MB · ${status.entries} 首歌曲`
-            : desktop
-              ? '正在统计歌曲缓存占用…'
-              : '歌曲缓存占用 0 MB'
-        }
-      >
-        <div className="flex gap-2">
+      <SettingsCard searchId="song-cache-cleanup" title="歌曲缓存占用与清理">
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">
+            {status
+              ? `${(status.usedBytes / 1024 / 1024).toFixed(2)} MB`
+              : desktop
+                ? '正在统计占用…'
+                : '0 MB'}
+          </span>
           <Button
             variant="ghost"
             size="icon-sm"
@@ -145,7 +142,7 @@ export function SongCacheSettings() {
             disabled={disabled || status?.entries === 0}
             onClick={() => void perform(() => nativeCall('clear_song_cache'), '歌曲缓存已清空。')}
           >
-            清空歌曲缓存
+            清空
           </Button>
         </div>
       </SettingsCard>

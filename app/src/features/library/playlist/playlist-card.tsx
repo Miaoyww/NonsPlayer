@@ -4,6 +4,7 @@ import {
   aggregateCollection
 } from '@/features/aggregate/aggregate-library'
 import { CollectionContextMenu } from '@/features/library/collection/collection-actions'
+import { PlaylistMenu } from '@/features/library/playlist/playlist-menu'
 import { Play } from 'lucide-react'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
@@ -67,9 +68,18 @@ export function PlaylistCard({
           <Play aria-hidden="true" />
         </ActionButton>
       </div>
-      <button className="library-cover-title" onClick={() => onOpen(item)} title={item.name}>
-        {item.name}
-      </button>
+      <div className="library-cover-heading">
+        <button
+          className="library-cover-title playlist-title"
+          onClick={() => onOpen(item)}
+          title={item.name}
+        >
+          {item.name}
+        </button>
+        {!item.localId && item.playlistType !== 'aggregate' && (
+          <PlaylistMenu collection={item} busy={busy} compact />
+        )}
+      </div>
       {item.subtitle && (
         <p className="library-cover-subtitle" title={item.subtitle}>
           {item.kind === 'playlist' ? 'by ' : ''}

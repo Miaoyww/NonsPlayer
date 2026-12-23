@@ -126,7 +126,7 @@ function SyncedPlaylistCard({
           <Play aria-hidden="true" />
         </ActionButton>
       </div>
-      <button className="library-cover-title" onClick={onOpen} title={playlist.name}>
+      <button className="library-cover-title playlist-title" onClick={onOpen} title={playlist.name}>
         {playlist.name}
       </button>
       <p className="library-cover-subtitle">聚合歌单 · {playlist.trackCount} 首</p>
