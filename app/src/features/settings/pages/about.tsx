@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { errorText, nativeCall } from '@/lib/player'
 import { SettingsCard } from '@/features/settings/shell/settings-card'
 import { useTelemetryStatistics } from '@/features/settings/telemetry/use-telemetry-statistics'
+import { isAndroid } from '@/lib/platform'
 
 const repository = 'https://github.com/Miaoyww/Nons'
 const thanks = [
@@ -130,7 +131,7 @@ export function AboutPage({ version }: { version: string }) {
           <SettingsCard
             key={repo}
             searchId={`thanks-${repo}`}
-            title={name}
+            title={isAndroid() ? undefined : name}
             description="致谢与敬意。"
           >
             {link(`https://github.com/${repo}`, repo)}
