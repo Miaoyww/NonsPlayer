@@ -23,7 +23,7 @@ export function ExtensionListHeader({
   description: string
   icon: ReactNode
   busy: boolean
-  onRefresh: () => void
+  onRefresh?: () => void
   children?: ReactNode
 }) {
   return (
@@ -35,19 +35,23 @@ export function ExtensionListHeader({
         </h2>
         <p className="mt-2 text-sm text-muted-foreground">{description}</p>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {children}
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          aria-label={`刷新${title}`}
-          onClick={onRefresh}
-        >
-          <RefreshCw aria-hidden="true" />
-          刷新
-        </Button>
-      </div>
+      {(children || onRefresh) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {children}
+          {onRefresh && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              aria-label={`刷新${title}`}
+              onClick={onRefresh}
+            >
+              <RefreshCw aria-hidden="true" />
+              刷新
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -57,23 +61,35 @@ export function ExtensionTabs({
   value,
   onValueChange,
   installation,
+  action,
   children
 }: {
   noun: string
   value: string
   onValueChange: (value: string) => void
   installation: ReactNode
+  action?: ReactNode
   children: ReactNode
 }) {
+  const tabsList = (
+    <TabsList aria-label={`${noun}页面`}>
+      <TabsTrigger value="installed">已安装</TabsTrigger>
+      <TabsTrigger value="install">
+        <Upload aria-hidden="true" />
+        安装{noun}
+      </TabsTrigger>
+    </TabsList>
+  )
   return (
     <Tabs value={value} onValueChange={onValueChange} className="gap-4">
-      <TabsList aria-label={`${noun}页面`}>
-        <TabsTrigger value="installed">已安装</TabsTrigger>
-        <TabsTrigger value="install">
-          <Upload aria-hidden="true" />
-          安装{noun}
-        </TabsTrigger>
-      </TabsList>
+      {action ? (
+        <div className="flex items-center justify-between gap-2">
+          {tabsList}
+          {action}
+        </div>
+      ) : (
+        tabsList
+      )}
       <TabsContent value="installed" className="space-y-4">
         {children}
       </TabsContent>

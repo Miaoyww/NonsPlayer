@@ -140,6 +140,7 @@ test('adapter settings persist changes and guard package operations and drag lif
       SettingsCard: ({ title, description, children }) =>
         React.createElement('div', {}, title, description, children)
     },
+    '@/lib/platform': { isAndroid: () => false },
     '@/lib/player': {
       errorText: String,
       nativeCall: (command, args) =>

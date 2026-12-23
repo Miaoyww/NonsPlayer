@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { Blocks, ExternalLink, RotateCw, Settings2, Trash2 } from 'lucide-react'
+import { Blocks, ExternalLink, RefreshCw, RotateCw, Settings2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -28,6 +28,7 @@ import { Switch } from '@/components/ui/switch'
 import type { ResourceProviderStatus } from '@/features/music/resource-providers'
 import { sourceLabel } from '@/features/music/source-label'
 import type { AdapterSettingsDefinition, SourceDescriptor } from '@/features/music/types'
+import { isAndroid } from '@/lib/platform'
 import { errorText, nativeCall } from '@/lib/player'
 import { invalidateNativeCache } from '@/lib/runtime-cache'
 import { ExtensionStore } from '../extensions/extension-store'
@@ -116,6 +117,7 @@ function permissionLabels(permissions: AdapterPermissions) {
 }
 
 export function AdaptersPage() {
+  const mobile = isAndroid()
   const [storeBusy, setStoreBusy] = useState(false)
   const storeRunning = useRef(false)
   const [settingsSource, setSettingsSource] = useState<string>()
@@ -425,7 +427,7 @@ export function AdaptersPage() {
         description="按能力管理音乐来源与音源。音乐库与发现使用的平台通过账号切换。"
         icon={<Blocks aria-hidden="true" className="size-5" />}
         busy={busy || loading || storeBusy}
-        onRefresh={() => void refresh()}
+        onRefresh={mobile ? undefined : () => void refresh()}
       />
       {error && !review && !removing && <ErrorNotice error={error} />}
       {dragging && (
@@ -441,6 +443,20 @@ export function AdaptersPage() {
         noun="适配器"
         value={tab}
         onValueChange={setTab}
+        action={
+          mobile ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy || loading || storeBusy}
+              aria-label="刷新音乐适配器"
+              onClick={() => void refresh()}
+            >
+              <RefreshCw aria-hidden="true" />
+              刷新
+            </Button>
+          ) : undefined
+        }
         installation={
           <ExtensionInstallPage
             noun="适配器"
