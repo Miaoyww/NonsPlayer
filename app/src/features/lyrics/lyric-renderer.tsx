@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { isTauri } from '@tauri-apps/api/core'
 import { useMotionPolicy } from '@/motion'
 import { useSongActions } from '@/components/music/song-actions'
+import { isAndroid } from '@/lib/platform'
 import { currentPosition, nativeCall, useProgress } from '@/lib/player'
 import { useFontSettings } from '@/features/settings/appearance/use-font-settings'
 import { lyricLineText, lyricsText } from './lyric-copy'
@@ -152,6 +153,7 @@ export default function LyricRenderer({
           }}
           onLyricLineContextMenu={(event) => {
             event.preventDefault()
+            if (isAndroid()) return
             const text = lyricLineText(event.line.getLine())
             if (text) setMenu({ x: event.clientX, y: event.clientY, text })
           }}
@@ -164,6 +166,7 @@ export default function LyricRenderer({
       {menu && (
         <ContextMenu.Root
           open
+          disabled={isAndroid()}
           onOpenChange={(open) => {
             if (!open) setMenu(undefined)
           }}

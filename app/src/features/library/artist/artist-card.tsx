@@ -1,6 +1,7 @@
 import { Cover } from '@/components/music/cover'
 import type { ReactNode } from 'react'
 import { ContextMenu } from '@base-ui/react/context-menu'
+import { isAndroid } from '@/lib/platform'
 
 export function ArtistCard({
   name,
@@ -39,7 +40,7 @@ export function ArtistCard({
   )
   if (!menu) return <article className="library-artist-card">{body}</article>
   return (
-    <ContextMenu.Root>
+    <ContextMenu.Root disabled={isAndroid()}>
       <ContextMenu.Trigger render={<article className="library-artist-card" />}>
         {body}
       </ContextMenu.Trigger>

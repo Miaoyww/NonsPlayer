@@ -20,6 +20,7 @@ import {
 } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
+import { isAndroid } from '@/lib/platform'
 import { errorText } from '@/lib/player'
 import { getLibraryTracks, playMusicCollection } from '@/features/library/shared/library-api'
 import {
@@ -299,7 +300,7 @@ export function CollectionContextMenu({
     item.creatorId === profile.userId &&
     !item.liked
   return (
-    <ContextMenu.Root>
+    <ContextMenu.Root disabled={isAndroid()}>
       <ContextMenu.Trigger render={render} tabIndex={0}>
         {children}
       </ContextMenu.Trigger>

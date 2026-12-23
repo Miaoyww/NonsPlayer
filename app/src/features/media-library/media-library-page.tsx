@@ -286,7 +286,7 @@ function Results({ provider, sectionTitle, kind, keyword, list, onError, onNotic
                       }).catch(onError)
                   : undefined
               return openFolder ? (
-                <ContextMenu.Root key={entryKey}>
+                <ContextMenu.Root key={entryKey} disabled={isAndroid()}>
                   <ContextMenu.Trigger render={<article className="library-cover-card" />}>
                     {body}
                   </ContextMenu.Trigger>

@@ -467,7 +467,7 @@ export function SongContextMenu({
   onOpenChange?: (open: boolean) => void
 }) {
   return (
-    <ContextMenu.Root onOpenChange={onOpenChange}>
+    <ContextMenu.Root disabled={isAndroid()} onOpenChange={onOpenChange}>
       <ContextMenu.Trigger render={render} tabIndex={isAndroid() ? undefined : 0}>
         {children}
       </ContextMenu.Trigger>

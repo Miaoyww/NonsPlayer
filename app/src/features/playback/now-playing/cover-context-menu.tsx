@@ -4,6 +4,7 @@ import { useRef, useState, type ReactElement } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { useSongActions } from '@/components/music/song-actions'
 import { coverOriginal, type CoverInput } from '@/features/music/cover-image'
+import { isAndroid } from '@/lib/platform'
 import { nativeCall } from '@/lib/player'
 
 export function CoverContextMenu({
@@ -37,7 +38,7 @@ export function CoverContextMenu({
     )
   }
   return (
-    <ContextMenu.Root>
+    <ContextMenu.Root disabled={isAndroid()}>
       <ContextMenu.Trigger render={children} tabIndex={0} aria-label="封面菜单" />
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-[70]" sideOffset={4}>

@@ -15,7 +15,7 @@ runInNewContext(
   { exports: shareLinks, URL, encodeURIComponent, require: () => musicReference }
 )
 
-function harness() {
+function harness(android = false) {
   const calls = []
   let profile = { userId: '7', reference: { source: 'netease', id: '7' } }
   const actions = {
@@ -71,7 +71,7 @@ function harness() {
     'lucide-react': {},
     '@/plugins/song-menu': { PluginSongMenuItems: () => null },
     '@/lib/player': {},
-    '@/lib/platform': { isAndroid: () => false, isDesktop: () => true, isWindows: () => true },
+    '@/lib/platform': { isAndroid: () => android, isDesktop: () => true, isWindows: () => true },
     '@/features/downloads/download-provider': {
       useDownloads: () => ({ start: async () => '已加入下载' })
     },
@@ -120,6 +120,16 @@ function harness() {
           ...options
         })
       ).filter((node) => node.type === 'Item')
+    },
+    root(item, busy = false) {
+      return flatten(
+        exports.CollectionContextMenu({
+          item,
+          busy,
+          render: jsx('article', {}),
+          children: 'card'
+        })
+      ).find((node) => node.type === 'Root')
     }
   }
 }
@@ -137,6 +147,10 @@ test('private radar placeholder renders without a share link until its reference
   assert.equal(app.menu(placeholder).length, 2)
   assert.equal(app.menu(placeholder, true).length, 0)
   assert.equal(app.menu({ ...playlist, creatorId: 0, name: '私人雷达' }).length, 3)
+})
+test('Android disables the collection long-press context menu', () => {
+  assert.equal(harness(false).root(playlist).props.disabled, false)
+  assert.equal(harness(true).root(playlist).props.disabled, true)
 })
 test('playlist menus replace the queue or insert the whole collection next and expose management', () => {
   const app = harness(),
