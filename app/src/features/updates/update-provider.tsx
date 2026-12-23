@@ -115,6 +115,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   const progress = status?.total
     ? Math.min(100, Math.floor((status.downloaded / status.total) * 100))
     : undefined
+  const mobile = isAndroid()
   const message =
     status?.phase === 'checking'
       ? '正在检查新版本…'
@@ -130,7 +131,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
                 ? status.portable
                   ? '便携版请下载新版压缩包，退出应用后解压，并保留原有 data 文件夹。'
                   : '下载完成后，可选择重启并安装更新。'
-                : '可以手动检查新版本，或开启自动检查更新。'
+                : '可以手动检查新版本，或开启自动检查。'
 
   return (
     <UpdateContext.Provider
@@ -148,7 +149,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
         <DialogContent className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-4xl sm:p-8">
           <DialogHeader className="shrink-0 pr-8">
             <DialogTitle>
-              {status?.version ? `发现新版本 v${status.version}` : '版本更新'}
+              {status?.version ? `发现新版本 v${status.version}` : mobile ? '自动更新' : '版本更新'}
             </DialogTitle>
             <DialogDescription>{message}</DialogDescription>
           </DialogHeader>
@@ -199,48 +200,39 @@ export function UpdateCard() {
   const updates = useContext(UpdateContext)
   const status = updates?.status
   const supported = isTauri() && !isAndroid() && status?.supported
+  const mobile = isAndroid()
+  const autoCheckLabel = '自动检查'
+  const autoCheckSwitch = (
+    <label className="flex items-center gap-2 text-xs">
+      <Switch
+        data-setting-id="update-auto-check"
+        aria-label={autoCheckLabel}
+        checked={status?.autoCheck ?? true}
+        disabled={!supported || updates?.busy}
+        onCheckedChange={(enabled) => updates?.setAutoCheck(enabled)}
+      />
+      {autoCheckLabel}
+    </label>
+  )
   return (
     <div className="space-y-2">
       <SettingsCard
         searchId="app-updates"
-        title="版本更新"
+        title={mobile ? '自动更新' : '版本更新'}
         description={
           supported
             ? '优先使用下载镜像，失败时切换至 GitHub；发现新版本时弹出更新提示。'
             : 'Windows x64 安装版与 Linux AppImage 支持自动更新；Windows 便携版、Linux deb 及其他平台请从 GitHub 下载。'
         }
       >
-        <div className="flex flex-wrap items-center gap-4">
-          <label className="flex items-center gap-2 text-xs">
-            <Switch
-              data-setting-id="update-auto-check"
-              aria-label="自动检查更新"
-              checked={status?.autoCheck ?? true}
-              disabled={!supported || updates?.busy}
-              onCheckedChange={(enabled) => updates?.setAutoCheck(enabled)}
-            />
-            自动检查更新
-          </label>
-          <Button
-            variant="outline"
-            size="sm"
-            data-setting-id="update-check"
-            disabled={!supported || updates?.busy}
-            onClick={updates?.check}
-          >
-            <RefreshCw
-              aria-hidden="true"
-              className={updates?.checking ? 'motion-safe:animate-spin' : undefined}
-            />
-            {updates?.checking
-              ? '正在检查'
-              : status?.phase === 'ready'
-                ? '更新已就绪'
-                : updates?.busy
-                  ? '正在处理…'
-                  : '检查更新'}
-          </Button>
-        </div>
+        {mobile ? (
+          autoCheckSwitch
+        ) : (
+          <div className="flex flex-wrap items-center gap-4">
+            {autoCheckSwitch}
+            <UpdateCheckButton />
+          </div>
+        )}
       </SettingsCard>
       <div role="status" aria-live="polite">
         {!updates?.busy && !updates?.error && !status?.error && status?.phase === 'current' && (
@@ -251,5 +243,32 @@ export function UpdateCard() {
         )}
       </div>
     </div>
+  )
+}
+
+export function UpdateCheckButton() {
+  const updates = useContext(UpdateContext)
+  const status = updates?.status
+  const supported = isTauri() && !isAndroid() && status?.supported
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      data-setting-id="update-check"
+      disabled={!supported || updates?.busy}
+      onClick={updates?.check}
+    >
+      <RefreshCw
+        aria-hidden="true"
+        className={updates?.checking ? 'motion-safe:animate-spin' : undefined}
+      />
+      {updates?.checking
+        ? '正在检查'
+        : status?.phase === 'ready'
+          ? '更新已就绪'
+          : updates?.busy
+            ? '正在处理…'
+            : '检查更新'}
+    </Button>
   )
 }

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { ExternalLink, FileText, Terminal } from 'lucide-react'
-import { UpdateCard } from '@/features/updates/update-provider'
+import { UpdateCard, UpdateCheckButton } from '@/features/updates/update-provider'
 import { CountingNumber } from '@animate-ui/react/primitives/texts/counting-number'
 import appIcon from '../../../../app-icon.png'
 import { Button } from '@/components/ui/button'
@@ -93,7 +93,14 @@ export function AboutPage({ version }: { version: string }) {
         </section>
       </div>
       <SettingsCard searchId="app-version" title="版本号" description="当前应用版本。">
-        <span className="text-sm tabular-nums">v{version}</span>
+        {isAndroid() ? (
+          <div className="flex items-center gap-3">
+            <UpdateCheckButton />
+            <span className="text-sm tabular-nums">v{version}</span>
+          </div>
+        ) : (
+          <span className="text-sm tabular-nums">v{version}</span>
+        )}
       </SettingsCard>
       {import.meta.env.DEV && (
         <SettingsCard searchId="devtools" title="开发者工具" description="打开开发者工具进行调试。">

@@ -210,7 +210,7 @@ const groups: SearchGroup[] = [
     section: 'about',
     path: '关于 / 版本更新',
     items: [
-      ['update-auto-check', '自动检查更新', '自动更新'],
+      ['update-auto-check', '自动检查', '自动更新'],
       ['update-check', '检查更新', '升级 下载']
     ]
   },
@@ -245,11 +245,24 @@ const desktopOnly = new Set([
 ])
 const windowsOnly = new Set(['taskbar-cover'])
 
+function platformUpdateItem(item: SettingsSearchItem): SettingsSearchItem {
+  if (!isAndroid()) return item
+  if (item.id === 'app-updates') {
+    return { ...item, title: '自动更新', keywords: '版本 升级 下载 更新' }
+  }
+  if (item.id === 'update-auto-check') {
+    return { ...item, title: '自动检查', path: '关于 / 自动更新' }
+  }
+  if (item.id === 'update-check') return { ...item, path: '关于 / 自动更新' }
+  return item
+}
+
 export function getSettingsSearchItems(): SettingsSearchItem[] {
   const items = groups
     .flatMap(({ section, path, items }) =>
       items.map(([id, title, keywords]) => ({ id, section, title, path, keywords }))
     )
+    .map(platformUpdateItem)
     .filter(({ id }) => !isAndroid() || !desktopOnly.has(id))
     .filter(({ id }) => isWindows() || !windowsOnly.has(id))
     .filter(({ id }) => id !== 'silent-startup' || getAutostartEnabled())
