@@ -11,6 +11,8 @@ export interface DrawerSurfaceProps {
   open: boolean
   /** Optional shared progress channel driven externally (e.g. by an edge swipe in TabPager). */
   channel?: ProgressChannel
+  /** True while an external edge gesture owns `channel` (suppresses the open animation). */
+  dragging?: boolean
   /** Optional selector for a background layer that indents on the GPU compositor with progress. */
   linkedSelector?: string
   /** Disable the built-in backdrop when an external global scrim owns it. */
@@ -35,6 +37,7 @@ export function DrawerSurface({
   id,
   open,
   channel,
+  dragging = false,
   linkedSelector,
   disableBackdrop = false,
   portal = false,
@@ -52,6 +55,8 @@ export function DrawerSurface({
   const [animating, setAnimating] = useState(false)
   const openRef = useRef(open)
   openRef.current = open
+  const draggingRef = useRef(dragging)
+  draggingRef.current = dragging
 
   const fallbackProgress = useMotionValue(open ? 1 : 0)
   const progress = channel ? channel.value : fallbackProgress
@@ -111,6 +116,20 @@ export function DrawerSurface({
   useEffect(() => {
     if (open) setHidden(false)
     const target = open ? 1 : 0
+    if (Math.abs(progress.get() - target) < 0.001) {
+      setAnimating(false)
+      if (!open) setHidden(true)
+      return
+    }
+    // An external edge gesture owns the channel while it drags and then settles
+    // through `channel.animateTo`. Only mount the DOM here; never start a
+    // competing tween/spring on the same MotionValue.
+    if (open && (draggingRef.current || channel?.isAnimatingTo?.(target))) {
+      return
+    }
+    // From here the surface owns the transition. Cancel any superseded settle
+    // animation so its completion callback cannot dismiss the new state.
+    channel?.stop()
     if (mode === 'off') {
       progress.jump(target)
       setAnimating(false)
@@ -118,24 +137,41 @@ export function DrawerSurface({
       return
     }
     setAnimating(true)
+    const onComplete = () => {
+      setAnimating(false)
+      if (!openRef.current) setHidden(true)
+    }
+    if (channel) {
+      return channel.animateTo(
+        target,
+        {
+          type: 'tween',
+          duration: tokens.drawerMs / 1000,
+          ease: open ? [0.22, 1, 0.36, 1] : [0.32, 0.72, 0, 1]
+        },
+        { onComplete }
+      )
+    }
     const controls = animate(progress, target, {
       type: 'tween',
       duration: tokens.drawerMs / 1000,
       ease: open ? [0.22, 1, 0.36, 1] : [0.32, 0.72, 0, 1],
-      onComplete: () => {
-        setAnimating(false)
-        if (!openRef.current) setHidden(true)
-      }
+      onComplete
     })
     return () => controls.stop()
-  }, [open, mode, progress, tokens.drawerMs])
+  }, [open, mode, progress, tokens.drawerMs, channel])
 
   const springBack = () => {
+    const onComplete = () => setAnimating(false)
+    if (channel) {
+      channel.animateTo(1, { type: 'spring', stiffness: 420, damping: 34 }, { onComplete })
+      return
+    }
     animate(progress, 1, {
       type: 'spring',
       stiffness: 420,
       damping: 34,
-      onComplete: () => setAnimating(false)
+      onComplete
     })
   }
 
@@ -146,7 +182,8 @@ export function DrawerSurface({
     axis: 'x',
     ignoreSelector: '[data-swipe-ignore], input, textarea, [role="slider"]',
     onStart: () => {
-      progress.stop()
+      if (channel) channel.stop()
+      else progress.stop()
       setAnimating(true)
     },
     onMove: ({ dx }) => {
