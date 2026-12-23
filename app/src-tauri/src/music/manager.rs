@@ -50,7 +50,10 @@ impl Entry {
         operation: &'static str,
     ) -> MusicResult<SemaphorePermit<'a>> {
         self.check(context)?;
-        let mut checks = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_millis(10), Duration::from_millis(10));
+        let mut checks = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_millis(10),
+            Duration::from_millis(10),
+        );
         loop {
             tokio::select! {
                 biased;
@@ -638,7 +641,10 @@ impl AdapterManager {
     ) -> MusicResult<T> {
         entry.check(context)?;
         tokio::pin!(future);
-        let mut checks = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_millis(10), Duration::from_millis(10));
+        let mut checks = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_millis(10),
+            Duration::from_millis(10),
+        );
         loop {
             tokio::select! {
                 biased;
@@ -666,12 +672,7 @@ impl AdapterManager {
         let entry = self.entry(source)?;
         let context = Self::context(&entry);
         entry.check(&context)?;
-        if !entry
-            .adapter
-            .descriptor()
-            .capabilities
-            .contains(&request.capability())
-        {
+        if !request.supported_by(&entry.adapter.descriptor().capabilities) {
             return Err(ErrorCode::Unsupported.into());
         }
         if request.requires_account() && context.session.account.is_none() {
@@ -773,12 +774,7 @@ impl AdapterManager {
         use super::business::*;
         request.validate(source)?;
         entry.check(&context)?;
-        if !entry
-            .adapter
-            .descriptor()
-            .capabilities
-            .contains(&request.capability())
-        {
+        if !request.supported_by(&entry.adapter.descriptor().capabilities) {
             return Err(ErrorCode::Unsupported.into());
         }
         if request.requires_account() && context.session.account.is_none() {

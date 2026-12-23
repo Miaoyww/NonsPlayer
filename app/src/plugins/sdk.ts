@@ -100,6 +100,8 @@ export function useMusicSource(): import('@/features/music/types').MusicSourceCl
         const account = [
           'librarySummary',
           'libraryCollections',
+          'libraryTracks',
+          'favoritesTracks',
           'history',
           'favorites',
           'recommendedTracks'

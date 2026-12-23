@@ -23,6 +23,7 @@ pub enum Capability {
     Browse,
     Account,
     UserLibrary,
+    MediaLibrary,
     Favorites,
     FavoritesRead,
     PlaylistWrite,

@@ -84,12 +84,18 @@ pub enum BusinessRequest {
         filter: String,
         page: PageRequest,
     },
+    LibraryTracks {
+        page: PageRequest,
+    },
     History {
         week: bool,
         page: PageRequest,
     },
     Favorites,
     FavoritesPage {
+        page: PageRequest,
+    },
+    FavoritesTracks {
         page: PageRequest,
     },
     SetFavorite {
@@ -141,9 +147,11 @@ impl BusinessRequest {
             Self::TrackInformation { .. } => "trackInformation",
             Self::LibrarySummary => "librarySummary",
             Self::LibraryCollections { .. } => "libraryCollections",
+            Self::LibraryTracks { .. } => "libraryTracks",
             Self::History { .. } => "history",
             Self::Favorites => "favorites",
             Self::FavoritesPage { .. } => "favoritesPage",
+            Self::FavoritesTracks { .. } => "favoritesTracks",
             Self::SetFavorite { .. } => "setFavorite",
             Self::CreatePlaylist { .. } => "createPlaylist",
             Self::UpdatePlaylist { .. } => "updatePlaylist",
@@ -167,8 +175,9 @@ impl BusinessRequest {
             Self::LibrarySummary | Self::LibraryCollections { .. } | Self::History { .. } => {
                 Capability::UserLibrary
             }
+            Self::LibraryTracks { .. } => Capability::MediaLibrary,
             Self::Favorites | Self::SetFavorite { .. } => Capability::Favorites,
-            Self::FavoritesPage { .. } => Capability::FavoritesRead,
+            Self::FavoritesPage { .. } | Self::FavoritesTracks { .. } => Capability::FavoritesRead,
             Self::CreatePlaylist { .. }
             | Self::UpdatePlaylist { .. }
             | Self::DeletePlaylist { .. }
@@ -178,10 +187,20 @@ impl BusinessRequest {
             _ => Capability::Recommendations,
         }
     }
+    pub fn supported_by(&self, capabilities: &std::collections::BTreeSet<Capability>) -> bool {
+        match self {
+            Self::LibraryCollections { .. } => {
+                capabilities.contains(&Capability::UserLibrary)
+                    || capabilities.contains(&Capability::MediaLibrary)
+            }
+            _ => capabilities.contains(&self.capability()),
+        }
+    }
     pub fn requires_account(&self) -> bool {
         matches!(
             self.capability(),
             Capability::UserLibrary
+                | Capability::MediaLibrary
                 | Capability::Favorites
                 | Capability::FavoritesRead
                 | Capability::PlaylistWrite
@@ -206,8 +225,10 @@ impl BusinessRequest {
             | Self::ArtistAlbums { page, .. }
             | Self::ArtistTracks { page, .. }
             | Self::LibraryCollections { page, .. }
+            | Self::LibraryTracks { page }
             | Self::History { page, .. }
             | Self::FavoritesPage { page }
+            | Self::FavoritesTracks { page }
             | Self::RecommendedPlaylists { page, .. } => Some(page),
             _ => None,
         }
@@ -396,6 +417,8 @@ impl BusinessResponse {
                     ..
                 } | BusinessRequest::Tracks { .. }
                     | BusinessRequest::ArtistTracks { .. }
+                    | BusinessRequest::LibraryTracks { .. }
+                    | BusinessRequest::FavoritesTracks { .. }
                     | BusinessRequest::History { .. }
                     | BusinessRequest::RecommendedTracks { .. },
                 Self::Tracks(_)
@@ -530,5 +553,45 @@ mod favorites_read_tests {
                 .code,
             ErrorCode::InvalidData
         );
+    }
+
+    #[test]
+    fn media_library_capability_authorizes_collections_and_full_track_pages() {
+        let source = SourceId::try_from("subsonic".to_owned()).unwrap();
+        let page = |limit| PageRequest {
+            cursor: None,
+            limit,
+        };
+        let media = std::collections::BTreeSet::from([Capability::MediaLibrary]);
+        let user = std::collections::BTreeSet::from([Capability::UserLibrary]);
+        let collections = BusinessRequest::LibraryCollections {
+            kind: EntityKind::Album,
+            filter: "all".into(),
+            page: page(30),
+        };
+        assert!(collections.validate(&source).is_ok());
+        assert!(collections.supported_by(&media));
+        assert!(collections.supported_by(&user));
+        let tracks = BusinessRequest::LibraryTracks { page: page(100) };
+        assert_eq!(tracks.capability(), Capability::MediaLibrary);
+        assert!(tracks.requires_account());
+        assert!(tracks.supported_by(&media));
+        assert!(!tracks.supported_by(&user));
+        let favorites = BusinessRequest::FavoritesTracks { page: page(100) };
+        assert_eq!(favorites.capability(), Capability::FavoritesRead);
+        assert!(!favorites.supported_by(&media));
+        assert!(favorites.supported_by(&std::collections::BTreeSet::from([
+            Capability::FavoritesRead
+        ])));
+        let response = BusinessResponse::Tracks(TrackPage {
+            page: Page {
+                items: Vec::new(),
+                next_cursor: None,
+            },
+            total: None,
+            description: None,
+        });
+        assert!(response.validate(&tracks, &source).is_ok());
+        assert!(response.validate(&favorites, &source).is_ok());
     }
 }

@@ -462,15 +462,23 @@ export function invalidateMusicWriteCache(change: MusicWriteCacheChange) {
           if (args.source !== change.source || !args.request) return false
           const operation = args.request.operation
           if (change.operation === 'setFavorite')
-            return ['favorites', 'favoritesPage', 'librarySummary', 'libraryCollections'].includes(
-              operation ?? ''
-            )
+            return [
+              'favorites',
+              'favoritesPage',
+              'favoritesTracks',
+              'librarySummary',
+              'libraryCollections'
+            ].includes(operation ?? '')
           if (change.operation === 'playlistTrack') {
             if (operation === 'tracks' || operation === 'detail')
               return sameEntity(args.request.entity, change.playlist)
-            return ['favorites', 'favoritesPage', 'librarySummary', 'libraryCollections'].includes(
-              operation ?? ''
-            )
+            return [
+              'favorites',
+              'favoritesPage',
+              'favoritesTracks',
+              'librarySummary',
+              'libraryCollections'
+            ].includes(operation ?? '')
           }
           if (change.operation === 'updatePlaylist' || change.operation === 'deletePlaylist')
             return (

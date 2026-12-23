@@ -105,6 +105,8 @@ export type MusicReadRequest =
       filter: string
       page: PageRequest
     }
+  | { operation: 'libraryTracks'; page: PageRequest }
+  | { operation: 'favoritesTracks'; page: PageRequest }
   | { operation: 'history'; week: boolean; page: PageRequest }
   | {
       operation: 'recommendedPlaylists'
