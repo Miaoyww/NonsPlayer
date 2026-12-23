@@ -32,6 +32,30 @@ function loadPager(win, state = {}) {
   const page = state.page ?? { entryKey: 0, view: 'library', query: '' }
   let drawerProgress = 0
   let drawerDragging = false
+  let autoCompleteDrawer = state.autoCompleteDrawer ?? true
+  const arenaOwner = { current: null, pointerId: null }
+  const arena = {
+    current: () => arenaOwner.current,
+    claim: (owner, pointerId) => {
+      if (arenaOwner.current !== null && arenaOwner.current !== owner) return false
+      arenaOwner.current = owner
+      arenaOwner.pointerId = pointerId
+      return true
+    },
+    owns: (owner, pointerId) =>
+      arenaOwner.current === owner &&
+      (pointerId === undefined || arenaOwner.pointerId === pointerId),
+    release: (owner, pointerId) => {
+      if (arenaOwner.current !== owner) return
+      if (pointerId !== undefined && arenaOwner.pointerId !== pointerId) return
+      arenaOwner.current = null
+      arenaOwner.pointerId = null
+    },
+    reset: () => {
+      arenaOwner.current = null
+      arenaOwner.pointerId = null
+    }
+  }
   const drawerChannel = {
     value: {
       get: () => drawerProgress,
@@ -41,19 +65,40 @@ function loadPager(win, state = {}) {
     },
     set: (v) => {
       drawerProgress = Math.max(0, Math.min(1, v))
+      drawerChannel.setCalls.push(drawerProgress)
     },
     jump: (v) => {
       drawerProgress = Math.max(0, Math.min(1, v))
     },
-    stop: () => {},
-    animateTo: (v) => {
-      drawerProgress = Math.max(0, Math.min(1, v))
+    stopCalls: 0,
+    stop: () => {
+      drawerChannel.stopCalls += 1
+    },
+    setCalls: [],
+    animateToCalls: [],
+    animateTo: (v, config, options = {}) => {
+      drawerChannel.animateToCalls.push({
+        target: Math.max(0, Math.min(1, v)),
+        config,
+        options
+      })
+      if (autoCompleteDrawer) {
+        drawerProgress = Math.max(0, Math.min(1, v))
+        options.onComplete?.()
+      }
       return () => {}
     }
+  }
+  const motionTokens = {
+    sheetSpring: { type: 'spring', stiffness: 360, damping: 36, mass: 0.9 }
   }
   const modules = {
     react: React,
     'react/jsx-runtime': jsxRuntime,
+    '@/motion': {
+      globalGestureArena: arena,
+      useMotionPolicy: () => ({ mode: 'full', tokens: motionTokens })
+    },
     '@/features/mobile/tab-root-slot': {
       preloadTabRoot: () => {}
     },
@@ -110,10 +155,25 @@ function loadPager(win, state = {}) {
       require: (name) => modules[name]
     }
   )
-  return { exports, settingsRequests, settingsDismissals, navigations }
+  return {
+    exports,
+    settingsRequests,
+    settingsDismissals,
+    navigations,
+    drawerChannel,
+    arena,
+    setAutoCompleteDrawer: (next) => {
+      autoCompleteDrawer = next
+    }
+  }
 }
 
-async function mountPager({ activeIndex = 0, visible = true, page } = {}) {
+async function mountPager({
+  activeIndex = 0,
+  visible = true,
+  page,
+  autoCompleteDrawer = true
+} = {}) {
   const env = createJsdomEnv(
     '<div class="app-shell"></div><div class="settings-sheet"></div><div class="settings-sheet-backdrop"></div><div id="root"></div>',
     { pretendToBeVisual: true }
@@ -133,9 +193,15 @@ async function mountPager({ activeIndex = 0, visible = true, page } = {}) {
     scrolls.push(options)
     this.scrollLeft = options?.left ?? 0
   }
-  const { exports, settingsRequests, settingsDismissals, navigations } = loadPager(dom.window, {
-    page
-  })
+  const {
+    exports,
+    settingsRequests,
+    settingsDismissals,
+    navigations,
+    drawerChannel,
+    arena,
+    setAutoCompleteDrawer
+  } = loadPager(dom.window, { page, autoCompleteDrawer })
 
   let pager
   let currentIndex = activeIndex
@@ -154,9 +220,9 @@ async function mountPager({ activeIndex = 0, visible = true, page } = {}) {
 
   const scroller = dom.window.document.querySelector('.tab-pager')
   const view = dom.window
-  const fire = (type, x, y) => {
+  const fire = (type, x, y, target = scroller) => {
     // JSDOM has no Touch constructor, so the touch point is a plain object.
-    const touch = { identifier: 1, target: scroller, clientX: x, clientY: y }
+    const touch = { identifier: 1, target, clientX: x, clientY: y }
     const event = new view.Event(type, { bubbles: true, cancelable: true })
     Object.defineProperty(event, 'touches', {
       value: type === 'touchend' ? [] : [touch]
@@ -164,7 +230,7 @@ async function mountPager({ activeIndex = 0, visible = true, page } = {}) {
     Object.defineProperty(event, 'changedTouches', {
       value: [touch]
     })
-    scroller.dispatchEvent(event)
+    target.dispatchEvent(event)
     return event
   }
   return {
@@ -173,6 +239,9 @@ async function mountPager({ activeIndex = 0, visible = true, page } = {}) {
     settingsRequests,
     settingsDismissals,
     navigations,
+    drawerChannel,
+    arena,
+    setDrawerAutoComplete: setAutoCompleteDrawer,
     dom,
     fire,
     setActiveIndex: async (nextIndex) => {
@@ -295,11 +364,11 @@ test('a tab keeps its own query when the user swipes away and back', async () =>
 })
 
 test('a rightward drag past the first page opens the settings sheet and tracks progress', async () => {
-  const { fire, settingsRequests, settingsDismissals, dom, cleanup } = await mountPager({
-    activeIndex: 0
-  })
+  const { fire, settingsRequests, settingsDismissals, dom, drawerChannel, arena, cleanup } =
+    await mountPager({ activeIndex: 0 })
   try {
     fire('touchstart', 40, 200)
+    fire('touchmove', 70, 204)
     fire('touchmove', 90, 204)
     assert.equal(
       settingsRequests.length,
@@ -311,6 +380,8 @@ test('a rightward drag past the first page opens the settings sheet and tracks p
       'true',
       'dragging flag must be true during drag'
     )
+    assert.equal(drawerChannel.stopCalls, 1, 'must stop the channel animation only once on entry')
+    assert.equal(arena.current(), 'tab-pager', 'pager must claim the gesture arena while dragging')
     fire('touchend', 90, 204)
     assert.equal(settingsRequests.length, 1, 'must not issue duplicate sheet request on release')
     assert.equal(settingsDismissals.length, 0)
@@ -318,6 +389,12 @@ test('a rightward drag past the first page opens the settings sheet and tracks p
       dom.window.document.documentElement.dataset.drawerDragging,
       'false',
       'dragging flag must be false after release'
+    )
+    assert.equal(arena.current(), null, 'pager must release the arena when the finger lifts')
+    assert.equal(drawerChannel.animateToCalls.at(-1)?.target, 1)
+    assert.ok(
+      drawerChannel.animateToCalls.at(-1)?.options.velocity > 0,
+      'opening release must carry its directional velocity into the settle animation'
     )
   } finally {
     await cleanup()
@@ -333,6 +410,52 @@ test('a short rightward nudge on the first page dismisses back to closed on rele
     fire('touchmove', 50, 201)
     fire('touchend', 50, 201)
     assert.equal(settingsDismissals.length, settingsRequests.length)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a closing release settles through animateTo and dismisses only after the animation completes', async () => {
+  const { fire, settingsDismissals, drawerChannel, cleanup } = await mountPager({
+    activeIndex: 0,
+    autoCompleteDrawer: false
+  })
+  try {
+    fire('touchstart', 40, 200)
+    fire('touchmove', 50, 201)
+    drawerChannel.setCalls.length = 0
+    fire('touchend', 50, 201)
+
+    assert.equal(drawerChannel.setCalls.length, 0, 'release must not hard-jump the MotionValue')
+    assert.equal(drawerChannel.animateToCalls.length, 1)
+    const settle = drawerChannel.animateToCalls[0]
+    assert.equal(settle.target, 0)
+    assert.equal(typeof settle.options.onComplete, 'function')
+    assert.equal(settingsDismissals.length, 0, 'must keep the sheet mounted while closing animates')
+
+    settle.options.onComplete()
+    assert.equal(settingsDismissals.length, 1, 'dismiss after the close animation reaches zero')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('an opening release settles with velocity instead of hard-jumping to open', async () => {
+  const { fire, settingsDismissals, drawerChannel, cleanup } = await mountPager({
+    activeIndex: 0,
+    autoCompleteDrawer: false
+  })
+  try {
+    fire('touchstart', 40, 200)
+    fire('touchmove', 120, 202)
+    drawerChannel.setCalls.length = 0
+    fire('touchend', 120, 202)
+
+    assert.equal(drawerChannel.setCalls.length, 0)
+    const settle = drawerChannel.animateToCalls.at(-1)
+    assert.equal(settle?.target, 1)
+    assert.ok(settle?.options.velocity > 0)
+    assert.equal(settingsDismissals.length, 0)
   } finally {
     await cleanup()
   }
@@ -358,6 +481,74 @@ test('a vertical drag never opens the settings sheet', async () => {
     fire('touchend', 44, 300)
     assert.equal(settingsRequests.length, 0)
   } finally {
+    await cleanup()
+  }
+})
+
+function appendHorizontalScroller(dom, scroller, scrollLeft) {
+  const document = dom.window.document
+  const container = document.createElement('div')
+  const leaf = document.createElement('span')
+  leaf.textContent = '横向内容'
+  container.appendChild(leaf)
+  scroller.appendChild(container)
+  Object.defineProperties(container, {
+    clientWidth: { configurable: true, value: 200 },
+    scrollWidth: { configurable: true, value: 600 },
+    scrollLeft: { configurable: true, writable: true, value: scrollLeft }
+  })
+  return { container, leaf }
+}
+
+test('a rightward swipe returns control to a horizontally scrolled container instead of opening the drawer', async () => {
+  const { fire, scroller, settingsRequests, drawerChannel, arena, dom, cleanup } = await mountPager(
+    { activeIndex: 0 }
+  )
+  try {
+    const { container, leaf } = appendHorizontalScroller(dom, scroller, 80)
+    fire('touchstart', 40, 200, leaf)
+    const move = fire('touchmove', 100, 200, leaf)
+    assert.equal(settingsRequests.length, 0)
+    assert.equal(drawerChannel.setCalls.length, 0)
+    assert.equal(move.defaultPrevented, false, 'must let the horizontal container handle the swipe')
+    assert.equal(arena.current(), null, 'must not claim a gesture that belongs to nested content')
+    assert.equal(container.scrollLeft, 80)
+    fire('touchend', 100, 200, leaf)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a scrolled-to-start horizontal container no longer blocks the drawer edge swipe', async () => {
+  const { fire, scroller, settingsRequests, dom, cleanup } = await mountPager({ activeIndex: 0 })
+  try {
+    const { leaf } = appendHorizontalScroller(dom, scroller, 0)
+    fire('touchstart', 40, 200, leaf)
+    const move = fire('touchmove', 90, 200, leaf)
+    assert.equal(settingsRequests.length, 1)
+    assert.equal(move.defaultPrevented, true)
+    fire('touchend', 90, 200, leaf)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('the pager yields to a gesture already owned by another arena participant', async () => {
+  const { fire, settingsRequests, drawerChannel, arena, cleanup } = await mountPager({
+    activeIndex: 0
+  })
+  try {
+    arena.claim('nested-horizontal-gesture', 99)
+    fire('touchstart', 40, 200)
+    const move = fire('touchmove', 120, 200)
+    assert.equal(settingsRequests.length, 0)
+    assert.equal(drawerChannel.setCalls.length, 0)
+    assert.equal(move.defaultPrevented, false)
+    assert.equal(arena.current(), 'nested-horizontal-gesture')
+    fire('touchend', 120, 200)
+    assert.equal(arena.current(), 'nested-horizontal-gesture', 'must not release another owner')
+  } finally {
+    arena.release('nested-horizontal-gesture', 99)
     await cleanup()
   }
 })

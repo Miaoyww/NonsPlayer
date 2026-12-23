@@ -14,6 +14,7 @@ import {
   setSettingsDrawerDragging,
   isSettingsDrawerDragging
 } from '@/features/settings/shell/settings-sheet-state'
+import { globalGestureArena, useMotionPolicy } from '@/motion'
 
 /**
  * Pure GPU `translate3d` track pager for Android tab roots.
@@ -48,6 +49,7 @@ const EDGE_TRIGGER_DISTANCE = 32
 const EDGE_AXIS_RATIO = 1.0
 /** Ignore the first few pixels so a sloppy tap is not an axis decision. */
 const EDGE_AXIS_SLOP = 6
+const TAB_PAGER_ARENA_OWNER = 'tab-pager'
 
 const ADJACENT_DURATION_MS = 160
 const JUMP_DURATION_MS = 170
@@ -64,10 +66,25 @@ function hasSwipeIgnoreAncestor(target: EventTarget | null, boundary: HTMLElemen
   return false
 }
 
+function hasHorizontalScrollAncestor(target: EventTarget | null, boundary: HTMLElement): boolean {
+  let current =
+    target && typeof target === 'object' && 'hasAttribute' in target
+      ? (target as HTMLElement)
+      : null
+  while (current && current !== boundary) {
+    if (current.scrollWidth > current.clientWidth && current.scrollLeft > 0) return true
+    current = current.parentElement
+  }
+  return false
+}
+
 export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const trackRef = useRef<HTMLDivElement | null>(null)
   const navigation = useMusicNavigation()
+  const { tokens } = useMotionPolicy()
+  const drawerSpringRef = useRef(tokens.sheetSpring)
+  drawerSpringRef.current = tokens.sheetSpring
   const navigateRef = useRef(navigation.navigate)
   navigateRef.current = navigation.navigate
   const tabsRef = useRef(tabs)
@@ -300,9 +317,16 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     let lastX = 0
     let lastT = 0
     let velocityX = 0
+    let arenaPointerId: number | null = null
 
     const getDrawerWidth = () =>
       Math.min(320, (typeof window !== 'undefined' ? window.innerWidth : 320) * 0.84) || 320
+
+    const releaseArena = () => {
+      if (arenaPointerId === null) return
+      globalGestureArena.release(TAB_PAGER_ARENA_OWNER, arenaPointerId)
+      arenaPointerId = null
+    }
 
     const onTouchStart = (event: TouchEvent) => {
       if (hasSwipeIgnoreAncestor(event.target, node)) {
@@ -344,6 +368,25 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
         if (Math.abs(dx) < EDGE_AXIS_SLOP && Math.abs(dy) < EDGE_AXIS_SLOP) return
         axis = Math.abs(dx) >= Math.abs(dy) * EDGE_AXIS_RATIO ? 'x' : 'y'
         if (axis === 'x') {
+          if (globalGestureArena.current() !== null) {
+            ignored = true
+            return
+          }
+          if (
+            gestureStartIndex === 0 &&
+            dx > 0 &&
+            hasHorizontalScrollAncestor(event.target, node)
+          ) {
+            // The finger is moving back through content that can still scroll
+            // horizontally. Leave this touch stream to that container.
+            ignored = true
+            return
+          }
+          if (!globalGestureArena.claim(TAB_PAGER_ARENA_OWNER, touch.identifier)) {
+            ignored = true
+            return
+          }
+          arenaPointerId = touch.identifier
           if (gestureStartIndex === 0 && dx > 0) {
             owner = 'drawer'
             drawerStartX = startX
@@ -368,7 +411,10 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
         if (event.cancelable) event.preventDefault()
         const drawerDx = Math.max(0, touch.clientX - drawerStartX)
         travel = Math.max(travel, drawerDx)
-        if (!isSettingsDrawerDragging()) setSettingsDrawerDragging(true)
+        if (!isSettingsDrawerDragging()) {
+          setSettingsDrawerDragging(true)
+          settingsDrawerChannel.stop()
+        }
         if (!requested) {
           requested = true
           requestSettingsSheet()
@@ -393,18 +439,31 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
     const finishGesture = (event: TouchEvent) => {
       if (ignored) {
         ignored = false
+        owner = 'none'
+        requested = false
+        travel = 0
         return
       }
+      releaseArena()
       if (owner === 'drawer') {
+        const requestedAtRelease = requested
         setSettingsDrawerDragging(false)
+        const spring = drawerSpringRef.current
+        const dismissAfterClose = () => {
+          if (requestedAtRelease) dismissSettingsSheet?.()
+        }
         if (event.type === 'touchcancel') {
-          settingsDrawerChannel.set(0)
-          if (requested) dismissSettingsSheet?.()
+          settingsDrawerChannel.animateTo(0, spring, {
+            velocity: 0,
+            onComplete: dismissAfterClose
+          })
         } else {
           const touch = event.changedTouches?.[0]
           const endX = touch ? touch.clientX : drawerStartX + travel
           const drawerDx = Math.max(0, endX - drawerStartX)
           const dt = Math.max(1, (event.timeStamp || Date.now()) - startT)
+          const velocityXAtRelease = Math.abs(velocityX) > 0 ? velocityX : drawerDx / dt
+          const progressVelocity = (velocityXAtRelease / drawerWidth) * 1000
           const velocity = drawerDx / dt
           const progress = Math.min(1, Math.max(0, drawerDx / drawerWidth))
           const reachedThreshold = travel >= EDGE_TRIGGER_DISTANCE
@@ -412,14 +471,16 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
           const shouldOpen =
             (reachedThreshold || isFling) && (progress >= 0.35 || isFling || travel >= 120)
           if (shouldOpen) {
-            if (!requested) {
+            if (!requestedAtRelease) {
               requested = true
               requestSettingsSheet()
             }
-            settingsDrawerChannel.set(1)
+            settingsDrawerChannel.animateTo(1, spring, { velocity: progressVelocity })
           } else {
-            settingsDrawerChannel.set(0)
-            if (requested) dismissSettingsSheet?.()
+            settingsDrawerChannel.animateTo(0, spring, {
+              velocity: progressVelocity,
+              onComplete: dismissAfterClose
+            })
           }
         }
       } else if (owner === 'tab') {
@@ -460,8 +521,16 @@ export function TabPager({ tabs, activeIndex, renderTab, visible }: TabPagerProp
       node.removeEventListener('touchmove', onTouchMove)
       node.removeEventListener('touchend', finishGesture)
       node.removeEventListener('touchcancel', finishGesture)
+      releaseArena()
       if (owner === 'drawer' && requested) {
+        const requestedAtCleanup = requested
         setSettingsDrawerDragging(false)
+        settingsDrawerChannel.animateTo(0, drawerSpringRef.current, {
+          velocity: 0,
+          onComplete: () => {
+            if (requestedAtCleanup) dismissSettingsSheet?.()
+          }
+        })
       }
     }
   }, [visible, applyOffset, cancelAnimation, animateToIndex, ensureTabMounted])
