@@ -223,6 +223,14 @@ function harness(initialMode = 'collapsible', storage) {
     '@/features/workspace/music-navigation': {
       useMusicNavigation: () => ({ page: { view: 'local', query: '' } })
     },
+    '@/lib/android-viewport': {
+      installAndroidViewportSync: () => () => {},
+      useAndroidViewportState: () => ({
+        orientation: 'portrait',
+        keyboardOpen: false,
+        landscapeCompact: false
+      })
+    },
     '@/components/music/infinite-load': {},
     '@/lib/use-paged-list': { usePagedList: () => ({ items: [], more: false, busy: false }) },
     '@/features/playback/now-playing/music-options': { QualitySelect: 'QualitySelect' },

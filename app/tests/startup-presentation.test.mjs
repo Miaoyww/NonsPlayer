@@ -34,7 +34,15 @@ const base = {
   'react/jsx-runtime': { jsx, jsxs: jsx },
   '@tauri-apps/api/core': { isTauri: () => true },
   'lucide-react': {},
-  '@/lib/platform': { isAndroid: () => false }
+  '@/lib/platform': { isAndroid: () => false },
+  '@/lib/android-viewport': {
+    installAndroidViewportSync: () => () => {},
+    useAndroidViewportState: () => ({
+      orientation: 'portrait',
+      keyboardOpen: false,
+      landscapeCompact: false
+    })
+  }
 }
 function flatten(node) {
   return Array.isArray(node)

@@ -82,6 +82,13 @@ async function harness(run, android = false, rangeStart = 0, rangeSize = Infinit
     '@/features/music/queries': { readTrackInformation: async () => ({}) },
     '@/features/music/use-music-sources': { useMusicSources: () => ({ statuses: [] }) },
     '@/lib/platform': { isAndroid: () => android },
+    '@/lib/android-viewport': {
+      useAndroidViewportState: () => ({
+        orientation: 'portrait',
+        keyboardOpen: false,
+        landscapeCompact: false
+      })
+    },
     '@tauri-apps/api/core': { isTauri: () => true },
     '@/features/playback/track/track-double-click': {
       playTrackOnDoubleClick: async (...args) => {
