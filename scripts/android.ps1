@@ -1,12 +1,15 @@
 param(
     [ValidateSet('init', 'check', 'build')][string]$Task = 'build',
     [string]$JavaHome = $env:JAVA_HOME,
+    [switch]$Vite,
     [switch]$Release
 )
 $ErrorActionPreference = 'Stop'
 $nonsRoot = Split-Path $PSScriptRoot -Parent
 $nonsAndroid = Join-Path $nonsRoot '.local/android'
 $nonsNdkVersion = '27.2.12479018'
+if ($Vite -and $Release) { throw 'Android Vite debug cannot be combined with -Release.' }
+if ($Vite -and $Task -ne 'build') { throw 'Android Vite debug is only available with the build task.' }
 if (-not $JavaHome) {
     $nonsJdks = Get-ChildItem 'C:/Program Files/Java' -Directory -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -like 'jdk-21*' } | Sort-Object Name -Descending
@@ -56,6 +59,12 @@ try {
         $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $nonsClang
         & cargo check --manifest-path app/src-tauri/Cargo.toml --lib --target aarch64-linux-android
     } else {
+        if ($Vite) {
+            Write-Host 'Starting Android Vite debug using build.devUrl (Vite).'
+            & pnpm --dir app tauri android dev
+            if ($LASTEXITCODE -ne 0) { throw "Android Vite debug failed with exit code $LASTEXITCODE" }
+            exit $LASTEXITCODE
+        }
         $nonsBuildType = if ($Release) { 'release' } else { 'debug' }
         $nonsKeystoreProperties = Join-Path $nonsRoot 'app/src-tauri/gen/android/keystore.properties'
         if ($Release) {

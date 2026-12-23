@@ -1,8 +1,9 @@
 import { Pause, Play } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
+import { useRef } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { FloatingChromeSurface, useMotionPolicy } from '@/motion'
-import { nativeCall, statusLabels, usePlayer, useProgress } from '@/lib/player'
+import { FloatingChromeSurface, shouldCommitGesture, useGesture, useMotionPolicy } from '@/motion'
+import { adjacentIndex, nativeCall, statusLabels, usePlayer, useProgress } from '@/lib/player'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
 import { trackDisplayTitle } from '@/components/music/track-title'
@@ -101,13 +102,36 @@ export function MobilePlaybackBar({
 }) {
   const { mode: motionMode, tokens } = useMotionPolicy()
   const tapScale = tokens.tapScale
-  const state = usePlayer('actualQuality', 'index', 'queue', 'status')
+  const trackSwipeRef = useRef<HTMLButtonElement | null>(null)
+  const state = usePlayer(
+    'actualQuality',
+    'index',
+    'queue',
+    'status',
+    'repeatMode',
+    'shuffle',
+    'shuffleOrder'
+  )
   const track = state.index === null ? undefined : state.queue[state.index]
   const playing = ['playing', 'buffering', 'loading'].includes(state.status)
   const title = track ? trackDisplayTitle(track) : '选择一首音乐'
   const label = track ? `${title} - ${track.artist}` : title
+  const canNext = adjacentIndex(state, 'next') !== null
+  const canPrevious = adjacentIndex(state, 'previous') !== null
   const action = (value: string) =>
     void nativeCall('player_action', { action: value }).catch(onError)
+  useGesture({
+    ownerId: 'mobile-playback-swipe',
+    target: trackSwipeRef,
+    enabled: !hidden && !!track && isTauri() && (canNext || canPrevious),
+    axis: 'x',
+    ignoreSelector: '[data-swipe-ignore]',
+    onEnd: ({ dx, velocity, cancelled }) => {
+      if (cancelled || !shouldCommitGesture(dx, velocity)) return
+      if (dx < 0 && canNext) action('next')
+      else if (dx > 0 && canPrevious) action('previous')
+    }
+  })
   return (
     <FloatingChromeSurface
       as="footer"
@@ -125,6 +149,7 @@ export function MobilePlaybackBar({
       <div className="persistent-playback-surface mobile-playback-surface">
         <div className="capsule-glass glass-surface" aria-hidden="true" />
         <motion.button
+          ref={trackSwipeRef}
           type="button"
           className="mobile-playback-track"
           aria-label="打开正在播放"

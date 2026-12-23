@@ -1047,6 +1047,7 @@ button.now-playing-tag:focus-visible {
   border: 0;
   background: transparent;
   text-align: left;
+  touch-action: pan-y;
 }
 .mobile-playback-track:focus-visible,
 .mobile-playback-toggle:focus-visible,
