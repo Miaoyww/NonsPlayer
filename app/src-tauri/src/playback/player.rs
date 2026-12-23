@@ -110,6 +110,9 @@ pub enum Command {
     Volume(f64),
     Theme(tauri::Theme),
     Device(Option<String>, mpsc::Sender<AppResult<()>>),
+    OutputDevices(mpsc::Sender<AppResult<Vec<super::engine::OutputDevice>>>),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    DefaultDeviceChanged,
     Options(PlaybackOptions, mpsc::Sender<AppResult<()>>),
     Resolved {
         generation: u64,
@@ -293,6 +296,7 @@ pub struct Player {
     sender: SyncSender<Command>,
     snapshot: Arc<RwLock<Publication>>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    device_monitor: Mutex<Option<super::native_audio::OutputDeviceMonitor>>,
     history: Arc<PlaybackHistory>,
 }
 
@@ -347,6 +351,7 @@ impl Player {
         let actor_history = Arc::clone(&history);
         let (sender, receiver) = mpsc::sync_channel(64);
         let actor_sender = sender.clone();
+        let device_monitor = super::native_audio::OutputDeviceMonitor::start(sender.clone());
         let media_cover_runtime = cover_runtime.clone();
         let thumbar = app
             .get_webview_window("main")
@@ -355,6 +360,8 @@ impl Player {
         let thread = std::thread::Builder::new()
             .name("nons-audio".into())
             .spawn(move || {
+                #[cfg(windows)]
+                let _com = super::native_audio::ComScope::initialize();
                 let result = Actor::new(
                     app.clone(),
                     store,
@@ -398,6 +405,7 @@ impl Player {
             sender,
             snapshot,
             thread: Mutex::new(Some(thread)),
+            device_monitor: Mutex::new(Some(device_monitor)),
             history,
         })
     }
@@ -477,6 +485,17 @@ impl Player {
             .map_err(|_| "保存播放设置超时".to_string())?
     }
 
+    pub fn output_devices(&self) -> AppResult<Vec<super::engine::OutputDevice>> {
+        let (sender, receiver) = mpsc::channel();
+        self.send(Command::OutputDevices(sender))?;
+        receiver
+            .recv_timeout(Duration::from_secs(5))
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("playback.devices.reply_timeout", error);
+            })
+            .map_err(|_| "读取音频设备超时".to_string())?
+    }
+
     pub fn autoplay_on_startup(&self) -> AppResult<()> {
         let should_autoplay = {
             let state = self
@@ -495,6 +514,14 @@ impl Player {
     }
 
     pub fn shutdown(&self) {
+        if let Ok(mut monitor) = (self.device_monitor.lock()).inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn(
+                "playback.shutdown.device_monitor_lock",
+                error,
+            );
+        }) {
+            monitor.take();
+        }
         let _ = (self.sender.send(Command::Shutdown)).inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("playback.shutdown.enqueue", error);
         });
@@ -1762,6 +1789,19 @@ impl Actor {
                 let _ = reply.send(result.clone());
                 result?;
             }
+            Command::OutputDevices(reply) => {
+                let result = super::engine::output_devices();
+                if let Err(error) = &result {
+                    crate::infrastructure::diagnostics::warn("playback.audio.devices", error);
+                }
+                let _ = (reply.send(result)).inspect_err(|_| {
+                    crate::infrastructure::diagnostics::warn(
+                        "playback.audio.devices_reply",
+                        "音频设备列表接收端已关闭",
+                    );
+                });
+            }
+            Command::DefaultDeviceChanged => self.default_device_changed()?,
             Command::Options(options, reply) => {
                 let result = self.apply_options(options);
                 let _ = (reply.send(result.clone())).inspect_err(|error| {
@@ -2599,6 +2639,31 @@ impl Actor {
         return Ok(());
     }
 
+    fn default_device_changed(&mut self) -> AppResult<()> {
+        if self.state.device_id.is_some() {
+            return Ok(());
+        }
+        let Some(index) = self.state.index else {
+            return Ok(());
+        };
+        if self.state.current().is_none() {
+            return Ok(());
+        }
+        if self.audio_engine.control().source.is_none() && self.current_job.is_none() {
+            return Ok(());
+        }
+        log::info!(
+            target: "nons::playback",
+            "operation=playback_default_device_changed index={index} position_ms={} playing={}",
+            self.state.position_ms,
+            self.desired_playing
+        );
+        if let Err(error) = self.reload_current_after_device_change() {
+            return self.stop_with_output_error(error);
+        }
+        Ok(())
+    }
+
     fn reload_current_after_device_change(&mut self) -> AppResult<()> {
         if self.audio_engine.control().source.is_none() && self.current_job.is_none() {
             return Ok(());
@@ -2789,6 +2854,7 @@ mod tests {
             sender,
             snapshot: Arc::new(RwLock::new(Publication::new(PlayerSnapshot::default()))),
             thread: Mutex::new(None),
+            device_monitor: Mutex::new(None),
             history: PlaybackHistory::start(Arc::new(
                 Store::open(&directory.path().join("player.sqlite3")).unwrap(),
             )),

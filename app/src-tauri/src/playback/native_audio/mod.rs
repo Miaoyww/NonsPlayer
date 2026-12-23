@@ -2,6 +2,7 @@
 
 mod buffer;
 mod decoder;
+mod default_device;
 mod mixer;
 
 use crate::model::{AppResult, PlayerSnapshot, ResolvedTrack};
@@ -21,6 +22,9 @@ use std::{
 
 use super::control::{Control, Feedback, FeedbackKind};
 use super::{control::NextSource, engine::Resource};
+#[cfg(windows)]
+pub(crate) use default_device::ComScope;
+pub(crate) use default_device::OutputDeviceMonitor;
 
 struct Session {
     stream: Option<cpal::Stream>,
@@ -603,6 +607,34 @@ fn select_device_and_config(
     }
 }
 
+#[cfg(windows)]
+fn select_device(selected: Option<&str>) -> AppResult<cpal::Device> {
+    let host = cpal::default_host();
+    let default_id = match selected {
+        Some(_) => None,
+        None => Some(default_device::default_output_device_id()?),
+    };
+    let device = host
+        .output_devices()
+        .map_err(|error| format!("枚举音频设备失败：{error}"))?
+        .find(|device| {
+            let Ok(id) = device.id() else {
+                return false;
+            };
+            match (selected, &default_id) {
+                (Some(selected), _) => id.to_string() == selected,
+                (None, Some(default_id)) => id.id() == default_id,
+                (None, None) => false,
+            }
+        });
+    match (device, default_id) {
+        (Some(device), _) => Ok(device),
+        (None, Some(_)) => Err("没有可用的音频输出设备".into()),
+        (None, None) => Err("所选音频输出设备不可用".into()),
+    }
+}
+
+#[cfg(not(windows))]
 fn select_device(selected: Option<&str>) -> AppResult<cpal::Device> {
     let host = cpal::default_host();
     if let Some(selected) = selected {

@@ -685,8 +685,13 @@ async fn player_device(device_id: Option<String>, backend: State<'_, Backend>) -
         .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-fn player_devices() -> AppResult<Vec<crate::playback::engine::OutputDevice>> {
-    crate::playback::engine::output_devices()
+async fn player_devices(
+    backend: State<'_, Backend>,
+) -> AppResult<Vec<crate::playback::engine::OutputDevice>> {
+    let player = backend.player.clone();
+    tauri::async_runtime::spawn_blocking(move || player.output_devices())
+        .await
+        .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn set_playback_options(
