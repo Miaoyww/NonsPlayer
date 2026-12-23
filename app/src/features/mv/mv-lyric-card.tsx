@@ -17,7 +17,7 @@ export function MvLyricCard({
   showTranslation: boolean
 }) {
   const progress = useProgress()
-  const { mode: motionMode } = useMotionPolicy()
+  const { mode: motionMode, speedScale } = useMotionPolicy()
   const reduced = motionMode === 'off'
   const position =
     (progress.status === 'playing' ? currentPosition() : progress.positionMs) - offsetMs
@@ -31,7 +31,7 @@ export function MvLyricCard({
           className="mv-lyric-card-surface"
           aria-hidden="true"
           layout={reduced ? false : 'size'}
-          transition={{ layout: { duration: 0.28, ease: [0.22, 1, 0.36, 1] } }}
+          transition={{ layout: { duration: reduced ? 0 : 0.28 * speedScale, ease: [0.22, 1, 0.36, 1] } }}
         />
         <MorphingText className="mv-lyric-original" text={lyricText(line)} />
         {translation && <MorphingText className="mv-lyric-auxiliary" text={translation} />}

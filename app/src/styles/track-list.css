@@ -52,10 +52,10 @@
   --track-interaction-background: var(--background);
   position: relative;
   border-radius: 12px;
-  transition: box-shadow 160ms;
+  transition: box-shadow calc(160ms * var(--motion-speed-scale, 1));
 }
 .track-row td {
-  transition: background-color 160ms;
+  transition: background-color calc(160ms * var(--motion-speed-scale, 1));
 }
 .track-row td:first-child {
   border-radius: 12px 0 0 12px;
@@ -102,7 +102,7 @@
   background: rgb(0 0 0 / 25%);
   color: white;
   opacity: 0;
-  transition: opacity 160ms;
+  transition: opacity calc(160ms * var(--motion-speed-scale, 1));
 }
 .track-cover-play svg {
   width: 24px;

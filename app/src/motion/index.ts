@@ -4,17 +4,30 @@
  */
 export {
   applyMotionTokensToRoot,
+  isMotionSpeed,
   MOTION_EASE,
   MOTION_EASE_CSS,
   MOTION_MATRIX,
   MOTION_MODE_EVENT,
   MOTION_MODE_STORAGE_KEY,
+  MOTION_SPEED_EVENT,
+  MOTION_SPEED_SCALE,
+  MOTION_SPEED_STORAGE_KEY,
   SURFACE_Z,
   pagePushTransition,
+  resolveMotionTokens,
   type MotionMode,
+  type MotionSpeed,
   type MotionTimingMatrix
 } from './tokens'
-export { MotionPolicyProvider, setMotionMode, useMotionMode, useMotionPolicy } from './policy'
+export {
+  MotionPolicyProvider,
+  setMotionMode,
+  setMotionSpeed,
+  useMotionMode,
+  useMotionPolicy,
+  useMotionSpeed
+} from './policy'
 export {
   globalOverlayStack,
   OVERLAY_PRIORITY,

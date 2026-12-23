@@ -153,7 +153,7 @@
   font-size: 14px;
   border-radius: 10px;
   cursor: pointer;
-  transition: background-color 150ms;
+  transition: background-color calc(150ms * var(--motion-speed-scale, 1));
 }
 .library-song:hover {
   background: var(--muted);
@@ -239,8 +239,8 @@
 }
 .library-cover-card:not(.library-artist-card) .library-cover-open img {
   transition:
-    transform 300ms ease,
-    filter 300ms ease;
+    transform calc(300ms * var(--motion-speed-scale, 1)) ease,
+    filter calc(300ms * var(--motion-speed-scale, 1)) ease;
 }
 .library-cover-card:not(.library-artist-card) .library-cover-art:is(:hover, :focus-within) img {
   transform: scale(1.1);
@@ -249,8 +249,8 @@
 /* 艺人卡片单独的 hover：头像轻微抬升、放大，并淡入一圈细描边。 */
 .library-artist-card .library-cover-art {
   transition:
-    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform calc(320ms * var(--motion-speed-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow calc(320ms * var(--motion-speed-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 }
 .library-artist-card .library-cover-art::after {
   content: '';
@@ -260,10 +260,10 @@
   pointer-events: none;
   opacity: 0;
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 24%, transparent);
-  transition: opacity 320ms ease;
+  transition: opacity calc(320ms * var(--motion-speed-scale, 1)) ease;
 }
 .library-artist-card .library-cover-art img {
-  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform calc(420ms * var(--motion-speed-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 }
 .library-artist-card:is(:hover, :focus-within) .library-cover-art {
   transform: translateY(-3px);
@@ -292,8 +292,8 @@
   opacity: 0;
   transform: translateY(12px);
   transition:
-    opacity 250ms ease,
-    transform 250ms ease;
+    opacity calc(250ms * var(--motion-speed-scale, 1)) ease,
+    transform calc(250ms * var(--motion-speed-scale, 1)) ease;
   box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
 }
 .library-cover-art:hover .library-cover-play,
@@ -628,15 +628,15 @@
   visibility: hidden;
   pointer-events: none;
   transition:
-    opacity 180ms ease,
-    visibility 0s linear 180ms;
+    opacity calc(180ms * var(--motion-speed-scale, 1)) ease,
+    visibility 0s linear calc(180ms * var(--motion-speed-scale, 1));
 }
 .playlist-locate-button-visible {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
   transition:
-    opacity 180ms ease,
+    opacity calc(180ms * var(--motion-speed-scale, 1)) ease,
     visibility 0s linear 0s;
 }
 .playlist-locate-button:hover:not(:disabled) {
@@ -799,7 +799,7 @@
   margin: -8px;
   border-radius: 16px;
   cursor: pointer;
-  transition: background-color 150ms;
+  transition: background-color calc(150ms * var(--motion-speed-scale, 1));
 }
 .artist-release:hover {
   background: var(--muted);

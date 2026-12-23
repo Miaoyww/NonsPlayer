@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { motion } from 'motion/react'
+import { useMotionPolicy } from '@/motion'
 import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { reportCaughtError } from '@/lib/diagnostics'
@@ -68,11 +69,12 @@ function NonsOAuthButtons() {
 }
 
 export function NonsLoginCard() {
+  const { tokens } = useMotionPolicy()
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2 }}
+      transition={{ duration: tokens.baseMs / 1000 }}
       className="w-full max-w-md"
     >
       <Card className="w-full gap-0 rounded-3xl border border-border bg-card p-0 shadow-2xl ring-0">

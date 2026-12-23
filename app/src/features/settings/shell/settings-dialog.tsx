@@ -123,7 +123,7 @@ export function SettingsDialog({
     | 'about'
   >('general')
   const [theme, setTheme] = useTheme()
-  const { mode: motionMode } = useMotionPolicy()
+  const { mode: motionMode, tokens } = useMotionPolicy()
   const reducedMotion = motionMode === 'off'
   // A workspace swipe on the first tab opens this sheet; the state lives outside so the
   // gesture does not have to thread a callback through the header. The request is a
@@ -246,7 +246,7 @@ export function SettingsDialog({
         <motion.span
           className="flex items-center justify-center"
           whileHover={reducedMotion ? undefined : { rotate: 45 }}
-          transition={{ duration: 0.2 }}
+          transition={{ duration: tokens.baseMs / 1000 }}
         >
           <Settings aria-hidden="true" />
         </motion.span>
@@ -442,7 +442,7 @@ export function SettingsDialog({
           className="min-h-full"
           initial={{ opacity: reducedMotion ? 1 : 0, y: reducedMotion ? 0 : 8 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.2 }}
+          transition={{ duration: tokens.baseMs / 1000 }}
         >
           <SettingsSearchDestination
             target={searchTarget?.section === section ? searchTarget : undefined}

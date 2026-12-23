@@ -30,6 +30,11 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'general',
+    path: '常规设置 / 动效',
+    items: [['motion-speed', '动画速度', '动效 过渡 慢 中 快 速率 流畅']]
+  },
+  {
+    section: 'general',
     path: '常规设置 / 隐私与统计',
     items: [['telemetry', '匿名使用统计', '遥测 隐私']]
   },

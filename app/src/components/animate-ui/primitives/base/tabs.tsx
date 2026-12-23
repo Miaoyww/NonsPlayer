@@ -18,6 +18,7 @@ import {
   type HighlightItemProps
 } from '@/components/animate-ui/primitives/effects/highlight'
 import { getStrictContext } from '@/lib/get-strict-context'
+import { useMotionPolicy } from '@/motion'
 import { isAndroid } from '@/lib/platform'
 import { useControlledState } from '@/hooks/use-controlled-state'
 import {
@@ -100,6 +101,16 @@ function TabsPanel({
 }: TabsPanelProps) {
   const mobile = isAndroid()
   const reducedMotion = useReducedMotion()
+  const { mode: motionMode, speedScale } = useMotionPolicy()
+  const resolvedTransition =
+    reducedMotion || motionMode === 'off'
+      ? { duration: 0 }
+      : transition &&
+          typeof transition === 'object' &&
+          'duration' in transition &&
+          typeof transition.duration === 'number'
+        ? { ...transition, duration: transition.duration * speedScale }
+        : transition
   return (
     <AnimatePresence mode="wait">
       <TabsPrimitive.Panel
@@ -110,15 +121,15 @@ function TabsPanel({
             layoutDependency={value}
             initial={
               mobile
-                ? { opacity: reducedMotion ? 1 : 0 }
+                ? { opacity: reducedMotion || motionMode === 'off' ? 1 : 0 }
                 : {
-                    opacity: reducedMotion ? 1 : 0,
-                    filter: reducedMotion ? 'blur(0px)' : 'blur(4px)'
+                    opacity: reducedMotion || motionMode === 'off' ? 1 : 0,
+                    filter: reducedMotion || motionMode === 'off' ? 'blur(0px)' : 'blur(4px)'
                   }
             }
             animate={mobile ? { opacity: 1 } : { opacity: 1, filter: 'blur(0px)' }}
             exit={mobile ? { opacity: 0 } : { opacity: 0, filter: 'blur(4px)' }}
-            transition={reducedMotion ? { duration: 0 } : transition}
+            transition={resolvedTransition}
             {...props}
           />
         }

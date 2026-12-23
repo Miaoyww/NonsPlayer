@@ -3,6 +3,7 @@ import { BackgroundWebviewReleaseSwitch } from '@/features/settings/general/back
 import { AutostartSwitch } from '@/features/settings/general/autostart-switch'
 import { SilentStartupSwitch } from '@/features/settings/general/silent-startup-switch'
 import { FavoriteNotificationSwitch } from '@/features/settings/general/favorite-notification-switch'
+import { MotionSpeedSelect } from '@/features/settings/general/motion-speed-select'
 import { isAndroid } from '@/lib/platform'
 import { TelemetrySwitch } from '../telemetry/telemetry-switch'
 import { SettingsCard } from '../shell/settings-card'
@@ -16,7 +17,9 @@ export function GeneralPage() {
       <div>
         <h2 className="text-xl font-bold">常规</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          {isAndroid() ? '调整引导与隐私统计。' : '调整窗口与启动、通知、引导和隐私统计。'}
+          {isAndroid()
+            ? '调整动效、引导与隐私统计。'
+            : '调整窗口与启动、动效、通知、引导和隐私统计。'}
         </p>
       </div>
       {!isAndroid() && (
@@ -38,6 +41,12 @@ export function GeneralPage() {
           <FavoriteNotificationSwitch />
         </section>
       )}
+      <section aria-labelledby="general-motion-heading" className="flex flex-col gap-8">
+        <h3 id="general-motion-heading" className="text-base font-semibold">
+          动效
+        </h3>
+        <MotionSpeedSelect />
+      </section>
       <section aria-labelledby="general-welcome-heading" className="flex flex-col gap-8">
         <h3 id="general-welcome-heading" className="text-base font-semibold">
           引导

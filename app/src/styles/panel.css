@@ -10,14 +10,14 @@
   opacity: 0;
   pointer-events: none;
   transition:
-    opacity 220ms ease,
-    visibility 0s linear 220ms;
+    opacity calc(220ms * var(--motion-speed-scale, 1)) ease,
+    visibility 0s linear calc(220ms * var(--motion-speed-scale, 1));
 }
 .panel-page[data-active='true'] {
   visibility: visible;
   opacity: 1;
   pointer-events: auto;
   transition:
-    opacity 220ms ease,
+    opacity calc(220ms * var(--motion-speed-scale, 1)) ease,
     visibility 0s linear;
 }

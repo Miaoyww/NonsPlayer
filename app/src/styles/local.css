@@ -183,8 +183,8 @@
   border-radius: 14px;
   background: var(--muted);
   transition:
-    border-color 120ms ease,
-    box-shadow 120ms ease;
+    border-color calc(120ms * var(--motion-speed-scale, 1)) ease,
+    box-shadow calc(120ms * var(--motion-speed-scale, 1)) ease;
 }
 .local-tag-input:focus-within {
   border-color: var(--ring);

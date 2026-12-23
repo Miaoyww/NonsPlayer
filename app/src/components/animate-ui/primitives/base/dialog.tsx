@@ -7,6 +7,7 @@ import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from 
 import { useControlledState } from '@/hooks/use-controlled-state'
 import { getStrictContext } from '@/lib/get-strict-context'
 import { isAndroid } from '@/lib/platform'
+import { useMotionPolicy } from '@/motion'
 
 type DialogContextType = {
   isOpen: boolean
@@ -57,6 +58,13 @@ function DialogBackdrop({
   ...props
 }: DialogBackdropProps) {
   const reducedMotion = useReducedMotion()
+  const { mode: motionMode, speedScale } = useMotionPolicy()
+  const resolvedTransition =
+    reducedMotion || motionMode === 'off'
+      ? { duration: 0 }
+      : transition && typeof transition === 'object' && 'duration' in transition && typeof transition.duration === 'number'
+        ? { ...transition, duration: transition.duration * speedScale }
+        : transition
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-backdrop"
@@ -66,7 +74,7 @@ function DialogBackdrop({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={reducedMotion ? { duration: 0 } : transition}
+          transition={resolvedTransition}
           {...props}
         />
       }

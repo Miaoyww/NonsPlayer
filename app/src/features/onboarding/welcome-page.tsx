@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
+import { useMotionPolicy } from '@/motion'
 import { useState } from 'react'
 import appIcon from '../../../app-icon.png'
 import { Button } from '@/components/ui/button'
@@ -62,6 +63,7 @@ export function WelcomePage({ onComplete }: { onComplete: () => void }) {
   const [storeBusy, setStoreBusy] = useState(false)
   const [privacyAccepted, setPrivacyAccepted] = useState(false)
   const [theme, setTheme] = useTheme()
+  const { tokens } = useMotionPolicy()
 
   const steps = isAndroid() ? allSteps.filter((item) => item.id !== 'plugins') : allSteps
   const currentIndex = steps.findIndex((item) => item.id === step)
@@ -124,7 +126,7 @@ export function WelcomePage({ onComplete }: { onComplete: () => void }) {
               initial={{ opacity: 0, x: 12 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -12 }}
-              transition={{ duration: 0.2, ease: 'easeOut' }}
+              transition={{ duration: tokens.baseMs / 1000, ease: 'easeOut' }}
             >
               {intro ? (
                 <div className="welcome-intro">

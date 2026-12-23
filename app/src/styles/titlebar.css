@@ -4,8 +4,8 @@
   border-radius: 0.5rem;
   color: var(--muted-foreground);
   transition:
-    background-color 150ms,
-    color 150ms;
+    background-color calc(150ms * var(--motion-speed-scale, 1)),
+    color calc(150ms * var(--motion-speed-scale, 1));
 }
 
 .titlebar-control:active {
@@ -15,7 +15,7 @@
 .titlebar[data-player-mode='true'] .titlebar-control {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 160ms ease;
+  transition: opacity calc(160ms * var(--motion-speed-scale, 1)) ease;
 }
 .titlebar[data-player-mode='true']:is(:hover, :has(.titlebar-control:focus-visible))
   .titlebar-control {
@@ -53,8 +53,8 @@
   border-radius: 10px;
   background: var(--muted);
   transition:
-    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 160ms;
+    width calc(240ms * var(--motion-speed-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+    background-color calc(160ms * var(--motion-speed-scale, 1));
 }
 .titlebar-search input {
   width: 180px;
@@ -66,7 +66,7 @@
   background: transparent;
   font-size: 14px;
   outline: none;
-  transition: opacity 160ms;
+  transition: opacity calc(160ms * var(--motion-speed-scale, 1));
 }
 .titlebar-search:hover,
 .titlebar-search:focus-within {

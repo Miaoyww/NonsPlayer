@@ -1,7 +1,7 @@
 .download-task-card {
   transition:
-    background-color 160ms,
-    box-shadow 160ms;
+    background-color calc(160ms * var(--motion-speed-scale, 1)),
+    box-shadow calc(160ms * var(--motion-speed-scale, 1));
 }
 .download-task-card:is(:hover, :focus-within) {
   background: var(--background);

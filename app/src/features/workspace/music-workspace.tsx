@@ -146,7 +146,7 @@ export function MusicWorkspace({
   const [density] = useInterfaceDensity()
   const { page, direction, navigate, back } = useMusicNavigation()
   const primaryPage = usePrimaryMusicPage()
-  const { mode: motionMode } = useMotionPolicy()
+  const { mode: motionMode, speed: motionSpeed } = useMotionPolicy()
   const settingsSection = settingsSections.find((item) => item.id === page.query.split('/')[0])
   const view = page.view
   const viewRef = useRef(view)
@@ -515,7 +515,7 @@ export function MusicWorkspace({
                               ? '-12%'
                               : '-26%'
                       }}
-                      transition={pagePushTransition(motionMode, direction === 'pop')}
+                      transition={pagePushTransition(motionMode, direction === 'pop', motionSpeed)}
                       style={{
                         willChange: motionMode === 'off' ? undefined : 'transform',
                         contain: 'layout paint'
@@ -540,7 +540,7 @@ export function MusicWorkspace({
                                 ? 0.38
                                 : 0.16
                         }}
-                        transition={pagePushTransition(motionMode, direction === 'pop')}
+                        transition={pagePushTransition(motionMode, direction === 'pop', motionSpeed)}
                       />
                     </motion.div>
                   )}
@@ -578,7 +578,7 @@ export function MusicWorkspace({
                         exit={isAndroid() && motionMode !== 'off' ? 'exit' : undefined}
                         transition={
                           isAndroid()
-                            ? pagePushTransition(motionMode, direction === 'pop')
+                            ? pagePushTransition(motionMode, direction === 'pop', motionSpeed)
                             : { duration: 0 }
                         }
                         willChange={isAndroid() && motionMode !== 'off' ? 'transform' : undefined}

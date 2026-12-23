@@ -51,7 +51,7 @@
   min-width: 0;
   background: var(--card);
   cursor: pointer;
-  transition: background-color 150ms;
+  transition: background-color calc(150ms * var(--motion-speed-scale, 1));
 }
 .discover-shortcut:hover {
   background: var(--muted);

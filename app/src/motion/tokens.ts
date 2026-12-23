@@ -4,6 +4,7 @@
  */
 
 export type MotionMode = 'full' | 'low' | 'off'
+export type MotionSpeed = 'slow' | 'medium' | 'fast'
 
 /**
  * Single source of truth for visual stacking order across mobile surfaces.
@@ -26,6 +27,19 @@ export const SURFACE_Z = {
 
 export const MOTION_MODE_STORAGE_KEY = 'nons-motion-mode'
 export const MOTION_MODE_EVENT = 'nons-motion-mode-change'
+export const MOTION_SPEED_STORAGE_KEY = 'nons-motion-speed'
+export const MOTION_SPEED_EVENT = 'nons-motion-speed-change'
+
+/** Duration multiplier per user speed tier (larger = slower, smaller = faster). */
+export const MOTION_SPEED_SCALE: Record<MotionSpeed, number> = {
+  slow: 1.45,
+  medium: 1,
+  fast: 0.65
+}
+
+export function isMotionSpeed(value: unknown): value is MotionSpeed {
+  return value === 'slow' || value === 'medium' || value === 'fast'
+}
 
 /** Curves shared by JS tweens and CSS transitions. */
 export const MOTION_EASE = {
@@ -122,9 +136,61 @@ export const MOTION_MATRIX: Record<MotionMode, MotionTimingMatrix> = {
   }
 }
 
-export function pagePushTransition(mode: MotionMode, isPop = false) {
-  const t = MOTION_MATRIX[mode]
+function scaleTransition(
+  config: MotionTimingMatrix['islandSpring'],
+  scale: number
+): MotionTimingMatrix['islandSpring'] {
+  if (scale === 1) return config
+  if (config.type === 'spring') {
+    const stiffness =
+      config.stiffness !== undefined
+        ? Math.round((config.stiffness / (scale * scale)) * 10) / 10
+        : undefined
+    const damping =
+      config.damping !== undefined ? Math.round((config.damping / scale) * 10) / 10 : undefined
+    return {
+      ...config,
+      stiffness,
+      damping
+    }
+  }
+  return {
+    ...config,
+    duration:
+      config.duration !== undefined
+        ? Math.round(config.duration * scale * 1000) / 1000
+        : undefined
+  }
+}
+
+export function resolveMotionTokens(
+  mode: MotionMode,
+  speed: MotionSpeed = 'medium'
+): MotionTimingMatrix {
+  const base = MOTION_MATRIX[mode]
+  const scale = MOTION_SPEED_SCALE[speed]
+  if (mode === 'off' || scale === 1) return base
+  return {
+    ...base,
+    fastMs: Math.round(base.fastMs * scale),
+    baseMs: Math.round(base.baseMs * scale),
+    pushMs: Math.round(base.pushMs * scale),
+    popMs: Math.round(base.popMs * scale),
+    sheetMs: Math.round(base.sheetMs * scale),
+    drawerMs: Math.round(base.drawerMs * scale),
+    islandSpring: scaleTransition(base.islandSpring, scale),
+    sheetSpring: scaleTransition(base.sheetSpring, scale),
+    noticeTransition: scaleTransition(base.noticeTransition, scale)
+  }
+}
+
+export function pagePushTransition(
+  mode: MotionMode,
+  isPop = false,
+  speed: MotionSpeed = 'medium'
+) {
   if (mode === 'off') return { duration: 0 }
+  const t = resolveMotionTokens(mode, speed)
   return {
     type: 'tween' as const,
     duration: (isPop ? t.popMs : t.pushMs) / 1000,
@@ -132,12 +198,15 @@ export function pagePushTransition(mode: MotionMode, isPop = false) {
   }
 }
 
-/** Mirror the active motion tier to :root CSS custom properties. */
-export function applyMotionTokensToRoot(mode: MotionMode) {
+/** Mirror the active motion tier and speed scale to :root CSS custom properties. */
+export function applyMotionTokensToRoot(mode: MotionMode, speed: MotionSpeed = 'medium') {
   if (typeof document === 'undefined') return
-  const t = MOTION_MATRIX[mode]
+  const t = resolveMotionTokens(mode, speed)
+  const speedScale = mode === 'off' ? 0 : MOTION_SPEED_SCALE[speed]
   const root = document.documentElement
   root.dataset.motionMode = mode
+  root.dataset.motionSpeed = speed
+  root.style.setProperty('--motion-speed-scale', String(speedScale))
   root.style.setProperty('--motion-dur-fast', `${t.fastMs}ms`)
   root.style.setProperty('--motion-dur-base', `${t.baseMs}ms`)
   root.style.setProperty('--motion-dur-push', `${t.pushMs}ms`)
