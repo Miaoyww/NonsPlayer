@@ -4,10 +4,10 @@ import { Plus, Trash2, ArrowUpDown } from 'lucide-react'
 import { isTauri } from '@tauri-apps/api/core'
 import { MusicPage } from '@/components/music/music-page'
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
+import { PlaylistTrackList } from '@/features/library/playlist/playlist-track-list'
 import { usePlaylistLocate } from '@/features/library/playlist/use-playlist-locate'
 import { ActionButton } from '@/components/music/action-button'
 import { BatchDownloadButton, BatchToolbar, useTrackBatch } from '@/components/music/batch-toolbar'
-import { TrackList } from '@/components/music/track-list'
 import { InfiniteLoad } from '@/components/music/infinite-load'
 import { ErrorNotice } from '@/components/error-notice'
 import {
@@ -340,7 +340,7 @@ export default function AggregatePage({
             />
           </BatchToolbar>
         )}
-        <TrackList
+        <PlaylistTrackList
           tracks={tracks}
           busy={busy}
           currentKey={currentKey}
@@ -351,6 +351,9 @@ export default function AggregatePage({
           selection={selection.active ? selection.selection : undefined}
           onPlay={(index, items) => {
             void playAggregate(id, items[index]?.key).catch(onError)
+          }}
+          onAppend={(track) => {
+            void nativeCall('append_queue', { keys: [track.key] }).catch(onError)
           }}
           onRemove={removeFromAggregate}
           onRemoveFromSource={removeFromSource}

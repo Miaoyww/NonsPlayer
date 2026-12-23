@@ -4,6 +4,7 @@ import { ErrorNotice } from '@/components/error-notice'
 import { TrackListSkeleton } from '@/components/music/loading'
 import { PlaylistCollectionHeader } from '@/features/library/playlist/playlist-collection-header'
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
+import { PlaylistTrackList } from '@/features/library/playlist/playlist-track-list'
 import { usePlaylistLocate } from '@/features/library/playlist/use-playlist-locate'
 import { useCallback, useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
@@ -23,7 +24,6 @@ import { useMusicNavigation, type MusicCollection } from '@/features/workspace/m
 import { ActionButton } from '@/components/music/action-button'
 import { BatchMenuButton, BatchToolbar, useTrackBatch } from '@/components/music/batch-toolbar'
 import { Cover } from '@/components/music/cover'
-import { TrackList } from '@/components/music/track-list'
 import { InfiniteLoad } from '@/components/music/infinite-load'
 import { aggregateContainsTracks } from '@/features/aggregate/aggregate-library'
 
@@ -189,10 +189,9 @@ export default function LocalPlaylistPage({
         {list.busy && !list.items.length ? (
           <TrackListSkeleton online={false} />
         ) : list.items.length > 0 ? (
-          <TrackList
+          <PlaylistTrackList
             tracks={list.items}
             searchable={!selection.active}
-            sortable
             hasMore={list.more}
             busy={!isTauri()}
             selection={selection.active ? selection.selection : undefined}

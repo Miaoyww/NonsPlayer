@@ -107,6 +107,10 @@ test('uniform details retain cursor and rows on failure, reload only their own s
         )
       }
     },
+    '@/features/library/playlist/playlist-track-list': {
+      PlaylistTrackList: (props) =>
+        modules['@/components/music/track-list'].TrackList({ ...props, sortable: true })
+    },
     '@/components/music/infinite-load': {
       InfiniteLoad: ({ onLoad, error }) =>
         React.createElement('button', { id: 'load-more', onClick: onLoad }, error ?? '续载')

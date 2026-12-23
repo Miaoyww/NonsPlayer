@@ -6,6 +6,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { PlaylistCollectionHeader } from '@/features/library/playlist/playlist-collection-header'
 import { PlaylistPageShell } from '@/features/library/playlist/playlist-page-shell'
+import { PlaylistTrackList } from '@/features/library/playlist/playlist-track-list'
 import { usePlaylistLocate } from '@/features/library/playlist/use-playlist-locate'
 import { PlatformPlaylistMenu } from '@/features/aggregate/platform-playlist-menu'
 import { playLibraryCollection } from '@/features/library/shared/library-api'
@@ -17,7 +18,6 @@ import {
 } from '@/features/library/shared/library-diagnostics'
 import { onlineReference } from '@/features/music/references'
 import { useMusicSources } from '@/features/music/use-music-sources'
-import { TrackList } from '@/components/music/track-list'
 import { ActionButton } from '@/components/music/action-button'
 import { BatchDownloadButton, BatchToolbar, useTrackBatch } from '@/components/music/batch-toolbar'
 import { InfiniteLoad } from '@/components/music/infinite-load'
@@ -380,14 +380,13 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
           />
         </BatchToolbar>
       )}
-      <TrackList
+      <PlaylistTrackList
         tracks={tracks}
         hasMore={query.current.more}
         loading={busy && tracks.length === 0 && !cached}
         busy={busy}
         showLikes
         searchable={!selection.active}
-        sortable
         currentKey={currentKey}
         locateKey={currentKey}
         locateRequest={locate.locateRequest}
