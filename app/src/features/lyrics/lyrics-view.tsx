@@ -618,7 +618,7 @@ export default function LyricsView({
       />
     ) : undefined
   const sheetIgnoreSelector =
-    '[data-swipe-ignore], input, textarea, button, a, [role="slider"], [role="button"], .mobile-fullscreen-controls, .mobile-timeline-slot, .mobile-lyric-controls, .now-playing-lyrics'
+    '[data-swipe-ignore], input, textarea, button, a, [role="slider"], [role="button"], .mobile-fullscreen-controls, .mobile-timeline-slot, .mobile-lyric-controls, .mobile-fullscreen-information, .now-playing-lyrics'
   if (mobile) {
     return (
       <DismissibleSheetSurface

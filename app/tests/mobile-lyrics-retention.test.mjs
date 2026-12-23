@@ -64,13 +64,22 @@ test('keeps the lyric renderer mounted and rendering while the cover is visible'
     },
     '@/features/lyrics/use-mobile-lyrics-page': {
       useMobileLyricsPage() {
-        const [lyricsPage, set] = useState(false)
-        return { lyricsPage, showLyricsPage: () => set(true), showOverview: () => set(false) }
+        const [page, setPage] = useState('overview')
+        return {
+          page,
+          lyricsPage: page === 'lyrics',
+          informationPage: page === 'information',
+          showPage: setPage,
+          showLyricsPage: () => setPage('lyrics'),
+          showInformationPage: () => setPage('information'),
+          showOverview: () => setPage('overview')
+        }
       }
     },
     '@/lib/player': { usePlayer: () => ({ repeatMode: 'off', shuffle: false }) },
     '../now-playing/current-track-like': { CurrentTrackLike: () => null },
     '../now-playing/music-options': { QualitySelect: () => null },
+    '../now-playing/now-playing-information': { NowPlayingInformation: () => null },
     '../controls/playback-timeline': { PlaybackTimeline: () => null },
     '../controls/playback-transport': {
       PlaybackTransport: ({ leadingControl }) => leadingControl ?? null
@@ -120,6 +129,12 @@ test('keeps the lyric renderer mounted and rendering while the cover is visible'
       'true'
     )
     await tap('歌词')
+    assert.equal(mounts, 1)
+    assert.equal(
+      dom.window.document.querySelector('[data-renderer-active]').dataset.rendererActive,
+      'true'
+    )
+    await tap('歌曲信息')
     assert.equal(mounts, 1)
     assert.equal(
       dom.window.document.querySelector('[data-renderer-active]').dataset.rendererActive,

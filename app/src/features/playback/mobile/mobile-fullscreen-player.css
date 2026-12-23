@@ -105,6 +105,9 @@
   overflow: hidden;
   touch-action: none;
 }
+.mobile-fullscreen-player[data-mobile-view='information'] .mobile-fullscreen-stage {
+  touch-action: pan-y;
+}
 .mobile-fullscreen-player .amll-lyric-player {
   touch-action: none;
 }
@@ -207,6 +210,43 @@
   height: 100%;
   overflow: hidden;
 }
+.mobile-fullscreen-player .mobile-fullscreen-information {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+.mobile-fullscreen-player .mobile-fullscreen-information::-webkit-scrollbar {
+  display: none;
+}
+.mobile-fullscreen-player .mobile-fullscreen-information > .now-playing-information {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+  padding: 2px 0 12px;
+}
+.mobile-fullscreen-player .mobile-fullscreen-information .song-information-summary {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 14px;
+}
+.mobile-fullscreen-player .mobile-fullscreen-information .song-information-cover {
+  flex: none;
+  width: 84px;
+  height: 84px;
+  border-radius: 12px;
+}
+.mobile-fullscreen-player .mobile-fullscreen-information .song-information-summary-text h3 {
+  font-size: 18px;
+  line-height: 1.35;
+}
+.mobile-fullscreen-player .mobile-fullscreen-information .song-information-summary-text p {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.45;
+}
 .mobile-lyric-controls {
   position: absolute;
   bottom: 100%;
@@ -301,8 +341,10 @@
 }
 .mobile-fullscreen-player[data-mv-active='true'] .mobile-fullscreen-artwork,
 .mobile-fullscreen-player[data-mv-active='true'] .mobile-fullscreen-lyrics,
+.mobile-fullscreen-player[data-mv-active='true'] .mobile-fullscreen-information,
 .mobile-fullscreen-player[data-mv-open='true'] .mobile-fullscreen-artwork,
-.mobile-fullscreen-player[data-mv-open='true'] .mobile-fullscreen-lyrics {
+.mobile-fullscreen-player[data-mv-open='true'] .mobile-fullscreen-lyrics,
+.mobile-fullscreen-player[data-mv-open='true'] .mobile-fullscreen-information {
   opacity: 0;
   pointer-events: none;
   visibility: hidden;

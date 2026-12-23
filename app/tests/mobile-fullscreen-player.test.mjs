@@ -5,10 +5,9 @@ import { test } from 'node:test'
 import ts from 'typescript'
 
 function harness() {
-  let lyricsPage = false
+  let page = 'overview'
   let rendered = 0
   let lyricsActive
-  let visited = false
   let closed = 0
   const details = []
   const jsx = (type, props) => ({ type, props })
@@ -16,12 +15,7 @@ function harness() {
     react: {
       useRef: (initial) => ({ current: initial }),
       useEffect: () => {},
-      useState: () => [
-        visited,
-        (next) => {
-          visited = next
-        }
-      ]
+      useState: (initial) => [initial, () => {}]
     },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@tauri-apps/api/core': { isTauri: () => true },
@@ -36,18 +30,29 @@ function harness() {
     },
     '@/features/lyrics/use-mobile-lyrics-page': {
       useMobileLyricsPage: () => ({
-        lyricsPage,
+        page,
+        lyricsPage: page === 'lyrics',
+        informationPage: page === 'information',
+        showPage: (next) => {
+          page = next
+        },
         showLyricsPage: () => {
-          lyricsPage = true
+          page = 'lyrics'
+        },
+        showInformationPage: () => {
+          page = 'information'
         },
         showOverview: () => {
-          lyricsPage = false
+          page = 'overview'
         }
       })
     },
     '@/lib/player': { usePlayer: () => ({ repeatMode: 'off', shuffle: false }) },
     '../now-playing/current-track-like': { CurrentTrackLike: 'like' },
     '../now-playing/music-options': { QualitySelect: 'quality' },
+    '../now-playing/now-playing-information': {
+      NowPlayingInformation: 'NowPlayingInformation'
+    },
     '../controls/playback-timeline': { PlaybackTimeline: 'timeline' },
     '../controls/playback-transport': { PlaybackTransport: 'transport' }
   }
@@ -68,6 +73,9 @@ function harness() {
   return {
     details,
     track,
+    get page() {
+      return page
+    },
     get closed() {
       return closed
     },
@@ -114,7 +122,7 @@ function find(node, predicate) {
   }
 }
 
-test('dot navigation switches between cover and lyrics, keeps lyrics rendered, and close still closes', () => {
+test('dot navigation switches among cover, lyrics and song information, keeps lyrics rendered, and close still closes', () => {
   const app = harness()
   let view = app.render()
   assert.equal(view.props['data-mobile-view'], 'overview')
@@ -124,22 +132,39 @@ test('dot navigation switches between cover and lyrics, keeps lyrics rendered, a
     find(view, (node) => node.props?.['aria-label'] === '查看歌词'),
     undefined
   )
+  assert.equal(
+    find(view, (node) => node.type === 'NowPlayingInformation'),
+    undefined
+  )
   const menu = find(view, (node) => node.type === 'MobileSongMenuSheet')
   assert.equal(menu.props.track, app.track)
   assert.equal(typeof menu.props.onRefresh, 'function')
-  find(view, (node) => node.type === 'DotNav').props.onSelect(1)
+  const dots = () => find(app.render(), (node) => node.type === 'DotNav')
+  assert.equal(
+    dots()
+      .props.items.map((item) => item.label)
+      .join('|'),
+    '封面|歌词|歌曲信息'
+  )
+  dots().props.onSelect(1)
   view = app.render()
   assert.equal(view.props['data-mobile-view'], 'lyrics')
   assert.equal(app.lyricsActive, true)
-  find(view, (node) => node.type === 'DotNav').props.onSelect(0)
+  dots().props.onSelect(2)
+  assert.equal(app.page, 'information')
+  view = app.render()
+  assert.equal(view.props['data-mobile-view'], 'information')
+  const information = find(view, (node) => node.type === 'NowPlayingInformation')
+  assert.equal(information.props.track, app.track)
+  dots().props.onSelect(0)
   view = app.render()
   assert.equal(view.props['data-mobile-view'], 'overview')
   find(view, (node) => node.props?.['aria-label'] === '返回音乐').props.onClick()
   assert.equal(app.closed, 1)
 })
 
-function swipeHarness({ lyricsPage: initialLyrics = false } = {}) {
-  let lyricsPage = initialLyrics
+function swipeHarness({ page: initialPage = 'overview' } = {}) {
+  let page = initialPage
   const refs = []
   let gesture
   const jsx = (type, props) => ({ type, props })
@@ -168,17 +193,28 @@ function swipeHarness({ lyricsPage: initialLyrics = false } = {}) {
     '@/components/ui/dot-nav': { DotNav: 'DotNav' },
     '@/features/lyrics/use-mobile-lyrics-page': {
       useMobileLyricsPage: () => ({
-        lyricsPage,
+        page,
+        lyricsPage: page === 'lyrics',
+        informationPage: page === 'information',
+        showPage: (next) => {
+          page = next
+        },
         showLyricsPage: () => {
-          lyricsPage = true
+          page = 'lyrics'
+        },
+        showInformationPage: () => {
+          page = 'information'
         },
         showOverview: () => {
-          lyricsPage = false
+          page = 'overview'
         }
       })
     },
     '../now-playing/current-track-like': { CurrentTrackLike: 'like' },
     '../now-playing/music-options': { QualitySelect: 'quality' },
+    '../now-playing/now-playing-information': {
+      NowPlayingInformation: 'NowPlayingInformation'
+    },
     '../controls/playback-timeline': { PlaybackTimeline: 'timeline' },
     '../controls/playback-transport': { PlaybackTransport: 'transport' }
   }
@@ -206,36 +242,94 @@ function swipeHarness({ lyricsPage: initialLyrics = false } = {}) {
     lyricControls: null,
     background: null
   })
-  const page = () => ({ style: {} })
-  const pages = [page(), page()]
+  const pageElement = () => ({ style: {} })
+  const pages = [pageElement(), pageElement(), pageElement()]
   const track = { clientWidth: 400, style: {}, children: pages }
   refs[1].current = track
-  return { gesture, pages, track }
+  return {
+    get page() {
+      return page
+    },
+    gesture,
+    pages,
+    track
+  }
 }
 
-test('swiping follows the finger, clamps at both page edges, and stops painting the offstage page', () => {
+test('swiping follows the finger, clamps at both page edges, and stops painting offstage pages', () => {
   const app = swipeHarness()
   app.gesture.onStart()
   app.gesture.onMove({ dx: -100 })
   assert.equal(app.track.style.transform, 'translate3d(-25%, 0, 0)')
-  assert.equal(app.pages[0].style.visibility, '')
-  assert.equal(app.pages[1].style.visibility, '')
+  assert.deepEqual(
+    app.pages.map((page) => page.style.visibility),
+    ['', '', 'hidden']
+  )
   app.gesture.onMove({ dx: 100 })
   assert.equal(app.track.style.transform, 'translate3d(0%, 0, 0)')
-  assert.equal(app.pages[0].style.visibility, '')
-  assert.equal(app.pages[1].style.visibility, 'hidden')
+  assert.deepEqual(
+    app.pages.map((page) => page.style.visibility),
+    ['', 'hidden', 'hidden']
+  )
   app.gesture.onEnd({ dx: 100, velocity: 0.5, cancelled: false })
 })
 
-test('continuing to swipe left on the lyrics page keeps it stationary and hides the cover page', () => {
-  const app = swipeHarness({ lyricsPage: true })
+test('swiping left from cover or lyrics commits to the next page', () => {
+  const fromCover = swipeHarness()
+  fromCover.gesture.onStart()
+  fromCover.gesture.onMove({ dx: -100 })
+  fromCover.gesture.onEnd({ dx: -100, velocity: -0.5, cancelled: false })
+  assert.equal(fromCover.page, 'lyrics')
+
+  const fromLyrics = swipeHarness({ page: 'lyrics' })
+  fromLyrics.gesture.onStart()
+  fromLyrics.gesture.onMove({ dx: -100 })
+  assert.equal(fromLyrics.track.style.transform, 'translate3d(-125%, 0, 0)')
+  assert.deepEqual(
+    fromLyrics.pages.map((page) => page.style.visibility),
+    ['hidden', '', '']
+  )
+  fromLyrics.gesture.onEnd({ dx: -100, velocity: -0.5, cancelled: false })
+  assert.equal(fromLyrics.page, 'information')
+})
+
+test('short swipes settle back on the lyrics page', () => {
+  const app = swipeHarness({ page: 'lyrics' })
   app.gesture.onStart()
   app.gesture.onMove({ dx: -120 })
-  assert.equal(app.track.style.transform, 'translate3d(-100%, 0, 0)')
-  assert.equal(app.pages[0].style.visibility, 'hidden')
-  assert.equal(app.pages[1].style.visibility, '')
+  assert.equal(app.track.style.transform, 'translate3d(-130%, 0, 0)')
+  assert.deepEqual(
+    app.pages.map((page) => page.style.visibility),
+    ['hidden', '', '']
+  )
   app.gesture.onMove({ dx: 40 })
   assert.equal(app.track.style.transform, 'translate3d(-90%, 0, 0)')
-  assert.equal(app.pages[0].style.visibility, '')
+  assert.deepEqual(
+    app.pages.map((page) => page.style.visibility),
+    ['', '', 'hidden']
+  )
   app.gesture.onEnd({ dx: 40, velocity: 0.2, cancelled: false })
+  assert.equal(app.page, 'lyrics')
+})
+
+test('song information is the rightmost page and swipes back to lyrics', () => {
+  const app = swipeHarness({ page: 'information' })
+  app.gesture.onStart()
+  app.gesture.onMove({ dx: -120 })
+  assert.equal(app.track.style.transform, 'translate3d(-200%, 0, 0)')
+  assert.deepEqual(
+    app.pages.map((page) => page.style.visibility),
+    ['hidden', 'hidden', '']
+  )
+  app.gesture.onEnd({ dx: -120, velocity: -0.5, cancelled: false })
+  assert.equal(app.page, 'information')
+  app.gesture.onStart()
+  app.gesture.onMove({ dx: 100 })
+  assert.equal(app.track.style.transform, 'translate3d(-175%, 0, 0)')
+  assert.deepEqual(
+    app.pages.map((page) => page.style.visibility),
+    ['hidden', '', '']
+  )
+  app.gesture.onEnd({ dx: 100, velocity: 0.5, cancelled: false })
+  assert.equal(app.page, 'lyrics')
 })

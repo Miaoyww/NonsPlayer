@@ -9,16 +9,26 @@ import { Spinner } from '@/components/ui/spinner'
 import { DotNav } from '@/components/ui/dot-nav'
 import { TrackArtists } from '@/components/music/music-links'
 import { OVERLAY_PRIORITY, useGesture, useMotionPolicy, useOverlayLayer } from '@/motion'
-import { useMobileLyricsPage } from '@/features/lyrics/use-mobile-lyrics-page'
+import {
+  useMobileLyricsPage,
+  type MobileFullscreenPage
+} from '@/features/lyrics/use-mobile-lyrics-page'
 import type { Track } from '@/lib/player'
 import { CurrentTrackLike } from '../now-playing/current-track-like'
 import { QualitySelect } from '../now-playing/music-options'
+import { NowPlayingInformation } from '../now-playing/now-playing-information'
 import { PlaybackTimeline } from '../controls/playback-timeline'
 import { PlaybackTransport } from '../controls/playback-transport'
 
 const PAGE_SWIPE_DISTANCE = 44
 const PAGE_FLING_DISTANCE = 16
 const PAGE_SWIPE_VELOCITY = 0.35
+const PAGE_ORDER: MobileFullscreenPage[] = ['overview', 'lyrics', 'information']
+const PAGE_INDEX: Record<MobileFullscreenPage, number> = {
+  overview: 0,
+  lyrics: 1,
+  information: 2
+}
 
 export function MobileFullscreenPlayer({
   track,
@@ -69,12 +79,15 @@ export function MobileFullscreenPlayer({
   onToggleMvLyrics?: () => void
   mvLyricCard?: ReactNode
 }) {
-  const { lyricsPage, showLyricsPage, showOverview } = useMobileLyricsPage(present)
+  const { page, lyricsPage, informationPage, showPage } = useMobileLyricsPage(present)
   const [lyricsDimmed, setLyricsDimmed] = useState(false)
+  const [informationVisited, setInformationVisited] = useState(false)
   const { mode: motionMode, tokens } = useMotionPolicy()
   const player = useRef<HTMLDivElement | null>(null)
   const trackRef = useRef<HTMLDivElement | null>(null)
-  const pageProgress = useMotionValue(lyricsPage ? -1 : 0)
+  const pageIndex = PAGE_INDEX[page]
+  const maxPage = track ? PAGE_ORDER.length - 1 : 0
+  const pageProgress = useMotionValue(-pageIndex)
   const dragOrigin = useRef(pageProgress.get())
   const mvMode = mvActive || mvOpen
   const pageTransition =
@@ -108,19 +121,27 @@ export function MobileFullscreenPlayer({
       // A page that is fully outside the stage must not stay painted: Android WebView can
       // still composite its shadow/edges into the visible neighbour. Keep it in layout
       // (so the track keeps its geometry) but drop it from paint as soon as it is offstage.
-      const overview = track.children[0] as HTMLElement | undefined
-      const lyrics = track.children[1] as HTMLElement | undefined
-      if (overview) overview.style.visibility = value <= -1 ? 'hidden' : ''
-      if (lyrics) lyrics.style.visibility = value >= 0 ? 'hidden' : ''
+      for (let index = 0; index < track.children.length; index++) {
+        const child = track.children[index] as HTMLElement
+        child.style.visibility = value >= 1 - index || value <= -index - 1 ? 'hidden' : ''
+      }
     }
     apply(pageProgress.get())
     return pageProgress.on('change', apply)
   }, [pageProgress])
 
   useEffect(() => {
-    settlePage(lyricsPage ? -1 : 0)
+    settlePage(-pageIndex)
     return () => pageProgress.stop()
-  }, [lyricsPage, present, motionMode, pageProgress, tokens.sheetSpring])
+  }, [pageIndex, present, motionMode, pageProgress, tokens.sheetSpring])
+
+  useEffect(() => {
+    if (informationPage) setInformationVisited(true)
+  }, [informationPage])
+
+  useEffect(() => {
+    if (!track && page !== 'overview') showPage('overview')
+  }, [track, page, showPage])
 
   // Ambient dim: fade surrounding chrome after 4.5s idle in lyrics view.
   useEffect(() => {
@@ -145,7 +166,7 @@ export function MobileFullscreenPlayer({
     }
   }, [present, lyricsPage, mvMode, motionMode])
 
-  // Horizontal cover <-> lyrics pager using the L1 GestureArena.
+  // Horizontal cover / lyrics / song information pager using the L1 GestureArena.
   // Vertical drag-to-dismiss is owned by the parent DismissibleSheetSurface on a single MotionValue.
   useGesture({
     ownerId: 'mobile-player-flip',
@@ -162,22 +183,22 @@ export function MobileFullscreenPlayer({
     onMove: ({ dx }) => {
       const width = Math.max(1, trackRef.current?.clientWidth ?? 0)
       const next = dragOrigin.current + dx / width
-      pageProgress.set(Math.max(-1, Math.min(0, next)))
+      pageProgress.set(Math.max(-maxPage, Math.min(0, next)))
     },
     onEnd: ({ dx, velocity, cancelled }) => {
       const committed =
         !cancelled &&
         (Math.abs(dx) >= PAGE_SWIPE_DISTANCE ||
           (Math.abs(dx) >= PAGE_FLING_DISTANCE && Math.abs(velocity) >= PAGE_SWIPE_VELOCITY))
-      if (committed && dx < 0 && !lyricsPage && trackRef.current) {
-        showLyricsPage()
+      const currentIndex = PAGE_INDEX[page]
+      const targetIndex = committed
+        ? Math.min(maxPage, Math.max(0, currentIndex + (dx < 0 ? 1 : -1)))
+        : currentIndex
+      if (targetIndex !== currentIndex) {
+        showPage(PAGE_ORDER[targetIndex])
         return
       }
-      if (committed && dx > 0 && lyricsPage) {
-        showOverview()
-        return
-      }
-      settlePage(lyricsPage ? -1 : 0)
+      settlePage(-currentIndex)
     }
   })
 
@@ -257,7 +278,7 @@ export function MobileFullscreenPlayer({
     <div
       ref={player}
       className="mobile-fullscreen-player"
-      data-mobile-view={lyricsPage ? 'lyrics' : 'overview'}
+      data-mobile-view={page}
       data-lyrics-dimmed={lyricsDimmed ? 'true' : 'false'}
       data-mv-active={mvActive ? 'true' : undefined}
       data-mv-open={mvOpen ? 'true' : undefined}
@@ -268,13 +289,17 @@ export function MobileFullscreenPlayer({
           <DotNav
             compact
             className="mobile-fullscreen-dots"
-            ariaLabel="封面与歌词"
-            activeIndex={lyricsPage ? 1 : 0}
+            ariaLabel="封面、歌词与歌曲信息"
+            activeIndex={pageIndex}
             items={[
               { key: 'cover', label: '封面' },
-              { key: 'lyrics', label: '歌词', disabled: !track }
+              { key: 'lyrics', label: '歌词', disabled: !track },
+              { key: 'information', label: '歌曲信息', disabled: !track }
             ]}
-            onSelect={(index) => (index === 0 ? showOverview() : showLyricsPage())}
+            onSelect={(index) => {
+              if (!track && index > 0) return
+              showPage(PAGE_ORDER[index] ?? 'overview')
+            }}
           />
         )}
         {lyricsPage ? (
@@ -298,6 +323,20 @@ export function MobileFullscreenPlayer({
             {mvControls}
             {trackActions}
           </header>
+        ) : informationPage ? (
+          <header className="mobile-fullscreen-header">
+            <ActionButton variant="ghost" size="icon-lg" aria-label="返回音乐" onClick={onClose}>
+              <ChevronDown aria-hidden="true" />
+            </ActionButton>
+            <div className="mobile-header-identity">
+              <h1 className="truncate font-semibold">歌曲信息</h1>
+              <p className="truncate text-sm text-muted-foreground">
+                {track?.title ?? '选择一首喜欢的音乐'}
+              </p>
+            </div>
+            {mvControls}
+            {trackActions}
+          </header>
         ) : (
           <>
             <ActionButton
@@ -316,7 +355,11 @@ export function MobileFullscreenPlayer({
       <div className="mobile-fullscreen-content">
         <div className="mobile-fullscreen-stage">
           <div ref={trackRef} className="mobile-fullscreen-track">
-            <div className="mobile-fullscreen-page" aria-hidden={lyricsPage} inert={lyricsPage}>
+            <div
+              className="mobile-fullscreen-page"
+              aria-hidden={page !== 'overview'}
+              inert={page !== 'overview'}
+            >
               <div className="mobile-fullscreen-artwork" aria-hidden="true">
                 <Cover
                   cover={track?.cover}
@@ -334,6 +377,14 @@ export function MobileFullscreenPlayer({
             >
               {renderLyrics(present)}
             </div>
+            <div
+              key={track?.key}
+              className="mobile-fullscreen-page mobile-fullscreen-information"
+              aria-hidden={!informationPage}
+              inert={!informationPage}
+            >
+              {(informationVisited || informationPage) && <NowPlayingInformation track={track} />}
+            </div>
           </div>
           {mvActive && mvLyricCard && <div className="mobile-mv-lyric-slot">{mvLyricCard}</div>}
           {mvOpen && mvPanel && (
@@ -345,9 +396,9 @@ export function MobileFullscreenPlayer({
         <div className="mobile-fullscreen-bottom">
           <div
             className="mobile-cover-identity"
-            data-active={!lyricsPage}
-            aria-hidden={lyricsPage}
-            inert={lyricsPage}
+            data-active={page === 'overview'}
+            aria-hidden={page !== 'overview'}
+            inert={page !== 'overview'}
           >
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-xl font-semibold tracking-tight">

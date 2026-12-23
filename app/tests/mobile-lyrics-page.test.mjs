@@ -76,22 +76,32 @@ function harness(android = true) {
   }
 }
 
-test('Android starts at the cover, returns from lyrics before closing, and resets after player exit', () => {
+test('Android pages through song information, lyrics and cover on back, then resets after player exit', () => {
   const app = harness()
-  assert.equal(app.render().lyricsPage, false)
+  const initial = app.render()
+  assert.equal(initial.page, 'overview')
+  assert.equal(initial.lyricsPage, false)
+  assert.equal(initial.informationPage, false)
   assert.equal(app.back(), false)
+
+  app.render().showInformationPage()
+  const information = app.render()
+  assert.equal(information.page, 'information')
+  assert.equal(information.informationPage, true)
+  assert.equal(app.back(), true)
+  assert.equal(app.render().page, 'lyrics')
+  assert.equal(app.back(), true)
+  assert.equal(app.render().page, 'overview')
+
   app.render().showLyricsPage()
   assert.equal(app.render().lyricsPage, true)
   assert.equal(app.back(), true)
   assert.equal(app.render().lyricsPage, false)
-  app.render().showLyricsPage()
-  app.render()
-  app.render().showOverview()
-  assert.equal(app.render().lyricsPage, false)
-  app.render().showLyricsPage()
+
+  app.render().showInformationPage()
   app.render()
   app.render(false)
-  assert.equal(app.render().lyricsPage, false)
+  assert.equal(app.render().page, 'overview')
   assert.equal(app.back(), false)
   app.close()
 })
