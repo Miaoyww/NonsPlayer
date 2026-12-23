@@ -72,7 +72,6 @@
 .music-page.account-login-page {
   display: flex;
   flex-direction: column;
-  overflow-y: hidden;
 }
 .search-empty {
   min-height: 300px;

@@ -226,7 +226,7 @@ export function AdapterLoginCard({
   }, [adapter.current?.reference.id])
 
   const body = !adapter.enabled ? (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="flex flex-1 flex-col">
       <div className="my-auto w-full py-6">
         <div className="flex items-start gap-3 rounded-2xl border border-dashed border-border bg-muted/30 p-4 text-sm leading-relaxed text-muted-foreground">
           <PowerOff aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
@@ -235,14 +235,14 @@ export function AdapterLoginCard({
       </div>
     </div>
   ) : adapter.current ? (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="flex flex-1 flex-col">
       <div className="my-auto flex flex-col items-center gap-3 py-6 text-center">
         <p className="text-sm text-muted-foreground">当前平台已登录</p>
         {message && <ErrorNotice error={message} />}
       </div>
     </div>
   ) : (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="flex flex-1 flex-col">
       <div className="my-auto flex flex-col items-center gap-3 py-4 text-center">
         {methods.length > 1 && (
           <div
@@ -378,7 +378,7 @@ export function AdapterLoginCard({
   return (
     <section
       aria-label={`${displayName}账号登录`}
-      className="flex h-full flex-col rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-sm"
+      className="flex flex-1 flex-col rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-sm"
     >
       <header className="flex items-center justify-between gap-4">
         <div className="min-w-0">
@@ -466,41 +466,41 @@ export default function AccountLoginPage() {
         <p className="py-6 text-sm text-muted-foreground">暂无支持账号登录的音乐适配器。</p>
       ) : (
         <>
-          <div className="mt-6 grid min-h-0 w-full flex-1 items-stretch gap-4 lg:grid-cols-[192px_minmax(0,1fr)]">
-            <aside className="min-w-0">
-              <div className="flex h-full max-h-full flex-col overflow-y-auto rounded-2xl border border-border bg-card p-3 text-card-foreground shadow-sm">
-                <nav aria-label="音乐账号来源" className="grid grid-cols-[minmax(0,1fr)] gap-2">
-                  {adapters.map((item) => (
-                    <button
-                      type="button"
-                      key={item.descriptor.source}
-                      aria-pressed={selected?.descriptor.source === item.descriptor.source}
-                      onClick={() => setSource(item.descriptor.source)}
-                      className={`flex items-center gap-2 rounded-xl border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${selected?.descriptor.source === item.descriptor.source ? 'border-primary bg-primary/5' : 'border-border bg-card hover:bg-accent'}`}
-                    >
-                      <AccountAvatar avatar={item.current?.avatar} className="size-8" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold">
-                          {item.descriptor.displayName}
-                        </span>
-                        <span className="mt-1 block truncate text-xs text-muted-foreground">
-                          {!item.enabled
-                            ? '已停用'
-                            : item.current
-                              ? item.current.displayName
-                              : '未登录'}
-                        </span>
-                      </span>
-                      <ChevronRight
-                        className="size-4 shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  ))}
-                </nav>
-              </div>
-            </aside>
-            <div className="min-h-0 min-w-0">
+          <div className="mt-6 flex w-full flex-1 flex-col gap-4">
+            <nav aria-label="音乐账号来源" className="flex shrink-0 gap-2 overflow-x-auto pb-1">
+              {adapters.map((item) => (
+                <button
+                  type="button"
+                  key={item.descriptor.source}
+                  aria-pressed={selected?.descriptor.source === item.descriptor.source}
+                  onClick={() => setSource(item.descriptor.source)}
+                  className={`flex min-w-44 shrink-0 items-center gap-2 rounded-xl border bg-card p-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${selected?.descriptor.source === item.descriptor.source ? 'border-primary bg-primary/5' : 'border-border hover:bg-accent'}`}
+                >
+                  <AccountAvatar
+                    avatar={item.current?.avatar}
+                    className="size-8"
+                    showPlaceholder={false}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">
+                      {item.descriptor.displayName}
+                    </span>
+                    <span className="mt-1 block truncate text-xs text-muted-foreground">
+                      {!item.enabled
+                        ? '已停用'
+                        : item.current
+                          ? item.current.displayName
+                          : '未登录'}
+                    </span>
+                  </span>
+                  <ChevronRight
+                    className="size-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                </button>
+              ))}
+            </nav>
+            <div className="flex min-w-0 flex-1 flex-col">
               {selected && (
                 <AdapterLoginCard
                   key={`${selected.descriptor.source}:${page.view}:${page.query}`}
@@ -510,12 +510,35 @@ export default function AccountLoginPage() {
               )}
             </div>
           </div>
-          {adapters.some((item) => item.enabled && item.current) && (
-            <div className="mt-4 flex shrink-0 justify-end">
-              <ActionButton variant="ghost" onClick={() => navigate('library')}>
-                前往音乐库
-                <ChevronRight aria-hidden="true" />
-              </ActionButton>
+          {(adapters.some(
+            (item) => item.enabled && item.current && hasPersonalPages(item.descriptor)
+          ) ||
+            adapters.some(
+              (item) =>
+                item.enabled &&
+                item.current &&
+                item.descriptor.capabilities.includes('mediaLibrary')
+            )) && (
+            <div className="mt-4 flex shrink-0 flex-wrap justify-end gap-2">
+              {adapters.some(
+                (item) =>
+                  item.enabled &&
+                  item.current &&
+                  item.descriptor.capabilities.includes('mediaLibrary')
+              ) && (
+                <ActionButton variant="ghost" onClick={() => navigate('local')}>
+                  前往媒体库
+                  <ChevronRight aria-hidden="true" />
+                </ActionButton>
+              )}
+              {adapters.some(
+                (item) => item.enabled && item.current && hasPersonalPages(item.descriptor)
+              ) && (
+                <ActionButton variant="ghost" onClick={() => navigate('library')}>
+                  前往音乐库
+                  <ChevronRight aria-hidden="true" />
+                </ActionButton>
+              )}
             </div>
           )}
         </>
