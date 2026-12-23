@@ -1380,6 +1380,19 @@ impl AdapterManager {
             accounts
                 .blocking(move |accounts| accounts.invalidate(&expected))
                 .await?;
+        } else if let AccountPresentation::Profile(Some(record)) = &outcome.presentation {
+            if context.session.account.as_ref() == Some(&record.reference.id) {
+                let mutation_context = context.clone();
+                let profile = record.clone();
+                if let Err(error) = accounts
+                    .blocking(move |accounts| {
+                        accounts.update_profile_context(&mutation_context, &profile)
+                    })
+                    .await
+                {
+                    crate::infrastructure::diagnostics::warn("music.profile_metadata_sync", &error);
+                }
+            }
         }
         if let AccountRequest::PollLogin { key } = request {
             if matches!(

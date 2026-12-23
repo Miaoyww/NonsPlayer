@@ -395,6 +395,56 @@ impl AccountManager {
         self.advance(&mut state, &expected.source);
         Ok(())
     }
+    /// Refreshes display metadata for the active saved account without touching credentials or session generation.
+    pub(crate) fn update_profile_context(
+        &self,
+        context: &RequestContext,
+        record: &AccountRecord,
+    ) -> MusicResult<bool> {
+        self.check_context(context)?;
+        if record.reference.source != context.session.source
+            || record.display_name.len() > 1024
+            || record.avatar.len() > 8192
+        {
+            return Err(ErrorCode::InvalidData.into());
+        }
+        let mut state = self
+            .state
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("accounts.update_profile_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)?;
+        if Self::session_locked(&state, &context.session.source) != context.session {
+            return Err(ErrorCode::StaleContext.into());
+        }
+        if state.saved.pending_deletions.contains(&record.reference) {
+            return Ok(false);
+        }
+        let Some(existing) = state
+            .saved
+            .records
+            .iter()
+            .find(|a| a.reference == record.reference)
+        else {
+            return Ok(false);
+        };
+        if existing.display_name == record.display_name && existing.avatar == record.avatar {
+            return Ok(false);
+        }
+        let mut saved = state.saved.clone();
+        if let Some(target) = saved
+            .records
+            .iter_mut()
+            .find(|a| a.reference == record.reference)
+        {
+            target.display_name.clone_from(&record.display_name);
+            target.avatar.clone_from(&record.avatar);
+        }
+        self.persist(&saved)?;
+        state.saved = saved;
+        Ok(true)
+    }
     pub fn invalidate(&self, expected: &SessionContext) -> MusicResult<()> {
         let mut state = self
             .state
