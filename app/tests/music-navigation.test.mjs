@@ -5,7 +5,7 @@ import { runInNewContext } from './helpers/diagnostic-vm.mjs'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
 
-function harness(storage, replacement = () => undefined, standalone = false) {
+function harness(storage, replacement = () => undefined, standalone = false, android = false) {
   const dom = new JSDOM('<button id="card">歌单卡片</button>')
   const { window } = dom
   const slots = [],
@@ -72,7 +72,9 @@ function harness(storage, replacement = () => undefined, standalone = false) {
           }
         : name === 'react'
           ? react
-          : { jsx, jsxs: jsx }
+          : name === '@/lib/platform'
+            ? { isAndroid: () => android }
+            : { jsx, jsxs: jsx }
   })
   function render() {
     cursor = 0
@@ -216,5 +218,62 @@ test('platform entries open the aggregate while explicit origin bypass remains r
   app.render().navigate('collection', '', { ...item, bypassAggregate: true })
   assert.equal(app.render().page.view, 'streaming-playlist')
   assert.equal(app.render().page.collection.reference.source, 'qqmusic')
+  app.close()
+})
+
+test('android tab roots return to the library root in one step', () => {
+  const app = harness(undefined, undefined, false, true)
+  app.render().navigate('discover')
+  app.render().navigate('search')
+  app.render().navigate('local')
+  assert.equal(app.render().page.view, 'local')
+  assert.equal(app.render().back(), true)
+  assert.equal(app.render().page.view, 'library')
+  assert.equal(app.render().back(), false)
+  app.close()
+})
+
+test('android detail pages pop one by one back to their tab root and then the library', () => {
+  const app = harness(undefined, undefined, false, true)
+  const playlist = {
+    id: 1,
+    kind: 'playlist',
+    name: 'Playlist',
+    cover: '',
+    subtitle: '',
+    trackCount: 1,
+    reference: { source: 'qqmusic', kind: 'playlist', id: 'p1' }
+  }
+  const album = {
+    id: 2,
+    kind: 'album',
+    name: 'Album',
+    cover: '',
+    subtitle: '',
+    trackCount: 1,
+    reference: { source: 'qqmusic', kind: 'album', id: 'a1' }
+  }
+  app.render().navigate('discover')
+  app.render().navigate('collection', '', playlist)
+  app.render().navigate('collection', '', album)
+  assert.equal(app.render().page.view, 'album')
+  app.render().back()
+  assert.equal(app.render().page.view, 'streaming-playlist')
+  app.render().back()
+  assert.equal(app.render().page.view, 'discover')
+  app.render().back()
+  assert.equal(app.render().page.view, 'library')
+  assert.equal(app.render().back(), false)
+  app.close()
+})
+
+test('android pages outside the tab bar return to the tab that opened them', () => {
+  const app = harness(undefined, undefined, false, true)
+  app.render().navigate('discover')
+  app.render().navigate('settings', 'general')
+  app.render().back()
+  assert.equal(app.render().page.view, 'discover')
+  app.render().back()
+  assert.equal(app.render().page.view, 'library')
   app.close()
 })

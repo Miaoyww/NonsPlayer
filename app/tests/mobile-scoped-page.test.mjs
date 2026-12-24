@@ -44,6 +44,7 @@ function loadModule(win) {
             aggregateCollection: (value) => ({ ...value, localId: value.id })
           }
         }
+        if (name === '@/lib/platform') return { isAndroid: () => false }
         throw new Error(`unexpected dependency: ${name}`)
       }
     }

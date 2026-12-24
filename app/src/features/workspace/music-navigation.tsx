@@ -2,6 +2,7 @@ import {
   useAggregateReplacement,
   aggregateCollection
 } from '@/features/aggregate/aggregate-library'
+import { isAndroid } from '@/lib/platform'
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 export type MusicView =
@@ -64,6 +65,16 @@ type NavigationHistory = {
   index: number
   nextEntryKey: number
   direction: NavigationDirection
+}
+/**
+ * The pages the Android bottom tab bar represents: the four tab roots plus their
+ * in-tab sub state (discover sub-tab, search keyword, media library keyword). Collection
+ * pages and the discover "daily" page are detail pages opened above a tab root.
+ */
+function isMobileTabRoot(page: Pick<Page, 'view' | 'query' | 'collection'>) {
+  if (page.collection) return false
+  if (page.view === 'discover') return page.query !== 'daily'
+  return page.view === 'library' || page.view === 'search' || page.view === 'local'
 }
 export function MusicNavigationProvider({ children }: { children: ReactNode }) {
   const replacement = useAggregateReplacement()
@@ -137,10 +148,21 @@ export function MusicNavigationStateProvider({
         return previous
       // Bound history; navigating after going back discards the forward branch.
       const entryKey = previous.nextEntryKey
-      const entries = [
-        ...previous.entries.slice(0, previous.index + 1),
-        { entryKey, view, query, collection }
-      ].slice(-100)
+      const entry: Page = { entryKey, view, query, collection }
+      // Android tabs are not part of the back history: entering a tab root drops the
+      // previous tab and its pages, so back from any tab root returns to the library
+      // root and only detail pages are popped one by one.
+      if (isAndroid() && isMobileTabRoot(entry)) {
+        return view === 'library'
+          ? { entries: [entry], index: 0, nextEntryKey: entryKey + 1, direction: 'push' }
+          : {
+              entries: [{ entryKey: entryKey + 1, view: 'library', query: '' }, entry],
+              index: 1,
+              nextEntryKey: entryKey + 2,
+              direction: 'push'
+            }
+      }
+      const entries = [...previous.entries.slice(0, previous.index + 1), entry].slice(-100)
       return { entries, index: entries.length - 1, nextEntryKey: entryKey + 1, direction: 'push' }
     })
   }
