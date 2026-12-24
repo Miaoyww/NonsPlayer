@@ -430,7 +430,11 @@ test('library home limits the featured preview to twelve without changing the fa
           React.createElement(
             'div',
             { className: 'library-liked-count' },
-            liked ? `${liked.trackCount} 首歌` : signedIn ? '还没有喜欢的音乐' : '登录后收藏你的音乐'
+            liked
+              ? `${liked.trackCount} 首歌`
+              : signedIn
+                ? '还没有喜欢的音乐'
+                : '登录后收藏你的音乐'
           ),
           React.createElement('button', {
             'aria-label': '播放我喜欢的音乐',
