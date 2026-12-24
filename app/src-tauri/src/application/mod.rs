@@ -909,7 +909,7 @@ pub fn run() {
             window.create = false;
         }
     }
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(desktop)]
     let builder = if crate::performance::root().is_some() {
         builder
@@ -918,7 +918,6 @@ pub fn run() {
     };
     #[cfg(desktop)]
     let builder = builder
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name(autostart::ENTRY_NAME)
