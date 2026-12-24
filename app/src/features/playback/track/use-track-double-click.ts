@@ -10,7 +10,7 @@ export interface TrackDoubleClickSettings {
 
 const storageKey = 'nons-track-double-click'
 const listeners = new Set<() => void>()
-let settings: TrackDoubleClickSettings = { action: 'play', scope: 'single' }
+let settings: TrackDoubleClickSettings = { action: 'play', scope: 'queue' }
 
 function isAction(value: unknown): value is TrackDoubleClickAction {
   return value === 'play' || value === 'next'
