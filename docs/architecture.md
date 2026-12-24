@@ -57,6 +57,7 @@
 - 明确登录或选择平台账号成功后切换当前来源，账号恢复与刷新不触发切换；聚合搜索覆盖当前来源、补充来源及所有已启用且声明搜索能力的来源，逐项显示来源并隔离各来源失败，曲目平台与播放音源分别表达。两完整平台适配器加单音源的目标、暂缓本地聚合歌单及实现边界见 [ADR 0008](adr/0008-account-driven-source-and-search.md)。
 - Rust Actor 管理队列、资源、错误处理和系统媒体控制，所有控制入口进入同一有界命令队列；各平台进度均取输出回调实际消费的媒体采样数，缺料补静音不推进媒体时钟，再由 Actor 统一发布给界面、歌词和系统媒体控制。桌面主 WebView 可配置为窗口隐藏或最小化 30 秒后释放主界面与主窗口前端插件，原生播放与系统媒体控制不依赖它；Android 不执行该空闲释放。桌面设备使用 CPAL 原生设备标识，Android 跟随系统默认输出；切换失败保留原设置，设备断开时尝试恢复系统默认。当前与过渡音源最多占用两首受控资源。
 - 插件 SDK 与宿主能力的归属遵循 [插件职责边界](adr/0005-plugin-capability-boundary.md)。功能插件仅桌面端提供，Android 不提供插件能力，见 [移动端不提供功能插件](adr/0011-no-mobile-plugins.md)。
+- 修改 `packages/plugin-sdk`、`packages/music-adapter-sdk` 等 SDK 契约（公开类型、WIT、Manifest schema、权限和字段说明）时，必须检查 `NonsPlayer/plugins` 仓库的 schema、README、CONTRIBUTING、校验脚本与测试说明是否一致，并同步更新与验证。
 
 ## 已接受的实现方向
 
