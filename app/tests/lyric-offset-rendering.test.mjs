@@ -178,6 +178,7 @@ test('offset saves keep AMLL lines and its player intact while updating paused a
     '@/components/error-notice': ['ErrorNotice'],
     '@/components/music/music-links': ['TrackArtists', 'TrackAlbum'],
     '@/components/music/cover': ['Cover'],
+    '@/features/playback/now-playing/now-playing-cover': ['NowPlayingCover'],
     '@/features/lyrics/album-background': ['AlbumBackground'],
     '@/features/playback/bar/fullscreen-playback-bar': ['FullscreenPlaybackBar'],
     '@/features/playback/now-playing/now-playing-menu': ['NowPlayingMenu'],

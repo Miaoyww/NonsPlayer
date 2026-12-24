@@ -1,10 +1,20 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import type { BackgroundRender, MeshGradientRenderer } from '@applemusic-like-lyrics/core'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMotionPolicy } from '@/motion'
 import { useCoverImageSource } from '@/components/music/use-cover-source'
 import { useLyricsSettings } from '@/features/lyrics/use-lyrics-settings'
 import { isAndroid } from '@/lib/platform'
+
+interface CoverTarget {
+  src: string
+  image: HTMLImageElement
+}
+
+interface PreviewLayer {
+  id: number
+  src: string
+}
 
 export function AlbumBackground({
   cover,
@@ -24,43 +34,87 @@ export function AlbumBackground({
   const host = useRef<HTMLDivElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
   const renderer = useRef<BackgroundRender<MeshGradientRenderer> | null>(null)
-  const activeRef = useRef(active)
-  activeRef.current = active
+  const target = useRef<CoverTarget | null | undefined>(undefined)
+  const applied = useRef<CoverTarget | null | undefined>(undefined)
+  const importing = useRef(false)
+  const albumToken = useRef(0)
+  const layerId = useRef(0)
   const { mode } = useMotionPolicy()
   const reduced = mode === 'off'
   const { backgroundSpeed } = useLyricsSettings()
   const [visible, setVisible] = useState(document.visibilityState !== 'hidden')
   const [ready, setReady] = useState(false)
-  const [loadedImage, setLoadedImage] = useState<HTMLImageElement>()
+  const [hasTarget, setHasTarget] = useState(false)
+  const [layers, setLayers] = useState<PreviewLayer[]>([])
+  const [rendererAttempt, setRendererAttempt] = useState(0)
+  const availableRef = useRef(false)
   const retainedCover = useRef(cover)
   if (active) retainedCover.current = cover
   const available = visible && enabled && (active || retainWhenInactive)
-  const { source: album, onError } = useCoverImageSource(
+  availableRef.current = available
+  const {
+    source: album,
+    onError,
+    pending
+  } = useCoverImageSource(
     retainWhenInactive && !active ? retainedCover.current : cover,
     available,
     'small'
   )
-  const albumImage =
-    loadedImage === imageRef.current && loadedImage?.getAttribute('src') === album
-      ? loadedImage
-      : undefined
-  useEffect(() => {
-    setLoadedImage((image) => (image?.getAttribute('src') === album ? image : undefined))
-  }, [album])
+  const missing = available && !album && !pending
   useEffect(() => {
     const changed = () => setVisible(document.visibilityState !== 'hidden')
     document.addEventListener('visibilitychange', changed)
     return () => document.removeEventListener('visibilitychange', changed)
   }, [])
   useEffect(() => {
+    if (available) return
+    target.current = undefined
+    applied.current = undefined
+    setHasTarget(false)
     setReady(false)
-    if (!host.current || !albumImage || !available) return
+    setLayers([])
+  }, [available])
+  useEffect(() => {
+    if (!missing) return
+    target.current = null
+    setHasTarget(false)
+    setLayers([])
+  }, [missing])
+  const syncAlbum = useCallback(() => {
+    const background = renderer.current
+    if (!background) return
+    const next = target.current
+    if (!next || next === applied.current) return
+    applied.current = next
+    const token = ++albumToken.current
+    void background.setAlbum(next.image).then(
+      () => {
+        if (renderer.current !== background || albumToken.current !== token) return
+        setReady(true)
+      },
+      (cause) => {
+        reportCaughtError('app/src/features/lyrics/album-background.tsx', cause)
+        if (renderer.current !== background || albumToken.current !== token) return
+        albumToken.current++
+        renderer.current = null
+        background.pause()
+        background.dispose()
+        setReady(false)
+      }
+    )
+  }, [])
+  useEffect(() => {
+    if (!available || !hasTarget || renderer.current) return
     let disposed = false
     let background: BackgroundRender<MeshGradientRenderer> | undefined
+    importing.current = true
     // Keep shader compilation and canvas creation out of the slide-in animation.
     void import('@applemusic-like-lyrics/core')
-      .then(async ({ BackgroundRender, MeshGradientRenderer }) => {
-        if (disposed || !host.current || (!activeRef.current && !retainWhenInactive)) return
+      .then(({ BackgroundRender, MeshGradientRenderer }) => {
+        if (disposed) return
+        importing.current = false
+        if (!host.current || renderer.current) return
         background = BackgroundRender.new(MeshGradientRenderer)
         background.pause()
         background.setFPS(isAndroid() ? 24 : 30)
@@ -69,31 +123,47 @@ export function AlbumBackground({
         element.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;'
         host.current.appendChild(element)
         renderer.current = background
-        // Reuse the successfully loaded fallback image, so AMLL does not fetch/retry separately.
-        await background.setAlbum(albumImage)
-        if (!disposed) setReady(true)
+        syncAlbum()
       })
       .catch((cause) => {
+        if (disposed) return
+        importing.current = false
         reportCaughtError('app/src/features/lyrics/album-background.tsx', cause)
 
-        if (disposed) return
         background?.dispose()
         background = undefined
         renderer.current = null
       })
     return () => {
       disposed = true
-      background?.dispose()
+      importing.current = false
+      const activeRenderer = renderer.current
       renderer.current = null
+      activeRenderer?.pause()
+      activeRenderer?.dispose()
+      applied.current = undefined
+      setReady(false)
     }
-  }, [albumImage, available, retainWhenInactive])
+  }, [available, hasTarget, rendererAttempt, syncAlbum])
+  const loadAlbum = (src: string, image: HTMLImageElement) => {
+    target.current = { src, image }
+    setHasTarget(true)
+    setLayers((previous) => {
+      if (previous[previous.length - 1]?.src === src) return previous
+      const layer = { id: ++layerId.current, src }
+      return reduced ? [layer] : [...previous.slice(-1), layer]
+    })
+    if (renderer.current) syncAlbum()
+    else if (!importing.current && availableRef.current) setRendererAttempt((value) => value + 1)
+  }
   useEffect(() => {
     const background = renderer.current
     if (!background) return
-    background.setFlowSpeed(backgroundSpeed)
     background.setHasLyric(hasLyrics)
-    background.setStaticMode(!!reduced)
-    if (active && visible && playing && !reduced) background.resume()
+    const still = reduced || !playing
+    background.setStaticMode(still)
+    background.setFlowSpeed(still ? 0 : backgroundSpeed)
+    if (active && visible) background.resume()
     else background.pause()
   }, [album, visible, active, ready, playing, reduced, hasLyrics, backgroundSpeed])
   return (
@@ -111,20 +181,37 @@ export function AlbumBackground({
           crossOrigin="anonymous"
           alt=""
           onLoad={(event) => {
-            if (event.currentTarget === imageRef.current) setLoadedImage(event.currentTarget)
+            const image = event.currentTarget
+            if (image === imageRef.current) loadAlbum(album, image)
           }}
           onError={(event) => {
             if (event.currentTarget !== imageRef.current) return
-            setLoadedImage(undefined)
             onError()
           }}
-          className={
-            ready
-              ? 'absolute size-full object-cover opacity-0'
-              : 'absolute size-full scale-125 object-cover opacity-70 blur-2xl'
-          }
-          style={ready ? { visibility: 'hidden' } : undefined}
+          className="absolute size-full object-cover opacity-0"
         />
+      )}
+      {layers.length > 0 && (
+        <div className="album-background-preview" data-hidden={ready ? 'true' : undefined}>
+          {layers.map((layer, index) => (
+            <img
+              key={layer.id}
+              src={layer.src}
+              alt=""
+              className="album-background-preview-image"
+              data-incoming={index === layers.length - 1 && layers.length > 1 ? 'true' : undefined}
+              onAnimationEnd={(event) => {
+                if (event.target !== event.currentTarget) return
+                if (event.animationName !== 'album-background-preview-in') return
+                setLayers((previous) =>
+                  previous.length > 1 && previous[previous.length - 1]?.id === layer.id
+                    ? [previous[previous.length - 1]]
+                    : previous
+                )
+              }}
+            />
+          ))}
+        </div>
       )}
       <div ref={host} className="album-background-canvas absolute inset-0" data-ready={ready} />
       <div className="album-background-scrim absolute inset-0" />

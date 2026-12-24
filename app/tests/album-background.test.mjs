@@ -230,26 +230,31 @@ test('decode failure invalidates both caches, tries the next host size and stops
   assert.equal(h.requests.length, 5, 'reopening retries the first host candidate')
 })
 
-test('switching songs rejects stale image events and renderer completion', async (t) => {
+test('switching songs reuses the running renderer and ignores stale image events', async (t) => {
   const h = await harness(t)
   await h.finish(() => h.requests[0].resolve(data))
   const oldImage = h.image
   await h.event(oldImage, 'load')
-  const oldRenderer = h.renderers[0]
+  const renderer = h.renderers[0]
+  await h.finish(() => renderer.loading.resolve())
+  assert.equal(renderer.albums[0], oldImage)
+  assert.equal(h.ready, true)
   await h.render({ cover: 'https://other.example/next.jpg' })
-  assert.equal(oldRenderer.disposed, true)
+  assert.equal(renderer.disposed, false, 'switching songs keeps the fluid renderer alive')
+  assert.equal(h.renderers.length, 1)
+  assert.equal(h.image.src, data, 'the previous cover stays visible while the next one loads')
+  assert.equal(h.ready, true)
   await h.finish(() => h.requests[1].resolve(data + '-next'))
   const image = h.image
   assert.notEqual(image, oldImage)
   await h.event(oldImage, 'load')
   await h.event(oldImage, 'error')
-  await h.finish(() => oldRenderer.loading.resolve())
-  assert.equal(h.ready, false)
-  assert.equal(h.renderers.length, 1)
+  assert.equal(renderer.albums.length, 1, 'stale image events must not reach AMLL')
   assert.equal(h.invalidated.length, 0)
   await h.event(image, 'load')
-  assert.equal(h.renderers[1].albums[0], image)
-  await h.finish(() => h.renderers[1].loading.resolve())
+  assert.equal(renderer.albums.length, 2)
+  assert.equal(renderer.albums[1], image)
+  await h.finish(() => renderer.loading.resolve())
   assert.equal(h.ready, true)
 })
 
@@ -307,7 +312,13 @@ test('retained background pauses on close and reuses its canvas and loaded image
   assert.equal(renderer.disposed, false)
   await h.render({ active: true })
   assert.equal(h.requests.length, 2)
-  assert.equal(renderer.disposed, true)
+  assert.equal(renderer.disposed, false)
+  await h.finish(() => h.requests[1].resolve(data + '-next'))
+  const nextImage = h.image
+  assert.notEqual(nextImage, image)
+  await h.event(nextImage, 'load')
+  assert.equal(renderer.albums.length, 2)
+  assert.equal(renderer.albums[1], nextImage)
 })
 
 test('renderer failure retains the loaded fallback without invalidating a valid image', async (t) => {

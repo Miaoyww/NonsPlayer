@@ -38,6 +38,7 @@ test('keeps the lyric renderer mounted and rendering while the cover is visible'
     },
     '@/components/music/action-button': { ActionButton: 'button' },
     '@/components/music/cover': { Cover: () => null },
+    '@/features/playback/now-playing/now-playing-cover': { NowPlayingCover: () => null },
     '@/components/music/mobile-song-sheet': { MobileSongMenuSheet: () => null },
     '@/components/music/music-links': { TrackArtists: () => null },
     '@/components/music/song-actions': { useSongActions: () => ({ details() {} }) },

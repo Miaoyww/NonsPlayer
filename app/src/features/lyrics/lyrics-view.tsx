@@ -21,7 +21,7 @@ import {
 import { errorText, getPlayer, nativeCall, usePlayer, type Lyrics, type Track } from '@/lib/player'
 import { automaticLyrics, type LyricCorrection } from './correction'
 import { ActionButton } from '@/components/music/action-button'
-import { Cover } from '@/components/music/cover'
+import { NowPlayingCover } from '@/features/playback/now-playing/now-playing-cover'
 import { CoverContextMenu } from '@/features/playback/now-playing/cover-context-menu'
 import { AlbumBackground } from '@/features/lyrics/album-background'
 import { FullscreenPlaybackBar } from '@/features/playback/bar/fullscreen-playback-bar'
@@ -162,8 +162,10 @@ export default function LyricsView({
     display?.preferences === localPreferences
       ? display
       : undefined
+  const staleDisplay = !!display && !currentDisplay
   const lines = currentDisplay?.lines ?? emptyLyricLines
   const offsetMs = lyricsOffsetMs + (currentDisplay?.offsetMs ?? 0)
+  const staleOffsetMs = lyricsOffsetMs + (display?.offsetMs ?? 0)
   const [offsetSaving, setOffsetSaving] = useState(false)
   const offsetBusy = useRef(false)
   const [loading, setLoading] = useState(true)
@@ -525,7 +527,6 @@ export default function LyricsView({
   const renderLyrics = (active = true) =>
     lines.length ? (
       <LyricRenderer
-        key={track?.key}
         lines={lines}
         offsetMs={offsetMs}
         showTranslation={showTranslation}
@@ -534,7 +535,17 @@ export default function LyricsView({
         retainWhenHidden
         onError={(cause) => setError(errorText(cause))}
       />
-    ) : loading || lines.length ? (
+    ) : staleDisplay ? (
+      <LyricRenderer
+        lines={emptyLyricLines}
+        offsetMs={staleOffsetMs}
+        showTranslation={showTranslation}
+        showPronunciation={showPronunciation}
+        active={false}
+        retainWhenHidden
+        onError={(cause) => setError(errorText(cause))}
+      />
+    ) : loading ? (
       <LyricLoading />
     ) : (
       <div
@@ -735,10 +746,9 @@ export default function LyricsView({
               <div className="now-playing-details flex min-h-0 min-w-0 flex-col overflow-y-auto">
                 <CoverContextMenu cover={track?.cover} title={track?.title ?? '封面'}>
                   <div className="now-playing-cover-slot">
-                    <Cover
+                    <NowPlayingCover
                       size="original"
                       cover={track?.cover}
-                      loading="eager"
                       className="now-playing-cover aspect-square"
                     />
                   </div>

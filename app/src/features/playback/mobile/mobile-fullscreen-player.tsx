@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Captions, ChevronDown, Clapperboard, Ellipsis, MessageSquareText } from 'lucide-react'
 import { animate, useMotionValue } from 'motion/react'
 import { ActionButton } from '@/components/music/action-button'
-import { Cover } from '@/components/music/cover'
+import { NowPlayingCover } from '@/features/playback/now-playing/now-playing-cover'
 import { MobileSongMenuSheet } from '@/components/music/mobile-song-sheet'
 import { Spinner } from '@/components/ui/spinner'
 import { DotNav } from '@/components/ui/dot-nav'
@@ -307,10 +307,9 @@ export function MobileFullscreenPlayer({
             <ActionButton variant="ghost" size="icon-lg" aria-label="返回音乐" onClick={onClose}>
               <ChevronDown aria-hidden="true" />
             </ActionButton>
-            <Cover
+            <NowPlayingCover
               cover={track?.cover}
               size="small"
-              loading="eager"
               priority="high"
               className="mobile-header-cover"
             />
@@ -361,10 +360,9 @@ export function MobileFullscreenPlayer({
               inert={page !== 'overview'}
             >
               <div className="mobile-fullscreen-artwork" aria-hidden="true">
-                <Cover
+                <NowPlayingCover
                   cover={track?.cover}
                   size="original"
-                  loading="eager"
                   priority="high"
                   className="mobile-fullscreen-cover rounded-xl"
                 />
