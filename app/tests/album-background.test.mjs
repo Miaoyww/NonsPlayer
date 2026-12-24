@@ -44,12 +44,16 @@ async function harness(t, { delayedImport = false } = {}) {
   let hidden = false
   Object.defineProperty(document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') })
   const amll = {
-    MeshGradientRenderer: class {},
+    MeshGradientRenderer: class MeshGradientRenderer {},
+    PixiRenderer: class PixiRenderer {},
+    IsolationRenderer: class IsolationRenderer {},
+    TitaniumRenderer: class TitaniumRenderer {},
     BackgroundRender: {
-      new() {
+      new(type) {
         const canvas = document.createElement('canvas')
         const loading = deferred()
         const renderer = {
+          type,
           albums: [],
           disposed: false,
           paused: true,
@@ -105,7 +109,7 @@ async function harness(t, { delayedImport = false } = {}) {
       subscribeOnlineCover: () => ({ ready: Promise.resolve(), stop() {} })
     },
     '@/features/local/use-local-options': { useLocalOptions: () => ({ showCovers: true }) },
-    '@/features/lyrics/use-lyrics-settings': { useLyricsSettings: () => ({ backgroundSpeed: 1 }) },
+    '@/features/lyrics/use-lyrics-settings': { useLyricsSettings: () => lyricsSettings },
     '@/lib/runtime-cache': {
       coverCache: { peekFresh: () => undefined, delete: (key) => deleted.push(key) },
       requestKey: (command, args) => command + ':' + args.url
@@ -148,6 +152,7 @@ async function harness(t, { delayedImport = false } = {}) {
   const { AlbumBackground } = load('../src/features/lyrics/album-background.tsx')
   const root = createRoot(document.getElementById('root'))
   let props = { cover, playing: true, hasLyrics: true }
+  const lyricsSettings = { backgroundSpeed: 1, backgroundRenderer: 'mesh-gradient' }
   const render = (next = {}) =>
     act(async () => {
       props = { ...props, ...next }
@@ -173,6 +178,11 @@ async function harness(t, { delayedImport = false } = {}) {
       return document.querySelector('[data-ready]').dataset.ready === 'true'
     },
     event: (image, name) => act(async () => image.dispatchEvent(new dom.window.Event(name))),
+    setRenderer: (value) =>
+      act(async () => {
+        lyricsSettings.backgroundRenderer = value
+        root.render(React.createElement(AlbumBackground, props))
+      }),
     finish: (work) =>
       act(async () => {
         work()
@@ -331,4 +341,19 @@ test('renderer failure retains the loaded fallback without invalidating a valid 
   assert.equal(h.image.src, data)
   assert.equal(h.invalidated.length, 0)
   assert.equal(h.requests.length, 1)
+})
+
+test('switching the background renderer rebuilds the background with the selected renderer', async (t) => {
+  const h = await harness(t)
+  await h.finish(() => h.requests[0].resolve(data))
+  await h.event(h.image, 'load')
+  const image = h.image
+  const first = h.renderers[0]
+  assert.equal(first.type.name, 'MeshGradientRenderer')
+  await h.finish(() => first.loading.resolve())
+  await h.setRenderer('titanium')
+  assert.equal(first.disposed, true)
+  assert.equal(h.renderers.length, 2)
+  assert.equal(h.renderers[1].type.name, 'TitaniumRenderer')
+  assert.equal(h.renderers[1].albums[0], image)
 })

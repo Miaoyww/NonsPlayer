@@ -124,9 +124,14 @@ const groups: SearchGroup[] = [
       ['lyrics-font', '歌词字体', '翻译 发音'],
       ['lyrics-font-weight', '歌词字重', '粗细 滑块 100 400 900'],
       ['lyrics-font-size', '字体大小', '缩放 字号 大小 比例'],
-      ['lyrics-auto-blur', '歌词自动模糊', '模糊 清晰 AMLL blur'],
       ['lyrics-offset', '歌词偏移', '毫秒 提前 延迟 时间轴'],
-      ['lyrics-background-speed', '背景流速', '流动 动态 静止 速度']
+      [
+        'lyrics-background-renderer',
+        '渲染器',
+        'AMLL 背景 网格渐变 网格 Pixi Isolation Titanium 流沙'
+      ],
+      ['lyrics-background-speed', '背景流速', '流动 动态 静止 速度'],
+      ['lyrics-auto-blur', '歌词自动模糊', '模糊 清晰 AMLL blur']
     ]
   },
   {

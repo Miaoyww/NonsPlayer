@@ -5,6 +5,15 @@ import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
+import {
+  backgroundRendererValues,
+  type BackgroundRendererKind,
   defaultBackgroundSpeed,
   defaultDesktopLyricsSungColor,
   defaultLyricsFontWeight,
@@ -22,11 +31,20 @@ import { SettingsCard } from '@/features/settings/shell/settings-card'
 import { FontPicker } from '@/features/settings/appearance/font-picker'
 import { useFontSettings } from '@/features/settings/appearance/use-font-settings'
 
+const backgroundRendererLabels: Record<BackgroundRendererKind, string> = {
+  'mesh-gradient': '网格渐变',
+  pixi: 'Pixi',
+  isolation: 'Isolation',
+  titanium: 'Titanium'
+}
+
 export function LyricsPage() {
   const { fonts, setFont } = useFontSettings()
   const {
     backgroundSpeed,
     setBackgroundSpeed,
+    backgroundRenderer,
+    setBackgroundRenderer,
     lyricsOffsetMs,
     setLyricsOffsetMs,
     autoBlur,
@@ -135,13 +153,6 @@ export function LyricsPage() {
           />
         </SettingsCard>
         <SettingsCard
-          searchId="lyrics-auto-blur"
-          title="歌词自动模糊"
-          description="自动模糊远离当前播放位置的歌词，遵循系统减少动态效果设置。"
-        >
-          <Switch aria-label="歌词自动模糊" checked={autoBlur} onCheckedChange={setAutoBlur} />
-        </SettingsCard>
-        <SettingsCard
           searchId="lyrics-offset"
           title="歌词偏移"
           description="负数提前，正数延后；单曲偏移优先于全局设置。"
@@ -169,6 +180,34 @@ export function LyricsPage() {
           </div>
         </SettingsCard>
         <SettingsCard
+          searchId="lyrics-background-renderer"
+          title="渲染器"
+          description="歌词页专辑背景的渲染方式。"
+        >
+          <Select
+            items={backgroundRendererValues.map((value) => ({
+              value,
+              label: backgroundRendererLabels[value]
+            }))}
+            value={backgroundRenderer}
+            onValueChange={(value) => {
+              if ((backgroundRendererValues as readonly string[]).includes(value ?? ''))
+                setBackgroundRenderer(value as BackgroundRendererKind)
+            }}
+          >
+            <SelectTrigger aria-label="渲染器" className="min-w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {backgroundRendererValues.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {backgroundRendererLabels[value]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SettingsCard>
+        <SettingsCard
           searchId="lyrics-background-speed"
           title="背景流速"
           description="设为 0 停止流动，遵循系统减少动态效果设置。"
@@ -184,6 +223,13 @@ export function LyricsPage() {
             formatValue={(value) => value.toFixed(1)}
             onValueChange={setBackgroundSpeed}
           />
+        </SettingsCard>
+        <SettingsCard
+          searchId="lyrics-auto-blur"
+          title="歌词自动模糊"
+          description="自动模糊远离当前播放位置的歌词，遵循系统减少动态效果设置。"
+        >
+          <Switch aria-label="歌词自动模糊" checked={autoBlur} onCheckedChange={setAutoBlur} />
         </SettingsCard>
       </section>
       <section aria-labelledby="lyrics-desktop-heading" className="flex flex-col gap-8">

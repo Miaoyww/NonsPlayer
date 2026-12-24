@@ -1,5 +1,5 @@
 import { reportCaughtError } from '@/lib/diagnostics'
-import type { BackgroundRender, MeshGradientRenderer } from '@applemusic-like-lyrics/core'
+import type { BackgroundRender, BaseRenderer } from '@applemusic-like-lyrics/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMotionPolicy } from '@/motion'
 import { useCoverImageSource } from '@/components/music/use-cover-source'
@@ -33,7 +33,7 @@ export function AlbumBackground({
 }) {
   const host = useRef<HTMLDivElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
-  const renderer = useRef<BackgroundRender<MeshGradientRenderer> | null>(null)
+  const renderer = useRef<BackgroundRender<BaseRenderer> | null>(null)
   const target = useRef<CoverTarget | null | undefined>(undefined)
   const applied = useRef<CoverTarget | null | undefined>(undefined)
   const importing = useRef(false)
@@ -41,7 +41,7 @@ export function AlbumBackground({
   const layerId = useRef(0)
   const { mode } = useMotionPolicy()
   const reduced = mode === 'off'
-  const { backgroundSpeed } = useLyricsSettings()
+  const { backgroundSpeed, backgroundRenderer } = useLyricsSettings()
   const [visible, setVisible] = useState(document.visibilityState !== 'hidden')
   const [ready, setReady] = useState(false)
   const [hasTarget, setHasTarget] = useState(false)
@@ -107,24 +107,40 @@ export function AlbumBackground({
   useEffect(() => {
     if (!available || !hasTarget || renderer.current) return
     let disposed = false
-    let background: BackgroundRender<MeshGradientRenderer> | undefined
+    let background: BackgroundRender<BaseRenderer> | undefined
     importing.current = true
     // Keep shader compilation and canvas creation out of the slide-in animation.
     void import('@applemusic-like-lyrics/core')
-      .then(({ BackgroundRender, MeshGradientRenderer }) => {
-        if (disposed) return
-        importing.current = false
-        if (!host.current || renderer.current) return
-        background = BackgroundRender.new(MeshGradientRenderer)
-        background.pause()
-        background.setFPS(isAndroid() ? 24 : 30)
-        background.setRenderScale(isAndroid() ? 0.35 : 0.5)
-        const element = background.getElement()
-        element.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;'
-        host.current.appendChild(element)
-        renderer.current = background
-        syncAlbum()
-      })
+      .then(
+        ({
+          BackgroundRender,
+          IsolationRenderer,
+          MeshGradientRenderer,
+          PixiRenderer,
+          TitaniumRenderer
+        }) => {
+          if (disposed) return
+          importing.current = false
+          if (!host.current || renderer.current) return
+          const RendererType: new (canvas: HTMLCanvasElement) => BaseRenderer =
+            backgroundRenderer === 'pixi'
+              ? PixiRenderer
+              : backgroundRenderer === 'isolation'
+                ? IsolationRenderer
+                : backgroundRenderer === 'titanium'
+                  ? TitaniumRenderer
+                  : MeshGradientRenderer
+          background = BackgroundRender.new(RendererType)
+          background.pause()
+          background.setFPS(isAndroid() ? 24 : 30)
+          background.setRenderScale(isAndroid() ? 0.35 : 0.5)
+          const element = background.getElement()
+          element.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;'
+          host.current.appendChild(element)
+          renderer.current = background
+          syncAlbum()
+        }
+      )
       .catch((cause) => {
         if (disposed) return
         importing.current = false
@@ -144,7 +160,7 @@ export function AlbumBackground({
       applied.current = undefined
       setReady(false)
     }
-  }, [available, hasTarget, rendererAttempt, syncAlbum])
+  }, [available, hasTarget, rendererAttempt, backgroundRenderer, syncAlbum])
   const loadAlbum = (src: string, image: HTMLImageElement) => {
     target.current = { src, image }
     setHasTarget(true)
