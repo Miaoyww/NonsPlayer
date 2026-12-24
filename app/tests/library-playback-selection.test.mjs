@@ -103,6 +103,28 @@ test('homepage allows a newer song selection while the previous collection is pr
     },
     '@/features/library/music-library/reconcile-tracks': {
       reconcileTracks: (_previous, next) => next
+    },
+    './liked-music-card': {
+      LikedMusicCard: ({ liked, signedIn, summary, onOpen, onPlay }) =>
+        React.createElement(
+          'div',
+          { className: 'library-liked-card' },
+          React.createElement('button', {
+            'aria-label': '打开我喜欢的音乐',
+            disabled: !liked,
+            onClick: () => liked && onOpen(liked)
+          }),
+          React.createElement(
+            'div',
+            { className: 'library-liked-count' },
+            liked ? `${liked.trackCount} 首歌` : signedIn ? '还没有喜欢的音乐' : '登录后收藏你的音乐'
+          ),
+          React.createElement('button', {
+            'aria-label': '播放我喜欢的音乐',
+            disabled: !liked || !summary?.likedTracks?.length,
+            onClick: () => liked && onPlay(liked, summary?.likedTracks?.[0]?.key)
+          })
+        )
     }
   })
   const exports = {}

@@ -15,15 +15,11 @@ import { Skeleton } from '@/components/ui/skeleton'
 import {
   TrackListSkeleton,
   CollectionGridSkeleton,
-  SongGridSkeleton,
-  TextSkeleton
+  SongGridSkeleton
 } from '@/components/music/loading'
 import { CollectionContent } from '@/features/library/collection/collection-content'
 import { MusicPage } from '@/components/music/music-page'
-import {
-  CollectionContextMenu,
-  useCollectionActions
-} from '@/features/library/collection/collection-actions'
+import { useCollectionActions } from '@/features/library/collection/collection-actions'
 import { TrackArtists } from '@/components/music/music-links'
 import { AlbumCard } from '@/features/library/album/album-card'
 import { ArtistCard } from '@/features/library/artist/artist-card'
@@ -35,7 +31,7 @@ import { TrackTitle } from '@/components/music/track-title'
 // Copyright (c) 2020-2023 qier222, MIT. See notices/YesPlayMusic-LICENSE.txt.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { ChevronRight, Play, RefreshCw } from 'lucide-react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
 import { errorText, nativeCall, usePlayer, type Track } from '@/lib/player'
 import {
   getLibraryCollections,
@@ -74,8 +70,8 @@ import { useMusicNavigation, type MusicCollection } from '@/features/workspace/m
 import { TrackList } from '@/components/music/track-list'
 import { InfiniteLoad } from '@/components/music/infinite-load'
 import { usePagedList } from '@/lib/use-paged-list'
-import { LyricExcerpt } from '@/features/lyrics/lyric-excerpt'
 import { reconcileTracks } from '@/features/library/music-library/reconcile-tracks'
+import { LikedMusicCard } from './liked-music-card'
 import { AccountAvatar } from '@/features/account/account-avatar'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { sourceLabel } from '@/features/music/source-label'
@@ -633,69 +629,19 @@ export default function MobileMusicLibrary({
             </div>
           )}
           <div className="library-featured">
-            <CollectionContextMenu
-              item={liked ? { ...liked, name: '我喜欢的音乐', liked: true } : undefined}
-              busy={playing}
-              render={<div className="library-liked-card" />}
-            >
-              <button
-                className="library-liked-open"
-                aria-label="打开我喜欢的音乐"
-                disabled={!liked}
-                onClick={() => {
-                  if (liked) openCollection({ ...liked, name: '我喜欢的音乐' })
-                }}
-              >
-                <div className="library-liked-top">
-                  {summaryBusy || accountLoading ? (
-                    <TextSkeleton />
-                  ) : (
-                    <LyricExcerpt
-                      tracks={featuredTracks}
-                      enabled={!!profile && !summaryBusy && !!(summary || summaryError)}
-                    />
-                  )}
-                </div>
-                <div>
-                  <h2>我喜欢的音乐</h2>
-                  <div className="library-liked-count">
-                    {summaryBusy || accountLoading ? (
-                      <Skeleton className="h-4 w-20" />
-                    ) : summaryError || summary?.likedError ? (
-                      '暂时无法读取'
-                    ) : liked ? (
-                      `${liked.trackCount} 首歌`
-                    ) : profile ? (
-                      '还没有喜欢的音乐'
-                    ) : (
-                      '登录后收藏你的音乐'
-                    )}
-                  </div>
-                </div>
-              </button>
-              <ActionButton
-                size="icon-lg"
-                className="library-liked-play"
-                aria-label="播放我喜欢的音乐"
-                disabled={playing || !liked || !summary?.likedTracks.length}
-                onClick={() => {
-                  if (liked) void playCollection(liked, summary?.likedTracks[0]?.key)
-                }}
-                title="播放收藏（最多 1000 首）"
-              >
-                <Play aria-hidden="true" />
-              </ActionButton>
-              {liked && (
-                <div className="library-liked-more">
-                  <PlaylistMenu
-                    collection={{ ...liked, name: '我喜欢的音乐', liked: true }}
-                    busy={playing}
-                    onError={onError}
-                    compact
-                  />
-                </div>
-              )}
-            </CollectionContextMenu>
+            <LikedMusicCard
+              liked={liked}
+              signedIn={!!profile}
+              summary={summary}
+              summaryBusy={summaryBusy}
+              summaryError={summaryError}
+              accountLoading={accountLoading}
+              featuredTracks={featuredTracks}
+              playing={playing}
+              onOpen={openCollection}
+              onPlay={(item, key) => void playCollection(item, key)}
+              onError={onError}
+            />
             <div className="library-featured-songs">
               {!profile && !accountLoading ? (
                 <div className="library-empty">
