@@ -284,6 +284,10 @@
 .mv-panel-result:disabled {
   opacity: 0.6;
 }
+.mv-panel-result:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 .mv-panel-cover {
   width: 72px;
   height: 42px;

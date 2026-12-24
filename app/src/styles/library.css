@@ -988,6 +988,10 @@
   opacity: 0.55;
   cursor: default;
 }
+.artist-choice-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 .artist-choice-avatar {
   width: 56px;
   height: 56px;
