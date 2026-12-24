@@ -68,6 +68,13 @@ function harness({
       shouldCommitGesture: (dx, velocity) =>
         Math.abs(dx) >= 32 || (Math.abs(velocity) >= 0.28 && Math.abs(dx) >= 16)
     },
+    '@/lib/android-viewport': {
+      useAndroidViewportState: () => ({
+        orientation: 'portrait',
+        keyboardOpen: false,
+        landscapeCompact: false
+      })
+    },
     '@/lib/player': {
       adjacentIndex: (value, direction) => {
         if (value.index === null || !value.queue[value.index]) return null

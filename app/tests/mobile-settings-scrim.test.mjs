@@ -138,8 +138,8 @@ async function mountScrim({ page, fromDrawer, drawerProgress = 0.8 } = {}) {
   }
 }
 
-test('accounts opened from the drawer fades the global scrim out and ignores drawer progress', async () => {
-  const app = await mountScrim({ page: { view: 'accounts', query: '' }, fromDrawer: true })
+test('settings subpage fades the global scrim out and ignores drawer progress', async () => {
+  const app = await mountScrim({ page: { view: 'settings', query: '' }, fromDrawer: false })
   try {
     assert.equal(app.animateCalls.length, 1, 'subpage entry must animate the scrim out')
     assert.equal(app.animateCalls[0].target, 0)

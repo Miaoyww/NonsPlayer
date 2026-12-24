@@ -463,6 +463,18 @@
 .mobile-fullscreen-player[data-landscape-split='true'] .mobile-fullscreen-stage {
   display: contents;
 }
+.mobile-fullscreen-player[data-landscape-split='true'] .mobile-fullscreen-track {
+  display: contents;
+  transform: none !important;
+  will-change: auto;
+}
+.mobile-fullscreen-player[data-landscape-split='true']
+  .mobile-fullscreen-page:not(.mobile-fullscreen-information) {
+  display: contents;
+}
+.mobile-fullscreen-player[data-landscape-split='true'] .mobile-fullscreen-information {
+  display: none;
+}
 .mobile-fullscreen-player[data-landscape-split='true'] .mobile-fullscreen-artwork {
   grid-column: 1;
   grid-row: 1;

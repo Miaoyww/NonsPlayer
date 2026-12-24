@@ -23,7 +23,10 @@ function harness({ orientation = 'portrait' } = {}) {
     'lucide-react': {},
     '@/motion': {
       OVERLAY_PRIORITY: { sheetPanel: 30 },
-      useMotionPolicy: () => ({ mode: 'full' }),
+      useMotionPolicy: () => ({
+        mode: 'full',
+        tokens: { sheetSpring: { type: 'tween', duration: 0.2, ease: [0.22, 1, 0.36, 1] } }
+      }),
       useOverlayLayer: () => {},
       useGesture: (config) => gestures.push(config)
     },
@@ -200,6 +203,13 @@ function swipeHarness({ page: initialPage = 'overview' } = {}) {
       useGesture: (options) => {
         gesture = options
       }
+    },
+    '@/lib/android-viewport': {
+      useAndroidViewportState: () => ({
+        orientation: 'portrait',
+        keyboardOpen: false,
+        landscapeCompact: false
+      })
     },
     '@/components/music/action-button': { ActionButton: 'button' },
     '@/components/music/cover': { Cover: 'cover' },

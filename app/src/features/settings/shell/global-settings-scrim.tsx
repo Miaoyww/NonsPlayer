@@ -6,8 +6,7 @@ import {
   isSettingsDrawerDragging,
   settingsDrawerChannel,
   setSettingsDrawerDragging,
-  useSettingsDrawerDragging,
-  isOpenedFromDrawer
+  useSettingsDrawerDragging
 } from '@/features/settings/shell/settings-sheet-state'
 import { MOTION_EASE, useGesture, useMotionPolicy } from '@/motion'
 
@@ -20,8 +19,7 @@ import { MOTION_EASE, useGesture, useMotionPolicy } from '@/motion'
 export function GlobalSettingsScrim() {
   const { page } = useMusicNavigation()
   const { mode, tokens } = useMotionPolicy()
-  const isSettingsSubpage =
-    page.view === 'settings' || (page.view === 'accounts' && isOpenedFromDrawer())
+  const isSettingsSubpage = page.view === 'settings'
   const drawerDragging =
     typeof useSettingsDrawerDragging === 'function' ? useSettingsDrawerDragging() : false
   const ref = useRef<HTMLDivElement | null>(null)

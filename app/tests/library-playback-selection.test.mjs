@@ -15,30 +15,21 @@ test('homepage allows a newer song selection while the previous collection is pr
     new URL('../src/features/library/music-library/music-library.tsx', import.meta.url),
     'utf8'
   )
-  const controllerSource = readFileSync(
-    new URL('../src/features/library/music-library/use-music-library-controller.ts', import.meta.url),
-    'utf8'
-  )
   const placeholder = ({ children }) => React.createElement('div', {}, children)
   const modules = {}
-  for (const [fileName, text] of [
-    ['controller.ts', controllerSource],
-    ['library.tsx', source]
-  ]) {
-    for (const statement of ts.createSourceFile(
-      fileName,
-      text,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.TSX
-    ).statements) {
-      if (!ts.isImportDeclaration(statement)) continue
-      const bindings = statement.importClause?.namedBindings
-      if (bindings && ts.isNamedImports(bindings))
-        modules[statement.moduleSpecifier.text] = Object.fromEntries(
-          bindings.elements.map((item) => [item.name.text, placeholder])
-        )
-    }
+  for (const statement of ts.createSourceFile(
+    'library.tsx',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX
+  ).statements) {
+    if (!ts.isImportDeclaration(statement)) continue
+    const bindings = statement.importClause?.namedBindings
+    if (bindings && ts.isNamedImports(bindings))
+      modules[statement.moduleSpecifier.text] = Object.fromEntries(
+        bindings.elements.map((item) => [item.name.text, placeholder])
+      )
   }
   const collection = { kind: 'playlist', id: 1, name: 'Liked' }
   const summary = {
@@ -114,17 +105,6 @@ test('homepage allows a newer song selection while the previous collection is pr
       reconcileTracks: (_previous, next) => next
     }
   })
-  const controllerExports = {}
-  runInNewContext(
-    ts.transpileModule(controllerSource, {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
-    }).outputText,
-    {
-      exports: controllerExports,
-      require: (name) => (name === '@/components/error-notice' ? errorNoticeModule : modules[name])
-    }
-  )
-  modules['@/features/library/music-library/use-music-library-controller'] = controllerExports
   const exports = {}
   runInNewContext(
     ts.transpileModule(source, {
