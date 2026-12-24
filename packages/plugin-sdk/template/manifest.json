@@ -2,6 +2,8 @@
   "id": "sample-plugin",
   "name": "示例插件",
   "description": "Nons 插件模板，构建后可在设置 → 插件中安装。",
+  "authors": [{ "name": "Your Name", "link": "https://github.com/your-name" }],
+  "repository": "https://github.com/your-name/sample-plugin",
   "version": "0.1.0",
   "frontend": "ui.mjs",
   "permissions": ["ui"],

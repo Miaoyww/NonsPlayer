@@ -48,8 +48,12 @@ function validateSemantics(manifest) {
       !/\S/.test(manifest.description))
   )
     errors.push('description 必须是 1 至 1024 个字符的非空文本')
-  if (manifest.repository != null && !validRepository(manifest.repository))
+  if (typeof manifest.repository !== 'string' || !validRepository(manifest.repository))
     errors.push('repository 必须是 HTTP(S) 链接，最多 2048 个字符')
+  for (const author of manifest.authors ?? []) {
+    if (author?.link != null && !validRepository(author.link))
+      errors.push('authors.link 必须是 HTTP(S) 链接，最多 2048 个字符')
+  }
   if (!semver.valid(manifest.version, { loose: false }))
     errors.push('version 必须是 SemVer，例如 1.0.0')
   const engines = manifest.engines ?? {}

@@ -19,9 +19,9 @@ function check(change) {
 }
 
 test('SDK, plugin API and UI API versions stay aligned', () => {
-  assert.equal(SDK_VERSION, '3.0.0')
-  assert.equal(PLUGIN_API_VERSION, SDK_VERSION)
-  assert.equal(UI_API_VERSION, SDK_VERSION)
+  assert.equal(SDK_VERSION, '3.1.0')
+  assert.equal(PLUGIN_API_VERSION, '3.0.0')
+  assert.equal(UI_API_VERSION, '3.0.0')
 })
 
 test('template manifest passes validation', async () => {
@@ -33,6 +33,14 @@ test('rejects invalid ids, versions and engine ranges', async () => {
   assert.match((await check((m) => (m.id = '1plugin'))).join(), /id/)
   assert.match((await check((m) => (m.version = '1.0'))).join(), /SemVer/)
   assert.match((await check((m) => (m.engines.pluginApi = 'two'))).join(), /engines\.pluginApi/)
+})
+
+test('requires authors and a public repository', async () => {
+  assert.ok((await check((m) => delete m.authors)).length)
+  assert.ok((await check((m) => (m.authors = []))).length)
+  assert.ok((await check((m) => delete m.repository)).length)
+  assert.ok((await check((m) => (m.repository = 'file:///repo'))).length)
+  assert.ok((await check((m) => (m.authors = [{ name: 'Owner', link: 'git@example.com:repo' }]))).length)
 })
 
 test('rejects incompatible plugin and UI API ranges', async () => {
