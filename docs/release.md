@@ -5,7 +5,7 @@
 ## 发布前准备
 
 1. 将本次用户可见变化、安装提示与已知限制写入 CHANGELOG 的 `## [Unreleased]`；脚本发布时在该标题下插入版本条目并沿用这些内容。
-2. 随包插件的 `engines.app` 兼容当前主版本；插件自身版本和 SDK/API 版本独立维护，不必与应用同步。
+2. 随包适配器与主程序兼容；外部插件和适配器自身版本及 SDK/API 版本独立维护，不必与应用同步。
 3. Tauri 前端依赖（`app/package.json` 与 `pnpm-lock.yaml`）与 `app/src-tauri/Cargo.lock` 中对应 Rust crate 的 major.minor 保持一致；`scripts/check-tauri-versions.mjs` 会在 CI、发布脚本与 `tauri build` 前校验。
 4. 完成安装、账号、实际音频设备与依赖许可等发布前验收。无物理输出的解码与混音测试不替代实机安装和听音验证。
 5. 确认工作区干净后运行[一键发布脚本](#一键发布脚本)：脚本同步版本文件、生成头图、插入 CHANGELOG 版本标题与概述，并提交、推送分支和标签。
@@ -39,7 +39,7 @@ node scripts/release-version.mjs 1.10.0 --dry-run
 - 正文固定按以下四个部分组织，沿用顺序：新功能（Features）、问题修复（Bug Fixes）、安装（Install）、其他（Other）。只保留本次有内容的章节。
 - 新功能记录用户可见的新能力与行为变化；问题修复记录已修复的问题；安装记录平台、安装包、更新方式与运行依赖；其他记录用户需要知道的已知限制、兼容性说明或注意事项，不记录内部发布验收待办。
 - 各章节使用 `### 中文标题` 与简洁项目列表。条目说明用户能做什么、行为如何变化或修复了什么问题；将同一功能的零散记录合并，避免重复。
-- 后续版本以相对上一版本的已实现变化为主体；安装说明与其他注意事项按本次发布的实际情况更新。明确区分主程序、随包插件与独立安装插件，涉及操作时写出设置或入口名称。
+- 后续版本以相对上一版本的已实现变化为主体；安装说明与其他注意事项按本次发布的实际情况更新。明确区分主程序与独立安装的插件、适配器，涉及操作时写出设置或入口名称。
 - 发布前将 Unreleased 中属于本次发布的内容移入对应版本，保留 Unreleased 供后续开发使用。性能结论以实测记录为依据，不把内部验收待办写入 Release Notes。
 
 ## CI 执行内容
@@ -47,15 +47,15 @@ node scripts/release-version.mjs 1.10.0 --dry-run
 - 发布构建与 push CI 固定 Rust 1.95.0、Node 24、pnpm 10 与 Python 3.12；push CI 额外固定 cargo-component 0.21.1。测试在 Windows runner 与 Ubuntu runner 上运行，前端安装和 Rust 构建使用锁文件。
 - 独立的 SDK workflow 在 Ubuntu 上安装 `packages/plugin-sdk` 锁文件依赖、运行测试，并在 npm 上不存在当前版本时发布 `@nonsplayer/plugin-sdk`；它同时支持版本标签自动运行和 `workflow_dispatch` 手动运行。
 - 校验标签与四处应用版本一致，必须存在非空的对应发布说明；不使用 Unreleased 代替。
-- push CI 在 Windows 上运行 `pnpm --dir app test` 与 `cargo test --manifest-path app/src-tauri/Cargo.toml --lib --locked`，在 Ubuntu 上运行 `python -m unittest discover -s scripts/tests`；原生库测试前以 `cargo install cargo-component --version 0.21.1 --locked` 安装 fixture 构建工具，再运行 `pnpm --dir app plugins:fixtures` 构建实际 WASM fixture。发布流程的 Windows job 保留格式检查，不重复运行测试。
-- 桌面构建设置 `FFMPEG_MODE=bundled`，使用 `ffmpeg_audio 0.3.1`／`ffmpeg_audio_sys 0.1.2` 静态编译 FFmpeg，输出由 `CPAL 0.18.2` 负责；不要求用户安装 FFmpeg 共享库。两项 FFmpeg crate 均为 GPL-3.0-only，与项目 GPL-3.0 许可兼容。
+- push CI 在 Windows 上运行版本校验、`pnpm --dir app test`、`cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets --locked -- -D clippy::disallowed_methods` 与 `cargo nextest run --manifest-path app/src-tauri/Cargo.toml --lib --locked --profile ci`，在 Ubuntu 上运行 `python -m unittest discover -s scripts/tests`；原生库测试前以 `cargo install cargo-component --version 0.21.1 --locked` 安装 fixture 构建工具，再运行 `pnpm --dir app plugins:fixtures` 构建实际 WASM fixture。发布流程的 Windows job 保留格式检查，不重复运行测试。
+- 桌面构建设置 `FFMPEG_MODE=bundled`，使用 `ffmpeg_audio 0.4.0`／`ffmpeg_audio_sys 0.2.0` 静态编译 FFmpeg，输出由 `CPAL 0.18.2` 负责；不要求用户安装 FFmpeg 共享库。两项 FFmpeg crate 均为 GPL-3.0-only，与项目 GPL-3.0 许可兼容。
 - Windows 发布构建与 push CI 的原生库测试都设置 `LIBCLANG_PATH=C:\Program Files\LLVM\bin`，并在构建或测试前检查该目录中的 `libclang.dll`；FFmpeg 的 bindgen 绑定生成需要 LLVM/libclang，本机开发也需设置对应路径。
 - Linux job 在既有 Tauri 系统依赖之外准备 `libasound2-dev`、`libdbus-1-dev`、`libpipewire-0.3-dev`、`libpulse-dev`、`pkg-config`、`clang`、`libclang-dev`，分别供 CPAL 的 ALSA、实时 D-Bus、PipeWire、PulseAudio 支持及绑定生成使用。
 - Linux job 使用与 Windows 相同的 `TAURI_SIGNING_PRIVATE_KEY` 生成 AppImage updater 签名；缺少私钥会阻止发布。
 - Android job 在 Windows 上使用 JDK 21 与 `python scripts/bootstrap-android.py --accept-licenses` 准备 SDK 和 NDK，通过 `pnpm --dir app build:android:release` 构建并校验 ARM64 Release APK；`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEY_BASE64` 在 runner 临时目录还原 upload keystore，结束后删除 keystore 与 `keystore.properties`。
-- QQ 音乐适配器使用 cargo-component 0.21.1 和自身 Cargo.lock 构建，目标为 `wasm32-unknown-unknown`。GD 音源仍需按锁文件安装 `adapters/gdstudio` 与 `packages/wasm-crypto` 的 npm 开发依赖，并将 WAC 0.12.0 安装到 `.local/tools`。
+- 音乐适配器在各自独立仓库维护和发布，不纳入主程序发布构建；Windows/Linux/Android job 只构建主程序与仓库内测试 fixture。Android 与 Linux job 安装 `packages/wasm-crypto` 的 npm 开发依赖。
 - 通过应用打包入口生成 MSI 和 NSIS EXE，桌面音频使用 bundled 静态 FFmpeg 与 CPAL 共享输出；Linux 同一次构建生成 AppImage、AppImage 签名与 deb；Android 内嵌前端并随核心编译网易云原生适配器，第三方适配器不随 APK 提供。
-- 从同一次构建的主程序与 Windows 资源映射生成 `Nons_<版本>_windows_x64_portable.zip`，包含随包插件、使用说明与匹配的 `Nons.pdb` 调试符号，沿用安装包的许可文件打包策略，不包含构建缓存。安装包同样携带匹配符号，请保留以支持错误日志中的函数名与代码行号。完整解压后运行 `Nons.exe`，无需安装应用，但系统必须已有 Microsoft Edge WebView2 Runtime。
+- 从同一次构建的主程序与 Windows 资源映射生成 `Nons_<版本>_windows_x64_portable.zip`，包含 Tauri 资源（任务栏图标）、使用说明与匹配的 `Nons.pdb` 调试符号，沿用安装包的许可文件打包策略，不包含构建缓存。安装包同样携带匹配符号，请保留以支持错误日志中的函数名与代码行号。完整解压后运行 `Nons.exe`，无需安装应用，但系统必须已有 Microsoft Edge WebView2 Runtime。
 - 前端播放测试覆盖桌面与 Android 统一连接原生播放状态、桌面设备选择、Android 跟随系统默认输出，以及媒体控制、进度反馈和交叉淡入淡出；原生库测试覆盖 FFmpeg 解码、定位、重采样、PCM 缓冲与混音。Windows 本机实际输出链路已在零音量下验证，但听音、设备拔插恢复和格式矩阵仍需实机验收，macOS/Linux 原生构建与基本播放的验证尚未完成。
 - Windows 收集当前版本的 MSI、EXE 与便携 ZIP，生成 `SHA256SUMS.txt`；Android 收集 Release APK 与 `SHA256SUMS-android.txt`；Linux 收集 AppImage、AppImage 签名、deb 与 `SHA256SUMS-linux.txt`。Artifact 保留 14 天，发布任务下载后再次校验哈希。缺少 Windows 便携 ZIP、Android APK、任一 Linux 包或 AppImage 签名时阻止发布。
 - 新 Release 先创建为草稿，上传所有附件后公开；重跑时更新说明并覆盖同名附件，已有公开 Release 保持公开。

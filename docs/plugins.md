@@ -19,7 +19,7 @@ Nons 在现有播放器上增量提供 `Manifest + WASM Backend + React Frontend
 
 职责归属见 [插件职责边界](adr/0005-plugin-capability-boundary.md)。通用能力提供系统操作；播放器领域能力复用已有业务服务；插件组合这些能力完成自己的业务。下面列出的接口为当前实现，不代表提前实现所有系统能力。
 
-[ADR 0006](adr/0006-music-provider-adapters.md) 阶段一至五已完成，统一客户端、账号管理与受限外部 WASM 验证桥已接入，规格与迁移注意事项见 [音乐适配器契约与迁移记录](music-adapters.md)。外部测试适配器复用 WIT transport，但使用独立的音乐方法、描述符校验和来源注册表，不获得功能插件 Host Capability。默认网易云已拆为 `adapters/netease` 原生源码包，并有独立适配器设置入口；第三方音乐适配器可在桌面端通过设置导入 ZIP／目录，安装前确认 Host 权限，升级失败保留旧包，卸载默认保留账号和专属状态。不能用功能插件 Manifest 注册音乐适配器；桌面端商店支持下载安装，Android 导入尚未开放。插件 API 与 UI API 已升至 2.0.0，旧数字歌曲接口和平台账号接口已移除；旧插件明确提示版本不兼容，须迁移并重新安装。
+[ADR 0006](adr/0006-music-provider-adapters.md) 的统一客户端、账号管理与外部 WASM 适配器已接入，规格见 [音乐适配器契约](music-adapters.md)。外部适配器复用 WIT transport，但使用独立的音乐方法、描述符校验和来源注册表，不获得功能插件 Host Capability。默认网易云由独立原生 crate `nons-adapter-netease` 随宿主编译链接（源码位于 `Miaoyww/nsa-netease` 仓库），并有独立适配器设置入口；第三方音乐适配器可在桌面端通过设置导入 ZIP／目录，安装前确认 Host 权限，升级失败保留旧包，卸载默认保留账号和专属状态。不能用功能插件 Manifest 注册音乐适配器；桌面端商店支持下载安装，Android 不提供导入。插件 API 与 UI API 已升至 3.0.0，旧数字歌曲接口和平台账号接口已移除；旧插件明确提示版本不兼容，须迁移并重新安装。
 
 ## 构建与安装
 
@@ -52,7 +52,7 @@ cd my-plugin && pnpm install && pnpm build
 
 设置 → 插件与适配器共用“已安装／安装”标签页布局。已安装页默认显示全部插件，支持按名称、ID 或描述搜索，并按已加载／未加载／加载异常筛选，不展示权限标签或权限筛选；启用前仍完整展示权限并确认授权。安装页提供商店、目录或 ZIP 安装，也可直接拖入 ZIP。功能插件 ZIP 根必须直接包含 `manifest.json`，复制到 `<app_data>/plugins/<id>/` 后运行；首次安装保持关闭，可在已安装页启用。管理支持重新发现、加载、卸载运行实例、重新加载、停用和删除；删除默认保留配置、独立存储和专属数据目录，主动关闭保留选项后才清理。
 
-商店默认读取 `https://nons-plugn.miaoyww.top/index.json`，可在应用中切换到 `https://raw.githubusercontent.com/NonsPlayer/plugins/meta/index.json`；索引来源显示在界面并保存为设备设置。支持按名称、ID、描述或标签搜索、查看详情与手动检查更新。所有上架到插件商店或适配器商店的条目都必须声明公开的 HTTP(S) `repository`；适配器商店条目还必须声明 `authors`。缺少仓库、仓库地址无效或适配器缺少作者的索引会被拒绝。安装包优先从索引中的 CDN 地址下载；失败时按条目的 `repository` 与 `release.tag` 降级至 GitHub Release 标准资源名，两种来源使用同一大小与 SHA-256 校验。宿主允许任意 HTTP(S) 索引跳转和安装包地址，限制大小并验证 SHA-256、包身份、版本与兼容性；确认安装时再次核对目录和产物，下载失败不修改已安装包。源码型适配器不提供安装或构建操作，随包条目显示“官方已随包安装”，其他条目显示“作者尚未完成，暂不可安装”。封禁、不可用或不兼容条目不能安装；弃用条目在确认时提示。没有后台自动安装更新。
+商店默认读取 `https://nons-plugn.miaoyww.top/index.json`，可在应用中切换到 `https://raw.githubusercontent.com/NonsPlayer/plugins/meta/index.json`；索引来源显示在界面并保存为设备设置。支持按名称、ID、描述或标签搜索、查看详情与手动检查更新。所有上架到插件商店或适配器商店的条目都必须声明公开的 HTTP(S) `repository` 与 `authors`。缺少仓库或作者、仓库地址无效、作者信息无效的索引会被拒绝。安装包优先从索引中的 CDN 地址下载；失败时按条目的 `repository` 与 `release.tag` 降级至 GitHub Release 标准资源名，两种来源使用同一大小与 SHA-256 校验。宿主允许任意 HTTP(S) 索引跳转和安装包地址，限制大小并验证 SHA-256、包身份、版本与兼容性；确认安装时再次核对目录、产物以及安装包声明的仓库与作者，下载失败不修改已安装包。源码型适配器不提供安装或构建操作，随包条目显示“官方已随包安装”，其他条目显示“作者尚未完成，暂不可安装”。封禁、不可用或不兼容条目不能安装；弃用条目在确认时提示。没有后台自动安装更新。
 
 商店卡片读取条目的 `total_download_count` 显示下载总量：小于 1000 时显示整数，达到 1000 后使用 `k`，四舍五入保留最多一位小数并省略末尾零；零值显示 `0`，缺失或无效统计显示“暂无统计”。悬浮提示及读屏标签提供完整数字。
 
@@ -86,7 +86,7 @@ cd my-plugin && pnpm install && pnpm build
 }
 ```
 
-`authors` 与 `repository` 必填：`authors` 为 1 至 8 位作者，每项包含非空 `name` 与可选 HTTP(S) `link`；`repository` 为最多 2048 个字符且不含空白的公开 HTTP(S) URL。`description` 可省略或为 `null`，描述为 1 至 1024 个字符的非空纯文本。插件列表展示作者、描述和仓库入口，搜索包含描述；缺失的描述不显示对应信息。仅更改这几项元数据不影响既有权限授权。
+`authors` 与 `repository` 在 manifest 中可省略或为 `null`：`authors` 为 1 至 8 位作者，每项包含非空 `name` 与可选 HTTP(S) `link`；`repository` 为最多 2048 个字符且不含空白的公开 HTTP(S) URL。上架到插件商店或适配器商店的条目必须同时声明这两项，安装确认时安装包声明的仓库与作者必须与商店条目一致。`description` 可省略或为 `null`，描述为 1 至 1024 个字符的非空纯文本。插件列表与商店卡片展示作者、描述和仓库入口，搜索包含描述；缺失的描述不显示对应信息。仅更改这几项元数据不影响既有权限授权。
 
 backend／frontend 可独立省略，但至少有一个入口。UI 贡献必须声明 frontend 与 `ui`。未知字段或权限拒绝加载；改动已安装插件的版本或权限需要重新安装并确认。commands、menus、settings、shortcuts 仅保留声明字段，当前不执行。contextMenus 的歌曲入口已执行，见下节。
 
@@ -261,7 +261,7 @@ export function DetailsAction() {
 
 ## Windows 子进程与独立窗口
 
-插件 API / UI API 2.2.0 提供 `process:spawn`、`window:manage` 和全屏播放器扩展 slot。`process:spawn` 与 `window:manage` 两项能力仅支持 Windows，其他平台明确返回不支持；权限扩大后须重新授权。它们不改变 WASM 执行限制，也不改变前端可信代码的边界。
+插件 API / UI API 3.0.0 提供 `process:spawn`、`window:manage` 和全屏播放器扩展 slot。`process:spawn` 与 `window:manage` 两项能力仅支持 Windows，其他平台明确返回不支持；权限扩大后须重新授权。它们不改变 WASM 执行限制，也不改变前端可信代码的边界。
 
 `process:spawn` 为敏感权限：可启动当前系统用户能运行的任意程序，程序的文件访问不受插件目录限制，网络也不受宿主 HTTP 能力约束。通过 `usePluginProcesses()` 或 `client.call` / WASM `host.call` 使用：
 
@@ -327,7 +327,7 @@ cd ..
 
 该脚本在独立的 `target/plugin-probe` 目录构建，隐藏窗口，使用独立临时插件数据库和空队列，自动验证页面安装与导航、升级回滚、配置、文件操作、卸载及独立窗口。灵动岛链接识别与界面行为在其独立仓库验证；操作系统真实复制通知仍需手动验收。结束时清理本次探测的临时数据。该 feature 专供探测，正常构建不启用它。
 
-本机 Windows x64、Rust 1.95 的检查结果记录在 `docs/implementation.md`。开发构建体积和单次端到端时间不能代表 Release 内存／响应预算；没有据此宣称插件平台“极轻”或“极快”。
+本机 Windows x64、Rust 1.95 的检查由 CI 与本地测试覆盖。开发构建体积和单次端到端时间不能代表 Release 内存／响应预算；没有据此宣称插件平台“极轻”或“极快”。
 配置编辑页面、配置 API 和目录授权见 [插件配置开发](plugin-configuration.md)。
 
 ## 歌曲菜单与下载
@@ -361,7 +361,7 @@ cd ..
 - `files.open-directory`：按目录权限校验 `{root}`，打开对应根目录，不接受外部路径。
 - React SDK 复用 `SongIdentity`、`DownloadedSongList`、`Input`、`Icon` 及 Tabs 系列组件。`SongIdentity` 使用宿主 `TrackIdentity`；`DownloadedSongList` 接收 `{song,root,path,completedAt?,size}` 数组，复用虚拟化 `TrackList`，显示专辑、下载时间与文件大小并播放本地文件。缺失文件独立报告，其余文件可正常显示。
 
-## 统一音乐客户端（ADR 0006 阶段三）
+## 统一音乐客户端
 
 宿主现已开放来源无关的音乐 DTO 和受控能力。TypeScript 定义位于 `packages/plugin-sdk/music.d.ts`，随 `@nonsplayer/plugin-sdk` 发布；React 插件调用 `useMusicSource()` 的 `sources/getTrack/query/write`，WASM 后端通过既有 host.call 调用 `music.sources`、`music.read-track`、`music.query`、`music.write`。
 
@@ -387,6 +387,6 @@ function SearchButton() {
 
 EntityRef 使用 `{source,kind,id}`，ID 为不透明字符串；调用 getTrack 时传完整引用。分页结果 nextCursor 原样回传，不能从它推导 offset；变更查询、账号、实例或写入后从首页重新读取。业务结果为 `{type,data}`，错误为稳定 MusicError。Host 不再限制通用 JSON 大小；管理器校验业务请求的 16KiB 序列化上限、分页以及返回 DTO、来源和实体身份，不另设业务响应总字节上限。内置网易云分类搜索、歌手专辑、收藏列表和推荐歌单由平台接口要求 `limit=30`，歌曲搜索最多 50；普通插件不能调用账号管理或取得临时播放 URL、请求头和原始凭据。
 
-插件 API / UI API 2.0.0 使用统一来源引用、曲目 DTO 和播放接口。上述旧数字歌曲接口与平台账号接口已删除。灵动岛插件保留其网易云链接识别业务，但通过 `music.read-track` 与 `music.play-track` 访问音乐服务；第三方下载插件通过显式通用凭据权限读取分块，在插件内部解释 Cookie 并执行 EAPI。
+插件 API / UI API 3.0.0 使用统一来源引用、曲目 DTO 和播放接口。上述旧数字歌曲接口与平台账号接口已删除。灵动岛插件保留其网易云链接识别业务，但通过 `music.read-track` 与 `music.play-track` 访问音乐服务；第三方下载插件通过显式通用凭据权限读取分块，在插件内部解释 Cookie 并执行 EAPI。
 
-这组能力是功能插件消费宿主的客户端接口。阶段四外部测试 ABI 的方法、范围与执行预算见 [阶段四记录](music-adapters.md#阶段四修改记录与注意事项2026-10-10)；桌面端本地包安装已接线，完整外部登录展示和真实平台验证仍待补齐。通用客户端的修改和兼容注意事项见 [阶段三记录](music-adapters.md#阶段三修改记录与注意事项2026-10-10)。
+这组能力是功能插件消费宿主的客户端接口。外部适配器的执行约束与资源边界见 [音乐适配器契约](music-adapters.md#外部-abi-与执行限制)；桌面端本地包安装已接线，完整外部登录展示和真实平台验证仍待补齐。
