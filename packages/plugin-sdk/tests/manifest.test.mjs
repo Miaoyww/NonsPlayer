@@ -35,12 +35,21 @@ test('rejects invalid ids, versions and engine ranges', async () => {
   assert.match((await check((m) => (m.engines.pluginApi = 'two'))).join(), /engines\.pluginApi/)
 })
 
-test('requires authors and a public repository', async () => {
-  assert.ok((await check((m) => delete m.authors)).length)
+test('validates optional authors and a public repository when present', async () => {
+  assert.deepEqual(await check((m) => delete m.authors), [])
+  assert.deepEqual(await check((m) => delete m.repository), [])
+  assert.deepEqual(
+    await check((m) => {
+      m.authors = null
+      m.repository = null
+    }),
+    []
+  )
   assert.ok((await check((m) => (m.authors = []))).length)
-  assert.ok((await check((m) => delete m.repository)).length)
   assert.ok((await check((m) => (m.repository = 'file:///repo'))).length)
-  assert.ok((await check((m) => (m.authors = [{ name: 'Owner', link: 'git@example.com:repo' }]))).length)
+  assert.ok(
+    (await check((m) => (m.authors = [{ name: 'Owner', link: 'git@example.com:repo' }]))).length
+  )
 })
 
 test('rejects incompatible plugin and UI API ranges', async () => {

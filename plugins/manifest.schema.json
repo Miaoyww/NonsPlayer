@@ -4,7 +4,7 @@
   "title": "Nons Plugin Manifest v1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "name", "version", "authors", "repository", "permissions", "engines"],
+  "required": ["id", "name", "version", "permissions", "engines"],
   "anyOf": [
     {
       "required": ["backend"],
@@ -249,7 +249,7 @@
       "description": "插件功能描述，纯文本；可省略。"
     },
     "authors": {
-      "type": "array",
+      "type": ["array", "null"],
       "minItems": 1,
       "maxItems": 8,
       "items": {
@@ -270,15 +270,15 @@
           }
         }
       },
-      "description": "插件作者，至少一位，最多 8 位；link 为可选的公开 HTTP(S) 链接。"
+      "description": "插件作者，可省略；存在时为 1 至 8 位，link 为可选的公开 HTTP(S) 链接。商店上架条目必填。"
     },
     "repository": {
-      "type": "string",
+      "type": ["string", "null"],
       "minLength": 1,
       "maxLength": 2048,
       "format": "uri",
       "pattern": "^https?://\\S+$",
-      "description": "公开的 HTTP(S) 代码仓库链接；Rust 校验 URL。"
+      "description": "公开的 HTTP(S) 代码仓库链接，可省略；商店上架条目必填。Rust 校验 URL。"
     },
     "fileRoots": {
       "type": "array",
