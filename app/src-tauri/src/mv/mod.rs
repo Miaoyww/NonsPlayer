@@ -107,19 +107,6 @@ fn inspect(
     })
 }
 
-#[tauri::command]
-pub fn local_mv(
-    key: String,
-    app: tauri::AppHandle,
-    backend: State<'_, Backend>,
-) -> AppResult<Option<LocalMv>> {
-    backend.store.track(&key)?;
-    let Some(link) = backend.store.local_mv_link(&key)? else {
-        return Ok(None);
-    };
-    inspect(&app, Path::new(&link.path), link.offset_ms, true).map(Some)
-}
-
 fn default_bilibili_mv_link(
     track: &crate::model::Track,
 ) -> Option<crate::infrastructure::storage::MvLink> {
@@ -473,25 +460,6 @@ pub fn link_local_mv(
     }
 }
 
-#[tauri::command]
-pub fn unlink_local_mv(key: String, backend: State<'_, Backend>) -> AppResult<()> {
-    backend.store.track(&key)?;
-    backend.store.unlink_local_mv(&key)
-}
-
-#[tauri::command]
-pub fn set_local_mv_offset(
-    key: String,
-    offset_ms: i64,
-    backend: State<'_, Backend>,
-) -> AppResult<()> {
-    backend.store.track(&key)?;
-    if !(-MAX_OFFSET_MS..=MAX_OFFSET_MS).contains(&offset_ms) {
-        return Err("MV 偏移须在 ±10 分钟之间".into());
-    }
-    backend.store.set_local_mv_offset(&key, offset_ms)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,9 +499,6 @@ mod tests {
         assert_eq!(second.path, r"C:\Videos\second.webm");
         assert_eq!(second.offset_ms, 0);
         assert!(store.local_mv_link("track-b").unwrap().is_none());
-        store.unlink_local_mv("track-a").unwrap();
-        assert!(store.local_mv_link("track-a").unwrap().is_none());
-        store.unlink_local_mv("track-a").unwrap();
     }
 
     #[test]

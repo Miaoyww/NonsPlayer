@@ -282,15 +282,6 @@ impl Downloads {
             .link_download(&task.track.key, &path, task.actual_quality.as_deref())
     }
 
-    pub fn enqueue(self: &Arc<Self>, track: Track) -> AppResult<DownloadTask> {
-        let mut results = self.enqueue_many(vec![track])?;
-        let result = results.pop().ok_or("没有可入队的下载任务")?;
-        if let Some(error) = result.error {
-            return Err(error.into());
-        }
-        result.task.ok_or_else(|| "没有可入队的下载任务".into())
-    }
-
     fn find_existing_local(
         &self,
         track: &Track,
@@ -1551,11 +1542,6 @@ fn cleanup_temporary_files(directory: &Path) {
             });
         }
     }
-}
-
-#[tauri::command]
-pub fn downloads_add(track: Track, backend: State<'_, Backend>) -> AppResult<DownloadTask> {
-    backend.downloads.enqueue(track)
 }
 
 #[tauri::command]

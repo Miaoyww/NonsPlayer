@@ -301,11 +301,6 @@ async fn stream(State(state): State<StateData>, request: Request) -> Result<Resp
         .map_err(|_| StatusCode::BAD_GATEWAY)
 }
 
-#[allow(dead_code)]
-fn _header(value: &str) -> HeaderValue {
-    HeaderValue::from_str(value).unwrap_or(HeaderValue::from_static(""))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

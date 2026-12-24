@@ -1,4 +1,4 @@
-use crate::model::{AppResult, ListeningStatistics, Lyrics, PlayerSnapshot, Track, TrackLoudness};
+use crate::model::{AppResult, ListeningStatistics, Lyrics, PlayerSnapshot, Track};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
     path::Path,
@@ -134,13 +134,6 @@ impl Store {
             CREATE TABLE IF NOT EXISTS mv_links (track_key TEXT PRIMARY KEY, source TEXT NOT NULL, mv_id TEXT NOT NULL, title TEXT NOT NULL, offset_ms INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS saved_mvs (source TEXT NOT NULL, mv_id TEXT NOT NULL, path TEXT NOT NULL, bytes INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(source,mv_id));
             CREATE TABLE IF NOT EXISTS download_local_tracks (track_key TEXT PRIMARY KEY, path TEXT NOT NULL, quality TEXT, updated_at INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS track_loudness (
-                track_key TEXT PRIMARY KEY,
-                integrated_lufs REAL NOT NULL,
-                true_peak REAL NOT NULL,
-                source TEXT NOT NULL,
-                updated_at INTEGER NOT NULL
-            );
             CREATE TABLE IF NOT EXISTS song_cache (key TEXT PRIMARY KEY, path TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS song_cache_accessed ON song_cache(accessed);
             CREATE TABLE IF NOT EXISTS cover_handles (
@@ -575,62 +568,6 @@ impl Store {
             )
             .optional()
             .map_err(|e| e.to_string())
-    }
-
-    pub fn track_loudness(&self, track_key: &str) -> AppResult<Option<TrackLoudness>> {
-        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
-        let row: Option<(f64, f64)> = db
-            .query_row(
-                "SELECT integrated_lufs, true_peak FROM track_loudness WHERE track_key=?1 AND source IN ('replaygain', 'measured_v2')",
-                [track_key],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        Ok(row.and_then(|(lufs, peak)| {
-            TrackLoudness {
-                integrated_lufs: lufs as f32,
-                true_peak: peak as f32,
-            }
-            .sanitized()
-        }))
-    }
-
-    pub fn save_track_loudness(
-        &self,
-        track_key: &str,
-        loudness: TrackLoudness,
-        source: &str,
-    ) -> AppResult<()> {
-        let Some(loudness) = loudness.sanitized() else {
-            return Ok(());
-        };
-        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
-        db.execute(
-            "INSERT INTO track_loudness(track_key, integrated_lufs, true_peak, source, updated_at)
-             VALUES(?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(track_key) DO UPDATE SET
-                integrated_lufs = excluded.integrated_lufs,
-                true_peak = excluded.true_peak,
-                source = excluded.source,
-                updated_at = excluded.updated_at",
-            params![
-                track_key,
-                f64::from(loudness.integrated_lufs),
-                f64::from(loudness.true_peak),
-                source,
-                now_seconds(),
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    pub fn clear_track_loudness(&self) -> AppResult<()> {
-        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
-        db.execute("DELETE FROM track_loudness", [])
-            .map_err(|e| e.to_string())?;
-        Ok(())
     }
 
     pub fn delete_local_track(&self, key: &str) -> AppResult<Option<String>> {
@@ -1130,18 +1067,6 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
-    }
-
-    pub fn unlink_local_mv(&self, key: &str) -> AppResult<()> {
-        self.0
-            .lock()
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("storage.unlink_local_mv.lock", error);
-            })
-            .map_err(|_| "本地 MV 关联锁不可用")?
-            .execute("DELETE FROM local_mv_links WHERE track_key=?1", [key])
-            .map_err(|e| e.to_string())?;
-        Ok(())
     }
 
     pub fn set_local_mv_offset(&self, key: &str, offset_ms: i64) -> AppResult<()> {
