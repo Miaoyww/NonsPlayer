@@ -57,14 +57,6 @@ export function hasPendingSettingsSheetRequest(): boolean {
   return requestId > 0 && requestId > lastHandledRequestId
 }
 
-export function consumeSettingsSheetRequest(): boolean {
-  if (requestId > 0 && requestId > lastHandledRequestId) {
-    lastHandledRequestId = requestId
-    return true
-  }
-  return false
-}
-
 export function resetSettingsSheetStateForTests() {
   requestId = 0
   lastHandledRequestId = 0

@@ -15,17 +15,6 @@ export const sourcePreferences = {
     nativeCall<SourcePreferences>('music_set_source_preferences', { ...preferences })
 }
 
-// Source switches preserve the old current source's configured supplementary role.
-export function selectCurrentSource(
-  preferences: SourcePreferences,
-  current: string
-): SourcePreferences {
-  if (current === preferences.current) return preferences
-  const supplementary = preferences.supplementary.filter((source) => source !== current)
-  if (preferences.supplementary.includes(current)) supplementary.unshift(preferences.current)
-  return { ...preferences, current, supplementary }
-}
-
 // Enabled search-capable sources participate even when they never held the current role.
 export function searchSources(
   preferences: SourcePreferences,

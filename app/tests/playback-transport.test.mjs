@@ -35,7 +35,6 @@ function harness(state) {
     const exports = {}
     const paths = {
       'playback-transport': '../src/features/playback/controls/playback-transport.tsx',
-      'now-playing-controls': '../src/features/playback/controls/now-playing-controls.tsx',
       'playback-bar': '../src/features/playback/bar/playback-bar.tsx'
     }
     runInNewContext(
@@ -49,16 +48,9 @@ function harness(state) {
   return {
     calls,
     transport: load('playback-transport').PlaybackTransport,
-    controls: load('now-playing-controls').NowPlayingControls,
     bar: load('playback-bar').PlaybackBar
   }
 }
-
-test('fullscreen controls expose shuffle and repeat through the shared transport', () => {
-  const app = harness({ volume: 0.8 })
-  const children = app.controls({ onError() {}, onQueue() {} }).props.children
-  assert.equal(children.find((child) => child.type === 'transport').props.withModes, true)
-})
 
 test('transport exposes mode states and sends one playback command per click', () => {
   for (const repeatMode of ['off', 'all', 'one']) {

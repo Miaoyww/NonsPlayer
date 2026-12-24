@@ -19,7 +19,7 @@ function load(name) {
   )
   return exports
 }
-const { TrackAggregation, trackMatchScore, normalizeMetadata } = load('track-aggregation')
+const { TrackAggregation, normalizeMetadata } = load('track-aggregation')
 const { AggregateQuery } = load('aggregate-query')
 const track = (key, changes = {}) => ({
   key,
@@ -37,6 +37,12 @@ const track = (key, changes = {}) => ({
 })
 const append = (model, ...tracks) =>
   model.append(tracks.map((item) => ({ source: item.key.split(':')[0], item })))
+const merges = (left, right) => {
+  const model = new TrackAggregation(['n', 'q'])
+  append(model, left)
+  append(model, right)
+  return model.getSnapshot().length === 1
+}
 
 test('audio-provider metadata and catalog metadata for one real identity count as one platform and enrich duration', () => {
   const model = new TrackAggregation(['n', 'q'])
@@ -57,7 +63,7 @@ test('same recording can cross albums, artist credit ordering and source identit
     album: '精选集',
     durationMs: 202000
   })
-  assert.equal(trackMatchScore(first, second), 90)
+  assert.equal(merges(first, second), true)
   const model = new TrackAggregation(['n', 'q'])
   append(model, first)
   const before = model.getSnapshot()
@@ -73,17 +79,11 @@ test('same recording can cross albums, artist credit ordering and source identit
 
 test('normalization preserves meaningful text and supports equivalent punctuation', () => {
   assert.equal(normalizeMetadata(' ＳＯＮＧ （“Ｌｉｖｅ”） '), 'song("live")')
-  assert.notEqual(
-    trackMatchScore(track('n:1', { title: 'ＳＯＮＧ' }), track('q:1', { title: 'song' })),
-    null
-  )
-  assert.equal(trackMatchScore(track('n:1'), track('q:1', { title: '同一首哥' })), null)
-  assert.equal(trackMatchScore(track('n:1'), track('q:1', { title: '同一首歌 (电影原声)' })), null)
+  assert.equal(merges(track('n:1', { title: 'ＳＯＮＧ' }), track('q:1', { title: 'song' })), true)
+  assert.equal(merges(track('n:1'), track('q:1', { title: '同一首哥' })), false)
+  assert.equal(merges(track('n:1'), track('q:1', { title: '同一首歌 (电影原声)' })), false)
   const title = 'a sufficiently long recording title'
-  assert.notEqual(
-    trackMatchScore(track('n:1', { title }), track('q:1', { title: title + 's' })),
-    null
-  )
+  assert.equal(merges(track('n:1', { title }), track('q:1', { title: title + 's' })), true)
 })
 
 test('missing metadata, translated names, aliases and partial artist sets cannot merge', () => {
@@ -100,23 +100,23 @@ test('missing metadata, translated names, aliases and partial artist sets cannot
     { artists: [{ name: 'Singer' }] },
     { title: 'The Same Song', aliases: ['同一首歌'] }
   ])
-    assert.equal(trackMatchScore(first, track('q:1', changes)), null, JSON.stringify(changes))
+    assert.equal(merges(first, track('q:1', changes)), false, JSON.stringify(changes))
   assert.equal(
-    trackMatchScore(
+    merges(
       track('n:1', { artists: [], artist: 'A / B' }),
       track('q:1', { artists: [{ name: 'A' }, { name: 'B' }] })
     ),
-    null
+    false
   )
-  assert.equal(trackMatchScore(track('n:1', { album: '' }), track('q:1', { album: '' })), 90)
+  assert.equal(merges(track('n:1', { album: '' }), track('q:1', { album: '' })), true)
 })
 
 test('duration gates and score thresholds have exact boundaries', () => {
   const first = track('n:1')
-  assert.equal(trackMatchScore(first, track('q:1', { durationMs: 204000 })), 90)
-  assert.equal(trackMatchScore(first, track('q:1', { durationMs: 204001 })), null)
-  assert.equal(trackMatchScore(first, track('q:1', { durationMs: 205001 })), null)
-  assert.equal(trackMatchScore(first, track('q:1', { durationMs: 202001, album: '' })), null)
+  assert.equal(merges(first, track('q:1', { durationMs: 204000 })), true)
+  assert.equal(merges(first, track('q:1', { durationMs: 204001 })), false)
+  assert.equal(merges(first, track('q:1', { durationMs: 205001 })), false)
+  assert.equal(merges(first, track('q:1', { durationMs: 202001, album: '' })), false)
 })
 
 test('all explicit recording variants are isolated and equivalent labels can merge', () => {
@@ -149,23 +149,23 @@ test('all explicit recording variants are isolated and equivalent labels can mer
   ]
   for (const version of variants) {
     const second = track('q:1', { title: `同一首歌 (${version})` })
-    assert.equal(trackMatchScore(first, second), null, version)
-    assert.notEqual(trackMatchScore(second, track('n:2', { title: second.title })), null, version)
+    assert.equal(merges(first, second), false, version)
+    assert.equal(merges(second, track('n:2', { title: second.title })), true, version)
   }
-  assert.equal(trackMatchScore(first, track('q:1', { title: '同一首歌 (Studio Version)' })), 100)
+  assert.equal(merges(first, track('q:1', { title: '同一首歌 (Studio Version)' })), true)
   assert.equal(
-    trackMatchScore(
+    merges(
       track('n:1', { title: '同一首歌 (Live)' }),
       track('q:1', { title: '同一首歌 (现场版)' })
     ),
-    100
+    true
   )
   assert.equal(
-    trackMatchScore(
+    merges(
       track('n:1', { title: '同一首歌 - Instrumental' }),
       track('q:1', { title: '同一首歌 (伴奏)' })
     ),
-    100
+    true
   )
 })
 
@@ -180,14 +180,14 @@ test('live events, remix artists and remaster years require matching qualifiers'
     ['Radio Edit', 'Edit']
   ])
     assert.equal(
-      trackMatchScore(
+      merges(
         track('n:1', { title: `同一首歌 (${left})` }),
         track('q:1', { title: `同一首歌 (${right})` })
       ),
-      null,
+      false,
       `${left}/${right}`
     )
-  assert.equal(trackMatchScore(track('n:1'), track('q:1', { album: '专辑 (Live)' })), null)
+  assert.equal(merges(track('n:1'), track('q:1', { album: '专辑 (Live)' })), false)
 })
 
 test('same-source editions retain every member but count distinct sources only', () => {

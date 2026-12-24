@@ -157,9 +157,7 @@ async function initializeNativeLyricsOffset() {
   }
 }
 
-export const nativeLyricsOffsetReady = runsInNativeOffset
-  ? initializeNativeLyricsOffset()
-  : Promise.resolve()
+if (runsInNativeOffset) void initializeNativeLyricsOffset()
 
 // Settings are stored per origin, so another window's change arrives as a storage event.
 function reloadFromStorage() {

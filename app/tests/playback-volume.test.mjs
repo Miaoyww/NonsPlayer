@@ -6,7 +6,7 @@ import ts from 'typescript'
 
 // Exercise the actual component handlers without a WebView or native audio device.
 // Hooks and IPC are stubbed; no separate copy of the volume handler is tested.
-function volumeControl({ failure, desktop = true, fullscreen = false } = {}) {
+function volumeControl({ failure, desktop = true } = {}) {
   const calls = []
   const errors = []
   const slots = []
@@ -85,10 +85,10 @@ function volumeControl({ failure, desktop = true, fullscreen = false } = {}) {
   }
   modules['./volume-sender'] = load('volume-sender.ts')
   modules['./use-volume-control'] = load('use-volume-control.ts')
-  const exports = load(fullscreen ? 'now-playing-controls.tsx' : 'volume-control.tsx')
+  const exports = load('volume-control.tsx')
   function render() {
     cursor = 0
-    return (fullscreen ? exports.NowPlayingControls : exports.VolumeControl)({
+    return exports.VolumeControl({
       onError: (error) => errors.push(error),
       onQueue() {}
     })
@@ -178,19 +178,4 @@ test('native volume failures reach the playback error handler', async () => {
 
 test('volume is disabled in browser preview', () => {
   assert.equal(volumeControl({ desktop: false }).input.disabled, true)
-})
-
-test('fullscreen volume uses the same immediate feedback and final commit behavior', async () => {
-  const control = volumeControl({ fullscreen: true })
-  control.input.onValueChange(0.3)
-  assert.equal(control.localVolume, 0.3)
-  await settle()
-  control.advance(10)
-  control.input.onValueChange(0.6)
-  control.input.onValueCommitted(0.6)
-  await settle()
-  assert.deepEqual(
-    control.calls.map((call) => call.volume),
-    [0.3, 0.6]
-  )
 })

@@ -63,8 +63,3 @@ export function useMobileTabs(): { tabs: MobileTab[]; active: MobileTabId } {
 export function swipeTargets(tabs: MobileTab[]): MobileTabId[] {
   return tabs.filter((tab) => tab.supported).map((tab) => tab.id)
 }
-
-/** Views that render a tab root and may therefore be swiped between. */
-export function isTabRootView(view: MusicView) {
-  return view === 'library' || view === 'discover' || view === 'search' || view === 'local'
-}

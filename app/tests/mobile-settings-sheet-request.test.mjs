@@ -86,12 +86,11 @@ test('requests made while unmounted are preserved and consumable on remount', ()
 
   exports.resetSettingsSheetStateForTests?.()
   assert.equal(exports.hasPendingSettingsSheetRequest(), false)
-  assert.equal(exports.consumeSettingsSheetRequest(), false)
 
   // User swiped open initially
   exports.requestSettingsSheet()
   assert.equal(exports.hasPendingSettingsSheetRequest(), true)
-  assert.equal(exports.consumeSettingsSheetRequest(), true)
+  exports.recordHandledSettingsSheetRequest(exports.useSettingsSheetRequest())
   assert.equal(exports.hasPendingSettingsSheetRequest(), false)
 
   // User enters sub-settings page (SettingsDialog unmounts).
@@ -100,7 +99,6 @@ test('requests made while unmounted are preserved and consumable on remount', ()
   assert.equal(exports.hasPendingSettingsSheetRequest(), true)
 
   // Titlebar / SettingsDialog remounts: it can immediately consume the pending request
-  assert.equal(exports.consumeSettingsSheetRequest(), true)
+  exports.recordHandledSettingsSheetRequest(exports.useSettingsSheetRequest())
   assert.equal(exports.hasPendingSettingsSheetRequest(), false)
-  assert.equal(exports.consumeSettingsSheetRequest(), false)
 })

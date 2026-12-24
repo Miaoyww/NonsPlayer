@@ -190,10 +190,6 @@ function scoreMetadata(left: Metadata, right: Metadata): number | null {
   return score >= rules.threshold ? score : null
 }
 
-export function trackMatchScore(left: Track, right: Track) {
-  return scoreMetadata(recordingMetadata(left), recordingMetadata(right))
-}
-
 export class TrackAggregation {
   private groups: SearchTrackGroup[] = []
   private metadata: Metadata[][] = []

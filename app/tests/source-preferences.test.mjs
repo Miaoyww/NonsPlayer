@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { runInNewContext } from './helpers/diagnostic-vm.mjs'
 import ts from 'typescript'
 
-test('changing current source preserves configured roles, order and revision without changing accounts', () => {
+test('search sources include configured and enabled search-capable sources and preferences persist revision', () => {
   const exports = {}
   const calls = []
   const code = ts.transpileModule(
@@ -20,17 +20,7 @@ test('changing current source preserves configured roles, order and revision wit
     })
   })
   const saved = { current: 'netease', supplementary: ['third', 'qqmusic'], revision: 3 }
-  const next = exports.selectCurrentSource(saved, 'qqmusic')
-  assert.equal(next.current, 'qqmusic')
-  assert.deepEqual(Array.from(next.supplementary), ['netease', 'third'])
-  assert.equal(next.revision, 3)
-  assert.deepEqual(saved.supplementary, ['third', 'qqmusic'])
-  assert.equal(exports.selectCurrentSource(saved, 'netease'), saved)
-  assert.deepEqual(
-    Array.from(exports.selectCurrentSource(saved, 'new').supplementary),
-    saved.supplementary
-  )
-  exports.sourcePreferences.set(next)
+  exports.sourcePreferences.set({ ...saved, current: 'qqmusic' })
   assert.equal(calls[0][0], 'music_set_source_preferences')
   assert.equal(calls.length, 1)
   const sources = exports.searchSources(saved, [

@@ -14,6 +14,10 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
+const flush = async () => {
+  for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve))
+}
+
 function load(storage = {}, { tauri = false, android = false, readOffset, writeOffset } = {}) {
   const values = new Map(Object.entries(storage))
   const exports = {}
@@ -96,7 +100,7 @@ test('global lyric offset restores a valid saved value and falls back for invali
 
 test('desktop lyric offset registers its listener before reading the native value', async () => {
   const settings = load({}, { tauri: true })
-  await settings.nativeLyricsOffsetReady
+  await flush()
   assert.deepEqual(
     settings.calls.map(([command]) => command),
     ['listen', 'lyric_global_offset']
@@ -110,7 +114,7 @@ test('desktop lyric offset ignores an initial read superseded by a native event'
     await new Promise((resolve) => setImmediate(resolve))
   settings.nativeListeners.get('lyric-global-offset-changed')({ payload: -300 })
   read.resolve(-100)
-  await settings.nativeLyricsOffsetReady
+  await flush()
   assert.equal(settings.useLyricsSettings().lyricsOffsetMs, -300)
 })
 
@@ -123,7 +127,7 @@ test('desktop lyric offset ignores an initial read superseded by a successful sa
   while (settings.useLyricsSettings().lyricsOffsetMs !== 250)
     await new Promise((resolve) => setImmediate(resolve))
   read.resolve(-100)
-  await settings.nativeLyricsOffsetReady
+  await flush()
   assert.equal(settings.useLyricsSettings().lyricsOffsetMs, 250)
 })
 
@@ -135,7 +139,7 @@ test('desktop lyric offset starts from the default instead of stale local storag
   )
   assert.equal(settings.useLyricsSettings().lyricsOffsetMs, -200)
   read.resolve(50)
-  await settings.nativeLyricsOffsetReady
+  await flush()
   assert.equal(settings.useLyricsSettings().lyricsOffsetMs, 50)
 })
 
@@ -150,7 +154,7 @@ test('desktop lyric offset sends the legacy local value only on the first native
   const initialRead = settings.calls.find(([command]) => command === 'lyric_global_offset')
   assert.equal(JSON.stringify(initialRead[1]), JSON.stringify({ legacyOffsetMs: 450 }))
   read.resolve(450)
-  await settings.nativeLyricsOffsetReady
+  await flush()
   assert.equal(settings.useLyricsSettings().lyricsOffsetMs, 450)
 })
 
@@ -159,7 +163,7 @@ test('desktop lyric offset serializes writes and keeps the newest target', async
   const second = deferred()
   const writes = [first, second]
   const settings = load({}, { tauri: true, writeOffset: () => writes.shift().promise })
-  await settings.nativeLyricsOffsetReady
+  await flush()
   settings.useLyricsSettings().setLyricsOffsetMs(100)
   settings.useLyricsSettings().setLyricsOffsetMs(300)
   while (!settings.calls.some(([, args]) => args?.offsetMs === 100))
@@ -190,7 +194,7 @@ test('desktop lyric offset restores native authority after a failed write', asyn
       writeOffset: () => write.promise
     }
   )
-  await settings.nativeLyricsOffsetReady
+  await flush()
   settings.useLyricsSettings().setLyricsOffsetMs(100)
   while (!settings.calls.some(([command]) => command === 'set_lyric_global_offset'))
     await new Promise((resolve) => setImmediate(resolve))
@@ -209,7 +213,7 @@ test('desktop lyric offset restores native authority after a failed write', asyn
 
 test('desktop lyric offset follows native events and ignores offset storage events', async () => {
   const settings = load({}, { tauri: true })
-  await settings.nativeLyricsOffsetReady
+  await flush()
   settings.nativeListeners.get('lyric-global-offset-changed')({ payload: 250 })
   assert.equal(settings.useLyricsSettings().lyricsOffsetMs, 250)
   assert.equal(settings.values.get('nons-lyrics-offset-ms'), '250')
@@ -220,7 +224,7 @@ test('desktop lyric offset follows native events and ignores offset storage even
 
 test('Android uses the local preview offset without native IPC', async () => {
   const settings = load({}, { tauri: true, android: true })
-  await settings.nativeLyricsOffsetReady
+  await flush()
   assert.equal(settings.calls.length, 0)
   settings.useLyricsSettings().setLyricsOffsetMs(125)
   assert.equal(settings.useLyricsSettings().lyricsOffsetMs, 125)

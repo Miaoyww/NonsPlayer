@@ -70,7 +70,6 @@ function lyricControl({ failure, desktop = true, android = false, offsetMs = 0 }
     '@/components/music/action-button': {},
     '@/components/music/cover': {},
     '@/features/lyrics/album-background': {},
-    '@/features/playback/controls/now-playing-controls': {},
     '@/features/playback/now-playing/now-playing-menu': {}
   }
   const source = readFileSync(

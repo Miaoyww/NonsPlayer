@@ -28,8 +28,3 @@ export async function requestAppExit(): Promise<string | undefined> {
   }
   return undefined
 }
-
-/** Test seam: forget any armed confirmation. */
-export function resetExitConfirmation() {
-  armedAt = 0
-}
