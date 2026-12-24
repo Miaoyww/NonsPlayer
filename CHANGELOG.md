@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-24
+
+![NonsPlayer v1.14.0 媒体库与移动端体验更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.14.0/docs/release-assets/header.png)
+
+NonsPlayer 1.14.0 媒体库与移动端体验更新。本次 Release 提供 **Windows x64、Linux x64、Android ARM64** 构建附件：Windows 提供 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，Android 提供 ARM64 APK。
+
 ### 新功能
 
 - 已登录且声明设置项的适配器会在“连接你的音乐”页面直接显示适配器设置，设置项统一使用宿主设置卡片；未声明设置项的适配器继续显示已登录提示。
