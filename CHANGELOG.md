@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 问题修复
+
+- 修复已安装的旧版适配器缺少作者或代码仓库声明时，商店无法识别其版本并升级的问题；旧包仍不会加载，但可被符合要求的新包替换。
+
 ## [1.14.0] - 2026-12-24
 
 ![NonsPlayer v1.14.0 媒体库与移动端体验更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.14.0/docs/release-assets/header.png)

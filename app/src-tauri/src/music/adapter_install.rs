@@ -746,7 +746,7 @@ pub(crate) fn parse_package(bytes: &[u8]) -> Result<Package, serde_json::Error> 
     serde_json::from_slice(bytes)
 }
 
-/// Reads inventory metadata without requiring the installed runtime contract to be supported.
+/// Reads inventory metadata without requiring the installed runtime contract or manifest attribution.
 fn read_installed_package(directory: &Path) -> AppResult<Package> {
     let package = read_package_manifest(directory)?;
     let id = source_of(&package).ok_or("适配器描述缺失")?;
@@ -776,7 +776,6 @@ fn read_package_manifest(directory: &Path) -> AppResult<Package> {
     if let Some(settings) = &package.settings {
         settings.validate().map_err(|_| "适配器设置声明无效")?;
     }
-    validate_adapter_metadata(&package.authors, package.repository.as_deref())?;
     if !super::adapter::LoginMethod::validate_all(&package.connection_methods) {
         return Err("适配器连接方式无效".into());
     }
@@ -803,6 +802,7 @@ fn read_package_manifest(directory: &Path) -> AppResult<Package> {
 
 fn read_package(directory: &Path) -> AppResult<PackageWithPath> {
     let package = read_package_manifest(directory)?;
+    validate_adapter_metadata(&package.authors, package.repository.as_deref())?;
     let contract_version = package
         .descriptor
         .as_ref()
@@ -1429,8 +1429,6 @@ mod tests {
         fs::create_dir(&old).unwrap();
         let mut manifest = serde_json::json!({
             "version": "1.0.0",
-            "authors": [{ "name": "Fixture" }],
-            "repository": "https://example.com/fixture",
             "descriptor": {
                 "source": "fixture-radio", "displayName": "外部测试来源",
                 "description": "验证通用音源能力的测试平台",
@@ -1445,7 +1443,10 @@ mod tests {
         )
         .unwrap();
         fs::write(old.join("adapter.component.wasm"), b"obsolete component").unwrap();
-        assert!(read_package(&old).is_err());
+        assert!(read_package(&old)
+            .err()
+            .unwrap()
+            .contains("适配器必须声明作者"));
         installer.startup().await;
         assert_eq!(
             installer.installed_versions().unwrap(),
@@ -1458,6 +1459,8 @@ mod tests {
         fs::create_dir(&new).unwrap();
         manifest["version"] = "1.1.0".into();
         manifest["descriptor"]["contractVersion"] = 2.into();
+        manifest["authors"] = serde_json::json!([{ "name": "Fixture" }]);
+        manifest["repository"] = "https://example.com/fixture".into();
         fs::write(
             new.join("manifest.json"),
             serde_json::to_vec(&manifest).unwrap(),
