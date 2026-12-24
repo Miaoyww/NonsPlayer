@@ -26,13 +26,14 @@ import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import { nativeCall, type Track } from '@/lib/player'
 import { ActionButton } from './action-button'
 import { Cover } from './cover'
+import { MobileSheetMenuItem } from './mobile-sheet-menu-item'
 import { TrackArtists } from './music-links'
 import { songCopyName, useSongActions } from './song-actions'
 import { TrackSourceLabel } from './track-identity'
 import { TrackTitle, trackDisplayTitle } from './track-title'
 
 function SheetAction(props: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button type="button" role="menuitem" {...props} />
+  return <MobileSheetMenuItem {...props} />
 }
 
 interface ArtistChoice {

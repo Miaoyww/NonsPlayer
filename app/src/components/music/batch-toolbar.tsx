@@ -20,6 +20,7 @@ import { isAndroid } from '@/lib/platform'
 import { useDownloads } from '@/features/downloads/download-provider'
 import { useMobileBatchOwner } from '@/features/mobile/mobile-batch-state'
 import { ActionButton } from './action-button'
+import { MobileSheetMenuItem } from './mobile-sheet-menu-item'
 import { useSongActions } from './song-actions'
 
 export function useTrackBatch(tracks: Track[]) {
@@ -183,10 +184,10 @@ function BatchSheetAction({
   onClick: () => void
 }) {
   return (
-    <button type="button" className={className} disabled={disabled} onClick={onClick}>
+    <MobileSheetMenuItem className={className} disabled={disabled} onClick={onClick}>
       {icon}
       {label}
-    </button>
+    </MobileSheetMenuItem>
   )
 }
 

@@ -4,6 +4,7 @@ import { Ellipsis } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
+import { MobileSheetMenuItem } from '@/components/music/mobile-sheet-menu-item'
 import { useAccount } from '@/features/account/account'
 import { aggregateCollection, useAggregateLibrary } from '@/features/aggregate/aggregate-library'
 import { derivePlaylist } from '@/features/aggregate/playlist-targets'
@@ -69,9 +70,7 @@ export function PlaylistActionMenu({
               {items.map((entry) => (
                 <Fragment key={entry.id}>
                   {entry.separatorBefore && <div role="separator" />}
-                  <button
-                    type="button"
-                    role="menuitem"
+                  <MobileSheetMenuItem
                     className={entry.destructive ? 'song-menu-remove' : undefined}
                     disabled={entry.disabled}
                     onClick={() => {
@@ -81,7 +80,7 @@ export function PlaylistActionMenu({
                   >
                     <CollectionMenuIcon icon={entry.icon} />
                     {entry.label}
-                  </button>
+                  </MobileSheetMenuItem>
                 </Fragment>
               ))}
             </div>
