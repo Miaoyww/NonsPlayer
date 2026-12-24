@@ -29,6 +29,7 @@ app/src-tauri/bundled-adapters/*
 plugins/*/backend/target/
 plugins/*/backend/src/bindings.rs
 *.local
+app/src-tauri/gen/android/gradle/gradle-daemon-jvm.properties
 
 # Editor directories and files
 .vscode/*
