@@ -85,6 +85,26 @@ export function WelcomePage({ onComplete }: { onComplete: () => void }) {
     if (currentIndex > 0) setStep(steps[currentIndex - 1].id)
   }
 
+  if (intro)
+    return (
+      <main className="welcome-page welcome-intro-page" aria-label="欢迎页">
+        <div className="welcome-shell">
+          <section className="welcome-step-panel" aria-labelledby="welcome-step-title">
+            <div className="welcome-step-content is-intro">
+              <div className="welcome-intro">
+                <img className="welcome-intro-icon" src={appIcon} alt="" aria-hidden="true" />
+                <h2 id="welcome-step-title">{current.title}</h2>
+                <p>{current.description}</p>
+                <Button className="gap-2 rounded-full px-6" onClick={next}>
+                  开始设置
+                </Button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    )
+
   return (
     <main className="welcome-page" aria-label="欢迎页">
       <div className="welcome-shell">
@@ -103,39 +123,28 @@ export function WelcomePage({ onComplete }: { onComplete: () => void }) {
         />
 
         <section className="welcome-step-panel" aria-labelledby="welcome-step-title">
-          {intro ? null : (
-            <div className="welcome-panel-heading">
-              <div>
-                <p className="welcome-section-kicker">
-                  {current.kicker
-                    ? `STEP ${String(currentIndex + 1).padStart(2, '0')} / ${current.kicker}`
-                    : null}
-                </p>
-                <h2 id="welcome-step-title">{current.title}</h2>
-                <p>{current.description}</p>
-              </div>
+          <div className="welcome-panel-heading">
+            <div>
+              <p className="welcome-section-kicker">
+                {current.kicker
+                  ? `STEP ${String(currentIndex + 1).padStart(2, '0')} / ${current.kicker}`
+                  : null}
+              </p>
+              <h2 id="welcome-step-title">{current.title}</h2>
+              <p>{current.description}</p>
             </div>
-          )}
+          </div>
 
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={step}
-              className={`welcome-step-content ${intro ? 'is-intro' : ''} ${step === 'privacy' ? 'is-privacy' : ''}`}
+              className={`welcome-step-content ${step === 'privacy' ? 'is-privacy' : ''}`}
               initial={{ opacity: 0, x: 12 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -12 }}
               transition={{ duration: 0.2, ease: 'easeOut' }}
             >
-              {intro ? (
-                <div className="welcome-intro">
-                  <img className="welcome-intro-icon" src={appIcon} alt="" aria-hidden="true" />
-                  <h2 id="welcome-step-title">{current.title}</h2>
-                  <p>{current.description}</p>
-                  <Button className="gap-2 rounded-full px-6" onClick={next}>
-                    开始设置
-                  </Button>
-                </div>
-              ) : step === 'privacy' ? (
+              {step === 'privacy' ? (
                 <PrivacyPolicyStep
                   accepted={privacyAccepted}
                   onAcceptedChange={setPrivacyAccepted}
@@ -163,25 +172,23 @@ export function WelcomePage({ onComplete }: { onComplete: () => void }) {
           </AnimatePresence>
         </section>
 
-        {intro ? null : (
-          <footer className="welcome-footer">
-            <Button variant="ghost" disabled={storeBusy || !privacyAccepted} onClick={complete}>
-              跳过引导
+        <footer className="welcome-footer">
+          <Button variant="ghost" disabled={storeBusy || !privacyAccepted} onClick={complete}>
+            跳过引导
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" disabled={storeBusy} onClick={previous}>
+              上一步
             </Button>
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" disabled={storeBusy} onClick={previous}>
-                上一步
-              </Button>
-              <Button
-                className="gap-2 rounded-full px-5"
-                disabled={storeBusy || forwardLocked}
-                onClick={next}
-              >
-                {currentIndex === steps.length - 1 ? '完成设置' : '下一步'}
-              </Button>
-            </div>
-          </footer>
-        )}
+            <Button
+              className="gap-2 rounded-full px-5"
+              disabled={storeBusy || forwardLocked}
+              onClick={next}
+            >
+              {currentIndex === steps.length - 1 ? '完成设置' : '下一步'}
+            </Button>
+          </div>
+        </footer>
       </div>
     </main>
   )

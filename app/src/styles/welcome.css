@@ -19,6 +19,10 @@
     var(--background);
 }
 
+.welcome-page.welcome-intro-page {
+  padding-bottom: clamp(56px, 8vh, 72px);
+}
+
 .welcome-app-shell {
   background: transparent;
 }
