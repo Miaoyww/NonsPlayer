@@ -19,9 +19,15 @@ const desktopLyricsTranslationStorageKey = 'nons-desktop-lyrics-translation'
 const desktopLyricsPronunciationStorageKey = 'nons-desktop-lyrics-pronunciation'
 const desktopLyricsSungColorStorageKey = 'nons-desktop-lyrics-sung-color'
 export const defaultBackgroundSpeed = 0.5
-export const backgroundRendererValues = ['mesh-gradient', 'pixi', 'isolation', 'titanium'] as const
+export const backgroundRendererValues = [
+  'mesh-gradient',
+  'pixi',
+  'isolation',
+  'titanium',
+  'blur'
+] as const
 export type BackgroundRendererKind = (typeof backgroundRendererValues)[number]
-export const defaultBackgroundRenderer: BackgroundRendererKind = 'mesh-gradient'
+export const defaultBackgroundRenderer: BackgroundRendererKind = 'pixi'
 export const defaultStaticBackground = false
 export const defaultLyricsOffsetMs = -200
 export const minLyricsFontScale = 0.7

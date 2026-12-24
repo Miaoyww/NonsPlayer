@@ -389,3 +389,17 @@ test('static mode setting controls background motion regardless of playback', as
   assert.equal(renderer.staticMode, false)
   assert.equal(renderer.flowSpeed, 1)
 })
+
+test('switching to the blur renderer disposes the fluid renderer and keeps the blurred cover', async (t) => {
+  const h = await harness(t)
+  await h.finish(() => h.requests[0].resolve(data))
+  await h.event(h.image, 'load')
+  const fluid = h.renderers[0]
+  await h.finish(() => fluid.loading.resolve())
+  const preview = () => document.querySelector('.album-background-preview')
+  assert.equal(preview()?.getAttribute('data-hidden'), 'true')
+  await h.setRenderer('blur')
+  assert.equal(fluid.disposed, true)
+  assert.equal(h.renderers.length, 1)
+  assert.notEqual(preview()?.getAttribute('data-hidden'), 'true')
+})

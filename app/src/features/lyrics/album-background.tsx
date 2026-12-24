@@ -103,7 +103,7 @@ export function AlbumBackground({
     )
   }, [])
   useEffect(() => {
-    if (!available || !hasTarget || renderer.current) return
+    if (backgroundRenderer === 'blur' || !available || !hasTarget || renderer.current) return
     let disposed = false
     let background: BackgroundRender<BaseRenderer> | undefined
     importing.current = true
@@ -168,7 +168,8 @@ export function AlbumBackground({
       return reduced ? [layer] : [...previous.slice(-1), layer]
     })
     if (renderer.current) syncAlbum()
-    else if (!importing.current && availableRef.current) setRendererAttempt((value) => value + 1)
+    else if (!importing.current && availableRef.current && backgroundRenderer !== 'blur')
+      setRendererAttempt((value) => value + 1)
   }
   useEffect(() => {
     const background = renderer.current
@@ -206,7 +207,10 @@ export function AlbumBackground({
         />
       )}
       {layers.length > 0 && (
-        <div className="album-background-preview" data-hidden={ready ? 'true' : undefined}>
+        <div
+          className="album-background-preview"
+          data-hidden={ready && backgroundRenderer !== 'blur' ? 'true' : undefined}
+        >
           {layers.map((layer, index) => (
             <img
               key={layer.id}

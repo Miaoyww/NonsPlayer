@@ -128,7 +128,7 @@ const groups: SearchGroup[] = [
       [
         'lyrics-background-renderer',
         '渲染器',
-        'AMLL 背景 网格渐变 网格 Pixi Isolation Titanium 流沙'
+        'AMLL 背景 网格渐变 网格 Pixi Isolation Titanium 流沙 模糊封面 blur'
       ],
       ['lyrics-background-static', '静态模式', '静止 不动 停止流动 背景'],
       ['lyrics-background-speed', '背景流速', '流动 动态 静止 速度'],

@@ -35,7 +35,8 @@ const backgroundRendererLabels: Record<BackgroundRendererKind, string> = {
   'mesh-gradient': '网格渐变',
   pixi: 'Pixi',
   isolation: 'Isolation',
-  titanium: 'Titanium'
+  titanium: 'Titanium',
+  blur: '模糊封面'
 }
 
 export function LyricsPage() {

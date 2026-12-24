@@ -327,10 +327,10 @@ test('lyric autoBlur defaults to true on desktop, false on Android, and respects
   )
 })
 
-test('background renderer defaults to mesh gradient, persists and restores saved values', () => {
+test('background renderer defaults to pixi, persists and restores saved values', () => {
   const settings = load()
-  assert.equal(settings.defaultBackgroundRenderer, 'mesh-gradient')
-  assert.equal(settings.useLyricsSettings().backgroundRenderer, 'mesh-gradient')
+  assert.equal(settings.defaultBackgroundRenderer, 'pixi')
+  assert.equal(settings.useLyricsSettings().backgroundRenderer, 'pixi')
   settings.useLyricsSettings().setBackgroundRenderer('titanium')
   assert.equal(settings.values.get('nons-lyrics-background-renderer'), 'titanium')
   assert.equal(settings.useLyricsSettings().backgroundRenderer, 'titanium')
@@ -341,17 +341,21 @@ test('background renderer defaults to mesh gradient, persists and restores saved
     'isolation'
   )
   assert.equal(
+    load({ 'nons-lyrics-background-renderer': 'blur' }).useLyricsSettings().backgroundRenderer,
+    'blur'
+  )
+  assert.equal(
     load({ 'nons-lyrics-background-renderer': 'unknown' }).useLyricsSettings().backgroundRenderer,
-    'mesh-gradient'
+    'pixi'
   )
 })
 
 test('background renderer follows another window changing the setting', () => {
   const settings = load()
-  assert.equal(settings.useLyricsSettings().backgroundRenderer, 'mesh-gradient')
-  settings.values.set('nons-lyrics-background-renderer', 'pixi')
-  settings.dispatchWindow('storage', { key: 'nons-lyrics-background-renderer' })
   assert.equal(settings.useLyricsSettings().backgroundRenderer, 'pixi')
+  settings.values.set('nons-lyrics-background-renderer', 'isolation')
+  settings.dispatchWindow('storage', { key: 'nons-lyrics-background-renderer' })
+  assert.equal(settings.useLyricsSettings().backgroundRenderer, 'isolation')
 })
 
 test('static background mode defaults to off and persists choices', () => {
