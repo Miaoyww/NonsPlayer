@@ -9,6 +9,7 @@ import { Play } from 'lucide-react'
 import { Cover } from '@/components/music/cover'
 import { LibraryCoverCard } from '@/components/music/library-cover-card'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
+import { isAndroid } from '@/lib/platform'
 
 export function formatPlayCount(value: number) {
   if (value >= 100_000_000) return `${+(value / 100_000_000).toFixed(1)}亿`
@@ -63,7 +64,7 @@ export function PlaylistCard({
             ) : undefined
           }
           menu={
-            !item.localId && item.playlistType !== 'aggregate' ? (
+            isAndroid() && !item.localId && item.playlistType !== 'aggregate' ? (
               <PlaylistMenu collection={item} busy={busy} compact />
             ) : undefined
           }
