@@ -13,7 +13,6 @@ import {
   Heart,
   ListPlus,
   ListChecks,
-  Play,
   Search,
   ArrowUpDown,
   ArrowUp,
@@ -32,7 +31,7 @@ import {
 import { TrackSearchContext } from '@/components/music/track-search-context'
 import { errorText, formatTime, type Track } from '@/lib/player'
 import { ActionButton } from '@/components/music/action-button'
-import { Cover } from '@/components/music/cover'
+import { TrackCoverButton } from '@/components/music/track-cover-button'
 import { PlayingIndicator } from '@/components/music/playing-indicator'
 import { useAccount } from '@/features/account/account'
 import { useTrackColumnSizing } from './track-column-sizing'
@@ -328,24 +327,14 @@ const TrackRow = memo(function TrackRow({
           track={track}
           mode={cardMode}
           cover={
-            <button
-              type="button"
-              className="track-cover"
+            <TrackCoverButton
+              track={track}
               disabled={busy}
-              aria-label={`播放 ${track.title}`}
               onClick={handlePlay}
-            >
-              <Cover
-                size="small"
-                cover={track.cover}
-                width={coverSize}
-                height={coverSize}
-                className="track-identity-cover"
-              />
-              <span className="track-cover-play">
-                <Play aria-hidden="true" />
-              </span>
-            </button>
+              className="track-cover"
+              playClassName="track-cover-play"
+              coverSize={coverSize}
+            />
           }
         />
       </td>

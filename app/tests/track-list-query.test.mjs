@@ -158,6 +158,20 @@ async function harness(run, android = false, rangeStart = 0, rangeSize = Infinit
     '@/components/music/track-identity': {
       TrackIdentity: ({ track, cover }) => React.createElement('div', {}, cover, track.title)
     },
+    '@/components/music/track-cover-button': {
+      TrackCoverButton: ({ track, disabled, onClick, className, playClassName }) =>
+        React.createElement(
+          'button',
+          {
+            type: 'button',
+            className,
+            disabled,
+            'aria-label': `播放 ${track.title}`,
+            onClick
+          },
+          React.createElement('span', { className: playClassName })
+        )
+    },
     '@/components/music/song-actions': {
       useSongActions: () => ({
         run: (operation, notice) => {

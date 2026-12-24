@@ -1,11 +1,11 @@
 import { Popover } from '@base-ui/react/popover'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowRight, ListMusic, Play } from 'lucide-react'
+import { ArrowRight, ListMusic } from 'lucide-react'
 import { memo, useLayoutEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { formatTime, nativeCall, usePlayer, type Track } from '@/lib/player'
 import { ActionButton } from '@/components/music/action-button'
-import { Cover } from '@/components/music/cover'
+import { TrackCoverButton } from '@/components/music/track-cover-button'
 import { PlayingIndicator } from '@/components/music/playing-indicator'
 import { SongContextMenu } from '@/components/music/song-actions'
 import { QueueControls } from '@/features/queue/queue-controls'
@@ -60,18 +60,13 @@ export const QueueTrackCard = memo(function QueueTrackCard({
           mode={density}
           showSource
           cover={
-            <button
-              type="button"
+            <TrackCoverButton
+              track={track}
               disabled={!isTauri()}
-              aria-label={`播放 ${track.title}`}
               onClick={onPlay}
               className="queue-track-cover"
-            >
-              <Cover size="small" cover={track.cover} className="track-identity-cover" />
-              <span className="queue-track-cover-play">
-                <Play aria-hidden="true" />
-              </span>
-            </button>
+              playClassName="queue-track-cover-play"
+            />
           }
         />
       </div>
