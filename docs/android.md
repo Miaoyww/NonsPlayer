@@ -13,7 +13,7 @@ rustup target add aarch64-linux-android
 
 引导脚本下载并校验 Google Android Command-line Tools，并使用 sdkmanager 安装 SDK 与 NDK。Android SDK/NDK 安装前由 `sdkmanager` 交互展示许可。工具保存在忽略目录 `.local/android`，不进入 Git。
 
-Android 不随发布 CI 构建或分发；本地仍可在同一工程中构建 Android ARM64 APK。`bootstrap-android.py --accept-licenses` 仅用于本地非交互接受 SDK 许可。Release APK 使用固定的 upload keystore，调试 APK 仍使用本机 Android debug keystore。
+Release CI 在同一个发布 workflow 中构建 Android ARM64 APK，并作为 GitHub Release 附件发布；Windows 与 Linux 构建不依赖 Android。CI 使用 `bootstrap-android.py --accept-licenses` 非交互接受 SDK 许可，本地默认仍保留交互确认。Release APK 使用固定的 upload keystore，调试 APK 仍使用本机 Android debug keystore。
 
 Android 工程已提交在 `app/src-tauri/gen/android`；不要重新执行 `android init` 覆盖其中的原生源码路径与媒体服务配置。Android 原生能力源码在 `app/src-tauri/android/kotlin`。
 
@@ -37,7 +37,7 @@ Android 启动器使用项目 Nons 图标，支持传统与自适应图标。调
 pnpm --dir app build:android:release
 ```
 
-本地 Release 构建读取 `.local/android/android-signing.env` 或手动提供的 `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEYSTORE_PATH`；CI 不再注入 Android 签名密钥。Release APK 输出为 `.local/android/Nons-<版本>-android-arm64-release.apk`，调试 APK 的输出和安装方式保持不变。
+本地 Release 构建读取 `.local/android/android-signing.env` 或手动提供的 `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEYSTORE_PATH`；CI 使用 `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 和 `ANDROID_KEY_BASE64` Secrets，在 runner 临时目录还原 keystore 后执行同一入口。Release APK 输出为 `.local/android/Nons-<版本>-android-arm64-release.apk`，调试 APK 的输出和安装方式保持不变。
 
 调试 APK 使用本机 Android debug keystore，Release APK 使用 upload keystore，两者签名不同。调试版与 Release 版不能直接互相覆盖安装；切换前需卸载旧版本，卸载会清除应用数据。
 
@@ -81,7 +81,7 @@ pnpm --dir app build:android --vite
 - 后台和息屏播放需要真机验收；音频焦点与耳机拔出已接入，长时间锁屏、厂商省电策略和电话打断仍需进一步验收。MediaSession 的实际系统界面、耳机按钮及设备兼容性需要独立真机验收。
 - 系统歌词接入尚未完成验收：已复用 AMLL 解析并向媒体元数据发布当前行、翻译和音译，补充 vivo 歌词能力标记；修复仅改变 `extras` 不触发 Media3 元数据更新的问题，并在行间间隔保留当前行。2026-10-14 真机反馈中，封面已正常显示，但 vivo 系统卡片仍提示未提供歌词；不能视为已支持 vivo 卡片歌词。调试构建可通过 `android_media_status` 检查原生歌词行数、当前行和平台元数据长度，不输出歌词正文或账号信息。
 - Android 本地音乐通过 `tauri-plugin-android-fs` 接入 SAF 系统目录选择器和持久授权，递归扫描所选目录；启动、回到前台和手动重新扫描时更新，不依赖文件提供器的变化通知。目录授权失效或读取失败时保留已有索引并显示错误；移除目录撤销本地音乐的访问并清理来源关系，原文件保留。MediaStore 自动发现尚未接入。
-- Android Release 构建生成固定 upload keystore 签名 APK，但当前不随 CI 分发；Google Play 上架、Play App Signing、AAB 发布和真机性能结论仍需单独验收。最低版本、登录、切歌、歌词、弱网和安装升级均需真机验收。
+- Android Release CI 生成固定 upload keystore 签名 APK 并随 GitHub Release 分发；Google Play 上架、Play App Signing、AAB 发布和真机性能结论仍需单独验收。最低版本、登录、切歌、歌词、弱网和安装升级均需真机验收。
 
 ## 真机回归
 
