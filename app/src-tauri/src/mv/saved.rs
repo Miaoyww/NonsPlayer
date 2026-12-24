@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 use tauri::{Emitter, State};
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_opener::OpenerExt;
 use tokio::io::AsyncWriteExt;
 
@@ -87,6 +88,7 @@ impl SavedMvs {
         self.settings()
     }
 
+    #[cfg(not(target_os = "android"))]
     pub fn open_directory(&self, app: &tauri::AppHandle) -> AppResult<()> {
         app.opener()
             .open_path(self.directory.to_string_lossy(), None::<&str>)
@@ -481,6 +483,12 @@ pub fn set_mv_save_enabled(
 
 #[tauri::command]
 pub fn open_mv_directory(app: tauri::AppHandle, backend: State<'_, Backend>) -> AppResult<()> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, backend);
+        return Err("Android 不支持直接打开 MV 保存目录".into());
+    }
+    #[cfg(not(target_os = "android"))]
     backend.saved_mvs.open_directory(&app)
 }
 

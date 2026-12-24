@@ -291,15 +291,17 @@ export function DownloadPage() {
             <code className="min-w-0 break-all rounded-lg bg-muted px-3 py-2 text-xs">
               {mvSettings?.directory ?? '正在读取…'}
             </code>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy || !isTauri()}
-              onClick={() => void openMvDirectory()}
-            >
-              <FolderOpen aria-hidden="true" />
-              打开目录
-            </Button>
+            {!isAndroid() && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || !isTauri()}
+                onClick={() => void openMvDirectory()}
+              >
+                <FolderOpen aria-hidden="true" />
+                打开目录
+              </Button>
+            )}
           </div>
         </SettingsCard>
       </section>

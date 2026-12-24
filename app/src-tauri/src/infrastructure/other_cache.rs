@@ -3,6 +3,7 @@ use crate::model::AppResult;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::State;
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default, Serialize)]
@@ -38,15 +39,23 @@ fn logs_directory(app: &tauri::AppHandle) -> AppResult<PathBuf> {
 
 #[tauri::command]
 pub(crate) async fn open_logs_folder(app: tauri::AppHandle) -> AppResult<()> {
-    let directory = logs_directory(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-        app.opener()
-            .open_path(directory.to_string_lossy(), None::<&str>)
-            .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        return Err("Android 不支持直接打开日志目录".into());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let directory = logs_directory(&app)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+            app.opener()
+                .open_path(directory.to_string_lossy(), None::<&str>)
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
 }
 
 #[tauri::command]
