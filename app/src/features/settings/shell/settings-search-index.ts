@@ -245,6 +245,13 @@ const desktopOnly = new Set([
   'open-api-docs',
   'open-api-port',
   'open-api-lan',
+  'lyrics-desktop',
+  'lyrics-desktop-font-size',
+  'lyrics-desktop-font-weight',
+  'lyrics-desktop-double-line',
+  'lyrics-desktop-translation',
+  'lyrics-desktop-pronunciation',
+  'lyrics-desktop-sung-color',
   // A finger has no double click; the mobile list plays the row on a single tap.
   'track-double-click-action',
   'track-double-click-scope'

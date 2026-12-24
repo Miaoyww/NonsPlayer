@@ -239,116 +239,118 @@ export function LyricsPage() {
           <Switch aria-label="歌词自动模糊" checked={autoBlur} onCheckedChange={setAutoBlur} />
         </SettingsCard>
       </section>
-      <section aria-labelledby="lyrics-desktop-heading" className="flex flex-col gap-8">
-        <div>
-          <h3 id="lyrics-desktop-heading" className="text-base font-semibold">
-            桌面歌词
-          </h3>
-          <p className="mt-2 text-sm text-muted-foreground">
-            在独立置顶窗口中显示歌词，可在原文下方显示翻译与注音；锁定后鼠标可穿透，悬停歌词窗口可解锁。
-          </p>
-        </div>
-        <SettingsCard
-          searchId="lyrics-desktop"
-          title="启用桌面歌词"
-          description="关闭后桌面上不再显示歌词。"
-        >
-          <DesktopLyricsSwitch />
-        </SettingsCard>
-        <SettingsCard
-          searchId="lyrics-desktop-font-size"
-          title="字体大小"
-          description="按比例调整桌面歌词字号。"
-        >
-          <SliderControl
-            label="桌面歌词字体大小"
-            min={minLyricsFontScale}
-            max={maxLyricsFontScale}
-            step={0.05}
-            unit="%"
-            value={desktopLyricsFontScale}
-            defaultValue={defaultLyricsFontScale}
-            showReset
-            formatValue={(value) => String(Math.round(value * 100))}
-            parseValue={(text) => Number(text) / 100}
-            onValueChange={setDesktopLyricsFontScale}
-          />
-        </SettingsCard>
-        <SettingsCard
-          searchId="lyrics-desktop-font-weight"
-          title="字重"
-          description="用于歌词、翻译与注音。"
-        >
-          <SliderControl
-            label="桌面歌词字重"
-            min={minLyricsFontWeight}
-            max={maxLyricsFontWeight}
-            step={100}
-            value={desktopLyricsFontWeight}
-            defaultValue={defaultLyricsFontWeight}
-            showReset
-            onValueChange={setDesktopLyricsFontWeight}
-          />
-        </SettingsCard>
-        <SettingsCard
-          searchId="lyrics-desktop-double-line"
-          title="双行显示"
-          description="在原文下方显示翻译与注音；关闭后仅显示原文。"
-        >
-          <Switch
-            aria-label="桌面歌词双行显示"
-            checked={showDesktopLyricsDoubleLine}
-            onCheckedChange={setShowDesktopLyricsDoubleLine}
-          />
-        </SettingsCard>
-        <SettingsCard
-          searchId="lyrics-desktop-translation"
-          title="显示翻译"
-          description="在双行显示的第二行中显示翻译。"
-        >
-          <Switch
-            aria-label="显示桌面歌词翻译"
-            checked={showDesktopLyricsTranslation}
-            onCheckedChange={setShowDesktopLyricsTranslation}
-          />
-        </SettingsCard>
-        <SettingsCard
-          searchId="lyrics-desktop-pronunciation"
-          title="显示注音"
-          description="在双行显示的第二行中显示注音或音译。"
-        >
-          <Switch
-            aria-label="显示桌面歌词注音"
-            checked={showDesktopLyricsPronunciation}
-            onCheckedChange={setShowDesktopLyricsPronunciation}
-          />
-        </SettingsCard>
-        <SettingsCard
-          searchId="lyrics-desktop-sung-color"
-          title="已唱部分颜色"
-          description="已唱歌词的逐字高亮颜色。"
-        >
-          <div className="flex items-center gap-3">
-            <Input
-              type="color"
-              aria-label="已唱部分颜色"
-              className="h-9 w-12 cursor-pointer p-1"
-              value={desktopLyricsSungColor}
-              onChange={(event) => setDesktopLyricsSungColor(event.currentTarget.value)}
-            />
-            <output className="w-20 text-sm uppercase tabular-nums" aria-label="当前已唱部分颜色">
-              {desktopLyricsSungColor}
-            </output>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setDesktopLyricsSungColor(defaultDesktopLyricsSungColor)}
-            >
-              恢复默认
-            </Button>
+      {!android && (
+        <section aria-labelledby="lyrics-desktop-heading" className="flex flex-col gap-8">
+          <div>
+            <h3 id="lyrics-desktop-heading" className="text-base font-semibold">
+              桌面歌词
+            </h3>
+            <p className="mt-2 text-sm text-muted-foreground">
+              在独立置顶窗口中显示歌词，可在原文下方显示翻译与注音；锁定后鼠标可穿透，悬停歌词窗口可解锁。
+            </p>
           </div>
-        </SettingsCard>
-      </section>
+          <SettingsCard
+            searchId="lyrics-desktop"
+            title="启用桌面歌词"
+            description="关闭后桌面上不再显示歌词。"
+          >
+            <DesktopLyricsSwitch />
+          </SettingsCard>
+          <SettingsCard
+            searchId="lyrics-desktop-font-size"
+            title="字体大小"
+            description="按比例调整桌面歌词字号。"
+          >
+            <SliderControl
+              label="桌面歌词字体大小"
+              min={minLyricsFontScale}
+              max={maxLyricsFontScale}
+              step={0.05}
+              unit="%"
+              value={desktopLyricsFontScale}
+              defaultValue={defaultLyricsFontScale}
+              showReset
+              formatValue={(value) => String(Math.round(value * 100))}
+              parseValue={(text) => Number(text) / 100}
+              onValueChange={setDesktopLyricsFontScale}
+            />
+          </SettingsCard>
+          <SettingsCard
+            searchId="lyrics-desktop-font-weight"
+            title="字重"
+            description="用于歌词、翻译与注音。"
+          >
+            <SliderControl
+              label="桌面歌词字重"
+              min={minLyricsFontWeight}
+              max={maxLyricsFontWeight}
+              step={100}
+              value={desktopLyricsFontWeight}
+              defaultValue={defaultLyricsFontWeight}
+              showReset
+              onValueChange={setDesktopLyricsFontWeight}
+            />
+          </SettingsCard>
+          <SettingsCard
+            searchId="lyrics-desktop-double-line"
+            title="双行显示"
+            description="在原文下方显示翻译与注音；关闭后仅显示原文。"
+          >
+            <Switch
+              aria-label="桌面歌词双行显示"
+              checked={showDesktopLyricsDoubleLine}
+              onCheckedChange={setShowDesktopLyricsDoubleLine}
+            />
+          </SettingsCard>
+          <SettingsCard
+            searchId="lyrics-desktop-translation"
+            title="显示翻译"
+            description="在双行显示的第二行中显示翻译。"
+          >
+            <Switch
+              aria-label="显示桌面歌词翻译"
+              checked={showDesktopLyricsTranslation}
+              onCheckedChange={setShowDesktopLyricsTranslation}
+            />
+          </SettingsCard>
+          <SettingsCard
+            searchId="lyrics-desktop-pronunciation"
+            title="显示注音"
+            description="在双行显示的第二行中显示注音或音译。"
+          >
+            <Switch
+              aria-label="显示桌面歌词注音"
+              checked={showDesktopLyricsPronunciation}
+              onCheckedChange={setShowDesktopLyricsPronunciation}
+            />
+          </SettingsCard>
+          <SettingsCard
+            searchId="lyrics-desktop-sung-color"
+            title="已唱部分颜色"
+            description="已唱歌词的逐字高亮颜色。"
+          >
+            <div className="flex items-center gap-3">
+              <Input
+                type="color"
+                aria-label="已唱部分颜色"
+                className="h-9 w-12 cursor-pointer p-1"
+                value={desktopLyricsSungColor}
+                onChange={(event) => setDesktopLyricsSungColor(event.currentTarget.value)}
+              />
+              <output className="w-20 text-sm uppercase tabular-nums" aria-label="当前已唱部分颜色">
+                {desktopLyricsSungColor}
+              </output>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setDesktopLyricsSungColor(defaultDesktopLyricsSungColor)}
+              >
+                恢复默认
+              </Button>
+            </div>
+          </SettingsCard>
+        </section>
+      )}
       <section aria-labelledby="lyrics-sources-heading" className="flex flex-col gap-8">
         <div>
           <h3 id="lyrics-sources-heading" className="text-base font-semibold">
