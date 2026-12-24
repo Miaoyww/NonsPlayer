@@ -79,6 +79,7 @@ test('generated configuration autosaves on commit, retains failed drafts and ret
         Input: ({ onChange, ...props }) =>
           React.createElement('input', { ...props, onInput: onChange })
       },
+      '@/components/ui/textarea': { Textarea: 'textarea' },
       '@/components/ui/slider': {
         Slider: (props) => {
           slider = props

@@ -433,6 +433,15 @@ test('React store renders bounded searchable list, index source, details and exp
     '@/components/ui/button': {
       Button: ({ variant, size, ...props }) => React.createElement('button', props)
     },
+    '@/components/ui/checkbox': {
+      Checkbox: ({ checked, onCheckedChange, ...props }) =>
+        React.createElement('input', {
+          ...props,
+          type: 'checkbox',
+          checked,
+          onChange: (event) => onCheckedChange(event.target.checked)
+        })
+    },
     '@/components/ui/input': {
       Input: ({ onChange, ...props }) =>
         React.createElement('input', { ...props, onInput: onChange })

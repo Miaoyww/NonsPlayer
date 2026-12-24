@@ -255,16 +255,6 @@
   gap: 8px;
   margin-bottom: 14px;
 }
-.mv-panel-search input {
-  min-width: 0;
-  flex: 1;
-  padding: 9px 12px;
-  border: 1px solid rgb(255 255 255 / 14%);
-  border-radius: 12px;
-  background: rgb(255 255 255 / 7%);
-  color: var(--foreground);
-  font-size: 13px;
-}
 .mv-panel-results {
   display: flex;
   flex-direction: column;

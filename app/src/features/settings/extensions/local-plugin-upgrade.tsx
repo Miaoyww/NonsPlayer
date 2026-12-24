@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { ErrorNotice } from '@/components/error-notice'
 import {
   Dialog,
@@ -59,13 +60,12 @@ export function LocalPluginUpgrade({
             前端代码与播放器共享界面环境。任意网络地址、文件、账号凭据或程序执行权限可能允许访问或发送个人数据。请仅升级你信任的插件。
           </p>
           <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
+            <Checkbox
               aria-label="同意升级插件权限"
               checked={trusted}
               disabled={busy}
-              onChange={(event) => setTrusted(event.target.checked)}
-              className="mt-0.5 size-4 accent-primary"
+              onCheckedChange={(checked) => setTrusted(checked)}
+              className="mt-0.5"
             />
             我已阅读并同意新版本的权限，信任此插件。
           </label>

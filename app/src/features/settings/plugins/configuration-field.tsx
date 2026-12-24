@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Switch } from '@/components/ui/switch'
 import { Slider } from '@/components/ui/slider'
 import {
@@ -200,14 +201,14 @@ export function ConfigurationField({
     )
   } else if (editor.kind === 'textarea')
     control = (
-      <textarea
+      <Textarea
         {...aria}
         disabled={blocked}
         rows={3}
         value={String(draft ?? '')}
         onChange={(event) => edit(event.target.value)}
         onBlur={() => void commit()}
-        className="w-full resize-y rounded-lg border border-input bg-input/30 p-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="resize-y"
       />
     )
   else {

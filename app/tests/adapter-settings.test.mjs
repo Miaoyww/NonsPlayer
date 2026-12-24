@@ -127,6 +127,15 @@ test('adapter settings persist changes and guard package operations and drag lif
       Button: ({ variant, size, children, ...props }) =>
         React.createElement('button', props, children)
     },
+    '@/components/ui/checkbox': {
+      Checkbox: ({ checked, onCheckedChange, ...props }) =>
+        React.createElement('input', {
+          ...props,
+          type: 'checkbox',
+          checked,
+          onChange: (event) => onCheckedChange(event.target.checked)
+        })
+    },
     '@/components/ui/switch': {
       Switch: ({ checked, onCheckedChange, ...props }) =>
         React.createElement('button', {

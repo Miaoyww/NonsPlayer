@@ -43,6 +43,8 @@ import {
   DialogContent,
   DialogTitle
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Button as ActionButton } from '@/components/ui/button'
 import { useAccount } from '@/features/account/account'
 import { useMusicNavigation, type MusicCollection } from '@/features/workspace/music-navigation'
@@ -227,8 +229,7 @@ export function CollectionActionsProvider({
               <>
                 <label className="flex flex-col gap-2 text-sm">
                   歌单名称
-                  <input
-                    className="music-input"
+                  <Input
                     value={name}
                     maxLength={40}
                     required
@@ -238,8 +239,8 @@ export function CollectionActionsProvider({
                 </label>
                 <label className="flex flex-col gap-2 text-sm">
                   简介
-                  <textarea
-                    className="music-input min-h-28"
+                  <Textarea
+                    className="min-h-28"
                     value={description}
                     maxLength={1000}
                     disabled={busy || loading}

@@ -1,6 +1,12 @@
 import { Check, Clapperboard, FolderOpen, Search, X } from 'lucide-react'
 import { Cover } from '@/components/music/cover'
 import { Button } from '@/components/ui/button'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput
+} from '@/components/ui/input-group'
 import { Spinner } from '@/components/ui/spinner'
 import { errorText, nativeCall } from '@/lib/player'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -107,8 +113,8 @@ export function MvPanel({
         <p>搜索适配器提供的 MV，或选择本地视频作为兜底。确认后进入静音画面。</p>
       </header>
 
-      <div className="mv-panel-search">
-        <input
+      <InputGroup className="mv-panel-search">
+        <InputGroupInput
           value={query}
           aria-label="搜索 MV"
           placeholder="搜索视频"
@@ -118,17 +124,19 @@ export function MvPanel({
             if (event.key === 'Enter') void search()
           }}
         />
-        <Button
-          type="button"
-          size="icon"
-          variant="secondary"
-          aria-label="搜索 MV"
-          disabled={busy || searching || !query.trim()}
-          onClick={() => void search()}
-        >
-          {searching ? <Spinner /> : <Search aria-hidden="true" />}
-        </Button>
-      </div>
+        <InputGroupAddon align="inline-end" className="p-0">
+          <InputGroupButton
+            type="button"
+            size="icon-sm"
+            variant="secondary"
+            aria-label="搜索 MV"
+            disabled={busy || searching || !query.trim()}
+            onClick={() => void search()}
+          >
+            {searching ? <Spinner /> : <Search aria-hidden="true" />}
+          </InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
 
       <div className="mv-panel-card">
         <div className="mv-panel-selection">

@@ -3,6 +3,7 @@ import { Search } from 'lucide-react'
 import { nativeCall, usePlayer } from '@/lib/player'
 import { QueueControls } from '@/features/queue/queue-controls'
 import { TrackList } from '@/components/music/track-list'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 
 export function QueuePage({ onError }: { onError: (error: unknown) => void }) {
   const state = usePlayer('index', 'queue')
@@ -30,17 +31,19 @@ export function QueuePage({ onError }: { onError: (error: unknown) => void }) {
           <p className="mt-2 text-sm text-muted-foreground">{state.queue.length} 首歌</p>
         </div>
         <div className="queue-page-tools flex flex-wrap items-center gap-3">
-          <label className="queue-page-search flex items-center gap-2 rounded-lg border border-input px-3 py-2 focus-within:ring-2 focus-within:ring-ring">
-            <Search aria-hidden="true" className="size-4 text-muted-foreground" />
-            <input
+          <InputGroup className="queue-page-search w-auto">
+            <InputGroupAddon>
+              <Search aria-hidden="true" />
+            </InputGroupAddon>
+            <InputGroupInput
               type="search"
               aria-label="搜索当前播放列表"
               placeholder="搜索播放列表"
-              className="w-44 bg-transparent text-sm outline-none"
+              className="w-44"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-          </label>
+          </InputGroup>
           <QueueControls
             count={state.queue.length}
             canLocate={state.index !== null}

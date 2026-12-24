@@ -13,6 +13,8 @@ import {
   DialogTitle,
   DialogTrigger
 } from '@/components/ui/dialog'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
 import { Button as ActionButton } from '@/components/ui/button'
 
 export function CreatePlaylist({
@@ -82,9 +84,9 @@ export function CreatePlaylist({
         <form onSubmit={(event) => void create(event)} className="mt-4 flex flex-col gap-4">
           <label className="flex flex-col gap-2 text-sm">
             歌单名称
-            <input
+            <Input
               autoFocus
-              className="music-input w-full"
+              className="w-full"
               maxLength={40}
               value={name}
               onChange={(event) => setName(event.target.value)}
@@ -93,10 +95,9 @@ export function CreatePlaylist({
             />
           </label>
           <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={privatePlaylist}
-              onChange={(event) => setPrivatePlaylist(event.target.checked)}
+              onCheckedChange={(checked) => setPrivatePlaylist(checked)}
               disabled={busy}
             />
             设为私密歌单

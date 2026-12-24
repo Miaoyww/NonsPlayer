@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -90,12 +91,10 @@ export function CloseBehaviorDialog() {
           </DialogDescription>
         </DialogHeader>
         <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="size-4 accent-primary"
+          <Checkbox
             checked={remember}
             disabled={busy}
-            onChange={(event) => setRemember(event.target.checked)}
+            onCheckedChange={(checked) => setRemember(checked)}
           />
           记住我的选择
         </label>

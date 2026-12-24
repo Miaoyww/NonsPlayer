@@ -9,6 +9,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { Blocks, ExternalLink, RefreshCw, RotateCw, Settings2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogClose,
@@ -764,11 +765,10 @@ export function AdaptersPage() {
                 )}
               </section>
               <label className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 size-4 accent-primary"
+                <Checkbox
+                  className="mt-0.5"
                   checked={trusted}
-                  onChange={(event) => setTrusted(event.target.checked)}
+                  onCheckedChange={(checked) => setTrusted(checked)}
                 />
                 <span>我已阅读权限范围，并信任此适配器的来源。</span>
               </label>
@@ -800,11 +800,10 @@ export function AdaptersPage() {
           </DialogHeader>
           {error && <ErrorNotice error={error} />}
           <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="mt-0.5 size-4 accent-primary"
+            <Checkbox
+              className="mt-0.5"
               checked={removeData}
-              onChange={(event) => setRemoveData(event.target.checked)}
+              onCheckedChange={(checked) => setRemoveData(checked)}
             />
             <span>同时删除账号凭据和适配器专属状态（不可恢复）。</span>
           </label>

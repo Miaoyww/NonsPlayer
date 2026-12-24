@@ -36,25 +36,21 @@ export function PersonalizationControls({
   return (
     <div className="flex flex-col gap-8">
       <SettingsCard searchId="theme" title="界面主题" description="选择浅色、深色或自动。">
-        <div role="radiogroup" aria-label="界面主题" className="flex flex-wrap gap-1.5">
+        <ToggleGroup
+          aria-label="界面主题"
+          value={[theme]}
+          onValueChange={(values) => {
+            if (values[0]) onThemeChange(values[0] as Theme)
+          }}
+          className="flex-wrap"
+        >
           {themes.map(({ value, label, icon: Icon }) => (
-            <label key={value} className="relative cursor-pointer">
-              <input
-                className="peer sr-only"
-                type="radio"
-                name="theme"
-                value={value}
-                aria-label={label}
-                checked={theme === value}
-                onChange={() => onThemeChange(value)}
-              />
-              <span className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs text-muted-foreground transition-colors hover:bg-accent peer-checked:bg-secondary peer-checked:text-secondary-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
-                <Icon className="size-3.5" aria-hidden="true" />
-                {!isAndroid() && label}
-              </span>
-            </label>
+            <ToggleGroupItem key={value} value={value} aria-label={label} className="gap-1.5">
+              <Icon className="size-3.5" aria-hidden="true" />
+              {!isAndroid() && label}
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
       </SettingsCard>
       <SettingsCard
         searchId="glass-effect"

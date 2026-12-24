@@ -72,6 +72,15 @@ async function harness({ pending = false, native = true, android = false } = {})
     '@/components/ui/button': {
       Button: ({ variant: _variant, ...props }) => React.createElement('button', props)
     },
+    '@/components/ui/checkbox': {
+      Checkbox: ({ checked, onCheckedChange, ...props }) =>
+        React.createElement('input', {
+          ...props,
+          type: 'checkbox',
+          checked,
+          onChange: (event) => onCheckedChange(event.target.checked)
+        })
+    },
     '@/components/error-notice': errorNoticeModule,
     '@/components/ui/dialog': {
       Dialog: ({ open, onOpenChange, children }) => {

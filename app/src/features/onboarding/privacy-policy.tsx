@@ -3,6 +3,7 @@ import remarkGfm from 'remark-gfm'
 import { isTauri } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { reportCaughtError } from '@/lib/diagnostics'
+import { Checkbox } from '@/components/ui/checkbox'
 import privacyPolicyMarkdown from '../../../../PRIVACY.md?raw'
 import './privacy-policy.css'
 
@@ -52,11 +53,10 @@ export function PrivacyPolicyStep({
         </article>
       </div>
       <label className="welcome-privacy-consent">
-        <input
-          type="checkbox"
-          className="mt-0.5 size-4 shrink-0 accent-primary"
+        <Checkbox
+          className="mt-0.5 shrink-0"
           checked={accepted}
-          onChange={(event) => onAcceptedChange(event.target.checked)}
+          onCheckedChange={(checked) => onAcceptedChange(checked)}
         />
         <span>我已阅读并同意《隐私协议》</span>
       </label>

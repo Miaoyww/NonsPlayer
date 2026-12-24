@@ -2,6 +2,7 @@ import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { Cover } from '@/components/music/cover'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import {
   Dialog,
   DialogContent,
@@ -103,7 +104,7 @@ function TagField({
         <span className="local-tag-field-icon" aria-hidden="true">
           {icon}
         </span>
-        <input
+        <Input
           id={id}
           value={value}
           disabled={disabled}
@@ -112,6 +113,7 @@ function TagField({
           autoComplete="off"
           spellCheck={false}
           onChange={(event) => onChange(event.target.value)}
+          className="h-auto border-0 bg-transparent px-0 focus-visible:ring-0"
         />
       </span>
     </label>

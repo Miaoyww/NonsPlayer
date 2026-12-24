@@ -38,7 +38,12 @@ function harness() {
       }
     },
     '@/features/queue/queue-controls': { QueueControls: 'QueueControls' },
-    '@/components/music/track-list': { TrackList: 'TrackList' }
+    '@/components/music/track-list': { TrackList: 'TrackList' },
+    '@/components/ui/input-group': {
+      InputGroup: 'div',
+      InputGroupAddon: 'span',
+      InputGroupInput: 'input'
+    }
   }
   const source = readFileSync(
     new URL('../src/features/queue/queue-page.tsx', import.meta.url),

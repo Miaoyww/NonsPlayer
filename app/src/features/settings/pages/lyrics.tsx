@@ -276,10 +276,10 @@ export function LyricsPage() {
           description="已唱歌词的逐字高亮颜色。"
         >
           <div className="flex items-center gap-3">
-            <input
+            <Input
               type="color"
               aria-label="已唱部分颜色"
-              className="h-9 w-12 cursor-pointer rounded-full border border-input bg-input/30 p-1"
+              className="h-9 w-12 cursor-pointer p-1"
               value={desktopLyricsSungColor}
               onChange={(event) => setDesktopLyricsSungColor(event.currentTarget.value)}
             />

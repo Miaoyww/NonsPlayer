@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Download, LoaderCircle, RefreshCw, Search, Store } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -351,12 +352,11 @@ export function ExtensionStore({
                 </p>
               ))}
               <label className="flex cursor-pointer items-start gap-2 text-sm leading-normal">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 size-4 shrink-0 accent-primary"
+                <Checkbox
+                  className="mt-0.5 shrink-0"
                   checked={state.trusted}
                   disabled={state.phase === 'install'}
-                  onChange={(event) => controller.setTrusted(event.target.checked)}
+                  onCheckedChange={(checked) => controller.setTrusted(checked)}
                 />
                 我已了解以上权限并信任此扩展及其作者，同意{action}。
               </label>
