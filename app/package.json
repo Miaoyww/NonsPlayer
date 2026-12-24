@@ -24,9 +24,9 @@
   },
   "dependencies": {
     "@animate-ui/react": "^2.4.1",
-    "@applemusic-like-lyrics/core": "^0.6.0",
+    "@applemusic-like-lyrics/core": "^0.7.2",
     "@applemusic-like-lyrics/lyric": "^1.1.0",
-    "@applemusic-like-lyrics/react": "^0.6.0",
+    "@applemusic-like-lyrics/react": "^0.7.2",
     "@base-ui/react": "^1.8.0",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-table": "^8.21.3",
