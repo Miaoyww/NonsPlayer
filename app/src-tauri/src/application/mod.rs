@@ -17,7 +17,6 @@ mod extension_store;
 mod nons_account;
 mod nons_sync;
 mod telemetry;
-#[cfg(desktop)]
 mod updates;
 
 pub(crate) struct Backend {
@@ -1239,17 +1238,18 @@ pub fn run() {
                 }
                 telemetry.report(telemetry_app, launch_time).await;
             });
+            let updates =
+                updates::Updates::new(updates::auto_check_enabled(&app.state::<Backend>().store)?);
+            app.manage(updates.clone());
+            let update_app = app.handle().clone();
+            if !cfg!(debug_assertions) && !cfg!(feature = "plugin-probe") {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    let _ = (updates.check_on_startup(&update_app).await).inspect_err(|error| { crate::infrastructure::diagnostics::warn("updates.check_on_startup", error); });
+                });
+            }
             #[cfg(desktop)]
             {
-                let updates = updates::Updates::new(updates::auto_check_enabled(&app.state::<Backend>().store)?);
-                app.manage(updates.clone());
-                let update_app = app.handle().clone();
-                if !cfg!(debug_assertions) && !cfg!(feature = "plugin-probe") {
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-                        let _ = (updates.check_on_startup(&update_app).await).inspect_err(|error| { crate::infrastructure::diagnostics::warn("updates.check_on_startup", error); });
-                    });
-                }
                 desktop::setup(app)?;
                 main_webview::setup(app)?;
                 notifications::setup(app.handle());
@@ -1277,17 +1277,11 @@ pub fn run() {
             nons_account::nons_auth_bind_start,
             nons_account::nons_auth_set_display_provider,
             nons_sync::account_sync,
-            #[cfg(desktop)]
             updates::update_status,
-            #[cfg(desktop)]
             updates::set_update_auto_check,
-            #[cfg(desktop)]
             updates::update_check,
-            #[cfg(desktop)]
             updates::update_download,
-            #[cfg(desktop)]
             updates::update_install,
-            #[cfg(desktop)]
             updates::update_open_download,
             crate::music::provider_commands::resource_provider_list,
             crate::music::provider_commands::resource_provider_set_enabled,
@@ -1524,7 +1518,6 @@ pub fn run() {
             }
             app.state::<Arc<extension_store::ExtensionStore>>()
                 .cleanup();
-            #[cfg(desktop)]
             app.state::<Arc<updates::Updates>>().cleanup();
             #[cfg(desktop)]
             main_webview::stop(app);

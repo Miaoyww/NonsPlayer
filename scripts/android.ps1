@@ -137,6 +137,16 @@ try {
             $nonsHash.Dispose()
         }
         Set-Content -LiteralPath "$nonsOutput.sha256" -Value "$nonsDigest  $(Split-Path $nonsOutput -Leaf)" -Encoding ascii
+        if ($Release) {
+            if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+                throw 'Android release signing requires TAURI_SIGNING_PRIVATE_KEY for the updater signature.'
+            }
+            & pnpm --dir app tauri signer sign $nonsOutput --app-version $nonsVersion
+            if ($LASTEXITCODE -ne 0) { throw "Android updater signature failed with exit code $LASTEXITCODE" }
+            if (-not (Test-Path -LiteralPath "$nonsOutput.sig" -PathType Leaf)) {
+                throw 'Android updater signature is missing'
+            }
+        }
         Write-Host "APK: $nonsOutput"
     }
     exit $LASTEXITCODE

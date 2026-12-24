@@ -178,6 +178,7 @@ def collect_files(root, tag, output):
 
 def collect_android_files(root, tag, output):
     version = validate_version(root, tag)
+    config = read_json(root / "app/src-tauri/tauri.conf.json")
     android_dir = root / ".local/android"
     candidates = [
         android_dir / f"Nons-{version}-android-arm64-release.apk",
@@ -191,7 +192,13 @@ def collect_android_files(root, tag, output):
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     if checksum.read_text(encoding="ascii").strip() != f"{digest}  {apk.name}":
         raise ValueError("Android APK checksum does not match the verified build")
-    write_assets(output, [(apk, apk.name)], "SHA256SUMS-android.txt")
+    sources = [(apk, apk.name)]
+    if config["bundle"].get("createUpdaterArtifacts"):
+        signature = apk.with_name(apk.name + ".sig")
+        if not signature.is_file() or not signature.read_text(encoding="utf-8").strip():
+            raise ValueError(f"Missing updater signature: {signature}")
+        sources.append((signature, signature.name))
+    write_assets(output, sources, "SHA256SUMS-android.txt")
 
 
 def collect_linux_files(root, tag, output):

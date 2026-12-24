@@ -81,10 +81,13 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if (-not $env:ANDROID_KEY_ALIAS) { throw 'Missing ANDROID_KEY_ALIAS' }
           if (-not $env:ANDROID_KEY_PASSWORD) { throw 'Missing ANDROID_KEY_PASSWORD' }
           if (-not $env:ANDROID_KEY_BASE64) { throw 'Missing ANDROID_KEY_BASE64' }
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing TAURI_SIGNING_PRIVATE_KEY' }
           $keystore = Join-Path $env:RUNNER_TEMP 'nons-upload-keystore.jks'
           [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:ANDROID_KEY_BASE64))
           $env:ANDROID_KEYSTORE_PATH = $keystore
@@ -403,7 +406,7 @@ jobs:
       - name: Generate mirror updater feed
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: python scripts/update-manifest.py "$RELEASE_TAG" artifacts/windows .local/release-notes.md --linux-assets artifacts/linux --base-url "https://download.miaoyww.top/nons/releases/$RELEASE_TAG" --output .local/r2-latest.json
+        run: python scripts/update-manifest.py "$RELEASE_TAG" artifacts/windows .local/release-notes.md --linux-assets artifacts/linux --android-assets artifacts/android --base-url "https://download.miaoyww.top/nons/releases/$RELEASE_TAG" --output .local/r2-latest.json
 
       - name: Publish combined GitHub updater feed
         shell: bash
@@ -416,6 +419,7 @@ jobs:
           PUB_DATE=$(python -c 'import json; print(json.load(open(".local/r2-latest.json", encoding="utf-8"))["pub_date"])')
           python scripts/update-manifest.py "$TAG" artifacts/windows .local/release-notes.md \
             --linux-assets artifacts/linux \
+            --android-assets artifacts/android \
             --base-url "https://github.com/$REPO/releases/download/$TAG" \
             --pub-date "$PUB_DATE" \
             --output .local/latest.json
@@ -440,6 +444,8 @@ jobs:
           aws s3 cp artifacts/windows/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
             --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
           aws s3 cp artifacts/linux/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
+            --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
+          aws s3 cp artifacts/android/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
             --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
           aws s3 cp .local/r2-latest.json "s3://veto/nons/releases/latest.json" \
             --endpoint-url "$endpoint" --content-type 'application/json' --cache-control 'no-cache'

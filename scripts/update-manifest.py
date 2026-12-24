@@ -17,7 +17,7 @@ def read_signature(path):
     return signature
 
 
-def manifest(tag, assets, notes, base_url, pub_date=None, linux_assets=None):
+def manifest(tag, assets, notes, base_url, pub_date=None, linux_assets=None, android_assets=None):
     if not re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag):
         raise ValueError("Expected stable release tag v<major>.<minor>.<patch>")
     if not base_url.startswith("https://"):
@@ -42,6 +42,15 @@ def manifest(tag, assets, notes, base_url, pub_date=None, linux_assets=None):
             "url": f"{base_url.rstrip('/')}/{quote(appimage.name)}",
             "signature": linux_signature,
         }
+    if android_assets is not None:
+        apk = android_assets / f"Nons-{tag[1:]}-android-arm64-release.apk"
+        if not apk.is_file():
+            raise ValueError(f"Missing Android APK: {apk.name}")
+        android_signature = read_signature(apk.with_name(apk.name + ".sig"))
+        platforms["android-aarch64"] = {
+            "url": f"{base_url.rstrip('/')}/{quote(apk.name)}",
+            "signature": android_signature,
+        }
     return {
         "version": tag[1:],
         "notes": notes,
@@ -57,6 +66,7 @@ def main():
     parser.add_argument("notes", type=Path)
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--linux-assets", type=Path)
+    parser.add_argument("--android-assets", type=Path)
     parser.add_argument("--pub-date")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--checksum", action="store_true")
@@ -74,6 +84,7 @@ def main():
         args.base_url,
         pub_date,
         args.linux_assets,
+        args.android_assets,
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

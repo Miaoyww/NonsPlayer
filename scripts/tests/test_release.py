@@ -202,10 +202,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(existing.read_text(), "keep")
 
     def android_asset(self):
+        config = release.read_json(self.native / "tauri.conf.json")
+        config["bundle"]["createUpdaterArtifacts"] = True
+        self.write_json(self.native / "tauri.conf.json", config)
         folder = self.root / ".local/android"
         folder.mkdir(parents=True)
         apk = folder / "Nons-1.0.0-android-arm64-debug.apk"
         apk.write_bytes(b"verified apk fixture")
+        apk.with_name(apk.name + ".sig").write_text(
+            "dW50cnVzdGVkIGNvbW1lbnQ6IGZpeHR1cmUKc2lnbmF0dXJl\n", encoding="utf-8"
+        )
         checksum = hashlib.sha256(apk.read_bytes()).hexdigest()
         apk.with_suffix(".apk.sha256").write_text(f"{checksum}  {apk.name}\n", encoding="ascii")
         (folder / "Nons-0.1.0-android-arm64-debug.apk").write_bytes(b"old apk")
@@ -250,26 +256,46 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "appimage signature"):
             release.collect_linux_files(self.root, "v1.0.0", self.output)
 
-    def test_android_collection_only_includes_verified_current_apk(self):
+    def test_android_collection_only_includes_verified_current_apk_and_signature(self):
         apk = self.android_asset()
         release.collect_android_files(self.root, "v1.0.0", self.output)
-        self.assertEqual({p.name for p in self.output.iterdir()}, {apk.name, "SHA256SUMS-android.txt"})
+        self.assertEqual(
+            {p.name for p in self.output.iterdir()},
+            {apk.name, apk.name + ".sig", "SHA256SUMS-android.txt"},
+        )
         checksums = (self.output / "SHA256SUMS-android.txt").read_bytes()
         self.assertNotIn(b"\r", checksums)
-        digest, name = checksums.decode().strip().split("  ")
-        self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())
+        lines = checksums.decode().splitlines()
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            digest, name = line.split("  ")
+            self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())
 
     def test_android_collection_prefers_signed_release_apk(self):
-        self.android_asset()
-        folder = self.root / ".local/android"
-        apk = folder / "Nons-1.0.0-android-arm64-release.apk"
-        apk.write_bytes(b"signed release apk fixture")
-        checksum = hashlib.sha256(apk.read_bytes()).hexdigest()
-        apk.with_suffix(".apk.sha256").write_text(f"{checksum}  {apk.name}\n", encoding="ascii")
+        apk = self.android_asset()
+        release_apk = self.root / ".local/android/Nons-1.0.0-android-arm64-release.apk"
+        release_apk.write_bytes(b"signed release apk fixture")
+        release_apk.with_name(release_apk.name + ".sig").write_text(
+            "dW50cnVzdGVkIGNvbW1lbnQ6IGZpeHR1cmUKc2lnbmF0dXJl\n", encoding="utf-8"
+        )
+        checksum = hashlib.sha256(release_apk.read_bytes()).hexdigest()
+        release_apk.with_suffix(".apk.sha256").write_text(
+            f"{checksum}  {release_apk.name}\n", encoding="ascii"
+        )
 
         release.collect_android_files(self.root, "v1.0.0", self.output)
 
-        self.assertEqual({p.name for p in self.output.iterdir()}, {apk.name, "SHA256SUMS-android.txt"})
+        self.assertEqual(
+            {p.name for p in self.output.iterdir()},
+            {release_apk.name, release_apk.name + ".sig", "SHA256SUMS-android.txt"},
+        )
+
+    def test_missing_android_updater_signature_blocks_collection(self):
+        apk = self.android_asset()
+        apk.with_name(apk.name + ".sig").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing updater signature"):
+            release.collect_android_files(self.root, "v1.0.0", self.output)
+        self.assertFalse(self.output.exists())
 
     def test_missing_android_apk_or_checksum_blocks_collection(self):
         apk = self.android_asset()

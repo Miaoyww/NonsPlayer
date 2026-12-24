@@ -13,7 +13,8 @@ internal enum class AndroidDiagnosticOperation(val wireName: String) {
     AUDIO_FOCUS("android.audio.focus"),
     MEDIA_COMMAND_RESULT("android.media_command.result"),
     PLAYBACK_UPDATE("android.playback.update"),
-    CREDENTIALS("android.credentials.access")
+    CREDENTIALS("android.credentials.access"),
+    UPDATE_INSTALL("android.update.install")
 }
 
 /** Process-scoped bridge, without an Activity or WebView reference. Only diagnostics may run off-main. */

@@ -66,3 +66,39 @@ class UpdaterManifestTests(unittest.TestCase):
             "https://download.miaoyww.top/nons/releases/v1.4.0/Nons_1.4.0_amd64.AppImage",
         )
         self.assertTrue(entry["signature"])
+
+    def test_android_apk_and_signature_are_published(self):
+        android = self.assets / "android"
+        android.mkdir()
+        apk = android / "Nons-1.4.0-android-arm64-release.apk"
+        apk.write_bytes(b"apk")
+        apk.with_name(apk.name + ".sig").write_text(
+            base64.b64encode(b"untrusted comment: fixture\nsignature").decode(),
+            encoding="utf-8",
+        )
+        value = updater.manifest(
+            "v1.4.0",
+            self.assets,
+            "更新说明",
+            "https://download.miaoyww.top/nons/releases/v1.4.0",
+            android_assets=android,
+        )
+        entry = value["platforms"]["android-aarch64"]
+        self.assertEqual(
+            entry["url"],
+            "https://download.miaoyww.top/nons/releases/v1.4.0/Nons-1.4.0-android-arm64-release.apk",
+        )
+        self.assertTrue(entry["signature"])
+
+    def test_missing_android_apk_or_signature_fails(self):
+        android = self.assets / "android"
+        android.mkdir()
+        with self.assertRaisesRegex(ValueError, "Missing Android APK"):
+            updater.manifest(
+                "v1.4.0", self.assets, "", "https://example.com", android_assets=android
+            )
+        (android / "Nons-1.4.0-android-arm64-release.apk").write_bytes(b"apk")
+        with self.assertRaises(FileNotFoundError):
+            updater.manifest(
+                "v1.4.0", self.assets, "", "https://example.com", android_assets=android
+            )

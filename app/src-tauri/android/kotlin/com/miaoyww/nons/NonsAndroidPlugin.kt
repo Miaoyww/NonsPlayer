@@ -3,6 +3,8 @@ package com.miaoyww.nons
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -14,7 +16,9 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import app.tauri.plugin.Channel
+import androidx.core.content.FileProvider
 import androidx.media3.common.util.UnstableApi
+import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
 import javax.crypto.Cipher
@@ -35,6 +39,9 @@ class WindowLayoutArgs {
     var immersive: Boolean = false
     var dark: Boolean = false
 }
+
+@InvokeArg
+class UpdateInstallArgs { lateinit var path: String }
 
 @InvokeArg
 class MediaInitializeArgs { lateinit var commands: Channel }
@@ -130,6 +137,44 @@ class NonsAndroidPlugin(private val activity: Activity) : Plugin(activity) {
             else {
                 layout.update(args.immersive, args.dark)
                 invoke.resolve()
+            }
+        }
+    }
+
+    @Command
+    fun updateInstall(invoke: Invoke) {
+        val args = invoke.parseArgs(UpdateInstallArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val file = File(args.path)
+                when {
+                    !activity.packageManager.canRequestPackageInstalls() -> {
+                        val settings = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${activity.packageName}")
+                        )
+                        settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        activity.startActivity(settings)
+                        invoke.reject("请允许安装未知应用后重试")
+                    }
+                    !file.isFile -> invoke.reject("更新文件不存在，请重新下载")
+                    else -> {
+                        val uri = FileProvider.getUriForFile(
+                            activity,
+                            "${activity.packageName}.fileprovider",
+                            file
+                        )
+                        val installer = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        activity.startActivity(installer)
+                        invoke.resolve()
+                    }
+                }
+            } catch (error: Exception) {
+                MediaSessionBridge.reportDiagnostic(AndroidDiagnosticOperation.UPDATE_INSTALL, error)
+                invoke.reject("无法启动系统安装程序，请重新下载后重试")
             }
         }
     }

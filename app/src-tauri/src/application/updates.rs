@@ -1,8 +1,9 @@
 //! Signed installer updates, with independent mirror and GitHub attempts.
 use crate::model::AppResult;
 use serde::Serialize;
+#[cfg(not(target_os = "android"))]
+use std::io::Write;
 use std::{
-    io::Write,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -195,8 +196,8 @@ impl Updates {
             inner.snapshot.error = None;
         })?;
         let result = async {
-            let bytes = match self.download_from(app, &mut update).await {
-                Ok(bytes) => bytes,
+            let package = match self.download_package(app, &mut update).await {
+                Ok(package) => package,
                 Err(error) if source == "r2" => {
                     crate::infrastructure::diagnostics::warn(
                         "updates.download.mirror_fallback",
@@ -210,31 +211,13 @@ impl Updates {
                     self.change(app, |inner| {
                         inner.snapshot.source = "github";
                     })?;
-                    self.download_from(app, &mut update).await?
+                    self.download_package(app, &mut update).await?
                 }
                 Err(error) => {
                     crate::infrastructure::diagnostics::warn("updates.download", error);
                     return Err("更新下载或签名验证失败，请稍后重试。".into());
                 }
             };
-            let package =
-                tauri::async_runtime::spawn_blocking(move || -> AppResult<tempfile::TempPath> {
-                    let mut file = tempfile::NamedTempFile::new_in(
-                        crate::infrastructure::directories::temporary(),
-                    )
-                    .map_err(|e| e.to_string())?;
-                    file.write_all(&bytes).map_err(|e| e.to_string())?;
-                    file.flush().map_err(|e| e.to_string())?;
-                    Ok(file.into_temp_path())
-                })
-                .await
-                .inspect_err(|error| {
-                    crate::infrastructure::diagnostics::warn(
-                        "updates.download.persist_join",
-                        error,
-                    );
-                })
-                .map_err(|_| "更新文件写入任务失败")??;
             self.change(app, |inner| {
                 inner.package = Some(package);
                 inner.update = Some(update);
@@ -247,11 +230,11 @@ impl Updates {
         }
         result
     }
-    async fn download_from(
+    async fn download_package(
         &self,
         app: &tauri::AppHandle,
         update: &mut Update,
-    ) -> AppResult<Vec<u8>> {
+    ) -> AppResult<tempfile::TempPath> {
         if !matches!(update.download_url.scheme(), "http" | "https") {
             return Err("更新包必须使用 HTTP(S) 地址".into());
         }
@@ -260,6 +243,118 @@ impl Updates {
             inner.snapshot.downloaded = 0;
             inner.snapshot.total = None;
         })?;
+        #[cfg(target_os = "android")]
+        {
+            return self.download_android(app, update).await;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let bytes = self.download_from(app, update).await?;
+            tauri::async_runtime::spawn_blocking(move || -> AppResult<tempfile::TempPath> {
+                let mut file = tempfile::NamedTempFile::new_in(
+                    crate::infrastructure::directories::temporary(),
+                )
+                .map_err(|e| e.to_string())?;
+                file.write_all(&bytes).map_err(|e| e.to_string())?;
+                file.flush().map_err(|e| e.to_string())?;
+                Ok(file.into_temp_path())
+            })
+            .await
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("updates.download.persist_join", error);
+            })
+            .map_err(|_| "更新文件写入任务失败")?
+        }
+    }
+    #[cfg(target_os = "android")]
+    async fn download_android(
+        &self,
+        app: &tauri::AppHandle,
+        update: &mut Update,
+    ) -> AppResult<tempfile::TempPath> {
+        use tokio::io::AsyncWriteExt;
+
+        let directory = app
+            .path()
+            .app_cache_dir()
+            .map_err(|e| e.to_string())?
+            .join("updates");
+        std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+        match std::fs::read_dir(&directory) {
+            Ok(entries) => {
+                for entry in entries.flatten() {
+                    if let Err(error) = std::fs::remove_file(entry.path()) {
+                        crate::infrastructure::diagnostics::warn("updates.download.cleanup", error);
+                    }
+                }
+            }
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("updates.download.cleanup", error);
+            }
+        }
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(900))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let mut response = client
+            .get(update.download_url.clone())
+            .header(reqwest::header::ACCEPT, "application/octet-stream")
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("更新下载失败：HTTP {}", response.status().as_u16()));
+        }
+        let total = response.content_length();
+        if total.is_some_and(|value| value > MAX_BYTES) {
+            return Err("更新包超过 512MiB 上限".into());
+        }
+        let temporary = tempfile::NamedTempFile::new_in(&directory).map_err(|e| e.to_string())?;
+        let (file, path) = temporary.into_parts();
+        let mut file = tokio::fs::File::from_std(file);
+        let mut downloaded = 0u64;
+        let mut last = Instant::now() - Duration::from_secs(1);
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            downloaded = downloaded.saturating_add(chunk.len() as u64);
+            if downloaded > MAX_BYTES {
+                return Err("更新包超过 512MiB 上限".into());
+            }
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            if last.elapsed() >= Duration::from_millis(200) {
+                let _ = (self.change(app, |inner| {
+                    inner.snapshot.downloaded = downloaded;
+                    inner.snapshot.total = total;
+                }))
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn("updates.publish_state", error);
+                });
+                last = Instant::now();
+            }
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        drop(file);
+        self.change(app, |inner| {
+            inner.snapshot.downloaded = downloaded;
+            inner.snapshot.total = Some(downloaded);
+        })?;
+        let verify_path = path.to_path_buf();
+        let verify_update = update.clone();
+        tauri::async_runtime::spawn_blocking(move || -> AppResult<()> {
+            let bytes = std::fs::read(&verify_path).map_err(|e| e.to_string())?;
+            verify_update
+                .verify(&bytes)
+                .map_err(|_| "更新下载或签名验证失败".to_owned())
+        })
+        .await
+        .map_err(|_| "更新校验任务失败".to_owned())??;
+        Ok(path)
+    }
+    #[cfg(not(target_os = "android"))]
+    async fn download_from(
+        &self,
+        app: &tauri::AppHandle,
+        update: &mut Update,
+    ) -> AppResult<Vec<u8>> {
         let limit = tokio::sync::Notify::new();
         let mut downloaded = 0u64;
         let mut last = Instant::now() - Duration::from_secs(1);
@@ -299,7 +394,8 @@ impl Updates {
 }
 async fn fetch(app: &tauri::AppHandle, endpoint: &str) -> AppResult<Option<Update>> {
     let exit_app = app.clone();
-    app.updater_builder()
+    let builder = app
+        .updater_builder()
         .endpoints(vec![endpoint
             .parse()
             .inspect_err(|error| {
@@ -308,7 +404,12 @@ async fn fetch(app: &tauri::AppHandle, endpoint: &str) -> AppResult<Option<Updat
             .map_err(|_| "更新地址无效")?])
         .map_err(|e| e.to_string())?
         .timeout(Duration::from_secs(8))
-        .on_before_exit(move || before_exit(&exit_app))
+        .on_before_exit(move || before_exit(&exit_app));
+    // The updater plugin has no built-in target for Android; the feed uses the
+    // same `{os}-{arch}` naming as desktops.
+    #[cfg(target_os = "android")]
+    let builder = builder.target("android-aarch64");
+    builder
         .build()
         .map_err(|e| e.to_string())?
         .check()
@@ -422,37 +523,65 @@ pub async fn update_install(
         .operation
         .try_lock()
         .map_err(|_| "正在处理更新，请稍后重试")?;
-    let (update, package) = {
-        let mut inner = updates.inner.lock().map_err(|_| "更新状态锁不可用")?;
-        (
-            inner.update.clone().ok_or("请先下载更新")?,
-            inner.package.take().ok_or("请先下载更新")?,
-        )
-    };
-    updates.change(&app, |inner| {
-        inner.snapshot.phase = "installing";
-        inner.snapshot.error = None;
-    })?;
-    let result = tauri::async_runtime::spawn_blocking(move || -> AppResult<()> {
-        let bytes = std::fs::read(&package).map_err(|e| e.to_string())?;
-        // Windows install exits the process directly and does not run destructors.
-        drop(package);
-        update.install(bytes).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|_| "安装任务失败".to_owned())
-    .and_then(|result| result);
-    if let Err(error) = &result {
-        updates.fail(&app, error);
-        return Err(error.clone());
-    }
-    #[cfg(target_os = "linux")]
+    #[cfg(target_os = "android")]
     {
+        let package = {
+            let inner = updates.inner.lock().map_err(|_| "更新状态锁不可用")?;
+            inner.package.as_ref().ok_or("请先下载更新")?.to_path_buf()
+        };
+        updates.change(&app, |inner| {
+            inner.snapshot.phase = "installing";
+            inner.snapshot.error = None;
+        })?;
+        if let Err(error) = crate::platform::android::updates::install(&package) {
+            crate::infrastructure::diagnostics::warn("updates.install.android", &error);
+            let _ = updates.change(&app, |inner| {
+                inner.snapshot.phase = "ready";
+                inner.snapshot.error = Some(error.clone());
+            });
+            return Err(error);
+        }
         before_exit(&app);
-        return app.restart();
+        updates.change(&app, |inner| {
+            inner.snapshot.phase = "ready";
+            inner.snapshot.error = None;
+        })?;
+        return Ok(());
     }
-    #[cfg(not(target_os = "linux"))]
-    Ok(())
+    #[cfg(not(target_os = "android"))]
+    {
+        let (update, package) = {
+            let mut inner = updates.inner.lock().map_err(|_| "更新状态锁不可用")?;
+            (
+                inner.update.clone().ok_or("请先下载更新")?,
+                inner.package.take().ok_or("请先下载更新")?,
+            )
+        };
+        updates.change(&app, |inner| {
+            inner.snapshot.phase = "installing";
+            inner.snapshot.error = None;
+        })?;
+        let result = tauri::async_runtime::spawn_blocking(move || -> AppResult<()> {
+            let bytes = std::fs::read(&package).map_err(|e| e.to_string())?;
+            // Windows install exits the process directly and does not run destructors.
+            drop(package);
+            update.install(bytes).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|_| "安装任务失败".to_owned())
+        .and_then(|result| result);
+        if let Err(error) = &result {
+            updates.fail(&app, error);
+            return Err(error.clone());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            before_exit(&app);
+            return app.restart();
+        }
+        #[cfg(not(target_os = "linux"))]
+        Ok(())
+    }
 }
 #[tauri::command]
 pub async fn update_open_download(
@@ -489,10 +618,14 @@ fn update_supported() -> bool {
     if cfg!(target_os = "linux") {
         return cfg!(target_arch = "x86_64") && std::env::var_os("APPIMAGE").is_some();
     }
+    if cfg!(target_os = "android") {
+        return cfg!(target_arch = "aarch64");
+    }
     false
 }
 
 fn before_exit(app: &tauri::AppHandle) {
+    #[cfg(desktop)]
     crate::platform::main_webview::stop(app);
     app.state::<Arc<crate::plugins::PluginManager>>().stop();
     app.state::<super::Backend>().player.shutdown();

@@ -280,3 +280,111 @@ test('updates require a download click and separate installation confirmation; p
     delete globalThis.IS_REACT_ACT_ENVIRONMENT
   }
 })
+
+test('Android subscribes to update status and enables manual and automatic checks', async () => {
+  const dom = new JSDOM('<div id="root"></div>')
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  let listener
+  let status = {
+    autoCheck: true,
+    phase: 'idle',
+    version: null,
+    supported: true,
+    portable: false,
+    source: 'r2',
+    downloaded: 0
+  }
+  const calls = []
+  const container = ({ children }) => React.createElement('div', {}, children)
+  const modules = {
+    react: React,
+    'react/jsx-runtime': jsx,
+    '@tauri-apps/api/core': { isTauri: () => true },
+    '@tauri-apps/api/event': {
+      listen: async (_, callback) => {
+        listener = callback
+        return () => {}
+      }
+    },
+    'lucide-react': { Download: () => null, RefreshCw: () => null },
+    '@/components/ui/button': {
+      Button: ({ children, ...props }) => React.createElement('button', props, children)
+    },
+    '@/components/ui/switch': {
+      Switch: ({ checked, onCheckedChange, ...props }) =>
+        React.createElement('button', {
+          ...props,
+          role: 'switch',
+          'aria-checked': checked,
+          onClick: () => onCheckedChange(!checked)
+        })
+    },
+    '@/components/ui/dialog': {
+      Dialog: () => null,
+      DialogContent: container,
+      DialogDescription: container,
+      DialogFooter: container,
+      DialogHeader: container,
+      DialogTitle: container
+    },
+    '@/components/error-notice': {
+      ErrorNotice: ({ error }) => React.createElement('div', {}, error)
+    },
+    '@/features/settings/shell/settings-card': { SettingsCard: container },
+    '@/lib/platform': { isAndroid: () => true },
+    './release-notes': { ReleaseNotes: () => null },
+    './update-download-progress': { UpdateDownloadProgress: () => null },
+    '@/lib/player': {
+      errorText: String,
+      nativeCall: async (command, args) => {
+        if (command === 'update_status') return status
+        calls.push(command)
+        if (command === 'set_update_auto_check') {
+          status = { ...status, autoCheck: args.enabled }
+          listener({ payload: status })
+          return status
+        }
+      }
+    }
+  }
+  const exports = {}
+  runInNewContext(
+    ts.transpileModule(
+      readFileSync(new URL('../src/features/updates/update-provider.tsx', import.meta.url), 'utf8'),
+      { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }
+    ).outputText,
+    { exports, require: (name) => modules[name] }
+  )
+  const root = createRoot(document.getElementById('root'))
+  const Demo = () =>
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(exports.UpdateCard),
+      React.createElement(exports.UpdateCheckButton)
+    )
+  try {
+    await React.act(async () =>
+      root.render(React.createElement(exports.UpdateProvider, {}, React.createElement(Demo)))
+    )
+    const toggle = document.querySelector('[role="switch"]')
+    assert.ok(toggle)
+    assert.equal(toggle.disabled, false, 'Android enables the auto-check switch')
+    assert.equal(toggle.getAttribute('aria-checked'), 'true')
+    const check = document.querySelector('[data-setting-id="update-check"]')
+    assert.ok(check)
+    assert.equal(check.disabled, false, 'Android enables manual update checks')
+    await React.act(async () => check.click())
+    await React.act(async () => toggle.click())
+    assert.deepEqual(calls, ['update_check', 'set_update_auto_check'])
+    assert.equal(status.autoCheck, false)
+  } finally {
+    await React.act(async () => root.unmount())
+    dom.window.close()
+    delete globalThis.window
+    delete globalThis.document
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT
+  }
+})

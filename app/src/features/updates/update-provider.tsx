@@ -49,7 +49,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   const operation = useRef(false)
   const announced = useRef<string | null>(null)
   useEffect(() => {
-    if (!isTauri() || isAndroid()) return
+    if (!isTauri()) return
     let disposed = false
     let revision = 0
     const subscription = listen<UpdateStatus>('app-update', ({ payload }) => {
@@ -199,7 +199,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
 export function UpdateCard() {
   const updates = useContext(UpdateContext)
   const status = updates?.status
-  const supported = isTauri() && !isAndroid() && status?.supported
+  const supported = isTauri() && status?.supported
   const mobile = isAndroid()
   const autoCheckLabel = '自动检查'
   const autoCheckSwitch = (
@@ -249,7 +249,7 @@ export function UpdateCard() {
 export function UpdateCheckButton() {
   const updates = useContext(UpdateContext)
   const status = updates?.status
-  const supported = isTauri() && !isAndroid() && status?.supported
+  const supported = isTauri() && status?.supported
   return (
     <Button
       variant="outline"
