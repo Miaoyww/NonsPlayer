@@ -247,12 +247,7 @@ const desktopOnly = new Set([
   'open-api-lan',
   // A finger has no double click; the mobile list plays the row on a single tap.
   'track-double-click-action',
-  'track-double-click-scope',
-  'lyrics-font-weight',
-  'lyrics-font-size',
-  'lyrics-background-speed',
-  'lyrics-desktop-font-size',
-  'lyrics-desktop-font-weight'
+  'track-double-click-scope'
 ])
 const windowsOnly = new Set(['taskbar-cover'])
 

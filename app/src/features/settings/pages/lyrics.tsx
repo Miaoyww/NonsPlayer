@@ -122,12 +122,12 @@ export function LyricsPage() {
             defaultLabel="跟随应用字体"
           />
         </SettingsCard>
-        {!android && (
-          <SettingsCard
-            searchId="lyrics-font-weight"
-            title="歌词字重"
-            description="用于歌词、翻译与发音。"
-          >
+        <SettingsCard
+          searchId="lyrics-font-weight"
+          title="歌词字重"
+          description="用于歌词、翻译与发音。"
+        >
+          {!android && (
             <NumberSlider
               label="歌词字重"
               min={minLyricsFontWeight}
@@ -138,14 +138,14 @@ export function LyricsPage() {
               showReset
               onValueChange={setFontWeight}
             />
-          </SettingsCard>
-        )}
-        {!android && (
-          <SettingsCard
-            searchId="lyrics-font-size"
-            title="字体大小"
-            description="按当前字号缩放歌词、翻译与发音。"
-          >
+          )}
+        </SettingsCard>
+        <SettingsCard
+          searchId="lyrics-font-size"
+          title="字体大小"
+          description="按当前字号缩放歌词、翻译与发音。"
+        >
+          {!android && (
             <NumberSlider
               label="歌词字体大小"
               min={minLyricsFontScale}
@@ -159,8 +159,8 @@ export function LyricsPage() {
               parseValue={(text) => Number(text) / 100}
               onValueChange={setFontScale}
             />
-          </SettingsCard>
-        )}
+          )}
+        </SettingsCard>
         <SettingsCard
           searchId="lyrics-offset"
           title="歌词偏移"
@@ -227,12 +227,12 @@ export function LyricsPage() {
             onCheckedChange={setStaticBackground}
           />
         </SettingsCard>
-        {!android && (
-          <SettingsCard
-            searchId="lyrics-background-speed"
-            title="背景流速"
-            description="设为 0 停止流动，遵循系统减少动态效果设置。"
-          >
+        <SettingsCard
+          searchId="lyrics-background-speed"
+          title="背景流速"
+          description="设为 0 停止流动，遵循系统减少动态效果设置。"
+        >
+          {!android && (
             <NumberSlider
               label="背景流速"
               min={0}
@@ -244,8 +244,8 @@ export function LyricsPage() {
               formatValue={(value) => value.toFixed(1)}
               onValueChange={setBackgroundSpeed}
             />
-          </SettingsCard>
-        )}
+          )}
+        </SettingsCard>
         <SettingsCard
           searchId="lyrics-auto-blur"
           title="歌词自动模糊"
@@ -270,12 +270,12 @@ export function LyricsPage() {
         >
           <DesktopLyricsSwitch />
         </SettingsCard>
-        {!android && (
-          <SettingsCard
-            searchId="lyrics-desktop-font-size"
-            title="字体大小"
-            description="按比例调整桌面歌词字号。"
-          >
+        <SettingsCard
+          searchId="lyrics-desktop-font-size"
+          title="字体大小"
+          description="按比例调整桌面歌词字号。"
+        >
+          {!android && (
             <NumberSlider
               label="桌面歌词字体大小"
               min={minLyricsFontScale}
@@ -289,14 +289,14 @@ export function LyricsPage() {
               parseValue={(text) => Number(text) / 100}
               onValueChange={setDesktopLyricsFontScale}
             />
-          </SettingsCard>
-        )}
-        {!android && (
-          <SettingsCard
-            searchId="lyrics-desktop-font-weight"
-            title="字重"
-            description="用于歌词、翻译与注音。"
-          >
+          )}
+        </SettingsCard>
+        <SettingsCard
+          searchId="lyrics-desktop-font-weight"
+          title="字重"
+          description="用于歌词、翻译与注音。"
+        >
+          {!android && (
             <NumberSlider
               label="桌面歌词字重"
               min={minLyricsFontWeight}
@@ -307,8 +307,8 @@ export function LyricsPage() {
               showReset
               onValueChange={setDesktopLyricsFontWeight}
             />
-          </SettingsCard>
-        )}
+          )}
+        </SettingsCard>
         <SettingsCard
           searchId="lyrics-desktop-double-line"
           title="双行显示"
