@@ -163,27 +163,17 @@ export function LyricsPage() {
           title="歌词偏移"
           description="负数提前，正数延后；单曲偏移优先于全局设置。"
         >
-          <div className="flex w-60 items-center gap-2">
-            <Input
-              className="w-28 text-right tabular-nums"
-              aria-label="歌词偏移（毫秒）"
-              type="number"
-              min={-60000}
-              max={60000}
-              step={1}
-              value={lyricsOffsetMs}
-              onChange={(event) => setLyricsOffsetMs(event.currentTarget.valueAsNumber)}
-            />
-            <span className="text-sm text-muted-foreground">毫秒</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="ml-auto"
-              onClick={() => setLyricsOffsetMs(defaultLyricsOffsetMs)}
-            >
-              恢复默认
-            </Button>
-          </div>
+          <SliderControl
+            label="歌词偏移"
+            min={-60000}
+            max={60000}
+            step={1}
+            unit="ms"
+            value={lyricsOffsetMs}
+            defaultValue={defaultLyricsOffsetMs}
+            showReset
+            onValueChange={setLyricsOffsetMs}
+          />
         </SettingsCard>
         <SettingsCard
           searchId="lyrics-background-renderer"
