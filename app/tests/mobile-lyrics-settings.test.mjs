@@ -108,12 +108,14 @@ test('mobile lyrics settings hide the desktop lyrics section', () => {
   const mobile = renderLyricsPage(true)
   assert.ok(!mobile.headings.includes('lyrics-desktop-heading'))
   assert.ok(!mobile.searchIds.some((id) => id.startsWith('lyrics-desktop')))
+  assert.ok(!mobile.searchIds.includes('lyrics-font'))
   assert.ok(mobile.headings.includes('lyrics-display-heading'))
-  assert.ok(mobile.searchIds.includes('lyrics-font'))
+  assert.ok(mobile.searchIds.includes('lyrics-offset'))
 })
 
 test('desktop lyrics settings keep the desktop lyrics section', () => {
   const desktop = renderLyricsPage(false)
   assert.ok(desktop.headings.includes('lyrics-desktop-heading'))
   assert.ok(desktop.searchIds.includes('lyrics-desktop'))
+  assert.ok(desktop.searchIds.includes('lyrics-font'))
 })

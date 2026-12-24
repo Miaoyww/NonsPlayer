@@ -111,18 +111,20 @@ export function LyricsPage() {
             </div>
           ))}
         </div>
-        <SettingsCard
-          searchId="lyrics-font"
-          title="歌词字体"
-          description="用于歌词、翻译与发音，默认跟随应用字体。"
-        >
-          <FontPicker
-            label="歌词字体"
-            value={fonts.lyrics}
-            onChange={(family) => setFont('lyrics', family)}
-            defaultLabel="跟随应用字体"
-          />
-        </SettingsCard>
+        {!android && (
+          <SettingsCard
+            searchId="lyrics-font"
+            title="歌词字体"
+            description="用于歌词、翻译与发音，默认跟随应用字体。"
+          >
+            <FontPicker
+              label="歌词字体"
+              value={fonts.lyrics}
+              onChange={(family) => setFont('lyrics', family)}
+              defaultLabel="跟随应用字体"
+            />
+          </SettingsCard>
+        )}
         <SettingsCard
           searchId="lyrics-font-weight"
           title="歌词字重"

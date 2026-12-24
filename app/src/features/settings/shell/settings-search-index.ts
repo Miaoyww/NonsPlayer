@@ -245,6 +245,7 @@ const desktopOnly = new Set([
   'open-api-docs',
   'open-api-port',
   'open-api-lan',
+  'lyrics-font',
   'lyrics-desktop',
   'lyrics-desktop-font-size',
   'lyrics-desktop-font-weight',
