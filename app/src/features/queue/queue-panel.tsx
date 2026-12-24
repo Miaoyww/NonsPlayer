@@ -4,6 +4,7 @@ import { memo, useLayoutEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { formatTime, nativeCall, usePlayer, type Track } from '@/lib/player'
 import { Cover } from '@/components/music/cover'
+import { ActionButton } from '@/components/music/action-button'
 import { PlayingIndicator } from '@/components/music/playing-indicator'
 import { SongContextMenu } from '@/components/music/song-actions'
 import { trackDisplayTitle } from '@/components/music/track-title'
@@ -156,15 +157,16 @@ export function QueuePanel({
         <div className="queue-panel-summary">
           <div className="queue-panel-title-row">
             <h2>播放列表</h2>
-            <button
-              type="button"
+            <ActionButton
+              variant="ghost"
+              size="icon-sm"
               className="queue-panel-open"
               aria-label="打开完整播放列表"
               title="打开完整播放列表"
               onClick={onPage}
             >
               <ArrowRight aria-hidden="true" />
-            </button>
+            </ActionButton>
           </div>
           <p>{state.queue.length} 首歌</p>
         </div>
