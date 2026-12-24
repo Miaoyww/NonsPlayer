@@ -26,7 +26,7 @@ function decimalPlaces(step: number) {
   return index === -1 ? 0 : text.length - index - 1
 }
 
-export function NumberSlider({
+function NumberSliderBase({
   label,
   value,
   min,
@@ -40,8 +40,9 @@ export function NumberSlider({
   formatValue,
   parseValue,
   onValueChange,
-  onCommit
-}: NumberSliderProps) {
+  onCommit,
+  showSlider = true
+}: NumberSliderProps & { showSlider?: boolean }) {
   const [draft, setDraft] = useState(value)
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(() => format(value))
@@ -148,18 +149,20 @@ export function NumberSlider({
           {shownValue}
         </button>
       )}
-      <Slider
-        className="min-w-0 flex-1"
-        aria-label={label}
-        aria-valuetext={valueText}
-        min={min}
-        max={max}
-        step={step}
-        value={draft}
-        disabled={disabled}
-        onValueChange={(next) => update(Number(next))}
-        onValueCommitted={(next) => commit(Number(next))}
-      />
+      {showSlider && (
+        <Slider
+          className="min-w-0 flex-1"
+          aria-label={label}
+          aria-valuetext={valueText}
+          min={min}
+          max={max}
+          step={step}
+          value={draft}
+          disabled={disabled}
+          onValueChange={(next) => update(Number(next))}
+          onValueCommitted={(next) => commit(Number(next))}
+        />
+      )}
       {unit && <span className="shrink-0 text-sm text-muted-foreground">{unit}</span>}
       {showReset && defaultValue !== undefined && (
         <Button variant="ghost" size="sm" disabled={disabled} onClick={reset}>
@@ -168,4 +171,12 @@ export function NumberSlider({
       )}
     </div>
   )
+}
+
+export function NumberSlider(props: NumberSliderProps) {
+  return <NumberSliderBase {...props} />
+}
+
+export function MobileNumberSlider(props: NumberSliderProps) {
+  return <NumberSliderBase {...props} showSlider={false} />
 }
