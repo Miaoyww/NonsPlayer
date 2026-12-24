@@ -68,7 +68,14 @@ async function harness(t, { delayedImport = false } = {}) {
           setRenderScale() {},
           setFlowSpeed() {},
           setHasLyric() {},
-          setStaticMode() {},
+          staticMode: false,
+          flowSpeed: 0,
+          setStaticMode(enable) {
+            this.staticMode = enable
+          },
+          setFlowSpeed(speed) {
+            this.flowSpeed = speed
+          },
           getElement: () => canvas,
           setAlbum(image) {
             this.albums.push(image)
@@ -151,8 +158,12 @@ async function harness(t, { delayedImport = false } = {}) {
   )
   const { AlbumBackground } = load('../src/features/lyrics/album-background.tsx')
   const root = createRoot(document.getElementById('root'))
-  let props = { cover, playing: true, hasLyrics: true }
-  const lyricsSettings = { backgroundSpeed: 1, backgroundRenderer: 'mesh-gradient' }
+  let props = { cover, hasLyrics: true }
+  const lyricsSettings = {
+    backgroundSpeed: 1,
+    backgroundRenderer: 'mesh-gradient',
+    staticBackground: false
+  }
   const render = (next = {}) =>
     act(async () => {
       props = { ...props, ...next }
@@ -181,6 +192,11 @@ async function harness(t, { delayedImport = false } = {}) {
     setRenderer: (value) =>
       act(async () => {
         lyricsSettings.backgroundRenderer = value
+        root.render(React.createElement(AlbumBackground, props))
+      }),
+    setStaticBackground: (value) =>
+      act(async () => {
+        lyricsSettings.staticBackground = value
         root.render(React.createElement(AlbumBackground, props))
       }),
     finish: (work) =>
@@ -356,4 +372,20 @@ test('switching the background renderer rebuilds the background with the selecte
   assert.equal(h.renderers.length, 2)
   assert.equal(h.renderers[1].type.name, 'TitaniumRenderer')
   assert.equal(h.renderers[1].albums[0], image)
+})
+
+test('static mode setting controls background motion regardless of playback', async (t) => {
+  const h = await harness(t)
+  await h.finish(() => h.requests[0].resolve(data))
+  await h.event(h.image, 'load')
+  const renderer = h.renderers[0]
+  await h.finish(() => renderer.loading.resolve())
+  assert.equal(renderer.staticMode, false)
+  assert.equal(renderer.flowSpeed, 1)
+  await h.setStaticBackground(true)
+  assert.equal(renderer.staticMode, true)
+  assert.equal(renderer.flowSpeed, 0)
+  await h.setStaticBackground(false)
+  assert.equal(renderer.staticMode, false)
+  assert.equal(renderer.flowSpeed, 1)
 })

@@ -18,14 +18,12 @@ interface PreviewLayer {
 
 export function AlbumBackground({
   cover,
-  playing,
   hasLyrics,
   active = true,
   enabled = true,
   retainWhenInactive = false
 }: {
   cover?: import('@/features/music/types').CoverInput
-  playing: boolean
   hasLyrics: boolean
   active?: boolean
   enabled?: boolean
@@ -41,7 +39,7 @@ export function AlbumBackground({
   const layerId = useRef(0)
   const { mode } = useMotionPolicy()
   const reduced = mode === 'off'
-  const { backgroundSpeed, backgroundRenderer } = useLyricsSettings()
+  const { backgroundSpeed, backgroundRenderer, staticBackground } = useLyricsSettings()
   const [visible, setVisible] = useState(document.visibilityState !== 'hidden')
   const [ready, setReady] = useState(false)
   const [hasTarget, setHasTarget] = useState(false)
@@ -176,12 +174,12 @@ export function AlbumBackground({
     const background = renderer.current
     if (!background) return
     background.setHasLyric(hasLyrics)
-    const still = reduced || !playing
+    const still = reduced || staticBackground
     background.setStaticMode(still)
     background.setFlowSpeed(still ? 0 : backgroundSpeed)
     if (active && visible) background.resume()
     else background.pause()
-  }, [album, visible, active, ready, playing, reduced, hasLyrics, backgroundSpeed])
+  }, [album, visible, active, ready, reduced, hasLyrics, backgroundSpeed, staticBackground])
   return (
     <div
       className="album-background pointer-events-none absolute inset-0 overflow-hidden"

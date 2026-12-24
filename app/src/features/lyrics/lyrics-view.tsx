@@ -574,7 +574,6 @@ export default function LyricsView({
   const albumBackground = (
     <AlbumBackground
       cover={track?.cover}
-      playing={state.status === 'playing'}
       hasLyrics={lines.length > 0}
       active={rendering && !mvActive && (entered || !!reduced)}
       enabled={entered || !!reduced}

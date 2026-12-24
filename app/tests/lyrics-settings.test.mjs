@@ -353,3 +353,24 @@ test('background renderer follows another window changing the setting', () => {
   settings.dispatchWindow('storage', { key: 'nons-lyrics-background-renderer' })
   assert.equal(settings.useLyricsSettings().backgroundRenderer, 'pixi')
 })
+
+test('static background mode defaults to off and persists choices', () => {
+  const settings = load()
+  assert.equal(settings.defaultStaticBackground, false)
+  assert.equal(settings.useLyricsSettings().staticBackground, false)
+  settings.useLyricsSettings().setStaticBackground(true)
+  assert.equal(settings.values.get('nons-lyrics-background-static'), 'true')
+  assert.equal(settings.useLyricsSettings().staticBackground, true)
+  assert.equal(
+    load({ 'nons-lyrics-background-static': 'false' }).useLyricsSettings().staticBackground,
+    false
+  )
+  assert.equal(
+    load({ 'nons-lyrics-background-static': 'true' }).useLyricsSettings().staticBackground,
+    true
+  )
+  assert.equal(
+    load({ 'nons-lyrics-background-static': 'yes' }).useLyricsSettings().staticBackground,
+    false
+  )
+})

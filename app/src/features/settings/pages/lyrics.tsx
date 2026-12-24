@@ -45,6 +45,8 @@ export function LyricsPage() {
     setBackgroundSpeed,
     backgroundRenderer,
     setBackgroundRenderer,
+    staticBackground,
+    setStaticBackground,
     lyricsOffsetMs,
     setLyricsOffsetMs,
     autoBlur,
@@ -206,6 +208,17 @@ export function LyricsPage() {
               ))}
             </SelectContent>
           </Select>
+        </SettingsCard>
+        <SettingsCard
+          searchId="lyrics-background-static"
+          title="静态模式"
+          description="背景换图后保持静止，不随流速流动。"
+        >
+          <Switch
+            aria-label="静态模式"
+            checked={staticBackground}
+            onCheckedChange={setStaticBackground}
+          />
         </SettingsCard>
         <SettingsCard
           searchId="lyrics-background-speed"
