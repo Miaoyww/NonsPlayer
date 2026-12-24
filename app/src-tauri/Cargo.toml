@@ -93,6 +93,8 @@ crossbeam-queue = "0.3.14"
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-android-fs = { version = "=30.2.0", default-features = false }
 cpal = { version = "0.18.2", default-features = false, features = ["realtime"] }
+updater-reqwest = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+webpki-root-certs = "1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 amll-lyric = { version = "0.3", default-features = false, features = ["lrc", "qrc", "yrc"] }

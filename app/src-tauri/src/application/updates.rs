@@ -409,6 +409,25 @@ async fn fetch(app: &tauri::AppHandle, endpoint: &str) -> AppResult<Option<Updat
     // same `{os}-{arch}` naming as desktops.
     #[cfg(target_os = "android")]
     let builder = builder.target("android-aarch64");
+    // reqwest 0.13 on Android verifies TLS with rustls-platform-verifier, which
+    // requires JNI setup the updater plugin does not provide; use the same
+    // bundled webpki roots as the rest of the app's HTTP clients instead.
+    #[cfg(target_os = "android")]
+    let builder =
+        builder.configure_client(|client| {
+            client.tls_certs_only(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().filter_map(
+                |root| match updater_reqwest::Certificate::from_der(root) {
+                    Ok(certificate) => Some(certificate),
+                    Err(error) => {
+                        crate::infrastructure::diagnostics::warn(
+                            "updates.client.root_certificate",
+                            error,
+                        );
+                        None
+                    }
+                },
+            ))
+        });
     builder
         .build()
         .map_err(|e| e.to_string())?
