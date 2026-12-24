@@ -1,6 +1,9 @@
 use crate::{
-    infrastructure::http::Http, model::AppResult, music::adapter_install::AdapterInstaller,
-    plugins::PluginManager, storage::Store,
+    infrastructure::http::Http,
+    model::AppResult,
+    music::adapter_install::{AdapterAuthor, AdapterInstaller},
+    plugins::PluginManager,
+    storage::Store,
 };
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
@@ -171,6 +174,8 @@ fn github_fallbacks(fields: &Map<String, Value>, kind: Kind) -> Vec<String> {
 struct Entry {
     kind: Kind,
     fields: Map<String, Value>,
+    repository: String,
+    authors: Vec<AdapterAuthor>,
     artifact: Option<Artifact>,
     artifact_error: Option<&'static str>,
 }
@@ -280,7 +285,7 @@ fn text<'a>(fields: &'a Map<String, Value>, key: &str, limit: usize) -> AppResul
         .filter(|s| !s.trim().is_empty() && s.len() <= limit && !s.chars().any(char::is_control))
         .ok_or_else(|| format!("商店字段无效：{key}"))
 }
-fn validate_repository(fields: &Map<String, Value>) -> AppResult<()> {
+fn validate_repository(fields: &Map<String, Value>) -> AppResult<String> {
     let repository =
         text(fields, "repository", 2048).map_err(|_| "商店条目必须声明公开的 HTTP(S) 代码仓库")?;
     let url = Url::parse(repository).map_err(|_| "商店代码仓库地址无效")?;
@@ -296,22 +301,22 @@ fn validate_repository(fields: &Map<String, Value>) -> AppResult<()> {
     {
         return Err("商店代码仓库地址无效".into());
     }
-    Ok(())
+    Ok(repository.to_owned())
 }
-fn validate_store_authors(fields: &Map<String, Value>) -> AppResult<()> {
-    let authors: Vec<crate::music::adapter_install::AdapterAuthor> = serde_json::from_value(
+fn validate_store_authors(fields: &Map<String, Value>) -> AppResult<Vec<AdapterAuthor>> {
+    let authors: Vec<AdapterAuthor> = serde_json::from_value(
         fields
             .get("authors")
             .cloned()
-            .ok_or("适配器商店条目必须声明作者")?,
+            .ok_or("商店条目必须声明作者")?,
     )
-    .map_err(|_| "适配器商店条目作者信息无效")?;
+    .map_err(|_| "商店条目作者信息无效")?;
     if authors.is_empty() {
-        return Err("适配器商店条目必须声明作者".into());
+        return Err("商店条目必须声明作者".into());
     }
     crate::music::adapter_install::validate_authors(&authors)
-        .map_err(|_| "适配器商店条目作者信息无效")?;
-    Ok(())
+        .map_err(|_| "商店条目作者信息无效")?;
+    Ok(authors)
 }
 fn strings(value: &Value) -> AppResult<()> {
     let values = value.as_array().ok_or("商店字段必须是文本列表")?;
@@ -359,7 +364,8 @@ fn parse_catalog(bytes: &[u8]) -> AppResult<Catalog> {
             }
             text(&fields, "name", 512)?;
             Version::parse(text(&fields, "version", 128)?).map_err(|_| "商店版本号无效")?;
-            validate_repository(&fields)?;
+            let repository = validate_repository(&fields)?;
+            let authors = validate_store_authors(&fields)?;
             for flag in ["blocked", "deprecated", "unavailable"] {
                 if fields.get(flag).and_then(Value::as_bool).is_none() {
                     return Err(format!("商店状态无效：{flag}"));
@@ -384,7 +390,6 @@ fn parse_catalog(bytes: &[u8]) -> AppResult<Catalog> {
                 }
                 strings(fields.get("permissions").ok_or("插件缺少权限声明")?)?;
             } else {
-                validate_store_authors(&fields)?;
                 match fields.get("distribution").and_then(Value::as_str) {
                     Some("source") => (),
                     Some("component") => {
@@ -432,6 +437,8 @@ fn parse_catalog(bytes: &[u8]) -> AppResult<Catalog> {
             entries.push(Entry {
                 kind,
                 fields,
+                repository,
+                authors,
                 artifact,
                 artifact_error,
             });
@@ -704,50 +711,79 @@ impl ExtensionStore {
         path: PathBuf,
         id: String,
         version: String,
+        repository: String,
+        authors: Vec<AdapterAuthor>,
     ) -> AppResult<Review> {
         let this = self.clone();
         blocking(move || {
-            let (actual_id, actual_version, name, installed_version, permissions, mut warnings) =
-                match kind {
-                    Kind::Plugin => {
-                        let manifest = this.plugins.preview(&path)?;
-                        let installed = this.plugins.installed_versions()?.remove(&manifest.id);
-                        let mut permissions = manifest.permissions.clone();
-                        permissions
-                            .extend(manifest.file_roots.iter().map(|h| format!("files:{h}")));
-                        let warnings = plugin_review_warnings(&manifest);
-                        (
-                            manifest.id,
-                            manifest.version,
-                            manifest.name,
-                            installed,
-                            permissions,
-                            warnings,
-                        )
-                    }
-                    Kind::Adapter => {
-                        let preview = this.adapters.preview(&path)?;
-                        let mut permissions = Vec::new();
-                        for (enabled, name) in [
-                            (preview.permissions.system, "system"),
-                            (preview.permissions.state, "state"),
-                            (preview.permissions.credentials, "credentials"),
-                        ] {
-                            if enabled {
-                                permissions.push(name.into());
-                            }
+            let (
+                actual_id,
+                actual_version,
+                name,
+                installed_version,
+                permissions,
+                mut warnings,
+                actual_repository,
+                actual_authors,
+            ) = match kind {
+                Kind::Plugin => {
+                    let manifest = this.plugins.preview(&path)?;
+                    let installed = this.plugins.installed_versions()?.remove(&manifest.id);
+                    let mut permissions = manifest.permissions.clone();
+                    permissions.extend(manifest.file_roots.iter().map(|h| format!("files:{h}")));
+                    let warnings = plugin_review_warnings(&manifest);
+                    let authors = manifest
+                        .authors
+                        .clone()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|author| AdapterAuthor {
+                            name: author.name,
+                            link: author.link,
+                        })
+                        .collect();
+                    (
+                        manifest.id,
+                        manifest.version,
+                        manifest.name,
+                        installed,
+                        permissions,
+                        warnings,
+                        manifest.repository,
+                        authors,
+                    )
+                }
+                Kind::Adapter => {
+                    let preview = this.adapters.preview(&path)?;
+                    let mut permissions = Vec::new();
+                    for (enabled, name) in [
+                        (preview.permissions.system, "system"),
+                        (preview.permissions.state, "state"),
+                        (preview.permissions.credentials, "credentials"),
+                    ] {
+                        if enabled {
+                            permissions.push(name.into());
                         }
-                        (
-                            preview.id.as_str().to_owned(),
-                            preview.version,
-                            preview.name,
-                            preview.installed_version,
-                            permissions,
-                            preview.permission_changes,
-                        )
                     }
-                };
+                    (
+                        preview.id.as_str().to_owned(),
+                        preview.version,
+                        preview.name,
+                        preview.installed_version,
+                        permissions,
+                        preview.permission_changes,
+                        preview.repository,
+                        preview.authors,
+                    )
+                }
+            };
             verify_identity(&id, &version, &actual_id, &actual_version)?;
+            verify_attribution(
+                &repository,
+                &authors,
+                actual_repository.as_deref(),
+                &actual_authors,
+            )?;
             higher_version(&version, installed_version.as_deref())?;
             if permissions
                 .iter()
@@ -806,7 +842,14 @@ impl ExtensionStore {
             .clone();
         let file = self.download(&artifact).await?;
         let mut review = self
-            .package_review(kind, file.to_path_buf(), id, version)
+            .package_review(
+                kind,
+                file.to_path_buf(),
+                id,
+                version,
+                entry.repository.clone(),
+                entry.authors.clone(),
+            )
             .await?;
         if entry.flag("deprecated") {
             review.warnings.push("此扩展已弃用，确认后仍可安装".into());
@@ -864,6 +907,8 @@ impl ExtensionStore {
                 pending.file.to_path_buf(),
                 pending.review.id.clone(),
                 pending.review.version.clone(),
+                entry.repository.clone(),
+                entry.authors.clone(),
             )
             .await?;
         if entry.flag("deprecated") {
@@ -1197,6 +1242,45 @@ fn verify_identity(
     }
     Ok(())
 }
+fn normalized_repository(value: &str) -> Option<String> {
+    let url = Url::parse(value).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?.to_ascii_lowercase();
+    let authority = url
+        .port()
+        .map(|port| format!("{host}:{port}"))
+        .unwrap_or(host);
+    let mut path = url.path().trim_end_matches('/').to_ascii_lowercase();
+    if let Some(stripped) = path.strip_suffix(".git") {
+        path = stripped.to_owned();
+    }
+    Some(format!("{}://{authority}{path}", url.scheme()))
+}
+fn author_names(authors: &[AdapterAuthor]) -> Vec<String> {
+    let mut names = authors
+        .iter()
+        .map(|author| author.name.trim().to_owned())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+fn verify_attribution(
+    expected_repository: &str,
+    expected_authors: &[AdapterAuthor],
+    actual_repository: Option<&str>,
+    actual_authors: &[AdapterAuthor],
+) -> AppResult<()> {
+    let same_repository = actual_repository
+        .and_then(normalized_repository)
+        .zip(normalized_repository(expected_repository))
+        .is_some_and(|(actual, expected)| actual == expected);
+    if !same_repository || author_names(expected_authors) != author_names(actual_authors) {
+        return Err("安装包声明的代码仓库或作者与商店条目不符".into());
+    }
+    Ok(())
+}
 async fn blocking<T: Send + 'static>(
     task: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
@@ -1447,6 +1531,7 @@ mod tests {
         json!({
             "id": "example", "kind": "plugin", "name": "Example", "version": "1.2.0",
             "repository": "https://github.com/NonsPlayer/example",
+            "authors": [{"name": "Owner"}],
             "release": {"tag": "v1.2.0", "created_at": "2026-10-30T12:00:00Z"},
             "blocked": false, "unavailable": false, "deprecated": false,
             "engines": {"app": "^1.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0"},
@@ -1544,6 +1629,12 @@ mod tests {
             }
             assert!(catalog(vec![invalid], vec![]).is_err());
         }
+        let mut missing_plugin_authors = plugin();
+        missing_plugin_authors
+            .as_object_mut()
+            .unwrap()
+            .remove("authors");
+        assert!(catalog(vec![missing_plugin_authors], vec![]).is_err());
         let mut missing_authors = adapter();
         missing_authors.as_object_mut().unwrap().remove("authors");
         assert!(catalog(vec![], vec![missing_authors]).is_err());
@@ -1986,5 +2077,44 @@ mod tests {
         assert_eq!(native_version("[[package]]\nname = \"unrelated\"\nversion = \"9.0.0\"\n[[package]]\nname = \"nons-adapter-netease\"\nversion = \"1.3.0\"\n").unwrap(), "1.3.0");
         assert!(native_version("").is_err());
         assert!(native_version(include_str!("../../Cargo.lock")).is_ok());
+    }
+
+    #[test]
+    fn store_package_attribution_must_match_catalog() {
+        let author = AdapterAuthor {
+            name: "Owner".into(),
+            link: None,
+        };
+        assert!(verify_attribution(
+            "https://github.com/owner/repo",
+            std::slice::from_ref(&author),
+            Some("https://github.com/owner/repo.git"),
+            &[author.clone()],
+        )
+        .is_ok());
+        assert!(verify_attribution(
+            "https://github.com/owner/repo",
+            std::slice::from_ref(&author),
+            Some("https://github.com/owner/other"),
+            &[author.clone()],
+        )
+        .is_err());
+        assert!(verify_attribution(
+            "https://github.com/owner/repo",
+            std::slice::from_ref(&author),
+            Some("https://github.com/owner/repo"),
+            &[],
+        )
+        .is_err());
+        assert!(verify_attribution(
+            "https://github.com/owner/repo",
+            std::slice::from_ref(&author),
+            Some("https://github.com/owner/repo"),
+            &[AdapterAuthor {
+                name: "Other".into(),
+                link: None,
+            }],
+        )
+        .is_err());
     }
 }

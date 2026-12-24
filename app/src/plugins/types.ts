@@ -3,6 +3,7 @@ export interface PluginManifest {
   id: string
   name: string
   description?: string | null
+  authors?: { name: string; link?: string | null }[] | null
   repository?: string | null
   version: string
   backend: string | null

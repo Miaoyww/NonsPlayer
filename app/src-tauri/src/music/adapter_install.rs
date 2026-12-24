@@ -43,7 +43,7 @@ pub(crate) struct Package {
     pub(crate) connection_methods: Vec<super::adapter::LoginMethod>,
     pub(crate) permissions: Permissions,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AdapterAuthor {
     pub(crate) name: String,

@@ -34,6 +34,8 @@ pub struct Manifest {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authors: Option<Vec<ManifestAuthor>>,
     pub repository: Option<String>,
     pub version: String,
     pub backend: Option<String>,
@@ -45,6 +47,13 @@ pub struct Manifest {
     pub engines: Engines,
     #[serde(default)]
     pub contributes: Contributions,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManifestAuthor {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -276,6 +285,21 @@ impl Manifest {
         }) {
             return Err("插件描述必须是 1 至 1024 个字符的非空文本".into());
         }
+        if let Some(authors) = &self.authors {
+            if authors.is_empty() || authors.len() > 8 {
+                return Err("插件作者必须为 1 至 8 位".into());
+            }
+            for author in authors {
+                if author.name.trim().is_empty() || author.name.chars().count() > 128 {
+                    return Err("插件作者名称必须是 1 至 128 个字符的非空文本".into());
+                }
+                if author.link.as_deref().is_some_and(|link| {
+                    !valid_http_url(link, "plugins.manifest.validate.author_link")
+                }) {
+                    return Err("插件作者链接必须是最多 2048 个字符的 HTTP(S) 链接".into());
+                }
+            }
+        }
         if let Some(repository) = &self.repository {
             let url = url::Url::parse(repository)
                 .inspect_err(|error| {
@@ -451,6 +475,19 @@ impl Manifest {
     }
 }
 
+fn valid_http_url(value: &str, operation: &str) -> bool {
+    if value.chars().count() > 2048 || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    match url::Url::parse(value) {
+        Ok(url) => matches!(url.scheme(), "http" | "https") && url.host_str().is_some(),
+        Err(error) => {
+            crate::infrastructure::diagnostics::warn(operation, error);
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -583,6 +620,24 @@ mod tests {
         let roundtrip = serde_json::to_value(&valid).unwrap();
         assert_eq!(roundtrip["description"], value["description"]);
         assert_eq!(roundtrip["repository"], value["repository"]);
+        let mut attributed_value = value.clone();
+        attributed_value["authors"] =
+            serde_json::json!([{ "name": "Owner", "link": "https://github.com/owner" }]);
+        let attributed: Manifest = serde_json::from_value(attributed_value.clone()).unwrap();
+        assert!(attributed.validate().is_ok());
+        assert_eq!(
+            serde_json::to_value(&attributed).unwrap()["authors"],
+            attributed_value["authors"]
+        );
+        assert_eq!(valid.authorization(), attributed.authorization());
+        let mut invalid_authors = attributed.clone();
+        invalid_authors.authors = Some(vec![]);
+        assert!(invalid_authors.validate().is_err());
+        invalid_authors.authors = Some(vec![ManifestAuthor {
+            name: "Owner".into(),
+            link: Some("git@github.com:owner".into()),
+        }]);
+        assert!(invalid_authors.validate().is_err());
         let mut legacy = value.clone();
         legacy.as_object_mut().unwrap().remove("description");
         legacy.as_object_mut().unwrap().remove("repository");

@@ -332,6 +332,11 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                     <span className="break-all">{plugin.manifest.id}</span>
                     <span className="tabular-nums">· v{plugin.manifest.version}</span>
+                    {plugin.manifest.authors?.length ? (
+                      <span className="break-words">
+                        · {plugin.manifest.authors.map((author) => author.name).join('、')}
+                      </span>
+                    ) : null}
                     {plugin.manifest.repository && (
                       <Button
                         variant="link"
