@@ -387,8 +387,8 @@
 }
 
 /* Ambient dim in lyrics mode: pure compositor opacity transitions.
-   Keep only the timeline slider track and primary transport controls (prev / play-pause / next)
-   faintly visible; fade all other chrome and text labels completely to 0. */
+   Keep only the primary transport controls (prev / play-pause / next) faintly visible;
+   fade the timeline slider, other chrome and text labels completely to 0. */
 .mobile-fullscreen-header-slot,
 .mobile-lyric-controls,
 .mobile-fullscreen-player .timeline-elapsed,
@@ -400,7 +400,6 @@
 }
 
 /* Primary playback controls: stay faintly visible and interactive. */
-.mobile-fullscreen-player[data-lyrics-dimmed='true'] .timeline-slider,
 .mobile-fullscreen-player[data-lyrics-dimmed='true']
   .now-playing-transport
   > button:not(.playback-mode-button) {
@@ -414,6 +413,7 @@
 .mobile-fullscreen-player[data-lyrics-dimmed='true'] .timeline-elapsed,
 .mobile-fullscreen-player[data-lyrics-dimmed='true'] .timeline-duration,
 .mobile-fullscreen-player[data-lyrics-dimmed='true'] .timeline-center,
+.mobile-fullscreen-player[data-lyrics-dimmed='true'] .timeline-slider,
 .mobile-fullscreen-player[data-lyrics-dimmed='true']
   .now-playing-transport
   > .playback-mode-button {
