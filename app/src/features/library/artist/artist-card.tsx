@@ -1,4 +1,5 @@
 import { Cover } from '@/components/music/cover'
+import { LibraryCoverCard } from '@/components/music/library-cover-card'
 import type { ReactNode } from 'react'
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { isAndroid } from '@/lib/platform'
@@ -16,34 +17,27 @@ export function ArtistCard({
   onOpen: () => void
   menu?: ReactNode
 }) {
-  const body = (
-    <>
-      <div className="library-cover-art" data-round="true">
-        <button
-          type="button"
-          className="library-cover-open"
-          onClick={onOpen}
-          aria-label={`打开 ${name}`}
-        >
-          <Cover cover={cover} className="aspect-square w-full" />
-        </button>
-      </div>
-      <button type="button" className="library-cover-title" onClick={onOpen} title={name}>
-        {name}
-      </button>
-      {meta && (
-        <p className="library-cover-subtitle" title={meta}>
-          {meta}
-        </p>
-      )}
-    </>
+  const card = (
+    <LibraryCoverCard
+      className="library-artist-card"
+      cover={<Cover cover={cover} className="aspect-square w-full" />}
+      title={name}
+      openLabel={`打开 ${name}`}
+      onOpen={onOpen}
+      round
+      subtitle={
+        meta && (
+          <p className="library-cover-subtitle" title={meta}>
+            {meta}
+          </p>
+        )
+      }
+    />
   )
-  if (!menu) return <article className="library-artist-card">{body}</article>
+  if (!menu) return card
   return (
     <ContextMenu.Root disabled={isAndroid()}>
-      <ContextMenu.Trigger render={<article className="library-artist-card" />}>
-        {body}
-      </ContextMenu.Trigger>
+      <ContextMenu.Trigger render={card} />
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-[70]" sideOffset={4}>
           <ContextMenu.Popup className="song-context-menu" aria-label={`${name} 的菜单`}>

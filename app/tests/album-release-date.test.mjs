@@ -61,7 +61,11 @@ test('album cards show current metadata dates without per-card detail requests',
     '@/components/music/action-button': {
       ActionButton: ({ children, size, ...props }) => React.createElement('button', props, children)
     },
-    '@/components/music/cover': { Cover: () => null }
+    '@/components/music/cover': { Cover: () => null },
+    '@/components/music/library-cover-card': {
+      LibraryCoverCard: ({ title, subtitle, children }) =>
+        React.createElement('article', {}, title, subtitle, children)
+    }
   }
   function load(path) {
     const exports = {}

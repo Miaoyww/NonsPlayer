@@ -23,7 +23,6 @@ import {
   ListMusic,
   Mic2,
   Music2,
-  Play,
   Plus,
   RefreshCw,
   Search,
@@ -47,6 +46,7 @@ import { useMusicNavigation, type MusicCollection } from '@/features/workspace/m
 import { ActionButton } from '@/components/music/action-button'
 import { BatchMenuButton, BatchToolbar, useTrackBatch } from '@/components/music/batch-toolbar'
 import { Cover } from '@/components/music/cover'
+import { LibraryCoverCard } from '@/components/music/library-cover-card'
 import { TrackList } from '@/components/music/track-list'
 import { InfiniteLoad } from '@/components/music/infinite-load'
 import { CreateAggregatePlaylist } from '@/features/aggregate/aggregate-page'
@@ -248,38 +248,23 @@ function Results({ provider, sectionTitle, kind, keyword, list, onError, onNotic
                   />
                 )
               }
-              const body = (
-                <>
-                  <div className="library-cover-art">
-                    <button
-                      type="button"
-                      className="library-cover-open"
-                      onClick={open}
-                      aria-label={`打开${item.name}`}
-                    >
-                      <Cover cover={item.cover} className="aspect-square w-full" />
-                    </button>
-                    <ActionButton
-                      size="icon-lg"
-                      className="library-cover-play"
-                      disabled={playing || !isTauri() || !item.trackCount}
-                      aria-label={`播放${item.name}`}
-                      onClick={() => void play(item)}
-                    >
-                      <Play aria-hidden="true" />
-                    </ActionButton>
-                  </div>
-                  <button
-                    type="button"
-                    className={`library-cover-title${kind === 'playlist' ? ' playlist-title' : ''}`}
-                    onClick={open}
-                  >
-                    {item.name}
-                  </button>
-                  <p className="library-cover-subtitle">
-                    {item.trackCount} 首音乐{item.subtitle && ` · ${item.subtitle}`}
-                  </p>
-                </>
+              const card = (
+                <LibraryCoverCard
+                  key={entryKey}
+                  cover={<Cover cover={item.cover} className="aspect-square w-full" />}
+                  title={item.name}
+                  openLabel={`打开${item.name}`}
+                  onOpen={open}
+                  busy={playing || !isTauri() || !item.trackCount}
+                  onPlay={() => void play(item)}
+                  playLabel={`播放${item.name}`}
+                  titleClassName={kind === 'playlist' ? 'playlist-title' : undefined}
+                  subtitle={
+                    <p className="library-cover-subtitle">
+                      {item.trackCount} 首音乐{item.subtitle && ` · ${item.subtitle}`}
+                    </p>
+                  }
+                />
               )
               const openFolder =
                 provider.kind === 'local' && item.kind === 'album' && !isAndroid() && item.localId
@@ -291,9 +276,7 @@ function Results({ provider, sectionTitle, kind, keyword, list, onError, onNotic
                   : undefined
               return openFolder ? (
                 <ContextMenu.Root key={entryKey} disabled={isAndroid()}>
-                  <ContextMenu.Trigger render={<article className="library-cover-card" />}>
-                    {body}
-                  </ContextMenu.Trigger>
+                  <ContextMenu.Trigger render={card} />
                   <ContextMenu.Portal>
                     <ContextMenu.Positioner className="z-[70]" sideOffset={4}>
                       <ContextMenu.Popup
@@ -312,9 +295,7 @@ function Results({ provider, sectionTitle, kind, keyword, list, onError, onNotic
                   </ContextMenu.Portal>
                 </ContextMenu.Root>
               ) : (
-                <article key={entryKey} className="library-cover-card">
-                  {body}
-                </article>
+                card
               )
             })}
           </div>
