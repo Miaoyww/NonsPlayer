@@ -10,7 +10,7 @@ import { DetailDescription } from '@/features/library/collection/detail-descript
 import { MobileArtistHeader } from '@/features/library/artist/mobile-artist-header'
 import { useMediaQuery } from '@/lib/use-media-query'
 import { MusicPage } from '@/components/music/music-page'
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { RefreshCw } from 'lucide-react'
 import { collectionStartIndex, nativeCall, usePlayer, type Track } from '@/lib/player'
@@ -36,6 +36,7 @@ import {
   CollectionContent,
   CollectionSearch
 } from '@/features/library/collection/collection-content'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 export default function ArtistPage({
   collection,
@@ -51,7 +52,6 @@ export default function ArtistPage({
   const [tab, setTab] = useState<'songs' | 'albums'>('songs')
   const [refresh, setRefresh] = useState(0)
   const [playing, setPlaying] = useState(false)
-  const tabButtons = useRef<(HTMLButtonElement | null)[]>([])
   const { detail, error, busy } = useEntityDetail(collection, refresh)
   const artist = detail?.item ?? collection
   const player = usePlayer('index', 'queue')
@@ -120,20 +120,6 @@ export default function ArtistPage({
       onBatch={() => (selection.active ? selection.exit() : selection.enter())}
     />
   )
-  function tabKey(event: KeyboardEvent, index: number) {
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? 1
-          : ['ArrowLeft', 'ArrowRight'].includes(event.key)
-            ? 1 - index
-            : undefined
-    if (next === undefined) return
-    event.preventDefault()
-    setTab(next === 0 ? 'songs' : 'albums')
-    tabButtons.current[next]?.focus()
-  }
   return (
     <MusicPage className="artist-page" aria-label="歌手详情">
       {mobile ? (
@@ -224,130 +210,106 @@ export default function ArtistPage({
         )}
       </section>
       <CollectionContent hasMore={songs.more} searchable={!selection.active}>
-        <div className="artist-list-toolbar">
-          <div className="library-tabs" role="tablist" aria-label="歌手作品">
-            {(['songs', 'albums'] as const).map((value, index) => (
-              <button
-                type="button"
-                key={value}
-                ref={(element) => {
-                  tabButtons.current[index] = element
-                }}
-                role="tab"
-                id={`artist-tab-${value}`}
-                aria-controls={`artist-panel-${value}`}
-                aria-selected={tab === value}
-                tabIndex={tab === value ? 0 : -1}
-                className="library-tab"
-                data-active={tab === value}
-                onKeyDown={(event) => tabKey(event, index)}
-                onClick={() => setTab(value)}
-              >
-                {value === 'songs' ? '歌曲' : '专辑'}
-              </button>
-            ))}
-          </div>
-          <CollectionSearch />
-        </div>
-        <div
-          role="tabpanel"
-          id="artist-panel-songs"
-          aria-labelledby="artist-tab-songs"
-          hidden={tab !== 'songs'}
-          tabIndex={0}
+        <Tabs
+          value={tab}
+          onValueChange={(value) => setTab(value === 'albums' ? 'albums' : 'songs')}
+          className="gap-0"
         >
-          {songs.items.length ? (
-            <>
-              {selection.active && (
-                <BatchToolbar
-                  tracks={selection.selectedTracks}
-                  busy={playing}
-                  onInvert={selection.invert}
-                  onDone={selection.exit}
-                  onError={onError}
-                  onNotice={onNotice}
-                >
-                  <BatchDownloadButton
+          <div className="artist-list-toolbar">
+            <TabsList aria-label="歌手作品">
+              <TabsTrigger value="songs">歌曲</TabsTrigger>
+              <TabsTrigger value="albums">专辑</TabsTrigger>
+            </TabsList>
+            <CollectionSearch />
+          </div>
+          <TabsContent value="songs" keepMounted>
+            {songs.items.length ? (
+              <>
+                {selection.active && (
+                  <BatchToolbar
                     tracks={selection.selectedTracks}
-                    onComplete={selection.exit}
+                    busy={playing}
+                    onInvert={selection.invert}
+                    onDone={selection.exit}
                     onError={onError}
                     onNotice={onNotice}
-                  />
-                </BatchToolbar>
-              )}
-              <TrackList
-                key={`${collection.kind}:${collection.id}`}
-                tracks={songs.items}
-                sortable
-                searchable={!selection.active}
-                hasMore={songs.more}
-                currentKey={currentKey}
-                busy={playing}
-                selection={selection.active ? selection.selection : undefined}
-                batch={{
-                  active: selection.active,
-                  onToggle: () => (selection.active ? selection.exit() : selection.enter())
-                }}
-                onPlay={(index, tracks) => {
-                  void nativeCall('play_queue', {
-                    keys: tracks.map((track) => track.key),
-                    index
-                  }).catch(onError)
-                }}
-                onAppend={(track) => {
-                  void nativeCall('append_queue', { keys: [track.key] })
-                    .then(() => onNotice(`已将「${track.title}」设为下一首播放。`))
-                    .catch(onError)
-                }}
-              />
-            </>
-          ) : songs.busy ? (
-            <TrackListSkeleton />
-          ) : (
-            <p className="library-empty">这里还没有歌曲。</p>
-          )}
-          {tab === 'songs' && (
-            <InfiniteLoad
-              more={songs.more}
-              busy={songs.busy}
-              error={songs.error}
-              onLoad={songs.loadMore}
-            />
-          )}
-        </div>
-        <div
-          role="tabpanel"
-          id="artist-panel-albums"
-          aria-labelledby="artist-tab-albums"
-          hidden={tab !== 'albums'}
-          tabIndex={0}
-        >
-          <div className="discover-playlist-grid">
-            {albums.items.map((album) => (
-              <AlbumCard
-                key={album.id}
-                item={album}
-                busy={playing}
-                onOpen={openAlbum}
-                onPlay={(item) => void play(item)}
-              />
-            ))}
-          </div>
-          {!albums.items.length &&
-            (albums.busy ? (
-              <CollectionGridSkeleton />
+                  >
+                    <BatchDownloadButton
+                      tracks={selection.selectedTracks}
+                      onComplete={selection.exit}
+                      onError={onError}
+                      onNotice={onNotice}
+                    />
+                  </BatchToolbar>
+                )}
+                <TrackList
+                  key={`${collection.kind}:${collection.id}`}
+                  tracks={songs.items}
+                  sortable
+                  searchable={!selection.active}
+                  hasMore={songs.more}
+                  currentKey={currentKey}
+                  busy={playing}
+                  selection={selection.active ? selection.selection : undefined}
+                  batch={{
+                    active: selection.active,
+                    onToggle: () => (selection.active ? selection.exit() : selection.enter())
+                  }}
+                  onPlay={(index, tracks) => {
+                    void nativeCall('play_queue', {
+                      keys: tracks.map((track) => track.key),
+                      index
+                    }).catch(onError)
+                  }}
+                  onAppend={(track) => {
+                    void nativeCall('append_queue', { keys: [track.key] })
+                      .then(() => onNotice(`已将「${track.title}」设为下一首播放。`))
+                      .catch(onError)
+                  }}
+                />
+              </>
+            ) : songs.busy ? (
+              <TrackListSkeleton />
             ) : (
-              <p className="library-empty">这里还没有专辑。</p>
-            ))}
-          {tab === 'albums' && (
-            <InfiniteLoad
-              more={albums.more}
-              busy={albums.busy}
-              error={albums.error}
-              onLoad={albums.loadMore}
-            />
-          )}
-        </div>
+              <p className="library-empty">这里还没有歌曲。</p>
+            )}
+            {tab === 'songs' && (
+              <InfiniteLoad
+                more={songs.more}
+                busy={songs.busy}
+                error={songs.error}
+                onLoad={songs.loadMore}
+              />
+            )}
+          </TabsContent>
+          <TabsContent value="albums" keepMounted>
+            <div className="discover-playlist-grid">
+              {albums.items.map((album) => (
+                <AlbumCard
+                  key={album.id}
+                  item={album}
+                  busy={playing}
+                  onOpen={openAlbum}
+                  onPlay={(item) => void play(item)}
+                />
+              ))}
+            </div>
+            {!albums.items.length &&
+              (albums.busy ? (
+                <CollectionGridSkeleton />
+              ) : (
+                <p className="library-empty">这里还没有专辑。</p>
+              ))}
+            {tab === 'albums' && (
+              <InfiniteLoad
+                more={albums.more}
+                busy={albums.busy}
+                error={albums.error}
+                onLoad={albums.loadMore}
+              />
+            )}
+          </TabsContent>
+        </Tabs>
       </CollectionContent>
     </MusicPage>
   )
