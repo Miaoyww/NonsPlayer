@@ -23,6 +23,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       RELEASE_TAG: ${{ github.ref_name }}
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -72,6 +73,12 @@ jobs:
 
       - name: Check Tauri dependency versions
         run: node scripts/check-tauri-versions.mjs
+
+      - name: Validate LLVM for FFmpeg bindings
+        run: |
+          if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
+            throw "libclang.dll not found under LIBCLANG_PATH: $env:LIBCLANG_PATH"
+          }
 
       - name: Prepare Android SDK
         run: python scripts/bootstrap-android.py --accept-licenses

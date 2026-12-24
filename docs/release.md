@@ -49,7 +49,7 @@ node scripts/release-version.mjs 1.10.0 --dry-run
 - 校验标签与四处应用版本一致，必须存在非空的对应发布说明；不使用 Unreleased 代替。
 - push CI 在 Windows 上运行版本校验、`pnpm --dir app test`、`cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets --locked -- -D clippy::disallowed_methods` 与 `cargo nextest run --manifest-path app/src-tauri/Cargo.toml --lib --locked --profile ci`，在 Ubuntu 上运行 `python -m unittest discover -s scripts/tests`；原生库测试前以 `cargo install cargo-component --version 0.21.1 --locked` 安装 fixture 构建工具，再运行 `pnpm --dir app plugins:fixtures` 构建实际 WASM fixture。发布流程的 Windows job 保留格式检查，不重复运行测试。
 - 桌面构建设置 `FFMPEG_MODE=bundled`，使用 `ffmpeg_audio 0.4.0`／`ffmpeg_audio_sys 0.2.0` 静态编译 FFmpeg，输出由 `CPAL 0.18.2` 负责；不要求用户安装 FFmpeg 共享库。两项 FFmpeg crate 均为 GPL-3.0-only，与项目 GPL-3.0 许可兼容。
-- Windows 发布构建与 push CI 的原生库测试都设置 `LIBCLANG_PATH=C:\Program Files\LLVM\bin`，并在构建或测试前检查该目录中的 `libclang.dll`；FFmpeg 的 bindgen 绑定生成需要 LLVM/libclang，本机开发也需设置对应路径。
+- Windows／Android 发布构建与 push CI 的原生库测试都设置 `LIBCLANG_PATH=C:\Program Files\LLVM\bin`，并在构建或测试前检查该目录中的 `libclang.dll`；FFmpeg 的 bindgen 绑定生成需要 LLVM/libclang，本机开发也需设置对应路径。
 - Linux job 在既有 Tauri 系统依赖之外准备 `libasound2-dev`、`libdbus-1-dev`、`libpipewire-0.3-dev`、`libpulse-dev`、`pkg-config`、`clang`、`libclang-dev`，分别供 CPAL 的 ALSA、实时 D-Bus、PipeWire、PulseAudio 支持及绑定生成使用。
 - Linux job 使用与 Windows 相同的 `TAURI_SIGNING_PRIVATE_KEY` 生成 AppImage updater 签名；缺少私钥会阻止发布。
 - Android job 在 Windows 上使用 JDK 21 与 `python scripts/bootstrap-android.py --accept-licenses` 准备 SDK 和 NDK，通过 `pnpm --dir app build:android:release` 构建并校验 ARM64 Release APK；`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEY_BASE64` 在 runner 临时目录还原 upload keystore，结束后删除 keystore 与 `keystore.properties`；同一步使用 `TAURI_SIGNING_PRIVATE_KEY` 为 APK 生成 updater 签名（`<APK>.sig`）。

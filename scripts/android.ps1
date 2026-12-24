@@ -26,8 +26,8 @@ $nonsNdkHost = Join-Path $env:NDK_HOME 'toolchains/llvm/prebuilt/windows-x86_64'
 $nonsNdkSysroot = (Join-Path $nonsNdkHost 'sysroot').Replace('\', '/')
 $nonsClangResource = Get-ChildItem (Join-Path $nonsNdkHost 'lib/clang') -Directory |
     Sort-Object Name -Descending | Select-Object -First 1
-$nonsClangInclude = (Join-Path $nonsClangResource.FullName 'include').Replace('\', '/')
-$env:BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android = "--sysroot=$nonsNdkSysroot --target=aarch64-linux-android26 -isystem $nonsClangInclude"
+$nonsClangResourceDir = $nonsClangResource.FullName.Replace('\', '/')
+$env:BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android = "--sysroot=$nonsNdkSysroot --target=aarch64-linux-android26 -resource-dir=$nonsClangResourceDir"
 $env:GRADLE_USER_HOME = Join-Path $nonsAndroid 'gradle'
 $env:CARGO_PROFILE_DEV_DEBUG = '0'
 # Android release ships without native debug data; desktop release keeps its
