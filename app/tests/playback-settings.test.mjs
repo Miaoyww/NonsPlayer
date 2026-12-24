@@ -35,7 +35,6 @@ async function harness({
     playbackOptions: {
       fades: false,
       crossfade: false,
-      crossfadeDurationMs: 3000,
       taskbarCover: false,
       autoplay: false
     }
@@ -287,18 +286,13 @@ test('playback fades and crossfade wait for persistence and retain the previous 
     await React.act(async () => pending.resolve())
     assert.equal(app.toggle('交叉淡入淡出').checked, true)
     assert.equal(app.toggle('播放/暂停渐变').checked, true)
-    const duration = app.card('交叉淡入淡出').querySelector('select')
-    await app.change(duration, '6000')
-    assert.equal(duration.value, '3000')
-    await React.act(async () => pending.resolve())
-    assert.equal(duration.value, '6000')
+    assert.equal(app.card('交叉淡入淡出').querySelector('select'), null)
     assert.deepEqual(JSON.parse(JSON.stringify(app.calls.at(-1))), [
       'set_playback_options',
       {
         options: {
           fades: true,
           crossfade: true,
-          crossfadeDurationMs: 6000,
           taskbarCover: false,
           autoplay: false
         }

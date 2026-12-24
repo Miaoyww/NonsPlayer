@@ -35,7 +35,6 @@ function harness({ platform = 'Windows', tauri = true } = {}) {
     playbackOptions: {
       fades: true,
       crossfade: true,
-      crossfadeDurationMs: 6000,
       taskbarCover: false,
       autoplay: false
     },

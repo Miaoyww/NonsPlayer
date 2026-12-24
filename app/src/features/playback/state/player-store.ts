@@ -63,8 +63,6 @@ export function createPlayerStore(initial: PlayerSnapshot, now = () => performan
         playbackOptions:
           value.playbackOptions.fades === snapshot.playbackOptions.fades &&
           value.playbackOptions.crossfade === snapshot.playbackOptions.crossfade &&
-          value.playbackOptions.crossfadeDurationMs ===
-            snapshot.playbackOptions.crossfadeDurationMs &&
           value.playbackOptions.taskbarCover === snapshot.playbackOptions.taskbarCover &&
           value.playbackOptions.autoplay === snapshot.playbackOptions.autoplay
             ? snapshot.playbackOptions

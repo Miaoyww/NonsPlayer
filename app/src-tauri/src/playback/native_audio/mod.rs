@@ -26,6 +26,8 @@ use super::{control::NextSource, engine::Resource};
 pub(crate) use default_device::ComScope;
 pub(crate) use default_device::OutputDeviceMonitor;
 
+const CROSSFADE_MS: u32 = 3000;
+
 struct Session {
     stream: Option<cpal::Stream>,
     mixer: Arc<Mutex<Mixer>>,
@@ -126,7 +128,7 @@ impl AudioEngine {
         }
         self.control.fades = state.playback_options.fades;
         self.control.crossfade_ms = if state.playback_options.crossfade {
-            state.playback_options.crossfade_duration_ms
+            CROSSFADE_MS
         } else {
             0
         };

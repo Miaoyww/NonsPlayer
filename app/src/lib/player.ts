@@ -68,7 +68,6 @@ export interface PlayerSnapshot {
   playbackOptions: {
     fades: boolean
     crossfade: boolean
-    crossfadeDurationMs: number
     taskbarCover: boolean
     autoplay: boolean
   }
@@ -112,7 +111,6 @@ const initialSnapshot: PlayerSnapshot = {
   playbackOptions: {
     fades: false,
     crossfade: false,
-    crossfadeDurationMs: 3000,
     taskbarCover: false,
     autoplay: false
   },

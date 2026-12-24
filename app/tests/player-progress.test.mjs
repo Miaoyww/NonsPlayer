@@ -24,7 +24,7 @@ async function harness({ delayed = false } = {}) {
     privateFmSession: null,
     shuffle: false,
     repeatMode: 'off',
-    playbackOptions: { fades: false, crossfade: false, crossfadeDurationMs: 3000 },
+    playbackOptions: { fades: false, crossfade: false },
     deviceId: null,
     actualQuality: null,
     error: null,
@@ -146,7 +146,7 @@ test('rapid volume events preserve progress and queue, lyrics and status selecti
     const before = app.player.currentPosition()
     app.state({
       volume: now / 200,
-      playbackOptions: { fades: false, crossfade: false, crossfadeDurationMs: 3000 }
+      playbackOptions: { fades: false, crossfade: false }
     })
     assert.equal(app.player.currentPosition(), before)
   }

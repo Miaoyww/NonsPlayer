@@ -66,7 +66,7 @@ const groups: SearchGroup[] = [
       ['quality-preference', '音质偏好', '标准 较高 极高 无损 Hi-Res 流媒体'],
       ['quality-downgrade', '允许音质降级', '不可用'],
       ['playback-fades', '播放/暂停渐变', '淡入 淡出 过渡'],
-      ['crossfade', '交叉淡入淡出', 'WebAudio 自动切歌 重叠 过渡时长']
+      ['crossfade', '交叉淡入淡出', '自动切歌 重叠 过渡']
     ]
   },
   {

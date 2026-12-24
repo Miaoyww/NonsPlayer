@@ -32,7 +32,6 @@ async function harness({ platform = 'Windows', persist = async () => {} } = {}) 
     playbackOptions: {
       fades: false,
       crossfade: false,
-      crossfadeDurationMs: 3000,
       taskbarCover: false,
       autoplay: false
     }

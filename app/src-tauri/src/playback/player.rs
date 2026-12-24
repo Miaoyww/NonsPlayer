@@ -1955,9 +1955,6 @@ impl Actor {
     }
 
     fn apply_options(&mut self, options: PlaybackOptions) -> AppResult<()> {
-        if !(1000..=12000).contains(&options.crossfade_duration_ms) {
-            return Err("交叉淡入淡出时长须在 1–12 秒之间".into());
-        }
         self.store.set_setting(
             "playbackOptions",
             &serde_json::to_string(&options).map_err(|e| e.to_string())?,
@@ -2925,7 +2922,6 @@ mod tests {
         let fallback = PlaybackOptions {
             fades: true,
             crossfade: true,
-            crossfade_duration_ms: 5000,
             ..PlaybackOptions::default()
         };
         assert_eq!(stored_options(&store, fallback).unwrap(), fallback);
