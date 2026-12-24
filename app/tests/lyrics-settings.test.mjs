@@ -327,10 +327,10 @@ test('lyric autoBlur defaults to true on desktop, false on Android, and respects
   )
 })
 
-test('background renderer defaults to pixi, persists and restores saved values', () => {
+test('background renderer defaults to blur, persists and restores saved values', () => {
   const settings = load()
-  assert.equal(settings.defaultBackgroundRenderer, 'pixi')
-  assert.equal(settings.useLyricsSettings().backgroundRenderer, 'pixi')
+  assert.equal(settings.defaultBackgroundRenderer, 'blur')
+  assert.equal(settings.useLyricsSettings().backgroundRenderer, 'blur')
   settings.useLyricsSettings().setBackgroundRenderer('titanium')
   assert.equal(settings.values.get('nons-lyrics-background-renderer'), 'titanium')
   assert.equal(settings.useLyricsSettings().backgroundRenderer, 'titanium')
@@ -346,13 +346,13 @@ test('background renderer defaults to pixi, persists and restores saved values',
   )
   assert.equal(
     load({ 'nons-lyrics-background-renderer': 'unknown' }).useLyricsSettings().backgroundRenderer,
-    'pixi'
+    'blur'
   )
 })
 
 test('background renderer follows another window changing the setting', () => {
   const settings = load()
-  assert.equal(settings.useLyricsSettings().backgroundRenderer, 'pixi')
+  assert.equal(settings.useLyricsSettings().backgroundRenderer, 'blur')
   settings.values.set('nons-lyrics-background-renderer', 'isolation')
   settings.dispatchWindow('storage', { key: 'nons-lyrics-background-renderer' })
   assert.equal(settings.useLyricsSettings().backgroundRenderer, 'isolation')

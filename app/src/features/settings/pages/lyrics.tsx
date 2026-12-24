@@ -32,11 +32,11 @@ import { FontPicker } from '@/features/settings/appearance/font-picker'
 import { useFontSettings } from '@/features/settings/appearance/use-font-settings'
 
 const backgroundRendererLabels: Record<BackgroundRendererKind, string> = {
-  'mesh-gradient': '网格渐变',
+  blur: 'Blur',
+  'mesh-gradient': 'Mesh Gradient',
   pixi: 'Pixi',
   isolation: 'Isolation',
-  titanium: 'Titanium',
-  blur: '模糊封面'
+  titanium: 'Titanium'
 }
 
 export function LyricsPage() {

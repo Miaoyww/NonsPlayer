@@ -20,14 +20,14 @@ const desktopLyricsPronunciationStorageKey = 'nons-desktop-lyrics-pronunciation'
 const desktopLyricsSungColorStorageKey = 'nons-desktop-lyrics-sung-color'
 export const defaultBackgroundSpeed = 0.5
 export const backgroundRendererValues = [
+  'blur',
   'mesh-gradient',
   'pixi',
   'isolation',
-  'titanium',
-  'blur'
+  'titanium'
 ] as const
 export type BackgroundRendererKind = (typeof backgroundRendererValues)[number]
-export const defaultBackgroundRenderer: BackgroundRendererKind = 'pixi'
+export const defaultBackgroundRenderer: BackgroundRendererKind = 'blur'
 export const defaultStaticBackground = false
 export const defaultLyricsOffsetMs = -200
 export const minLyricsFontScale = 0.7
