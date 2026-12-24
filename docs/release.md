@@ -1,6 +1,6 @@
 # GitHub Release CI
 
-发布流程由 [.github/workflows/publish.yml](../.github/workflows/publish.yml) 定义：推送 `v<主版本>.<次版本>.<补丁版本>` 标签后并行构建 Windows x64、Android ARM64 试用 APK 和 Linux x64 安装包，上传 Actions Artifact，再发布到 GitHub Release 与 Cloudflare R2。分支 push 由 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 运行前端、原生库和发布脚本测试；发布流程不重复执行这些测试。Windows 测试签名由独立的 [.github/workflows/signpath-test.yml](../.github/workflows/signpath-test.yml) 定义，可在 GitHub Actions 中手动触发，构建 Windows 主程序并使用 SignPath `test-signing` 策略签名，成功后提供带测试签名的 `Nons.exe` Actions Artifact；该流程不创建 GitHub Release。插件 SDK 发布由独立的 [.github/workflows/publish-plugin-sdk.yml](../.github/workflows/publish-plugin-sdk.yml) 定义，支持版本标签自动运行，也可在 GitHub Actions 中手动触发；手动运行会发布 `packages/plugin-sdk/package.json` 当前版本。Windows x64 安装版与 Linux AppImage 通过 Tauri updater 插件更新，Windows 便携版仅提示并打开压缩包下载地址，Linux deb 仅发布附件并需手动安装；Android 仅发布附件，不接入自动更新。
+发布流程由 [.github/workflows/publish.yml](../.github/workflows/publish.yml) 定义：推送 `v<主版本>.<次版本>.<补丁版本>` 标签后并行构建 Windows x64、Android ARM64 APK 和 Linux x64 安装包，上传 Actions Artifact，再发布到 GitHub Release 与 Cloudflare R2。分支 push 由 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 运行前端、原生库和发布脚本测试；发布流程不重复执行这些测试。Windows 测试签名由独立的 [.github/workflows/signpath-test.yml](../.github/workflows/signpath-test.yml) 定义，可在 GitHub Actions 中手动触发，构建 Windows 主程序并使用 SignPath `test-signing` 策略签名，成功后提供带测试签名的 `Nons.exe` Actions Artifact；该流程不创建 GitHub Release。插件 SDK 发布由独立的 [.github/workflows/publish-plugin-sdk.yml](../.github/workflows/publish-plugin-sdk.yml) 定义，支持版本标签自动运行，也可在 GitHub Actions 中手动触发；手动运行会发布 `packages/plugin-sdk/package.json` 当前版本。Windows x64 安装版与 Linux AppImage 通过 Tauri updater 插件更新，Windows 便携版仅提示并打开压缩包下载地址，Linux deb 仅发布附件并需手动安装；Android 仅发布附件，不接入自动更新。
 
 ## 发布前准备
 
@@ -113,7 +113,7 @@ python -m unittest discover -s scripts/tests
 # 完成 pnpm --dir app build:release 后：
 python scripts/release.py portable v1.0.0 app/src-tauri/target/release/bundle/portable
 python scripts/release.py files v1.0.0 .local/release-files
-# 收集 Android 试用包：
+# 收集 Android APK：
 python scripts/release.py android-files v1.0.0 .local/android-release-files
 python scripts/release.py linux-files v1.0.0 .local/linux-release-files
 ```

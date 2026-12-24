@@ -1,4 +1,4 @@
-# Android ARM64 试用版
+# Android ARM64
 
 当前提供 Windows 上直接构建的 Android ARM64 调试 APK，不需要 Android Studio。`build:android` 调试 APK 内嵌前端，可直接离线安装；`build:android --vite` 启动 Vite 调试模式（端口来自 `build.devUrl`，即 1420）并支持界面热更新；Release APK 使用内嵌前端。最低 Android API 为 26（Android 8.0）；这只是构建下限，兼容性和播放仍需真机验收。
 

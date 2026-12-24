@@ -1,4 +1,4 @@
-"""Verify offline frontend assets and ARM64 native runtime in a trial APK."""
+"""Verify offline frontend assets and ARM64 native runtime in an Android APK."""
 
 import argparse
 from pathlib import Path

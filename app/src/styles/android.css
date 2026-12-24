@@ -1,4 +1,4 @@
-/* The Android trial reuses the workspace with a touch-sized two-row header. */
+/* The Android layout reuses the workspace with a touch-sized two-row header. */
 :root[data-platform='android'] {
   --mobile-topbar-height: 44px;
   /* WebView paints a grey flash on every tap, and long-press selects text instead of

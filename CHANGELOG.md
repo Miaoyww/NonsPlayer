@@ -36,7 +36,7 @@
 
 ### 安装
 
-- Android ARM64 试用 APK 恢复随 GitHub Release 附件发布，使用固定 upload keystore 签名；不接入自动更新。
+- Android ARM64 APK 恢复随 GitHub Release 附件发布，使用固定 upload keystore 签名；不接入自动更新。
 
 ### 其他
 

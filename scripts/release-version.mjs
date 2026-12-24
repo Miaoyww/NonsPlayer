@@ -156,7 +156,7 @@ function suggestedIntro(version, subtitle, platform) {
   const parts = []
   if (/windows/i.test(platform)) parts.push('Windows 提供 MSI、EXE 安装包与免安装便携 ZIP')
   if (/linux/i.test(platform)) parts.push('Linux 提供 AppImage 与 deb')
-  if (/android/i.test(platform)) parts.push('Android 提供 ARM64 试用 APK')
+  if (/android/i.test(platform)) parts.push('Android 提供 ARM64 APK')
   const suffix = parts.length ? `：${parts.join('，')}。` : '。'
   return `NonsPlayer ${version} ${subtitle}。本次 Release 提供 **${platform}** 构建附件${suffix}`
 }

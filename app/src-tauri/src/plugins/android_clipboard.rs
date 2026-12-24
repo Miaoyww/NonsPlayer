@@ -1,4 +1,4 @@
-//! Desktop clipboard monitoring is deliberately unavailable in the Android trial.
+//! Desktop clipboard monitoring is deliberately unavailable on Android.
 use super::PluginManager;
 use crate::model::AppResult;
 use std::sync::Arc;
@@ -9,8 +9,8 @@ impl Shutdown {
     pub fn stop(self) {}
 }
 pub fn read_text(_app: &tauri::AppHandle) -> AppResult<String> {
-    Err("Android 试用版暂不支持插件剪贴板访问".into())
+    Err("Android 暂不支持插件剪贴板访问".into())
 }
 pub fn start(_manager: &Arc<PluginManager>) -> AppResult<Shutdown> {
-    Err("Android 试用版暂不支持插件剪贴板监听".into())
+    Err("Android 暂不支持插件剪贴板监听".into())
 }

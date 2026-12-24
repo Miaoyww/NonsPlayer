@@ -25,7 +25,7 @@ pub async fn plugin_settings(
     let manifest = validate()?;
     if operation == "grant" {
         #[cfg(target_os = "android")]
-        return Err("Android 试用版暂不支持插件外部目录授权".into());
+        return Err("Android 暂不支持插件外部目录授权".into());
         #[cfg(desktop)]
         {
             if !manifest.permissions.iter().any(|p| p == "files:selected") {
