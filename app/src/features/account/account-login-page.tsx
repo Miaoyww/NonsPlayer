@@ -8,6 +8,13 @@ import { ChevronRight, LogOut, PowerOff, QrCode, RefreshCw } from 'lucide-react'
 import { MusicPage, MusicPageHeader } from '@/components/music/music-page'
 import { ActionButton } from '@/components/music/action-button'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 import { musicClient } from '@/features/music/client'
 import type { ConnectionPresentation } from '@/features/music/types'
 import { sourcePreferences } from '@/features/music/source-preferences'
@@ -311,24 +318,29 @@ export function AdapterLoginCard({
                   {field.required && <span aria-hidden="true"> *</span>}
                 </span>
                 {field.kind === 'select' ? (
-                  <select
-                    className="h-9 w-full rounded-xl border border-input bg-input/30 px-3 text-sm"
+                  <Select
+                    items={field.options}
                     value={formValues[field.id] ?? ''}
                     disabled={busy}
-                    required={field.required}
-                    onChange={(event) =>
+                    onValueChange={(value) => {
+                      if (value === null) return
                       setFormValues((current) => ({
                         ...current,
-                        [field.id]: event.target.value
+                        [field.id]: String(value)
                       }))
-                    }
+                    }}
                   >
-                    {field.options.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger className="w-full" aria-label={field.label}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {field.options.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 ) : (
                   <Input
                     type={
@@ -482,12 +494,12 @@ export default function AccountLoginPage() {
           <div className="mt-6 flex w-full flex-1 flex-col gap-4">
             <nav aria-label="音乐账号来源" className="flex shrink-0 gap-2 overflow-x-auto pb-1">
               {adapters.map((item) => (
-                <button
-                  type="button"
+                <ActionButton
                   key={item.descriptor.source}
+                  variant="ghost"
                   aria-pressed={selected?.descriptor.source === item.descriptor.source}
                   onClick={() => setSource(item.descriptor.source)}
-                  className={`flex min-w-44 shrink-0 items-center gap-2 rounded-xl border bg-card p-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${selected?.descriptor.source === item.descriptor.source ? 'border-primary bg-primary/5' : 'border-border hover:bg-accent'}`}
+                  className={`h-auto min-w-44 shrink-0 justify-start gap-2 whitespace-normal rounded-xl border bg-card p-3 text-left font-normal transition-colors ${selected?.descriptor.source === item.descriptor.source ? 'border-primary bg-primary/5 hover:bg-primary/5' : 'border-border hover:bg-accent'}`}
                 >
                   <AccountAvatar
                     avatar={item.current?.avatar}
@@ -510,7 +522,7 @@ export default function AccountLoginPage() {
                     className="size-4 shrink-0 text-muted-foreground"
                     aria-hidden="true"
                   />
-                </button>
+                </ActionButton>
               ))}
             </nav>
             <div className="flex min-w-0 flex-1 flex-col">
