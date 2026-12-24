@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-24
+
+![NonsPlayer v1.14.1 适配器升级兼容修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.14.1/docs/release-assets/header.png)
+
+NonsPlayer 1.14.1 适配器升级兼容修复。本次 Release 提供 **Windows x64、Linux x64、Android ARM64** 构建附件：Windows 提供 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，Android 提供 ARM64 APK。
+
 ### 问题修复
 
 - 修复已安装的旧版适配器缺少作者或代码仓库声明时，商店无法识别其版本并升级的问题；旧包仍不会加载，但可被符合要求的新包替换。
