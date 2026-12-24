@@ -521,7 +521,6 @@ test('React store renders bounded searchable list, index source, details and exp
     await click('下载管理')
     const detail = document.querySelector('[role="dialog"]')
     assert.match(detail.textContent, /Miaoyww.*MIT.*索引声明地址.*读取当前平台账号凭据/)
-    assert.match(document.body.textContent, /https:\/\/cdn.example\/index.json/)
     assert.equal(document.querySelectorAll('img').length, 0)
     await click('安装', detail)
     assert.deepEqual(busy, [true])

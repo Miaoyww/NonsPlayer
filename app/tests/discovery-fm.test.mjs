@@ -63,6 +63,7 @@ function harness() {
     '@tauri-apps/api/core': { isTauri: () => true },
     '@/features/account/account': { useAccount: () => ({ profile }) },
     '@/features/workspace/music-navigation': { useMusicNavigation: () => ({ navigate() {} }) },
+    '@/lib/platform': { isAndroid: () => false },
     '@/lib/player': {
       usePlayer: () => player,
       getPlayer: () => player,

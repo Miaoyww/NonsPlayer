@@ -39,7 +39,8 @@ const Switch = ({ checked, onCheckedChange, ...props }) =>
     onClick: () => onCheckedChange(!checked)
   })
 const SettingsCard = load('../src/features/settings/shell/settings-card.tsx', {
-  'react/jsx-runtime': jsx
+  'react/jsx-runtime': jsx,
+  cn: { cn: (...values) => values.filter(Boolean).join(' ') }
 }).SettingsCard
 const base = {
   '@/components/music/loading': { TextSkeleton: 'div' },
