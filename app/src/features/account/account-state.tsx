@@ -72,7 +72,26 @@ interface AccountState {
 }
 const AccountContext = createContext<ReadonlyMap<string, AccountState>>(new Map())
 const LIKES_TTL = 10 * 60 * 1000
-const LIKES_RETRY = 30 * 1000
+const LIKES_RETRY_BASE = 30 * 1000
+const LIKES_RETRY_MAX = 10 * 60 * 1000
+/** 需要用户操作或来源状态变化才可能恢复的错误码，不参与自动轮询。 */
+const LIKES_NON_RETRYABLE = new Set([
+  'sourceUnavailable',
+  'unauthenticated',
+  'permissionDenied',
+  'regionRestricted',
+  'unsupported',
+  'notFound'
+])
+const likesRetryDelay = (failures: number) =>
+  Math.min(LIKES_RETRY_MAX, LIKES_RETRY_BASE * 2 ** Math.max(0, failures - 1))
+const errorCode = (cause: unknown): string | undefined => {
+  if (cause && typeof cause === 'object' && 'code' in cause) {
+    const code = (cause as { code?: unknown }).code
+    if (typeof code === 'string') return code
+  }
+  return undefined
+}
 const likesStorageKey = (source: string) => `nons:music:favorites:v2:${source}`
 function readGlobalLikes(source: string): { ids: Set<string>; updatedAt: number } | null {
   try {
@@ -188,6 +207,9 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
   const [likesError, setLikesError] = useState<string>()
   const [likesRefresh, setLikesRefresh] = useState(0)
   const forceLikesRefresh = useRef(false)
+  const likesFailureCount = useRef(0)
+  const likesRetryAllowed = useRef(true)
+  const likesAutoRefresh = useRef(false)
   const generation = useRef(0),
     likesGeneration = useRef(0),
     pending = useRef(new Set<string>()),
@@ -278,7 +300,13 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
   }, [source])
   useEffect(() => {
     const serial = ++likesGeneration.current
-    setLikesError(undefined)
+    const autoRefresh = likesAutoRefresh.current
+    likesAutoRefresh.current = false
+    if (!autoRefresh) {
+      likesFailureCount.current = 0
+      likesRetryAllowed.current = true
+      setLikesError(undefined)
+    }
     if (!reference || !canReadLikes || !isTauri()) {
       activeRead.current = false
       setLikesRefreshing(false)
@@ -384,6 +412,9 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
         }
         lastSuccess.current = Date.now()
         lastReadFailed.current = false
+        likesFailureCount.current = 0
+        likesRetryAllowed.current = true
+        setLikesError(undefined)
         publishLikes(next)
         setLikesReady(true)
         setLikesStale(false)
@@ -394,6 +425,9 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
 
         if (currentRead()) {
           lastReadFailed.current = true
+          likesFailureCount.current += 1
+          const code = errorCode(cause)
+          likesRetryAllowed.current = !code || !LIKES_NON_RETRYABLE.has(code)
           setLikesError(errorText(cause))
           setLikesStale(true)
         }
@@ -423,16 +457,18 @@ function SourceAccountProvider({ children, source }: { children: ReactNode; sour
     if (!reference || !canReadLikes || !isTauri() || !globalThis.window) return
     const revalidate = () => {
       if (document.visibilityState === 'hidden' || activeRead.current) return
+      if (lastReadFailed.current && !likesRetryAllowed.current) return
       const now = Date.now()
       const deadline = lastReadFailed.current
-        ? lastAttempt.current + LIKES_RETRY
+        ? lastAttempt.current + likesRetryDelay(likesFailureCount.current)
         : lastSuccess.current + LIKES_TTL
       if (now < deadline) return
+      likesAutoRefresh.current = true
       reloadLikes()
     }
     window.addEventListener('focus', revalidate)
     document.addEventListener('visibilitychange', revalidate)
-    const timer = window.setInterval(revalidate, LIKES_RETRY)
+    const timer = window.setInterval(revalidate, LIKES_RETRY_BASE)
     return () => {
       window.removeEventListener('focus', revalidate)
       document.removeEventListener('visibilitychange', revalidate)
