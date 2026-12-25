@@ -323,11 +323,30 @@ export default function RecognitionPage({ onError }: { onError: (cause: unknown)
     [onError]
   )
 
+  const retry = (
+    <ActionButton variant="secondary" onClick={() => void start()}>
+      <RotateCcw aria-hidden="true" />
+      重试
+    </ActionButton>
+  )
+  const idle = (
+    <div className="flex flex-col items-center gap-4 py-16">
+      <AudioLines size={40} className="text-primary" aria-hidden="true" />
+      <p className="text-sm text-muted-foreground">识别设备内的歌曲</p>
+      {phase === 'error' && <ErrorNotice error={error} />}
+      <ActionButton variant="secondary" onClick={() => void start()}>
+        开始
+      </ActionButton>
+    </div>
+  )
+
   return (
     <MusicPage className="recognition-page flex flex-col" aria-label="听歌识曲">
-      {!isAndroid() && <MusicPageHeader title="听歌识曲" />}
+      {!isAndroid() && (
+        <MusicPageHeader title="听歌识曲" action={phase === 'done' ? retry : undefined} />
+      )}
       <div className="mx-auto my-auto flex w-full max-w-2xl flex-col items-center gap-6">
-        {phase === 'checking' ? null : phase === 'unsupported' ? (
+        {phase === 'unsupported' ? (
           <p className="py-12 text-sm text-muted-foreground">当前系统不支持听歌识曲</p>
         ) : busy(phase) ? (
           <div className="flex flex-col items-center gap-4 py-16">
@@ -339,29 +358,26 @@ export default function RecognitionPage({ onError }: { onError: (cause: unknown)
               取消
             </ActionButton>
           </div>
-        ) : (
+        ) : phase === 'done' ? (
           <>
-            {phase === 'done' &&
-              (cards.length ? (
-                <RecognitionCards cards={cards} onPlay={play} />
-              ) : (
-                <div className="flex flex-col items-center gap-4">
-                  {recognized && (
-                    <RecognitionCard
-                      cover={recognized.cover}
-                      title={recognized.title}
-                      artist={recognized.artist}
-                    />
-                  )}
-                  <p className="text-sm text-muted-foreground">没有找到可播放的匹配结果</p>
-                </div>
-              ))}
-            {phase === 'error' && <ErrorNotice error={error} />}
-            <ActionButton variant="secondary" onClick={() => void start()}>
-              <RotateCcw aria-hidden="true" />
-              重试
-            </ActionButton>
+            {cards.length ? (
+              <RecognitionCards cards={cards} onPlay={play} />
+            ) : (
+              <div className="flex flex-col items-center gap-4">
+                {recognized && (
+                  <RecognitionCard
+                    cover={recognized.cover}
+                    title={recognized.title}
+                    artist={recognized.artist}
+                  />
+                )}
+                <p className="text-sm text-muted-foreground">没有找到可播放的匹配结果</p>
+              </div>
+            )}
+            {isAndroid() && retry}
           </>
+        ) : (
+          idle
         )}
       </div>
     </MusicPage>
