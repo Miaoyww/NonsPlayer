@@ -80,7 +80,7 @@ function RecognitionCard({
   tabbable?: boolean
 }) {
   return (
-    <Card size="sm" className="w-[clamp(140px,min(32vw,42vh),208px)] max-w-full">
+    <Card size="sm" className="w-[clamp(140px,min(36vh,30vw),468px)] max-w-full">
       <CardContent className="flex flex-col gap-3">
         <Cover
           cover={cover}
@@ -324,9 +324,9 @@ export default function RecognitionPage({ onError }: { onError: (cause: unknown)
   )
 
   return (
-    <MusicPage className="recognition-page" aria-label="听歌识曲">
+    <MusicPage className="recognition-page flex flex-col" aria-label="听歌识曲">
       {!isAndroid() && <MusicPageHeader title="听歌识曲" />}
-      <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-6">
+      <div className="mx-auto my-auto flex w-full max-w-2xl flex-col items-center gap-6">
         {phase === 'checking' ? null : phase === 'unsupported' ? (
           <p className="py-12 text-sm text-muted-foreground">当前系统不支持听歌识曲</p>
         ) : busy(phase) ? (
