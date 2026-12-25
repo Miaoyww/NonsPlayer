@@ -14,6 +14,7 @@ export function AndroidTitlebar({ playerMode = false }: { playerMode?: boolean }
       {!playerMode && primaryPage && (
         <SettingsDialog
           onOpenPage={(section = '') => navigate('settings', section)}
+          onOpenRecognition={() => navigate('recognize')}
           trigger={<span hidden aria-hidden="true" />}
         />
       )}

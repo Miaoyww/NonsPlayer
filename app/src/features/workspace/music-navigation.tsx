@@ -10,6 +10,7 @@ export type MusicView =
   | 'library'
   | 'discover'
   | 'local'
+  | 'recognize'
   | 'search'
   | 'settings'
   | 'queue'

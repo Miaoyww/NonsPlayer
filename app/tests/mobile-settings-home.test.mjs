@@ -19,6 +19,7 @@ const compiled = ts.transpileModule(
 async function renderSettingsHome() {
   const env = createJsdomEnv()
   const selected = []
+  const recognized = []
   const sections = [
     { id: 'nons-account', label: 'Nons 账号', icon: () => null },
     { id: 'general', label: '常规设置', icon: () => null },
@@ -30,7 +31,7 @@ async function renderSettingsHome() {
   const modules = {
     react: React,
     'react/jsx-runtime': jsx,
-    'lucide-react': { ChevronRight: () => null, Download: () => null },
+    'lucide-react': { ChevronRight: () => null, Download: () => null, Mic: () => null },
     '@/components/ui/button': {
       Button: ({ variant, children, ...props }) =>
         React.createElement('button', { type: 'button', ...props }, children)
@@ -60,7 +61,8 @@ async function renderSettingsHome() {
   await React.act(async () => {
     root.render(
       React.createElement(exports.SettingsHome, {
-        onSelect: (query) => selected.push(query)
+        onSelect: (query) => selected.push(query),
+        onRecognize: () => recognized.push(true)
       })
     )
   })
@@ -71,8 +73,9 @@ async function renderSettingsHome() {
     }))
   return {
     selected,
+    recognized,
     document: env.document,
-    footer: buttonsIn('关于与下载'),
+    footer: buttonsIn('听歌识曲与下载'),
     categories: buttonsIn('设置分类'),
     async dispose() {
       await React.act(async () => root.unmount())
@@ -98,6 +101,7 @@ test('mobile settings list hides Nons account, downloads and plugins entries', a
   try {
     assert.ok(view.categories.some((item) => item.text === '常规设置'))
     assert.ok(view.categories.some((item) => item.text === '下载设置'))
+    assert.ok(view.categories.some((item) => item.text === '关于'))
     for (const hidden of ['Nons 账号', '下载管理', '插件']) {
       assert.ok(!view.categories.some((item) => item.text === hidden), hidden)
     }
@@ -106,15 +110,17 @@ test('mobile settings list hides Nons account, downloads and plugins entries', a
   }
 })
 
-test('mobile settings footer offers downloads instead of plugins', async () => {
+test('mobile settings footer offers recognition and downloads instead of plugins', async () => {
   const view = await renderSettingsHome()
   try {
     assert.deepEqual(
       view.footer.map((item) => item.text),
-      ['关于', '下载']
+      ['听歌识曲', '下载']
     )
     await React.act(async () => view.footer[1].click())
     assert.deepEqual(view.selected, ['download-manager'])
+    await React.act(async () => view.footer[0].click())
+    assert.deepEqual(view.recognized, [true])
   } finally {
     await view.dispose()
   }

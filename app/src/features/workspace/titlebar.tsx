@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronDown,
   Copy,
+  Mic,
   Maximize,
   Minus,
   PanelRightClose,
@@ -191,7 +192,10 @@ export function Titlebar({
         data-subpage={isAndroid() && !primaryPage && !playerMode}
       >
         {isAndroid() && (
-          <SettingsDialog onOpenPage={(section = '') => navigate('settings', section)} />
+          <SettingsDialog
+            onOpenPage={(section = '') => navigate('settings', section)}
+            onOpenRecognition={() => navigate('recognize')}
+          />
         )}
         <div className={`flex h-full min-w-0 ${playerMode ? 'flex-1' : 'items-center'}`}>
           <div
@@ -260,6 +264,16 @@ export function Titlebar({
                 </Button>
               </div>
               <MusicSearch />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="ml-1"
+                aria-label="听歌识曲"
+                title="听歌识曲"
+                onClick={() => navigate('recognize')}
+              >
+                <Mic aria-hidden="true" />
+              </Button>
               <div className="h-full min-w-2 flex-1" onMouseDown={drag} />
             </>
           )}

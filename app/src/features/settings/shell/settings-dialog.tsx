@@ -41,9 +41,11 @@ import { DrawerSurface, useMotionPolicy } from '@/motion'
 
 export function SettingsDialog({
   onOpenPage,
+  onOpenRecognition,
   trigger
 }: {
   onOpenPage?: (section?: string) => void
+  onOpenRecognition?: () => void
   trigger?: ReactElement
 } = {}) {
   const openPage = useRef(onOpenPage)
@@ -214,6 +216,10 @@ export function SettingsDialog({
             onSelect={(query) => {
               setOpen(false)
               onOpenPage(query)
+            }}
+            onRecognize={() => {
+              setOpen(false)
+              onOpenRecognition?.()
             }}
           />
         </DrawerSurface>
