@@ -22,9 +22,9 @@ use std::{
 
 use super::control::{Control, Feedback, FeedbackKind};
 use super::{control::NextSource, engine::Resource};
-#[cfg(windows)]
-pub(crate) use default_device::ComScope;
 pub(crate) use default_device::OutputDeviceMonitor;
+#[cfg(windows)]
+pub(crate) use default_device::{default_output_device_id, ComScope};
 
 const CROSSFADE_MS: u32 = 3000;
 

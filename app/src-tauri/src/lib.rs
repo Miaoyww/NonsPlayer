@@ -15,6 +15,7 @@ mod performance;
 mod platform;
 mod playback;
 mod plugins;
+mod recognition;
 #[cfg(test)]
 mod test_support;
 

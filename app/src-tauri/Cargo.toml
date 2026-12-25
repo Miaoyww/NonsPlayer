@@ -64,6 +64,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
 log = "0.4"
 base64 = "0.22"
+aes = "0.8"
 regex = "1"
 flate2 = "1"
 hex = "0.4"
@@ -112,7 +113,6 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 clipboard-rs = { version = "=0.3.5", default-features = false }
 
 [dev-dependencies]
-aes = "0.8"
 cipher = { version = "0.4", features = ["alloc", "block-padding"] }
 zune-core = "0.5"
 zune-jpegxl = { version = "0.5.2", default-features = false, features = ["std"] }
@@ -130,6 +130,12 @@ winreg = "0.55"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", features = ["apple-native"] }
+coreaudio-rs = { version = "0.14.2", default-features = false, features = ["audio_unit"] }
+libloading = "0.8"
+objc2 = "0.6"
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["AudioHardware", "objc2", "objc2-foundation"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDictionary"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSDictionary", "NSObject", "NSString", "NSUUID", "NSValue", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18.2", default-features = false, features = ["realtime-dbus"] }

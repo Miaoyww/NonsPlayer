@@ -9,3 +9,6 @@ pub(crate) mod player;
 pub(crate) mod publication;
 pub(crate) mod song_cache;
 mod thumbar;
+
+#[cfg(windows)]
+pub(crate) use native_audio::default_output_device_id;

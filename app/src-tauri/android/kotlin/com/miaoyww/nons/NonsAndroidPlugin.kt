@@ -3,6 +3,7 @@ package com.miaoyww.nons
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
@@ -17,6 +18,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import app.tauri.plugin.Channel
 import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
 import java.io.File
 import java.security.KeyStore
@@ -42,6 +44,9 @@ class WindowLayoutArgs {
 
 @InvokeArg
 class UpdateInstallArgs { lateinit var path: String }
+
+@InvokeArg
+class RecognitionStartArgs { var durationMs = 8000 }
 
 @InvokeArg
 class MediaInitializeArgs { lateinit var commands: Channel }
@@ -139,6 +144,68 @@ class NonsAndroidPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.resolve()
             }
         }
+    }
+
+    @Command
+    fun recognitionSupported(invoke: Invoke) {
+        invoke.resolve(JSObject().put("supported", RecognitionCapture.supported()))
+    }
+
+    @Command
+    fun recognitionStart(invoke: Invoke) {
+        val args = invoke.parseArgs(RecognitionStartArgs::class.java)
+        if (!RecognitionCapture.supported()) {
+            invoke.reject("当前系统不支持听歌识曲")
+            return
+        }
+        activity.runOnUiThread {
+            val wry = activity as? WryActivity
+            if (wry == null) {
+                invoke.reject("当前界面无法发起系统音频录制")
+                return@runOnUiThread
+            }
+            val manager =
+                activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            wry.launchActivityForResult(manager.createScreenCaptureIntent()) { result ->
+                if (result == null || result.resultCode != Activity.RESULT_OK || result.data == null) {
+                    invoke.reject("已取消系统音频录制授权")
+                    return@launchActivityForResult
+                }
+                RecognitionCapture.reset()
+                try {
+                    val intent = Intent(activity, RecognitionCaptureService::class.java).apply {
+                        putExtra(RecognitionCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                        putExtra(RecognitionCaptureService.EXTRA_RESULT_DATA, result.data)
+                        putExtra(
+                            RecognitionCaptureService.EXTRA_DURATION_MS,
+                            args.durationMs.coerceIn(3000, 12000),
+                        )
+                    }
+                    ContextCompat.startForegroundService(activity, intent)
+                    invoke.resolve()
+                } catch (error: Exception) {
+                    invoke.reject("无法启动系统音频录制")
+                }
+            }
+        }
+    }
+
+    @Command
+    fun recognitionPoll(invoke: Invoke) {
+        val result = JSObject()
+            .put("done", RecognitionCapture.done)
+            .put("level", RecognitionCapture.level)
+            .put("cancelled", RecognitionCapture.cancelled)
+        RecognitionCapture.error?.let { result.put("error", it) }
+        RecognitionCapture.path?.let { result.put("path", it) }
+        if (RecognitionCapture.sampleRate > 0) result.put("sampleRate", RecognitionCapture.sampleRate)
+        invoke.resolve(result)
+    }
+
+    @Command
+    fun recognitionStop(invoke: Invoke) {
+        RecognitionCapture.requestStop()
+        invoke.resolve()
     }
 
     @Command

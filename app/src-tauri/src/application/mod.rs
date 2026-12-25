@@ -39,6 +39,7 @@ pub(crate) struct Backend {
     pub(crate) song_cache: Arc<crate::playback::song_cache::SongCache>,
     pub(crate) mv_proxy: crate::mv::MvProxy,
     pub(crate) saved_mvs: Arc<crate::mv::SavedMvs>,
+    pub(crate) recognition: Arc<crate::recognition::RecognitionService>,
 }
 
 #[tauri::command]
@@ -1207,6 +1208,7 @@ pub fn run() {
                 song_cache,
                 mv_proxy,
                 saved_mvs,
+                recognition: Arc::new(crate::recognition::RecognitionService::new()),
             });
             nons_account::setup(app)?;
             #[cfg(desktop)]
@@ -1384,6 +1386,9 @@ pub fn run() {
             music_queue_track,
             music_queue_tracks,
             music_stored_tracks,
+            crate::recognition::recognize_supported,
+            crate::recognition::recognize_start,
+            crate::recognition::recognize_cancel,
             music_account,
             music_connection,
             music_accounts,
