@@ -256,23 +256,26 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "appimage signature"):
             release.collect_linux_files(self.root, "v1.0.0", self.output)
 
-    def mac_assets(self):
+    def mac_assets(self, arch="aarch64", target=None):
         config = release.read_json(self.native / "tauri.conf.json")
         config["bundle"]["createUpdaterArtifacts"] = True
         self.write_json(self.native / "tauri.conf.json", config)
-        bundle = self.native / "target/release/bundle"
+        target_directory = self.native / "target"
+        if target:
+            target_directory = target_directory / target
+        bundle = target_directory / "release/bundle"
         dmg = bundle / "dmg"
         macos = bundle / "macos"
         dmg.mkdir(parents=True)
         macos.mkdir(parents=True)
-        (dmg / "Nons_1.0.0_aarch64.dmg").write_bytes(b"dmg fixture")
-        (dmg / "Nons_0.1.0_aarch64.dmg").write_bytes(b"old dmg")
+        (dmg / f"Nons_1.0.0_{arch}.dmg").write_bytes(b"dmg fixture")
+        (dmg / f"Nons_0.1.0_{arch}.dmg").write_bytes(b"old dmg")
         archive = macos / "Nons.app.tar.gz"
         archive.write_bytes(b"updater archive fixture")
         archive.with_name(archive.name + ".sig").write_text(
             "untrusted comment: fixture\nsignature", encoding="utf-8"
         )
-        return dmg / "Nons_1.0.0_aarch64.dmg"
+        return dmg / f"Nons_1.0.0_{arch}.dmg"
 
     def test_mac_collection_includes_dmg_updater_archive_and_signature(self):
         self.mac_assets()
@@ -281,12 +284,12 @@ class ReleaseTests(unittest.TestCase):
             {path.name for path in self.output.iterdir()},
             {
                 "Nons_1.0.0_aarch64.dmg",
-                "Nons.app.tar.gz",
-                "Nons.app.tar.gz.sig",
-                "SHA256SUMS-mac.txt",
+                "Nons_1.0.0_aarch64.app.tar.gz",
+                "Nons_1.0.0_aarch64.app.tar.gz.sig",
+                "SHA256SUMS-mac-aarch64.txt",
             },
         )
-        for line in (self.output / "SHA256SUMS-mac.txt").read_text().splitlines():
+        for line in (self.output / "SHA256SUMS-mac-aarch64.txt").read_text().splitlines():
             digest, name = line.split("  ")
             self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())
 
@@ -298,8 +301,24 @@ class ReleaseTests(unittest.TestCase):
         release.collect_mac_files(self.root, "v1.0.0", self.output)
         self.assertEqual(
             {path.name for path in self.output.iterdir()},
-            {dmg.name, "SHA256SUMS-mac.txt"},
+            {dmg.name, "SHA256SUMS-mac-aarch64.txt"},
         )
+
+    def test_mac_collection_uses_target_directory_and_arch_names(self):
+        self.mac_assets(arch="x64", target="x86_64-apple-darwin")
+        release.collect_mac_files(self.root, "v1.0.0", self.output, "x86_64-apple-darwin")
+        self.assertEqual(
+            {path.name for path in self.output.iterdir()},
+            {
+                "Nons_1.0.0_x64.dmg",
+                "Nons_1.0.0_x64.app.tar.gz",
+                "Nons_1.0.0_x64.app.tar.gz.sig",
+                "SHA256SUMS-mac-x64.txt",
+            },
+        )
+        for line in (self.output / "SHA256SUMS-mac-x64.txt").read_text().splitlines():
+            digest, name = line.split("  ")
+            self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())
 
     def test_missing_mac_dmg_blocks_collection(self):
         self.mac_assets()

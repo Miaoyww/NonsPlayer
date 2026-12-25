@@ -221,16 +221,21 @@ def collect_linux_files(root, tag, output):
     write_assets(output, sources, "SHA256SUMS-linux.txt")
 
 
-def collect_mac_files(root, tag, output):
+def collect_mac_files(root, tag, output, target=None):
     version = validate_version(root, tag)
     native = root / "app/src-tauri"
     config = read_json(native / "tauri.conf.json")
     product = config["productName"]
-    bundle = native / "target/release/bundle"
+    target_directory = native / "target"
+    if target:
+        target_directory = target_directory / target
+    bundle = target_directory / "release/bundle"
     matches = sorted((bundle / "dmg").glob(f"{product}_{version}_*.dmg"))
     if len(matches) != 1:
         raise ValueError(f"Expected one macOS dmg for {version}, found {len(matches)}")
-    sources = [(matches[0], matches[0].name)]
+    dmg = matches[0]
+    arch = dmg.stem.rsplit("_", 1)[-1]
+    sources = [(dmg, dmg.name)]
     if config["bundle"].get("createUpdaterArtifacts"):
         archive = bundle / "macos" / f"{product}.app.tar.gz"
         if not archive.is_file():
@@ -238,8 +243,9 @@ def collect_mac_files(root, tag, output):
         signature = archive.with_name(archive.name + ".sig")
         if not signature.is_file() or not signature.read_text(encoding="utf-8").strip():
             raise ValueError(f"Missing updater signature: {signature}")
-        sources.extend([(archive, archive.name), (signature, signature.name)])
-    write_assets(output, sources, "SHA256SUMS-mac.txt")
+        archive_name = f"{product}_{version}_{arch}.app.tar.gz"
+        sources.extend([(archive, archive_name), (signature, f"{archive_name}.sig")])
+    write_assets(output, sources, f"SHA256SUMS-mac-{arch}.txt")
 
 
 def write_assets(output, sources, checksum_name="SHA256SUMS.txt"):
@@ -265,6 +271,7 @@ def main():
     )
     parser.add_argument("tag")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--target")
     args = parser.parse_args()
     if args.command == "notes":
         notes = release_notes(ROOT, args.tag)
@@ -278,7 +285,7 @@ def main():
     elif args.command == "linux-files":
         collect_linux_files(ROOT, args.tag, args.output)
     elif args.command == "mac-files":
-        collect_mac_files(ROOT, args.tag, args.output)
+        collect_mac_files(ROOT, args.tag, args.output, args.target)
     else:
         collect_files(ROOT, args.tag, args.output)
 

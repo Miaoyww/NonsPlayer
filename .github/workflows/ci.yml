@@ -154,6 +154,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.95.0'
+          components: clippy
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -170,5 +171,5 @@ jobs:
       - name: Build frontend
         run: pnpm --dir app build
 
-      - name: Check native library for macOS
-        run: cargo check --manifest-path app/src-tauri/Cargo.toml --locked
+      - name: Enforce clippy disallowed-methods for macOS
+        run: cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets --locked -- -D clippy::disallowed_methods
