@@ -45,32 +45,29 @@ fn match_score(
 ) -> i32 {
     let lower_candidate = candidate_title.to_lowercase();
     let lower_target = target_title.to_lowercase();
-    let target_title = norm_text(target_title);
-    let target_artist = norm_text(target_artist);
+    let title = norm_text(target_title);
+    let artist = norm_text(target_artist);
     let candidate_title = norm_text(candidate_title);
     let candidate_artist = norm_text(candidate_artist);
     let mut score = 0i32;
 
-    if !target_title.is_empty() && !candidate_title.is_empty() {
-        if candidate_title == target_title {
+    if !title.is_empty() && !candidate_title.is_empty() {
+        if candidate_title == title {
             score += 100;
-        } else if candidate_title.contains(&target_title) || target_title.contains(&candidate_title)
-        {
+        } else if candidate_title.contains(&title) || title.contains(&candidate_title) {
             score += 60;
         }
     }
-    if !target_artist.is_empty() && !candidate_artist.is_empty() {
-        if candidate_artist == target_artist {
+    if !artist.is_empty() && !candidate_artist.is_empty() {
+        if candidate_artist == artist {
             score += 80;
-        } else if candidate_artist.contains(&target_artist)
-            || target_artist.contains(&candidate_artist)
-        {
+        } else if candidate_artist.contains(&artist) || artist.contains(&candidate_artist) {
             score += 50;
         } else {
             for token in target_artist
-                .split([' ', '、', '·'])
+                .split(['/', ',', '&', '、', '·', ' '])
                 .map(norm_text)
-                .filter(|token| token.len() >= 2)
+                .filter(|token| token.chars().count() >= 2)
             {
                 if candidate_artist.contains(&token) {
                     score += 25;
@@ -86,6 +83,43 @@ fn match_score(
         }
     }
     score
+}
+
+/// 候选准入校验：标题必须相等或互相包含；双方歌手都存在时至少命中一个歌手 token。
+fn is_same_recording(
+    target_title: &str,
+    target_artist: &str,
+    candidate_title: &str,
+    candidate_artist: &str,
+) -> bool {
+    let title = norm_text(target_title);
+    let candidate_title = norm_text(candidate_title);
+    if title.is_empty() || candidate_title.is_empty() {
+        return false;
+    }
+    let shorter = title.chars().count().min(candidate_title.chars().count());
+    let title_matches = title == candidate_title
+        || (shorter >= 2 && (candidate_title.contains(&title) || title.contains(&candidate_title)));
+    if !title_matches {
+        return false;
+    }
+
+    let artist = norm_text(target_artist);
+    let candidate_artist = norm_text(candidate_artist);
+    if artist.is_empty() || candidate_artist.is_empty() {
+        return true;
+    }
+    if candidate_artist == artist
+        || candidate_artist.contains(&artist)
+        || artist.contains(&candidate_artist)
+    {
+        return true;
+    }
+    target_artist
+        .split(['/', ',', '&', '、', '·', ' '])
+        .map(norm_text)
+        .filter(|token| token.chars().count() >= 2)
+        .any(|token| candidate_artist.contains(&token))
 }
 
 fn build_query(meta: &RecognizedMetadata) -> String {
@@ -169,6 +203,7 @@ pub(crate) async fn match_sources(
                     Vec::new()
                 }
             };
+            tracks.retain(|track| is_same_recording(&title, &artist, &track.title, &track.artist));
             tracks.sort_by_key(|track| -match_score(&title, &artist, &track.title, &track.artist));
             tracks.truncate(MAX_TRACKS_PER_SOURCE);
             (source, display_name, tracks)
@@ -222,5 +257,26 @@ mod tests {
             cover: None,
         };
         assert_eq!(build_query(&meta), "晴天 周杰伦");
+    }
+
+    #[test]
+    fn is_same_recording_requires_title_and_artist_evidence() {
+        assert!(is_same_recording("Snowman", "Sia", "Snowman", "Sia"));
+        assert!(is_same_recording("晴天 (Live)", "周杰伦", "晴天", "周杰伦"));
+        assert!(is_same_recording(
+            "千里之外",
+            "周杰伦 / 费玉清",
+            "千里之外",
+            "周杰伦"
+        ));
+        assert!(is_same_recording("晴天", "周杰伦", "晴天", ""));
+        assert!(!is_same_recording("Snowman", "Sia", "Snowman", "某主播"));
+        assert!(!is_same_recording(
+            "Snowman",
+            "Sia",
+            "Snowman (Live)",
+            "某主播"
+        ));
+        assert!(!is_same_recording("雪", "Sia", "雪人", "Sia"));
     }
 }
