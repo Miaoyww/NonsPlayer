@@ -8,6 +8,10 @@
 
 - 修复 Android 上打开弹窗或手机端歌曲、歌单操作面板时，按系统返回键会穿透当前弹窗并关闭底层页面、全屏播放器甚至触发应用退出的问题；现在返回键优先关闭最上层弹窗，嵌套弹窗逐层关闭。
 
+### 其他
+
+- Android 手机端固定为竖屏，不再随设备旋转。
+
 ## [1.14.1] - 2026-12-24
 
 ![NonsPlayer v1.14.1 适配器升级与 Android 闪退修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.14.1/docs/release-assets/header.png)
