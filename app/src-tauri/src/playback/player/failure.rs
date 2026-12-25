@@ -1,0 +1,36 @@
+use super::*;
+
+impl Actor {
+    pub(super) fn skip_failed(&mut self, error: String) -> AppResult<()> {
+        let failed = self.state.current().cloned();
+        if let Some(track) = &failed {
+            self.failed_keys.insert(track.key.clone());
+        }
+        if self.desired_playing && self.state.private_fm_session.is_none() {
+            if let Some(index) = next_available(&self.state, &self.failed_keys) {
+                self.load(index, true)?;
+                if let Some(track) = failed {
+                    let _ = self
+                        .app
+                        .emit("playback-notice", skipped_notice(&track.title, &error));
+                }
+                return Ok(());
+            }
+        }
+        self.desired_playing = false;
+        self.state.status = PlaybackStatus::Stopped;
+        self.state.error = Some(format!("没有后续可播放的歌曲：{error}"));
+        self.publish();
+        Ok(())
+    }
+
+    pub(super) fn stop_with_output_error(&mut self, error: String) -> AppResult<()> {
+        self.cancel_jobs();
+        self.audio_engine.stop(&self.app)?;
+        self.desired_playing = false;
+        self.state.status = PlaybackStatus::Error;
+        self.state.error = Some(error);
+        self.publish();
+        Ok(())
+    }
+}
