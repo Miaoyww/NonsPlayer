@@ -163,44 +163,54 @@ function RecognitionCards({
   }
   const transition =
     mode === 'off' ? { duration: 0 } : { duration: tokens.baseMs / 1000, ease: MOTION_EASE.push }
+  const swipe = compact && count > 1
 
   return (
     <div className="flex w-full flex-col items-center gap-4">
-      <div
-        className="relative grid w-full place-items-center overflow-hidden py-2"
-        role="group"
-        aria-label="识别结果"
-      >
-        {cards.map((card, position) => {
-          const delta = deltaOf(position)
-          const current = delta === 0
-          const visible = compact ? current : Math.abs(delta) <= 1
-          return (
-            <motion.div
-              key={card.key}
-              className={`col-start-1 row-start-1 ${current || compact ? '' : 'cursor-pointer'}`}
-              style={{ zIndex: visible ? (current ? 2 : 1) : 0 }}
-              initial={false}
-              animate={{
-                x: compact ? 0 : `${delta * 62}%`,
-                scale: current ? 1 : 0.82,
-                opacity: visible ? (current ? 1 : 0.55) : 0
-              }}
-              transition={transition}
-              aria-hidden={!current}
-              onClick={current || compact ? undefined : () => setIndex(position)}
-            >
-              <RecognitionCard
-                cover={card.track.cover}
-                title={card.track.title}
-                artist={card.track.artist}
-                platform={card.platform}
-                tabbable={current}
-                onPlay={() => onPlay(tracks, position)}
-              />
-            </motion.div>
-          )
-        })}
+      <div className="w-full overflow-hidden">
+        <motion.div
+          className="relative grid w-full place-items-center py-2"
+          role="group"
+          aria-label="识别结果"
+          drag={swipe ? 'x' : false}
+          dragConstraints={{ left: 0, right: 0 }}
+          dragElastic={0.5}
+          onDragEnd={(_, info) => {
+            if (info.offset.x <= -60 || info.velocity.x <= -400) step(1)
+            else if (info.offset.x >= 60 || info.velocity.x >= 400) step(-1)
+          }}
+        >
+          {cards.map((card, position) => {
+            const delta = deltaOf(position)
+            const current = delta === 0
+            const visible = compact ? current : Math.abs(delta) <= 1
+            return (
+              <motion.div
+                key={card.key}
+                className={`col-start-1 row-start-1 ${current || compact ? '' : 'cursor-pointer'}`}
+                style={{ zIndex: visible ? (current ? 2 : 1) : 0 }}
+                initial={false}
+                animate={{
+                  x: `${delta * 62}%`,
+                  scale: current ? 1 : 0.82,
+                  opacity: visible ? (current ? 1 : 0.55) : 0
+                }}
+                transition={transition}
+                aria-hidden={!current}
+                onClick={current || compact ? undefined : () => setIndex(position)}
+              >
+                <RecognitionCard
+                  cover={card.track.cover}
+                  title={card.track.title}
+                  artist={card.track.artist}
+                  platform={card.platform}
+                  tabbable={current}
+                  onPlay={() => onPlay(tracks, position)}
+                />
+              </motion.div>
+            )
+          })}
+        </motion.div>
       </div>
       {count > 1 && (
         <div className="flex items-center gap-1">
