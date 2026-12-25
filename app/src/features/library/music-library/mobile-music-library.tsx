@@ -600,6 +600,7 @@ export default function MobileMusicLibrary({
         <>
           <header className="library-profile">
             <div className="library-profile-main">
+              <h1 className="library-heading">音乐库</h1>
               <Button
                 variant="ghost"
                 size="icon-lg"
@@ -609,7 +610,6 @@ export default function MobileMusicLibrary({
               >
                 <Menu aria-hidden="true" />
               </Button>
-              <h1 className="library-heading">音乐库</h1>
             </div>
           </header>
           <button

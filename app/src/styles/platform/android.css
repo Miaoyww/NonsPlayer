@@ -459,7 +459,6 @@
 }
 :root[data-platform='android'] .library-profile-main {
   width: 100%;
-  justify-content: space-between;
 }
 .mobile-library-settings {
   width: 48px;
