@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { Disc3, Play, RotateCcw } from 'lucide-react'
+import { motion } from 'motion/react'
+import { ChevronLeft, ChevronRight, Disc3, Play, RotateCcw } from 'lucide-react'
 import { AudioLines } from '@/components/animate-ui/icons/audio-lines'
 import { ErrorNotice } from '@/components/error-notice'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
 import { MusicPage, MusicPageHeader } from '@/components/music/music-page'
-import { TrackList } from '@/components/music/track-list'
 import { Card, CardContent } from '@/components/ui/card'
 import { musicClient } from '@/features/music/client'
-import type { MusicTrack } from '@/features/music/types'
+import type { CoverInput, MusicTrack } from '@/features/music/types'
+import { MOTION_EASE, useMotionPolicy } from '@/motion'
 import { reportCaughtError } from '@/lib/diagnostics'
-import { errorText, nativeCall, usePlayer, type Track } from '@/lib/player'
+import { errorText, nativeCall, type Track } from '@/lib/player'
 import { isAndroid } from '@/lib/platform'
 
 type Phase =
@@ -48,6 +49,12 @@ interface RecognitionTick {
   level?: number
 }
 
+interface RecognitionCardItem {
+  key: string
+  track: Track
+  platform: string
+}
+
 const phaseText = {
   capturing: '正在监听系统声音',
   fingerprinting: '正在识别',
@@ -57,36 +64,42 @@ const phaseText = {
 const busy = (phase: Phase) =>
   phase === 'capturing' || phase === 'fingerprinting' || phase === 'matching'
 
-function RecognitionHit({
-  recognized,
-  detail,
-  onPlay
+function RecognitionCard({
+  cover,
+  title,
+  artist,
+  platform,
+  onPlay,
+  tabbable = true
 }: {
-  recognized: RecognizedMetadata
-  detail?: string
+  cover?: CoverInput
+  title: string
+  artist: string
+  platform?: string
   onPlay?: () => void
+  tabbable?: boolean
 }) {
   return (
     <Card size="sm" className="w-full max-w-[260px]">
       <CardContent className="flex flex-col gap-3">
         <Cover
-          cover={recognized.cover}
+          cover={cover}
           loading="eager"
           priority="high"
           size="exlarge"
           className="aspect-square w-full rounded-xl"
         />
         <div className="min-w-0">
-          <h2 className="truncate text-base font-semibold">{recognized.title}</h2>
-          <p className="truncate text-sm text-muted-foreground">{recognized.artist}</p>
+          <h2 className="truncate text-base font-semibold">{title}</h2>
+          <p className="truncate text-sm text-muted-foreground">{artist}</p>
         </div>
-        {(detail || onPlay) && (
+        {(platform || onPlay) && (
           <div className="flex min-h-9 items-center justify-between gap-2">
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-              {detail && (
+              {platform && (
                 <>
                   <Disc3 aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span className="truncate">{detail}</span>
+                  <span className="truncate">{platform}</span>
                 </>
               )}
             </span>
@@ -96,6 +109,7 @@ function RecognitionHit({
                 variant="secondary"
                 aria-label="播放识别结果"
                 title="播放"
+                tabIndex={tabbable ? undefined : -1}
                 onClick={onPlay}
               >
                 <Play aria-hidden="true" />
@@ -108,15 +122,100 @@ function RecognitionHit({
   )
 }
 
+/**
+ * 手动切换的识别结果卡片：当前卡片居中，右侧是下一张，左侧是上一张（首张左侧直接是最后一张）。
+ * 只响应手动点击/箭头切换，不自动轮播。
+ */
+function RecognitionCards({
+  cards,
+  onPlay
+}: {
+  cards: RecognitionCardItem[]
+  onPlay: (tracks: Track[], index: number) => void
+}) {
+  const { mode, tokens } = useMotionPolicy()
+  const [index, setIndex] = useState(0)
+  const count = cards.length
+  const active = count > 0 ? ((index % count) + count) % count : 0
+  const tracks = useMemo(() => cards.map((card) => card.track), [cards])
+
+  useEffect(() => {
+    setIndex(0)
+  }, [cards])
+
+  const step = (delta: number) => {
+    if (count < 2) return
+    setIndex((current) => ((((current % count) + count) % count) + delta + count) % count)
+  }
+  const deltaOf = (position: number) => {
+    const delta = (position - active + count) % count
+    return delta > count / 2 ? delta - count : delta
+  }
+  const transition =
+    mode === 'off' ? { duration: 0 } : { duration: tokens.baseMs / 1000, ease: MOTION_EASE.push }
+
+  return (
+    <div className="flex w-full flex-col items-center gap-4">
+      <div
+        className="relative grid w-full place-items-center overflow-hidden py-2"
+        role="group"
+        aria-label="识别结果"
+      >
+        {cards.map((card, position) => {
+          const delta = deltaOf(position)
+          const current = delta === 0
+          const visible = Math.abs(delta) <= 1
+          return (
+            <motion.div
+              key={card.key}
+              className={`col-start-1 row-start-1 ${current ? '' : 'cursor-pointer'}`}
+              style={{ zIndex: visible ? (current ? 2 : 1) : 0 }}
+              initial={false}
+              animate={{
+                x: `${delta * 62}%`,
+                scale: current ? 1 : 0.82,
+                opacity: visible ? (current ? 1 : 0.55) : 0
+              }}
+              transition={transition}
+              aria-hidden={!current}
+              onClick={current ? undefined : () => setIndex(position)}
+            >
+              <RecognitionCard
+                cover={card.track.cover}
+                title={card.track.title}
+                artist={card.track.artist}
+                platform={card.platform}
+                tabbable={current}
+                onPlay={() => onPlay(tracks, position)}
+              />
+            </motion.div>
+          )
+        })}
+      </div>
+      {count > 1 && (
+        <div className="flex items-center gap-1">
+          <ActionButton size="icon-sm" variant="ghost" aria-label="上一张" onClick={() => step(-1)}>
+            <ChevronLeft aria-hidden="true" />
+          </ActionButton>
+          <span className="min-w-10 text-center text-xs tabular-nums text-muted-foreground">
+            {active + 1} / {count}
+          </span>
+          <ActionButton size="icon-sm" variant="ghost" aria-label="下一张" onClick={() => step(1)}>
+            <ChevronRight aria-hidden="true" />
+          </ActionButton>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function RecognitionPage({ onError }: { onError: (cause: unknown) => void }) {
   const [phase, setPhase] = useState<Phase>('checking')
   const [error, setError] = useState<string | null>(null)
   const [recognized, setRecognized] = useState<RecognizedMetadata | null>(null)
-  const [tracks, setTracks] = useState<Track[]>([])
-  const [sources, setSources] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const [cards, setCards] = useState<RecognitionCardItem[]>([])
   const generation = useRef(0)
   const running = useRef(false)
-  const player = usePlayer('index', 'queue')
 
   useEffect(() => {
     if (!isTauri()) return
@@ -142,24 +241,20 @@ export default function RecognitionPage({ onError }: { onError: (cause: unknown)
     setPhase('capturing')
     setError(null)
     setRecognized(null)
-    setTracks([])
-    setSources(new Map())
+    setCards([])
     try {
       const result = await nativeCall<RecognitionResult>('recognize_start')
       if (mine !== generation.current) return
-      const nextTracks: Track[] = []
-      const nextSources = new Map<string, string>()
+      const nextCards: RecognitionCardItem[] = []
       for (const group of result.groups) {
         const converted = await musicClient.queueTracks(group.source, group.tracks)
         if (mine !== generation.current) return
         for (const track of converted) {
-          nextTracks.push(track)
-          nextSources.set(track.key, group.displayName)
+          nextCards.push({ key: track.key, track, platform: group.displayName })
         }
       }
       setRecognized(result.recognized)
-      setTracks(nextTracks)
-      setSources(nextSources)
+      setCards(nextCards)
       setPhase('done')
     } catch (cause) {
       if (mine !== generation.current) return
@@ -218,10 +313,10 @@ export default function RecognitionPage({ onError }: { onError: (cause: unknown)
   }, [])
 
   const play = useCallback(
-    (index: number, values: Track[]) => {
+    (tracks: Track[], index: number) => {
       const start = Math.max(0, index - 999)
       void nativeCall('play_queue', {
-        keys: values.slice(start, start + 1000).map((track) => track.key),
+        keys: tracks.slice(start, start + 1000).map((track) => track.key),
         index: index - start
       }).catch(onError)
     },
@@ -246,39 +341,22 @@ export default function RecognitionPage({ onError }: { onError: (cause: unknown)
           </div>
         ) : (
           <>
-            {phase === 'done' && recognized && (
-              <RecognitionHit
-                recognized={recognized}
-                detail={recognized.album || sources.values().next().value || undefined}
-                onPlay={tracks.length ? () => play(0, tracks) : undefined}
-              />
-            )}
-            {phase === 'error' && <ErrorNotice error={error} />}
             {phase === 'done' &&
-              (tracks.length ? (
-                <div className="w-full">
-                  <TrackList
-                    doubleClickMode="primary"
-                    showHeader={false}
-                    fitContainer
-                    tracks={tracks}
-                    busy={false}
-                    showLikes={false}
-                    searchable={false}
-                    sortable={false}
-                    currentKey={player.index === null ? undefined : player.queue[player.index]?.key}
-                    getRowKey={(track) => track.key}
-                    renderSource={(track) => (
-                      <span className="text-xs text-muted-foreground">
-                        {sources.get(track.key) ?? ''}
-                      </span>
-                    )}
-                    onPlay={play}
-                  />
-                </div>
+              (cards.length ? (
+                <RecognitionCards cards={cards} onPlay={play} />
               ) : (
-                <p className="text-sm text-muted-foreground">没有找到可播放的匹配结果</p>
+                <div className="flex flex-col items-center gap-4">
+                  {recognized && (
+                    <RecognitionCard
+                      cover={recognized.cover}
+                      title={recognized.title}
+                      artist={recognized.artist}
+                    />
+                  )}
+                  <p className="text-sm text-muted-foreground">没有找到可播放的匹配结果</p>
+                </div>
               ))}
+            {phase === 'error' && <ErrorNotice error={error} />}
             <ActionButton variant="secondary" onClick={() => void start()}>
               <RotateCcw aria-hidden="true" />
               重试

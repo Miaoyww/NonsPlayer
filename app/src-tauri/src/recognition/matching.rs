@@ -213,12 +213,22 @@ pub(crate) async fn match_sources(
 
     if let Some(track) = direct_track {
         let source = track.reference.source.clone();
-        if let Some((_, _, tracks)) = results.iter_mut().find(|(item, _, _)| *item == source) {
-            tracks.retain(|candidate| candidate.reference != track.reference);
-            tracks.insert(0, track);
-            tracks.truncate(MAX_TRACKS_PER_SOURCE);
-        } else {
-            results.push((source, String::new(), vec![track]));
+        let index = match results.iter().position(|(item, _, _)| *item == source) {
+            Some(index) => {
+                let (_, _, tracks) = &mut results[index];
+                tracks.retain(|candidate| candidate.reference != track.reference);
+                tracks.insert(0, track);
+                tracks.truncate(MAX_TRACKS_PER_SOURCE);
+                index
+            }
+            None => {
+                results.push((source, String::new(), vec![track]));
+                results.len() - 1
+            }
+        };
+        if index > 0 {
+            let group = results.remove(index);
+            results.insert(0, group);
         }
     }
 
