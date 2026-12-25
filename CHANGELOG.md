@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-25
+
+![NonsPlayer v1.15.0 听歌识曲与 macOS 版本更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.15.0/docs/release-assets/header.png)
+
+NonsPlayer 1.15.0 听歌识曲与 macOS 版本更新。本次 Release 提供 **Windows x64、Linux x64、macOS、Android ARM64** 构建附件：Windows 提供 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，macOS 提供 ARM64 与 x64 DMG，Android 提供 ARM64 APK。
+
 ### 新功能
 
 - 新增 macOS 版本：发布附件提供 ARM64 与 Intel（x64）DMG 安装包，窗口标题栏使用系统原生红绿灯按钮。
