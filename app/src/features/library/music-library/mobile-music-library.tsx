@@ -31,7 +31,8 @@ import { TrackTitle } from '@/components/music/track-title'
 // Copyright (c) 2020-2023 qier222, MIT. See notices/YesPlayMusic-LICENSE.txt.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { ChevronRight, RefreshCw } from 'lucide-react'
+import { ChevronRight, Menu, RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { errorText, nativeCall, usePlayer, type Track } from '@/lib/player'
 import {
   getLibraryCollections,
@@ -75,6 +76,7 @@ import { LikedMusicCard } from './liked-music-card'
 import { AccountAvatar } from '@/features/account/account-avatar'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { sourceLabel } from '@/features/music/source-label'
+import { requestSettingsSheet } from '@/features/settings/shell/settings-sheet-state'
 
 const filters = [
   { value: 'all', label: '全部歌单' },
@@ -598,6 +600,15 @@ export default function MobileMusicLibrary({
         <>
           <header className="library-profile">
             <div className="library-profile-main">
+              <Button
+                variant="ghost"
+                size="icon-lg"
+                aria-label="打开菜单"
+                title="打开菜单"
+                onClick={() => requestSettingsSheet()}
+              >
+                <Menu aria-hidden="true" />
+              </Button>
               <h1 className="library-heading">音乐库</h1>
             </div>
           </header>
