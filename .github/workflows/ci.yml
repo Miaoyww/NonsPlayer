@@ -126,3 +126,49 @@ jobs:
 
       - name: Test native library
         run: cargo nextest run --manifest-path app/src-tauri/Cargo.toml --lib --locked --profile ci
+
+  check_macos:
+    name: Check macOS build
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      FFMPEG_MODE: bundled
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.95.0'
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+          shared-key: macos-check
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Check Tauri dependency versions
+        run: node scripts/check-tauri-versions.mjs
+
+      - name: Build frontend
+        run: pnpm --dir app build
+
+      - name: Check native library for macOS
+        run: cargo check --manifest-path app/src-tauri/Cargo.toml --locked

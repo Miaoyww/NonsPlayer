@@ -343,9 +343,78 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  build_macos:
+    name: Build macOS ARM64 packages
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      RELEASE_TAG: ${{ github.ref_name }}
+      FFMPEG_MODE: bundled
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.95.0'
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+          shared-key: macos-build
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Check Tauri dependency versions
+        run: node scripts/check-tauri-versions.mjs
+
+      - name: Build macOS app and dmg
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "Missing TAURI_SIGNING_PRIVATE_KEY" >&2
+            exit 1
+          fi
+          pnpm --dir app build:mac
+
+      - name: Collect macOS packages and checksums
+        run: python scripts/release.py mac-files "$RELEASE_TAG" .local/macos-release-files
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nons-macos-arm64
+          path: .local/macos-release-files/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   release:
     name: Publish GitHub Release
-    needs: [build, build_android, build_linux]
+    needs: [build, build_android, build_linux, build_macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -382,12 +451,19 @@ jobs:
           name: nons-linux-x64
           path: artifacts/linux
 
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nons-macos-arm64
+          path: artifacts/macos
+
       - name: Verify artifact checksums
         run: |
           set -euo pipefail
           (cd artifacts/windows && sha256sum --check SHA256SUMS.txt)
           (cd artifacts/android && sha256sum --check SHA256SUMS-android.txt)
           (cd artifacts/linux && sha256sum --check SHA256SUMS-linux.txt)
+          (cd artifacts/macos && sha256sum --check SHA256SUMS-mac.txt)
 
       - name: Create or update GitHub Release
         shell: bash
@@ -403,8 +479,8 @@ jobs:
             gh release create "$TAG" --repo "$REPO" --title "Nons $TAG" \
               --verify-tag --draft --notes-file .local/release-notes.md
           fi
-          find artifacts/windows artifacts/android artifacts/linux -type f \
-            ! -name 'SHA256SUMS.txt' ! -name 'SHA256SUMS-android.txt' ! -name 'SHA256SUMS-linux.txt' \
+          find artifacts/windows artifacts/android artifacts/linux artifacts/macos -type f \
+            ! -name 'SHA256SUMS.txt' ! -name 'SHA256SUMS-android.txt' ! -name 'SHA256SUMS-linux.txt' ! -name 'SHA256SUMS-mac.txt' \
             -print0 | while IFS= read -r -d '' file; do
             gh release upload "$TAG" "$file" --repo "$REPO" --clobber
           done
@@ -453,6 +529,8 @@ jobs:
           aws s3 cp artifacts/linux/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
             --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
           aws s3 cp artifacts/android/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
+            --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
+          aws s3 cp artifacts/macos/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
             --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
           aws s3 cp .local/r2-latest.json "s3://veto/nons/releases/latest.json" \
             --endpoint-url "$endpoint" --content-type 'application/json' --cache-control 'no-cache'

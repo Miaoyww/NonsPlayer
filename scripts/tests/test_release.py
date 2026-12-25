@@ -256,6 +256,65 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "appimage signature"):
             release.collect_linux_files(self.root, "v1.0.0", self.output)
 
+    def mac_assets(self):
+        config = release.read_json(self.native / "tauri.conf.json")
+        config["bundle"]["createUpdaterArtifacts"] = True
+        self.write_json(self.native / "tauri.conf.json", config)
+        bundle = self.native / "target/release/bundle"
+        dmg = bundle / "dmg"
+        macos = bundle / "macos"
+        dmg.mkdir(parents=True)
+        macos.mkdir(parents=True)
+        (dmg / "Nons_1.0.0_aarch64.dmg").write_bytes(b"dmg fixture")
+        (dmg / "Nons_0.1.0_aarch64.dmg").write_bytes(b"old dmg")
+        archive = macos / "Nons.app.tar.gz"
+        archive.write_bytes(b"updater archive fixture")
+        archive.with_name(archive.name + ".sig").write_text(
+            "untrusted comment: fixture\nsignature", encoding="utf-8"
+        )
+        return dmg / "Nons_1.0.0_aarch64.dmg"
+
+    def test_mac_collection_includes_dmg_updater_archive_and_signature(self):
+        self.mac_assets()
+        release.collect_mac_files(self.root, "v1.0.0", self.output)
+        self.assertEqual(
+            {path.name for path in self.output.iterdir()},
+            {
+                "Nons_1.0.0_aarch64.dmg",
+                "Nons.app.tar.gz",
+                "Nons.app.tar.gz.sig",
+                "SHA256SUMS-mac.txt",
+            },
+        )
+        for line in (self.output / "SHA256SUMS-mac.txt").read_text().splitlines():
+            digest, name = line.split("  ")
+            self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())
+
+    def test_mac_collection_without_updater_artifacts_collects_only_dmg(self):
+        dmg = self.mac_assets()
+        config = release.read_json(self.native / "tauri.conf.json")
+        config["bundle"]["createUpdaterArtifacts"] = False
+        self.write_json(self.native / "tauri.conf.json", config)
+        release.collect_mac_files(self.root, "v1.0.0", self.output)
+        self.assertEqual(
+            {path.name for path in self.output.iterdir()},
+            {dmg.name, "SHA256SUMS-mac.txt"},
+        )
+
+    def test_missing_mac_dmg_blocks_collection(self):
+        self.mac_assets()
+        (self.native / "target/release/bundle/dmg/Nons_1.0.0_aarch64.dmg").unlink()
+        with self.assertRaisesRegex(ValueError, "macOS dmg"):
+            release.collect_mac_files(self.root, "v1.0.0", self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_missing_mac_updater_signature_blocks_collection(self):
+        self.mac_assets()
+        (self.native / "target/release/bundle/macos/Nons.app.tar.gz.sig").unlink()
+        with self.assertRaisesRegex(ValueError, "updater signature"):
+            release.collect_mac_files(self.root, "v1.0.0", self.output)
+        self.assertFalse(self.output.exists())
+
     def test_android_collection_only_includes_verified_current_apk_and_signature(self):
         apk = self.android_asset()
         release.collect_android_files(self.root, "v1.0.0", self.output)

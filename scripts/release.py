@@ -1,4 +1,4 @@
-"""Validate release metadata and collect Nons Windows and Android release assets."""
+"""Validate release metadata and collect Nons desktop and Android release assets."""
 import argparse
 import glob
 import hashlib
@@ -221,6 +221,27 @@ def collect_linux_files(root, tag, output):
     write_assets(output, sources, "SHA256SUMS-linux.txt")
 
 
+def collect_mac_files(root, tag, output):
+    version = validate_version(root, tag)
+    native = root / "app/src-tauri"
+    config = read_json(native / "tauri.conf.json")
+    product = config["productName"]
+    bundle = native / "target/release/bundle"
+    matches = sorted((bundle / "dmg").glob(f"{product}_{version}_*.dmg"))
+    if len(matches) != 1:
+        raise ValueError(f"Expected one macOS dmg for {version}, found {len(matches)}")
+    sources = [(matches[0], matches[0].name)]
+    if config["bundle"].get("createUpdaterArtifacts"):
+        archive = bundle / "macos" / f"{product}.app.tar.gz"
+        if not archive.is_file():
+            raise ValueError(f"Missing macOS updater bundle: {archive}")
+        signature = archive.with_name(archive.name + ".sig")
+        if not signature.is_file() or not signature.read_text(encoding="utf-8").strip():
+            raise ValueError(f"Missing updater signature: {signature}")
+        sources.extend([(archive, archive.name), (signature, signature.name)])
+    write_assets(output, sources, "SHA256SUMS-mac.txt")
+
+
 def write_assets(output, sources, checksum_name="SHA256SUMS.txt"):
     if output.exists() and any(output.iterdir()):
         raise ValueError(f"Release output must be empty: {output}")
@@ -238,7 +259,10 @@ def write_assets(output, sources, checksum_name="SHA256SUMS.txt"):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["notes", "portable", "files", "android-files", "linux-files"])
+    parser.add_argument(
+        "command",
+        choices=["notes", "portable", "files", "android-files", "linux-files", "mac-files"],
+    )
     parser.add_argument("tag")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
@@ -253,6 +277,8 @@ def main():
         collect_android_files(ROOT, args.tag, args.output)
     elif args.command == "linux-files":
         collect_linux_files(ROOT, args.tag, args.output)
+    elif args.command == "mac-files":
+        collect_mac_files(ROOT, args.tag, args.output)
     else:
         collect_files(ROOT, args.tag, args.output)
 
