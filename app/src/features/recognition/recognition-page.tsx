@@ -80,7 +80,7 @@ function RecognitionCard({
   tabbable?: boolean
 }) {
   return (
-    <Card size="sm" className="w-full max-w-[260px]">
+    <Card size="sm" className="w-[clamp(140px,min(32vw,42vh),208px)] max-w-full">
       <CardContent className="flex flex-col gap-3">
         <Cover
           cover={cover}
