@@ -3,6 +3,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { motion } from 'motion/react'
 import { ChevronLeft, ChevronRight, Disc3, Play, RotateCcw } from 'lucide-react'
+import { cn } from 'cn'
 import { AudioLines } from '@/components/animate-ui/icons/audio-lines'
 import { ErrorNotice } from '@/components/error-notice'
 import { ActionButton } from '@/components/music/action-button'
@@ -15,6 +16,7 @@ import { MOTION_EASE, useMotionPolicy } from '@/motion'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { errorText, nativeCall, type Track } from '@/lib/player'
 import { isAndroid } from '@/lib/platform'
+import { useMediaQuery } from '@/lib/use-media-query'
 
 type Phase =
   | 'checking'
@@ -79,8 +81,15 @@ function RecognitionCard({
   onPlay?: () => void
   tabbable?: boolean
 }) {
+  const compact = useMediaQuery('(max-width: 700px)')
   return (
-    <Card size="sm" className="w-[clamp(140px,min(36vh,30vw),468px)] max-w-full">
+    <Card
+      size="sm"
+      className={cn(
+        'max-w-full',
+        compact ? 'w-[min(36vh,78vw,468px)]' : 'w-[clamp(140px,min(36vh,30vw),468px)]'
+      )}
+    >
       <CardContent className="flex flex-col gap-3">
         <Cover
           cover={cover}
@@ -134,6 +143,7 @@ function RecognitionCards({
   onPlay: (tracks: Track[], index: number) => void
 }) {
   const { mode, tokens } = useMotionPolicy()
+  const compact = useMediaQuery('(max-width: 700px)')
   const [index, setIndex] = useState(0)
   const count = cards.length
   const active = count > 0 ? ((index % count) + count) % count : 0
@@ -164,21 +174,21 @@ function RecognitionCards({
         {cards.map((card, position) => {
           const delta = deltaOf(position)
           const current = delta === 0
-          const visible = Math.abs(delta) <= 1
+          const visible = compact ? current : Math.abs(delta) <= 1
           return (
             <motion.div
               key={card.key}
-              className={`col-start-1 row-start-1 ${current ? '' : 'cursor-pointer'}`}
+              className={`col-start-1 row-start-1 ${current || compact ? '' : 'cursor-pointer'}`}
               style={{ zIndex: visible ? (current ? 2 : 1) : 0 }}
               initial={false}
               animate={{
-                x: `${delta * 62}%`,
+                x: compact ? 0 : `${delta * 62}%`,
                 scale: current ? 1 : 0.82,
                 opacity: visible ? (current ? 1 : 0.55) : 0
               }}
               transition={transition}
               aria-hidden={!current}
-              onClick={current ? undefined : () => setIndex(position)}
+              onClick={current || compact ? undefined : () => setIndex(position)}
             >
               <RecognitionCard
                 cover={card.track.cover}
