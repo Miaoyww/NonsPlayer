@@ -1,4 +1,4 @@
-import { MOTION_EASE, OVERLAY_PRIORITY, useMotionPolicy, useOverlayLayer } from '@/motion'
+import { MOTION_EASE, useMotionPolicy } from '@/motion'
 import { AnimatePresence, motion } from 'motion/react'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
@@ -92,12 +92,6 @@ export function FolderManager({
       if (generation === serial.current) setError(errorText(cause))
     }
   }, [])
-  useOverlayLayer({
-    id: 'folder-manager-dialog',
-    active: opened,
-    priority: OVERLAY_PRIORITY.dialog,
-    onDismiss: () => setOpened(false)
-  })
   useEffect(() => {
     if (!opened) return
     let disposed = false

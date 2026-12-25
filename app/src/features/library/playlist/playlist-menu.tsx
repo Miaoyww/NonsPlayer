@@ -1,7 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { Menu } from '@base-ui/react/menu'
 import { Ellipsis } from 'lucide-react'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
 import { MobileSheetMenuItem } from '@/components/music/mobile-sheet-menu-item'
@@ -20,6 +20,7 @@ import { useMusicSources } from '@/features/music/use-music-sources'
 import { useMusicNavigation, type MusicCollection } from '@/features/workspace/music-navigation'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { isAndroid } from '@/lib/platform'
+import { OVERLAY_PRIORITY, useOverlayLayer } from '@/motion'
 
 export function PlaylistActionMenu({
   collection,
@@ -33,6 +34,13 @@ export function PlaylistActionMenu({
   compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const overlayId = useId()
+  useOverlayLayer({
+    id: `playlist-menu-sheet-${overlayId}`,
+    active: isAndroid() && open,
+    priority: OVERLAY_PRIORITY.sheet,
+    onDismiss: () => setOpen(false)
+  })
   if (!items.length) return null
   const trigger = (
     <ActionButton
