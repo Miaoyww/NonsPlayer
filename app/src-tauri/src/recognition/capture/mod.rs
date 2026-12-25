@@ -3,7 +3,7 @@
 //! 边采集边重采样，供上层按时间点做渐进探测；前置静音会被丢弃，
 //! 并记录累计有效声音时长。
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 #[cfg(target_os = "android")]
@@ -250,6 +250,7 @@ pub(super) fn build_cpal_input_stream(
     sample_format: cpal::SampleFormat,
     sender: std::sync::mpsc::SyncSender<Vec<f32>>,
     failed: std::sync::Arc<AtomicBool>,
+    recoverable: std::sync::Arc<AtomicU32>,
 ) -> Result<cpal::Stream, String> {
     use cpal::traits::DeviceTrait;
     use cpal::Sample;
@@ -280,6 +281,18 @@ pub(super) fn build_cpal_input_stream(
                         let _ = sender.try_send(mono);
                     },
                     move |error| {
+                        // Xrun（缓冲抖动）、线程优先级放开失败与默认设备切换都不是采集链路的
+                        // 致命错误：音频回调线程只计数，采集结束后统一记录，避免在这里抓
+                        // 堆栈写日志放大抖动。
+                        if matches!(
+                            error.kind(),
+                            cpal::ErrorKind::Xrun
+                                | cpal::ErrorKind::RealtimeDenied
+                                | cpal::ErrorKind::DeviceChanged
+                        ) {
+                            recoverable.fetch_add(1, Ordering::Relaxed);
+                            return;
+                        }
                         crate::infrastructure::diagnostics::warn(
                             "recognition.capture.stream_error",
                             error,
@@ -315,6 +328,32 @@ pub(super) fn collect_cpal_audio(
     sink: &mut CaptureSink,
     stop: &AtomicBool,
     failed: &AtomicBool,
+    recoverable: &AtomicU32,
+    duration: Duration,
+    on_level: &mut dyn FnMut(f32),
+    on_chunk: &mut dyn FnMut(&[i16]) -> bool,
+) -> Result<(), String> {
+    let result = collect_cpal_audio_inner(
+        stream, receiver, sink, stop, failed, duration, on_level, on_chunk,
+    );
+    let ignored = recoverable.load(Ordering::Relaxed);
+    if ignored > 0 {
+        log::warn!(
+            target: "nons::recognition",
+            "operation=recognition.capture.recoverable_errors count={ignored}"
+        );
+    }
+    result
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[allow(clippy::too_many_arguments)]
+fn collect_cpal_audio_inner(
+    stream: cpal::Stream,
+    receiver: &std::sync::mpsc::Receiver<Vec<f32>>,
+    sink: &mut CaptureSink,
+    stop: &AtomicBool,
+    failed: &AtomicBool,
     duration: Duration,
     on_level: &mut dyn FnMut(f32),
     on_chunk: &mut dyn FnMut(&[i16]) -> bool,
@@ -332,6 +371,9 @@ pub(super) fn collect_cpal_audio(
         if failed.load(Ordering::Acquire) {
             return Err("系统音频监听中断".into());
         }
+        if std::time::Instant::now() >= deadline {
+            return Err("音频设备未提供足够的采集数据".into());
+        }
         match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(chunk) => {
                 if let Some(level) = sink.push(&chunk) {
@@ -341,11 +383,7 @@ pub(super) fn collect_cpal_audio(
                     return Ok(());
                 }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if std::time::Instant::now() >= deadline {
-                    return Err("音频设备未提供足够的采集数据".into());
-                }
-            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 return Err("系统音频监听已断开".into());
             }
