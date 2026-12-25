@@ -113,7 +113,7 @@ pub(super) fn access_reason(access: &ResourceAccess) -> &'static str {
     if url.host_str().is_none() {
         return "audio_url_host_missing";
     }
-    if !super::super::valid_audio_headers(&http.headers) {
+    if !super::super::playback::valid_audio_headers(&http.headers) {
         return "audio_headers_invalid_or_reserved";
     }
     "resource_access_invalid"
@@ -122,6 +122,7 @@ pub(super) fn access_reason(access: &ResourceAccess) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::music::manager::playback::validate_access;
     #[test]
     fn provider_attempts_share_request_and_preserve_failure_stage_without_transport_data() {
         let reference = EntityRef {

@@ -1,0 +1,330 @@
+//! Backend registry, admission budgets and revocable resource ownership.
+use super::{
+    account::SessionContext, adapter::*, connection::*, identity::*, lyric::*, mv::*, resource::*,
+    ErrorCode, MusicResult,
+};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, Weak,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::{Semaphore, SemaphorePermit};
+mod business;
+mod covers;
+mod media;
+mod playback;
+mod providers;
+mod registry;
+mod retry;
+#[cfg(test)]
+mod tests;
+pub use super::provider::PlaybackSource;
+pub use providers::ResourceProviderStatus;
+
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+type SessionProvider = Arc<dyn Fn() -> SessionContext + Send + Sync>;
+struct Entry {
+    adapter: Arc<dyn MusicAdapter>,
+    session: SessionProvider,
+    generation: Arc<AtomicU64>,
+    accounts: Semaphore,
+    reads: Semaphore,
+    login_challenges: Mutex<BTreeMap<String, (SessionContext, u64, Instant)>>,
+    revision: AtomicU64,
+}
+impl Entry {
+    fn check(&self, context: &RequestContext) -> MusicResult<()> {
+        if self.generation.load(Ordering::Acquire).is_multiple_of(2) {
+            return Err(ErrorCode::SourceUnavailable.into());
+        }
+        context.check(&(self.session)(), self.generation.load(Ordering::Acquire))
+    }
+    async fn admit<'a>(
+        &self,
+        gate: &'a Semaphore,
+        context: &RequestContext,
+        operation: &'static str,
+    ) -> MusicResult<SemaphorePermit<'a>> {
+        self.check(context)?;
+        let mut checks = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_millis(10),
+            Duration::from_millis(10),
+        );
+        loop {
+            tokio::select! {
+                biased;
+                _ = checks.tick() => self.check(context)?,
+                permit = gate.acquire() => {
+                    let permit = permit.inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(operation, error);
+                    }).map_err(|_| ErrorCode::Internal)?;
+                    self.check(context)?;
+                    return Ok(permit);
+                }
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub struct AdapterManager {
+    providers: Mutex<BTreeMap<SourceId, Arc<providers::ProviderEntry>>>,
+    provider_loading: Mutex<BTreeMap<SourceId, ResourceProviderStatus>>,
+    entries: Mutex<BTreeMap<SourceId, Arc<Entry>>>,
+    loading: Mutex<BTreeMap<SourceId, AdapterStatus>>,
+    resources: Mutex<BTreeMap<String, Weak<ResourceTicket>>>,
+    configuration: Mutex<BTreeMap<SourceId, serde_json::Map<String, serde_json::Value>>>,
+    preference_store: Mutex<Option<Arc<crate::storage::Store>>>,
+    cover_handles: super::cover_handles::CoverHandleRegistry,
+    next_handle: AtomicU64,
+}
+/// This ownership token is backend-only. Access is never serialized or logged.
+pub struct ResourceTicket {
+    entry: Option<Arc<Entry>>,
+    provider: Option<providers::ProviderLease>,
+    lease: ResourceLease,
+    resource: PlaybackResource,
+    issued_at: Instant,
+}
+impl std::fmt::Debug for ResourceTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ResourceTicket([redacted])")
+    }
+}
+impl ResourceTicket {
+    #[cfg(test)]
+    pub(crate) fn for_audio_test(url: String, headers: Vec<(String, String)>) -> Arc<Self> {
+        Self::for_audio_test_access(ResourceAccess::Http(HttpAccess { url, headers }))
+    }
+    #[cfg(test)]
+    pub(crate) fn for_audio_test_expired(url: String) -> Arc<Self> {
+        Self::for_audio_test_access_with_ttl(
+            ResourceAccess::Http(HttpAccess {
+                url,
+                headers: vec![],
+            }),
+            Duration::ZERO,
+        )
+    }
+    #[cfg(test)]
+    pub(crate) fn for_audio_test_fallback(url: String, backups: Vec<String>) -> Arc<Self> {
+        Self::for_audio_test_access(ResourceAccess::HttpFallback {
+            primary: HttpAccess {
+                url,
+                headers: vec![],
+            },
+            backup_urls: backups,
+        })
+    }
+    #[cfg(test)]
+    fn for_audio_test_access(access: ResourceAccess) -> Arc<Self> {
+        Self::for_audio_test_access_with_ttl(access, Duration::from_secs(3600))
+    }
+    #[cfg(test)]
+    fn for_audio_test_access_with_ttl(access: ResourceAccess, ttl: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            entry: None,
+            provider: None,
+            lease: ResourceLease {
+                handle: ResourceHandle::try_from("audio-test".to_owned()).unwrap(),
+                context: RequestContext {
+                    session: SessionContext {
+                        source: SourceId::try_from("test".to_owned()).unwrap(),
+                        account: None,
+                        generation: 1,
+                    },
+                    adapter_generation: 1,
+                    deadline: None,
+                    cancellation: Cancellation::default(),
+                },
+                playback_generation: 0,
+                valid_until: Instant::now() + ttl,
+            },
+            resource: PlaybackResource {
+                access,
+                metadata: ResourceMetadata {
+                    actual_quality: "test".into(),
+                    extent: PlaybackExtent::Full,
+                    expires_at_ms: None,
+                },
+            },
+            issued_at: Instant::now(),
+        })
+    }
+    /// Lightweight atomic checks validate prepared resources without network/IO.
+    pub fn check(&self, playback_generation: u64) -> MusicResult<()> {
+        if let Some(provider) = &self.provider {
+            return provider.check(&self.lease, playback_generation);
+        }
+        let Some(entry) = self.entry.as_ref() else {
+            return self.lease.check(
+                &self.lease.context.session,
+                self.lease.context.adapter_generation,
+                playback_generation,
+            );
+        };
+        if entry.generation.load(Ordering::Acquire).is_multiple_of(2) {
+            return Err(ErrorCode::SourceUnavailable.into());
+        }
+        self.lease.check(
+            &(entry.session)(),
+            entry.generation.load(Ordering::Acquire),
+            playback_generation,
+        )
+    }
+    pub(crate) fn uri(&self) -> &str {
+        match &self.resource.access {
+            ResourceAccess::Http(http) => &http.url,
+            ResourceAccess::HttpFallback { primary, .. } => &primary.url,
+        }
+    }
+    pub(crate) fn urls(&self) -> Vec<&str> {
+        match &self.resource.access {
+            ResourceAccess::Http(http) => vec![&http.url],
+            ResourceAccess::HttpFallback {
+                primary,
+                backup_urls,
+            } => std::iter::once(primary.url.as_str())
+                .chain(backup_urls.iter().map(String::as_str))
+                .collect(),
+        }
+    }
+    pub(crate) fn quality(&self) -> &str {
+        &self.resource.metadata.actual_quality
+    }
+    pub(crate) fn headers(&self) -> &[(String, String)] {
+        match &self.resource.access {
+            ResourceAccess::Http(http) => &http.headers,
+            ResourceAccess::HttpFallback { primary, .. } => &primary.headers,
+        }
+    }
+    pub(crate) fn age_ms(&self) -> u64 {
+        self.issued_at
+            .elapsed()
+            .as_millis()
+            .try_into()
+            .unwrap_or(u64::MAX)
+    }
+    #[cfg(test)]
+    pub(crate) fn valid_for_ms(&self) -> u64 {
+        self.lease
+            .valid_until
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .try_into()
+            .unwrap_or(u64::MAX)
+    }
+}
+const PLAYBACK_TICKET_MAX_TTL_MS: u64 = 30 * 60 * 1000;
+
+impl AdapterManager {
+    fn entry(&self, source: &SourceId) -> MusicResult<Arc<Entry>> {
+        self.entries
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("music.adapter_entry_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)?
+            .get(source)
+            .cloned()
+            .ok_or_else(|| ErrorCode::SourceUnavailable.into())
+    }
+    pub fn supports(&self, source: &str, capability: Capability) -> bool {
+        SourceId::try_from(source.to_owned())
+            .ok()
+            .and_then(|source| self.entry(&source).ok())
+            .is_some_and(|entry| {
+                entry
+                    .adapter
+                    .descriptor()
+                    .capabilities
+                    .contains(&capability)
+            })
+    }
+    pub fn stamp(&self, source: &SourceId) -> MusicResult<(SessionContext, u64)> {
+        if let Some(stamp) = self.provider_stamp(source)? {
+            return Ok(stamp);
+        }
+        let entry = self.entry(source)?;
+        if entry.generation.load(Ordering::Acquire).is_multiple_of(2) {
+            return Err(ErrorCode::SourceUnavailable.into());
+        }
+        Ok(((entry.session)(), entry.generation.load(Ordering::Acquire)))
+    }
+    fn context(entry: &Entry) -> RequestContext {
+        RequestContext {
+            session: (entry.session)(),
+            adapter_generation: entry.generation.load(Ordering::Acquire),
+            deadline: None,
+            cancellation: Cancellation::default(),
+        }
+    }
+    async fn run<T>(
+        &self,
+        entry: &Entry,
+        context: &RequestContext,
+        future: impl Future<Output = MusicResult<T>>,
+    ) -> MusicResult<T> {
+        entry.check(context)?;
+        tokio::pin!(future);
+        let mut checks = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_millis(10),
+            Duration::from_millis(10),
+        );
+        loop {
+            tokio::select! {
+                biased;
+                _ = checks.tick() => entry.check(context)?,
+                result = &mut future => { entry.check(context)?; return result; }
+            }
+        }
+    }
+    pub fn cache_identity(&self, source: &SourceId) -> MusicResult<String> {
+        let (session, generation) = self.stamp(source)?;
+        let entry = self.entry(source)?;
+        serde_json::to_string(&(session, generation, entry.revision.load(Ordering::Acquire)))
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("music.cache_identity_encode", error);
+            })
+            .map_err(|_| ErrorCode::Internal.into())
+    }
+    /// Cached catalog data must pass the same admission checks as a live business read.
+    pub(crate) fn authorize_business(
+        &self,
+        source: &SourceId,
+        request: &super::business::BusinessRequest,
+    ) -> MusicResult<String> {
+        request.validate(source)?;
+        let entry = self.entry(source)?;
+        let context = Self::context(&entry);
+        entry.check(&context)?;
+        if !request.supported_by(&entry.adapter.descriptor().capabilities) {
+            return Err(ErrorCode::Unsupported.into());
+        }
+        if request.requires_account() && context.session.account.is_none() {
+            return Err(ErrorCode::Unauthenticated.into());
+        }
+        self.cache_identity(source)
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdapterStatus {
+    pub descriptor: SourceDescriptor,
+    pub settings: Option<super::settings::AdapterSettingsDefinition>,
+    pub connection_methods: Vec<LoginMethod>,
+    pub enabled: bool,
+    pub loading: bool,
+    pub load_error: Option<String>,
+}

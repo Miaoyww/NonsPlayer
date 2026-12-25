@@ -440,7 +440,7 @@ impl AdapterManager {
                 context.session.generation,
             );
         }
-        encode_cursor(&mut page.next_cursor, &scope)?;
+        super::business::encode_cursor(&mut page.next_cursor, &scope)?;
         // Account for the cursor envelope as well as the guest's page.
         page.validate(&request.page)?;
         Ok(page)
@@ -681,7 +681,7 @@ impl AdapterManager {
                 );
             })?;
         diagnostic.stage("resource_access", "resource_access_invalid");
-        validate_access(&resource.access).inspect_err(|_| {
+        super::playback::validate_access(&resource.access).inspect_err(|_| {
             diagnostic.stage(
                 "resource_access",
                 diagnostics::access_reason(&resource.access),
