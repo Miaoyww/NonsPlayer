@@ -1,0 +1,18 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Nons",
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 14, "y": 20 },
+        "minWidth": 1200,
+        "minHeight": 720,
+        "width": 1200,
+        "height": 720
+      }
+    ]
+  }
+}

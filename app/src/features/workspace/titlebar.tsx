@@ -25,7 +25,7 @@ import { AccountMenu } from '@/features/account/account-menu'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import { MusicSearch } from '@/features/search/music-search'
 import { usePlugins } from '@/plugins/host'
-import { isAndroid } from '@/lib/platform'
+import { isAndroid, isMacos } from '@/lib/platform'
 import { usePrimaryMusicPage } from './use-primary-music-page'
 import { MusicNavigationItems } from './music-navigation-items'
 import { globalOverlayStack } from '@/motion'
@@ -45,6 +45,7 @@ export function Titlebar({
       plugin.manifest.contributes.navigation.some((item) => item.category === 'tool')
   )
   const native = isTauri() && !isAndroid()
+  const macos = native && isMacos()
   const primaryPage = usePrimaryMusicPage()
   const { navigate, back, forward, canBack, canForward } = useMusicNavigation()
   const [maximized, setMaximized] = useState(false)
@@ -194,7 +195,9 @@ export function Titlebar({
         )}
         <div className={`flex h-full min-w-0 ${playerMode ? 'flex-1' : 'items-center'}`}>
           <div
-            className={`flex h-full min-w-0 items-center gap-2.5 ${playerMode ? 'flex-1' : 'pl-4 pr-1'}`}
+            className={`flex h-full min-w-0 items-center gap-2.5 ${
+              playerMode ? 'flex-1' : 'pr-1'
+            } ${macos ? 'pl-[78px]' : playerMode ? '' : 'pl-4'}`}
             onMouseDown={playerMode ? drag : undefined}
           >
             {playerMode ? (
@@ -286,7 +289,9 @@ export function Titlebar({
               {!isAndroid() && <SettingsDialog />}
             </div>
 
-            {!playerMode && <span className="mx-1.5 h-4 w-px bg-border" aria-hidden="true" />}
+            {!playerMode && !macos && (
+              <span className="mx-1.5 h-4 w-px bg-border" aria-hidden="true" />
+            )}
             {playerMode && (
               <Button
                 variant="ghost"
@@ -301,39 +306,43 @@ export function Titlebar({
                 <Maximize aria-hidden="true" />
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="titlebar-control"
-              aria-label="最小化"
-              title="最小化"
-              disabled={!native}
-              onClick={() => void windowAction('minimize')}
-            >
-              <Minus aria-hidden="true" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="titlebar-control"
-              aria-label={maximized ? '还原窗口' : '最大化'}
-              title={maximized ? '还原窗口' : '最大化'}
-              disabled={!native}
-              onClick={() => void windowAction('toggleMaximize')}
-            >
-              {maximized ? <Copy aria-hidden="true" /> : <Square aria-hidden="true" />}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="titlebar-control titlebar-close"
-              aria-label="关闭窗口"
-              title="关闭窗口"
-              disabled={!native}
-              onClick={() => void windowAction('close')}
-            >
-              <X aria-hidden="true" />
-            </Button>
+            {!macos && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="titlebar-control"
+                  aria-label="最小化"
+                  title="最小化"
+                  disabled={!native}
+                  onClick={() => void windowAction('minimize')}
+                >
+                  <Minus aria-hidden="true" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="titlebar-control"
+                  aria-label={maximized ? '还原窗口' : '最大化'}
+                  title={maximized ? '还原窗口' : '最大化'}
+                  disabled={!native}
+                  onClick={() => void windowAction('toggleMaximize')}
+                >
+                  {maximized ? <Copy aria-hidden="true" /> : <Square aria-hidden="true" />}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="titlebar-control titlebar-close"
+                  aria-label="关闭窗口"
+                  title="关闭窗口"
+                  disabled={!native}
+                  onClick={() => void windowAction('close')}
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </header>

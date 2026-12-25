@@ -47,7 +47,7 @@ function harness(playerMode = false, initialFullscreen = false) {
     },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@tauri-apps/api/core': { isTauri: () => true },
-    '@/lib/platform': { isAndroid: () => false },
+    '@/lib/platform': { isAndroid: () => false, isMacos: () => false },
     './use-primary-music-page': { usePrimaryMusicPage: () => true },
     '@tauri-apps/api/window': {
       getCurrentWindow: () => ({

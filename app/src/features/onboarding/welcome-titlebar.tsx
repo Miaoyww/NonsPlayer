@@ -6,10 +6,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { Copy, Minus, Square, X } from 'lucide-react'
 import { useEffect, useState, type MouseEvent } from 'react'
-import { isAndroid } from '@/lib/platform'
+import { isAndroid, isMacos } from '@/lib/platform'
 
 export function WelcomeTitlebar() {
   const native = isTauri() && !isAndroid()
+  const macos = native && isMacos()
   const [maximized, setMaximized] = useState(false)
   const [focused, setFocused] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -84,41 +85,43 @@ export function WelcomeTitlebar() {
     <>
       <header className="welcome-titlebar" data-focused={focused}>
         <div className="welcome-titlebar-drag-region" aria-label="拖动窗口" onMouseDown={drag} />
-        <div className="welcome-titlebar-controls">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="titlebar-control"
-            aria-label="最小化"
-            title="最小化"
-            disabled={!native}
-            onClick={() => void windowAction('minimize')}
-          >
-            <Minus aria-hidden="true" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="titlebar-control"
-            aria-label={maximized ? '还原窗口' : '最大化'}
-            title={maximized ? '还原窗口' : '最大化'}
-            disabled={!native}
-            onClick={() => void windowAction('toggleMaximize')}
-          >
-            {maximized ? <Copy aria-hidden="true" /> : <Square aria-hidden="true" />}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="titlebar-control titlebar-close"
-            aria-label="关闭窗口"
-            title="关闭窗口"
-            disabled={!native}
-            onClick={() => void windowAction('close')}
-          >
-            <X aria-hidden="true" />
-          </Button>
-        </div>
+        {!macos && (
+          <div className="welcome-titlebar-controls">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="titlebar-control"
+              aria-label="最小化"
+              title="最小化"
+              disabled={!native}
+              onClick={() => void windowAction('minimize')}
+            >
+              <Minus aria-hidden="true" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="titlebar-control"
+              aria-label={maximized ? '还原窗口' : '最大化'}
+              title={maximized ? '还原窗口' : '最大化'}
+              disabled={!native}
+              onClick={() => void windowAction('toggleMaximize')}
+            >
+              {maximized ? <Copy aria-hidden="true" /> : <Square aria-hidden="true" />}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="titlebar-control titlebar-close"
+              aria-label="关闭窗口"
+              title="关闭窗口"
+              disabled={!native}
+              onClick={() => void windowAction('close')}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        )}
       </header>
       {error && <ErrorNotice error={error} />}
     </>

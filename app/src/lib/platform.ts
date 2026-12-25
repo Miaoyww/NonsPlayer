@@ -7,6 +7,10 @@ export function isWindows() {
   return typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
 }
 
+export function isMacos() {
+  return typeof navigator !== 'undefined' && /Macintosh/i.test(navigator.userAgent)
+}
+
 export function isDesktop() {
   return (
     typeof globalThis !== 'undefined' &&
