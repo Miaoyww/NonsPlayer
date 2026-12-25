@@ -1,4 +1,7 @@
-//! 系统播放音频采集（仅机内录制），各平台后端统一返回单声道 f32 与采样率。
+//! 系统播放音频采集（仅机内录制），统一输出 16kHz 单声道 i16。
+//!
+//! 边采集边重采样，供上层按时间点做渐进探测；前置静音会被丢弃，
+//! 并记录累计有效声音时长。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -25,106 +28,165 @@ mod platform;
 mod platform;
 
 /// 指纹输入的采样率。
-pub(crate) const SAMPLE_RATE_16K: u32 = 16_000;
-/// 认定为静音的最大 RMS。
-const SILENCE_RMS: f32 = 0.002;
+pub(crate) const SAMPLE_RATE_16K: usize = 16_000;
+/// 判定为有效声音的归一化电平阈值。
+const SIGNAL_THRESHOLD: f32 = 0.025;
 /// 音量事件的推送间隔（毫秒）。
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 const LEVEL_INTERVAL_MS: u32 = 100;
 
-pub(crate) struct CapturedAudio {
+pub(crate) struct CaptureOutcome {
     pub(crate) samples_16k: Vec<i16>,
+    pub(crate) active_ms: u64,
 }
 
 pub(crate) fn supported() -> bool {
     platform::supported()
 }
 
-/// 采集 `duration` 时长的系统播放音频并重采样到 16kHz 单声道 i16。
+/// 采集系统播放音频（最多 `duration`），通过 `on_chunk` 回传当前已采集的 16k 样本；
+/// 回调返回 `true` 时提前结束采集。
 pub(crate) fn capture_system_audio(
     duration: Duration,
     stop: &AtomicBool,
     mut on_level: impl FnMut(f32),
-) -> Result<CapturedAudio, String> {
-    let (mono, sample_rate) = platform::capture_mono(duration, stop, &mut on_level)?;
-    if stop.load(Ordering::Acquire) {
-        return Err("已取消识别".into());
-    }
-    if mono.is_empty() {
-        return Err("未采集到系统播放声音".into());
-    }
-    if raw_rms(&mono) < SILENCE_RMS {
-        log::info!(
-            target: "nons::recognition",
-            "operation=capture result=silent samples={} rate={sample_rate}",
-            mono.len()
-        );
-        return Err("未检测到系统播放声音，请先播放歌曲后再试".into());
-    }
-    let mut samples_16k = Vec::with_capacity(
-        ((mono.len() as f64) * f64::from(SAMPLE_RATE_16K) / f64::from(sample_rate.max(1))).ceil()
-            as usize
-            + 1,
-    );
-    resample_mono_to_16k(&mono, sample_rate, &mut samples_16k);
-    Ok(CapturedAudio { samples_16k })
+    mut on_chunk: impl FnMut(&[i16]) -> bool,
+) -> Result<CaptureOutcome, String> {
+    platform::capture(duration, stop, &mut on_level, &mut on_chunk)
 }
 
-fn raw_rms(samples: &[f32]) -> f32 {
+fn normalized_level(rms: f32) -> f32 {
+    (rms * 4.5).sqrt().clamp(0.0, 1.0)
+}
+
+fn normalized_level_i16(samples: &[i16]) -> f32 {
     if samples.is_empty() {
         return 0.0;
     }
     let energy: f64 = samples
         .iter()
         .map(|&sample| {
-            let value = f64::from(sample);
+            let value = f64::from(sample) / 32768.0;
             value * value
         })
         .sum();
-    (energy / samples.len() as f64).sqrt() as f32
+    let rms = (energy / samples.len() as f64).sqrt() as f32;
+    normalized_level(rms)
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-fn normalized_level(rms: f32) -> f32 {
-    (rms * 4.5).sqrt().clamp(0.0, 1.0)
+/// 状态化重采样器：把任意采样率的单声道 f32 增量重采样为 16kHz i16。
+/// 降采样时带汉宁窗 sinc 抗混叠低通。
+pub(super) struct Resampler {
+    source_rate: u32,
+    frac_pos: f64,
 }
 
-/// 累计单声道样本，按固定间隔推送归一化音量。
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-pub(super) struct CaptureSink<'a> {
+impl Resampler {
+    pub(super) fn new(source_rate: u32) -> Self {
+        Self {
+            source_rate: source_rate.max(1),
+            frac_pos: 0.0,
+        }
+    }
+
+    pub(super) fn push(&mut self, mono: &[f32], out: &mut Vec<i16>) {
+        if mono.is_empty() {
+            return;
+        }
+        if self.source_rate == SAMPLE_RATE_16K as u32 {
+            out.reserve(mono.len());
+            for &sample in mono {
+                out.push((sample.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+            }
+            return;
+        }
+        let step = f64::from(self.source_rate) / SAMPLE_RATE_16K as f64;
+        let len = mono.len();
+        out.reserve(((len as f64) / step).ceil() as usize + 1);
+        if step > 1.05 {
+            let half_width = ((step * 2.5).ceil() as isize).clamp(3, 16);
+            let cutoff = 0.45 / step;
+            while self.frac_pos < len as f64 {
+                let center = self.frac_pos;
+                let center_index = center.floor() as isize;
+                let mut acc = 0.0f64;
+                let mut weight_sum = 0.0f64;
+                for delta in -half_width..=half_width {
+                    let idx = (center_index + delta).clamp(0, (len - 1) as isize) as usize;
+                    let x = (center_index + delta) as f64 - center;
+                    let norm = x / (half_width as f64 + 1.0);
+                    if norm.abs() >= 1.0 {
+                        continue;
+                    }
+                    let sinc = if x.abs() < 1e-9 {
+                        2.0 * cutoff
+                    } else {
+                        (2.0 * std::f64::consts::PI * cutoff * x).sin() / (std::f64::consts::PI * x)
+                    };
+                    let window = 0.5 * (1.0 + (std::f64::consts::PI * norm).cos());
+                    let weight = sinc * window;
+                    acc += f64::from(mono[idx]) * weight;
+                    weight_sum += weight;
+                }
+                let value = if weight_sum.abs() > 1e-9 {
+                    acc / weight_sum
+                } else {
+                    0.0
+                };
+                out.push((value.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+                self.frac_pos += step;
+            }
+        } else {
+            while self.frac_pos < len as f64 {
+                let index = self.frac_pos as usize;
+                let fraction = self.frac_pos - index as f64;
+                let s0 = mono[index];
+                let s1 = if index + 1 < len { mono[index + 1] } else { s0 };
+                let value = s0 + (s1 - s0) * fraction as f32;
+                out.push((value.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+                self.frac_pos += step;
+            }
+        }
+        self.frac_pos -= len as f64;
+    }
+}
+
+/// 累计单声道样本：增量重采样到 16k、丢弃前置静音、按固定间隔给出归一化音量。
+pub(super) struct CaptureSink {
     target_samples: usize,
-    mono: Vec<f32>,
+    native_samples: usize,
+    resampler: Resampler,
+    samples: Vec<i16>,
+    active_samples: usize,
     level_energy: f64,
     level_count: usize,
     level_interval: usize,
     level_pending: usize,
-    on_level: &'a mut dyn FnMut(f32),
+    last_level: Option<f32>,
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-impl<'a> CaptureSink<'a> {
-    pub(super) fn new(
-        sample_rate: u32,
-        duration: Duration,
-        on_level: &'a mut dyn FnMut(f32),
-    ) -> Self {
+impl CaptureSink {
+    pub(super) fn new(sample_rate: u32, duration: Duration) -> Self {
         let rate = sample_rate.max(1);
         let target_samples = (u64::from(rate) * duration.as_millis() as u64 / 1000) as usize;
         let level_interval =
             (u64::from(rate) * u64::from(LEVEL_INTERVAL_MS) / 1000).max(1) as usize;
         Self {
             target_samples,
-            mono: Vec::with_capacity(target_samples),
+            native_samples: 0,
+            resampler: Resampler::new(rate),
+            samples: Vec::with_capacity(SAMPLE_RATE_16K * 12),
+            active_samples: 0,
             level_energy: 0.0,
             level_count: 0,
             level_interval,
             level_pending: 0,
-            on_level,
+            last_level: None,
         }
     }
 
-    pub(super) fn push(&mut self, samples: &[f32]) {
-        for &sample in samples {
+    /// 推入一段单声道 f32；若本次推入期间产生音量事件则返回最新归一化音量。
+    pub(super) fn push(&mut self, mono: &[f32]) -> Option<f32> {
+        for &sample in mono {
             let value = f64::from(sample);
             self.level_energy += value * value;
             self.level_count += 1;
@@ -133,15 +195,39 @@ impl<'a> CaptureSink<'a> {
                 self.emit_level();
             }
         }
-        self.mono.extend_from_slice(samples);
+        self.native_samples += mono.len();
+        let before = self.samples.len();
+        self.resampler.push(mono, &mut self.samples);
+        let added = &self.samples[before..];
+        if !added.is_empty() {
+            let has_signal = normalized_level_i16(added) > SIGNAL_THRESHOLD;
+            if self.active_samples == 0 && !has_signal {
+                self.samples.truncate(before);
+            } else if has_signal {
+                self.active_samples += added.len();
+            }
+        }
+        self.last_level.take()
+    }
+
+    pub(super) fn samples_16k(&self) -> &[i16] {
+        &self.samples
     }
 
     pub(super) fn ready(&self) -> bool {
-        self.mono.len() >= self.target_samples
+        self.native_samples >= self.target_samples
     }
 
-    pub(super) fn into_mono(self) -> Vec<f32> {
-        self.mono
+    #[cfg(test)]
+    pub(super) fn active_ms(&self) -> u64 {
+        (self.active_samples as u64) * 1000 / (SAMPLE_RATE_16K as u64)
+    }
+
+    pub(super) fn finish(self) -> CaptureOutcome {
+        CaptureOutcome {
+            active_ms: (self.active_samples as u64) * 1000 / (SAMPLE_RATE_16K as u64),
+            samples_16k: self.samples,
+        }
     }
 
     fn emit_level(&mut self) {
@@ -153,67 +239,7 @@ impl<'a> CaptureSink<'a> {
         self.level_energy = 0.0;
         self.level_count = 0;
         self.level_pending = 0;
-        (self.on_level)(normalized_level(rms));
-    }
-}
-
-/// 单声道 f32 重采样到 16kHz i16（降采样时带汉宁窗 sinc 抗混叠低通）。
-fn resample_mono_to_16k(mono: &[f32], source_rate: u32, out: &mut Vec<i16>) {
-    if mono.is_empty() || source_rate == 0 {
-        return;
-    }
-    if source_rate == SAMPLE_RATE_16K {
-        for &sample in mono {
-            out.push((sample.clamp(-1.0, 1.0) * 32767.0).round() as i16);
-        }
-        return;
-    }
-    let step = f64::from(source_rate) / f64::from(SAMPLE_RATE_16K);
-    let len = mono.len();
-    let mut position = 0.0f64;
-    if step > 1.05 {
-        let half_width = ((step * 2.5).ceil() as isize).clamp(3, 16);
-        let cutoff = 0.45 / step;
-        while position < len as f64 {
-            let center = position;
-            let center_index = center.floor() as isize;
-            let mut acc = 0.0f64;
-            let mut weight_sum = 0.0f64;
-            for delta in -half_width..=half_width {
-                let idx = (center_index + delta).clamp(0, (len - 1) as isize) as usize;
-                let x = (center_index + delta) as f64 - center;
-                let norm = x / (half_width as f64 + 1.0);
-                if norm.abs() >= 1.0 {
-                    continue;
-                }
-                let sinc = if x.abs() < 1e-9 {
-                    2.0 * cutoff
-                } else {
-                    (2.0 * std::f64::consts::PI * cutoff * x).sin() / (std::f64::consts::PI * x)
-                };
-                let window = 0.5 * (1.0 + (std::f64::consts::PI * norm).cos());
-                let weight = sinc * window;
-                acc += f64::from(mono[idx]) * weight;
-                weight_sum += weight;
-            }
-            let value = if weight_sum.abs() > 1e-9 {
-                acc / weight_sum
-            } else {
-                0.0
-            };
-            out.push((value.clamp(-1.0, 1.0) * 32767.0).round() as i16);
-            position += step;
-        }
-    } else {
-        while position < len as f64 {
-            let index = position as usize;
-            let fraction = position - index as f64;
-            let s0 = mono[index];
-            let s1 = if index + 1 < len { mono[index + 1] } else { s0 };
-            let value = s0 + (s1 - s0) * fraction as f32;
-            out.push((value.clamp(-1.0, 1.0) * 32767.0).round() as i16);
-            position += step;
-        }
+        self.last_level = Some(normalized_level(rms));
     }
 }
 
@@ -282,13 +308,16 @@ pub(super) fn build_cpal_input_stream(
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn collect_cpal_audio(
     stream: cpal::Stream,
     receiver: &std::sync::mpsc::Receiver<Vec<f32>>,
-    sink: &mut CaptureSink<'_>,
+    sink: &mut CaptureSink,
     stop: &AtomicBool,
     failed: &AtomicBool,
     duration: Duration,
+    on_level: &mut dyn FnMut(f32),
+    on_chunk: &mut dyn FnMut(&[i16]) -> bool,
 ) -> Result<(), String> {
     use cpal::traits::StreamTrait;
 
@@ -304,7 +333,14 @@ pub(super) fn collect_cpal_audio(
             return Err("系统音频监听中断".into());
         }
         match receiver.recv_timeout(Duration::from_millis(100)) {
-            Ok(chunk) => sink.push(&chunk),
+            Ok(chunk) => {
+                if let Some(level) = sink.push(&chunk) {
+                    on_level(level);
+                }
+                if on_chunk(sink.samples_16k()) {
+                    return Ok(());
+                }
+            }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if std::time::Instant::now() >= deadline {
                     return Err("音频设备未提供足够的采集数据".into());
@@ -328,24 +364,48 @@ mod tests {
             .map(|i| (2.0 * std::f32::consts::PI * 440.0 * (i as f32) / 48_000.0).sin() * 0.5)
             .collect();
         let mut out = Vec::new();
-        resample_mono_to_16k(&source, 48_000, &mut out);
+        Resampler::new(48_000).push(&source, &mut out);
         assert!((out.len() as i64 - 16_000).abs() <= 4, "len={}", out.len());
     }
 
     #[test]
-    fn capture_sink_pushes_levels_and_tracks_ready() {
-        let mut levels = Vec::new();
-        let (ready_before, total) = {
-            let mut on_level = |level: f32| levels.push(level);
-            let mut sink = CaptureSink::new(8_000, Duration::from_millis(300), &mut on_level);
-            sink.push(&vec![0.25f32; 1_600]);
-            let ready_before = sink.ready();
-            sink.push(&vec![0.0f32; 1_000]);
-            (ready_before, sink.into_mono().len())
-        };
-        assert!(!ready_before);
-        assert_eq!(total, 2_600);
-        assert_eq!(levels.len(), 3);
-        assert!(levels[0] > 0.0 && levels[1] > 0.0);
+    fn resampler_keeps_state_across_chunks() {
+        let source: Vec<f32> = (0..48_000)
+            .map(|i| (2.0 * std::f32::consts::PI * 440.0 * (i as f32) / 48_000.0).sin() * 0.5)
+            .collect();
+        let mut whole = Vec::new();
+        Resampler::new(48_000).push(&source, &mut whole);
+        let mut chunks = Vec::new();
+        let mut resampler = Resampler::new(48_000);
+        for part in source.chunks(1_024) {
+            resampler.push(part, &mut chunks);
+        }
+        assert!((whole.len() as i64 - chunks.len() as i64).abs() <= 2);
+        assert!(chunks.iter().any(|&sample| sample != 0));
+    }
+
+    #[test]
+    fn capture_sink_drops_leading_silence_and_tracks_activity() {
+        let mut sink = CaptureSink::new(16_000, Duration::from_millis(500));
+        sink.push(&vec![0.0f32; 3_200]);
+        assert!(sink.samples_16k().is_empty());
+        assert_eq!(sink.active_ms(), 0);
+
+        let level = sink.push(&vec![0.25f32; 3_200]);
+        assert!(level.is_some_and(|value| value > 0.0));
+        assert_eq!(sink.samples_16k().len(), 3_200);
+        assert_eq!(sink.active_ms(), 200);
+        assert!(!sink.ready());
+
+        let outcome = sink.finish();
+        assert_eq!(outcome.samples_16k.len(), 3_200);
+        assert_eq!(outcome.active_ms, 200);
+    }
+
+    #[test]
+    fn capture_sink_reports_ready_at_duration() {
+        let mut sink = CaptureSink::new(16_000, Duration::from_millis(200));
+        sink.push(&vec![0.25f32; 3_200]);
+        assert!(sink.ready());
     }
 }

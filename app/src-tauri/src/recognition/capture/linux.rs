@@ -7,17 +7,18 @@ use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait};
 
-use super::{build_cpal_input_stream, collect_cpal_audio, CaptureSink};
+use super::{build_cpal_input_stream, collect_cpal_audio, CaptureOutcome, CaptureSink};
 
 pub(super) fn supported() -> bool {
     true
 }
 
-pub(super) fn capture_mono(
+pub(super) fn capture(
     duration: Duration,
     stop: &AtomicBool,
     on_level: &mut dyn FnMut(f32),
-) -> Result<(Vec<f32>, u32), String> {
+    on_chunk: &mut dyn FnMut(&[i16]) -> bool,
+) -> Result<CaptureOutcome, String> {
     let host = cpal::default_host();
     let output = host
         .default_output_device()
@@ -35,9 +36,11 @@ pub(super) fn capture_mono(
             sender,
             failed.clone(),
         ) {
-            let mut sink = CaptureSink::new(sample_rate, duration, on_level);
-            collect_cpal_audio(stream, &receiver, &mut sink, stop, &failed, duration)?;
-            return Ok((sink.into_mono(), sample_rate));
+            let mut sink = CaptureSink::new(sample_rate, duration);
+            collect_cpal_audio(
+                stream, &receiver, &mut sink, stop, &failed, duration, on_level, on_chunk,
+            )?;
+            return Ok(sink.finish());
         }
     }
 
@@ -70,7 +73,9 @@ pub(super) fn capture_mono(
         sender,
         failed.clone(),
     )?;
-    let mut sink = CaptureSink::new(sample_rate, duration, on_level);
-    collect_cpal_audio(stream, &receiver, &mut sink, stop, &failed, duration)?;
-    Ok((sink.into_mono(), sample_rate))
+    let mut sink = CaptureSink::new(sample_rate, duration);
+    collect_cpal_audio(
+        stream, &receiver, &mut sink, stop, &failed, duration, on_level, on_chunk,
+    )?;
+    Ok(sink.finish())
 }

@@ -20,8 +20,6 @@ import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileOutputStream
 import kotlin.math.sqrt
 
 /** 系统音频采集状态，插件轮询读取。 */
@@ -29,29 +27,46 @@ object RecognitionCapture {
     @Volatile var level: Double = 0.0
     @Volatile var done: Boolean = false
     @Volatile var error: String? = null
-    @Volatile var path: String? = null
     @Volatile var sampleRate: Int = 0
     @Volatile var cancelled: Boolean = false
     @Volatile var stopRequested: Boolean = false
+    private val captured = ByteArrayOutputStream()
+    private var readOffset = 0
 
+    @Synchronized
     fun reset() {
         level = 0.0
         done = false
         error = null
-        path = null
         sampleRate = 0
         cancelled = false
         stopRequested = false
+        captured.reset()
+        readOffset = 0
     }
 
     fun requestStop() {
         stopRequested = true
     }
 
+    @Synchronized
+    fun append(bytes: ByteArray) {
+        captured.write(bytes)
+    }
+
+    @Synchronized
+    fun readPending(): ByteArray {
+        val all = captured.toByteArray()
+        if (readOffset >= all.size) return ByteArray(0)
+        val delta = all.copyOfRange(readOffset, all.size)
+        readOffset = all.size
+        return delta
+    }
+
     fun supported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 }
 
-/** MediaProjection 前台服务：把系统播放音频录成 16-bit PCM 文件供 Rust 读取。 */
+/** MediaProjection 前台服务：把系统播放音频累加到内存缓冲区供 Rust 增量读取。 */
 class RecognitionCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var recorder: AudioRecord? = null
@@ -135,7 +150,7 @@ class RecognitionCaptureService : Service() {
             }
             val chunk = ShortArray(maxOf(400, sampleRate / 10))
             val targetSamples = sampleRate.toLong() * durationMs / 1000
-            val output = ByteArrayOutputStream()
+            RecognitionCapture.sampleRate = sampleRate
             var total = 0L
             record.startRecording()
             while (total < targetSamples && !RecognitionCapture.stopRequested) {
@@ -160,17 +175,12 @@ class RecognitionCaptureService : Service() {
                     bytes[index * 2] = (sample and 0xFF).toByte()
                     bytes[index * 2 + 1] = ((sample shr 8) and 0xFF).toByte()
                 }
-                output.write(bytes)
+                RecognitionCapture.append(bytes)
                 total += read
             }
             record.stop()
             if (RecognitionCapture.stopRequested) {
                 RecognitionCapture.cancelled = true
-            } else if (RecognitionCapture.error == null) {
-                val file = File(cacheDir, "recognition-${System.nanoTime()}.pcm")
-                FileOutputStream(file).use { it.write(output.toByteArray()) }
-                RecognitionCapture.path = file.absolutePath
-                RecognitionCapture.sampleRate = sampleRate
             }
         } catch (error: Exception) {
             RecognitionCapture.error = "系统音频录制失败"

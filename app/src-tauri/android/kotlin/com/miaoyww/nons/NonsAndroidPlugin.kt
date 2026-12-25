@@ -197,9 +197,14 @@ class NonsAndroidPlugin(private val activity: Activity) : Plugin(activity) {
             .put("level", RecognitionCapture.level)
             .put("cancelled", RecognitionCapture.cancelled)
         RecognitionCapture.error?.let { result.put("error", it) }
-        RecognitionCapture.path?.let { result.put("path", it) }
         if (RecognitionCapture.sampleRate > 0) result.put("sampleRate", RecognitionCapture.sampleRate)
         invoke.resolve(result)
+    }
+
+    @Command
+    fun recognitionRead(invoke: Invoke) {
+        val bytes = RecognitionCapture.readPending()
+        invoke.resolve(JSObject().put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
     }
 
     @Command

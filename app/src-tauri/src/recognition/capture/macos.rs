@@ -21,7 +21,7 @@ use objc2_core_audio::{
 use objc2_core_foundation::CFDictionary;
 use objc2_foundation::{ns_string, NSArray, NSDictionary, NSNumber, NSObject, NSString, NSUUID};
 
-use super::CaptureSink;
+use super::{CaptureOutcome, CaptureSink};
 
 type CreateProcessTap =
     unsafe extern "C-unwind" fn(Option<&CATapDescription>, *mut AudioObjectID) -> i32;
@@ -123,11 +123,12 @@ impl Drop for ProcessTap {
     }
 }
 
-pub(super) fn capture_mono(
+pub(super) fn capture(
     duration: Duration,
     stop: &AtomicBool,
     on_level: &mut dyn FnMut(f32),
-) -> Result<(Vec<f32>, u32), String> {
+    on_chunk: &mut dyn FnMut(&[i16]) -> bool,
+) -> Result<CaptureOutcome, String> {
     if !supported() {
         return Err("系统音频采集需要 macOS 14.2 或更高版本".into());
     }
@@ -163,7 +164,7 @@ pub(super) fn capture_mono(
     })
     .map_err(|error| format!("注册系统音频采集回调失败：{error}"))?;
 
-    let mut sink = CaptureSink::new(sample_rate, duration, on_level);
+    let mut sink = CaptureSink::new(sample_rate, duration);
     unit.initialize()
         .map_err(|error| format!("初始化系统音频采集失败：{error}"))?;
     unit.start()
@@ -178,7 +179,14 @@ pub(super) fn capture_mono(
             break Ok(());
         }
         match receiver.recv_timeout(Duration::from_millis(100)) {
-            Ok(chunk) => sink.push(&chunk),
+            Ok(chunk) => {
+                if let Some(level) = sink.push(&chunk) {
+                    on_level(level);
+                }
+                if on_chunk(sink.samples_16k()) {
+                    break Ok(());
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {
                 if Instant::now() >= deadline {
                     break Err("系统音频设备未提供足够的采集数据".to_string());
@@ -193,5 +201,5 @@ pub(super) fn capture_mono(
     let _ = unit.stop();
     drop(unit);
     result?;
-    Ok((sink.into_mono(), sample_rate))
+    Ok(sink.finish())
 }

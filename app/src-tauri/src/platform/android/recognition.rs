@@ -30,7 +30,6 @@ pub(crate) struct PollStatus {
     pub(crate) level: Option<f32>,
     pub(crate) cancelled: bool,
     pub(crate) error: Option<String>,
-    pub(crate) path: Option<String>,
     pub(crate) sample_rate: Option<u32>,
 }
 
@@ -41,9 +40,14 @@ pub(crate) fn poll() -> AppResult<PollStatus> {
         level: value["level"].as_f64().map(|level| level as f32),
         cancelled: value["cancelled"].as_bool().unwrap_or(false),
         error: value["error"].as_str().map(str::to_owned),
-        path: value["path"].as_str().map(str::to_owned),
         sample_rate: value["sampleRate"].as_u64().map(|rate| rate as u32),
     })
+}
+
+/// 读取自上次调用以来新增的 PCM（16-bit LE），返回 Base64 文本。
+pub(crate) fn read() -> AppResult<String> {
+    let value = call("recognitionRead", serde_json::json!({}))?;
+    Ok(value["data"].as_str().unwrap_or("").to_owned())
 }
 
 pub(crate) fn stop() -> AppResult<()> {
