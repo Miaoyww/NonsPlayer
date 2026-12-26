@@ -1,4 +1,5 @@
 use super::*;
+use crate::music::adapter_install::AdapterAuthor;
 
 pub(super) fn github_fallbacks(fields: &Map<String, Value>, kind: Kind) -> Vec<String> {
     let Some(repository) = fields.get("repository").and_then(Value::as_str) else {
@@ -152,8 +153,8 @@ pub(super) fn parse_catalog(bytes: &[u8]) -> AppResult<Catalog> {
             }
             text(&fields, "name", 512)?;
             Version::parse(text(&fields, "version", 128)?).map_err(|_| "商店版本号无效")?;
-            let repository = validate_repository(&fields)?;
-            let authors = validate_store_authors(&fields)?;
+            validate_repository(&fields)?;
+            validate_store_authors(&fields)?;
             for flag in ["blocked", "deprecated", "unavailable"] {
                 if fields.get(flag).and_then(Value::as_bool).is_none() {
                     return Err(format!("商店状态无效：{flag}"));
@@ -225,8 +226,6 @@ pub(super) fn parse_catalog(bytes: &[u8]) -> AppResult<Catalog> {
             entries.push(Entry {
                 kind,
                 fields,
-                repository,
-                authors,
                 artifact,
                 artifact_error,
             });
@@ -309,29 +308,4 @@ pub(super) fn unchanged_artifact(current: &Artifact, reviewed: &Artifact) -> App
         return Err("商店安装包已变化，请重新准备并确认".into());
     }
     Ok(())
-}
-
-pub(super) fn normalized_repository(value: &str) -> Option<String> {
-    let url = Url::parse(value).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    let host = url.host_str()?.to_ascii_lowercase();
-    let authority = url
-        .port()
-        .map(|port| format!("{host}:{port}"))
-        .unwrap_or(host);
-    let mut path = url.path().trim_end_matches('/').to_ascii_lowercase();
-    if let Some(stripped) = path.strip_suffix(".git") {
-        path = stripped.to_owned();
-    }
-    Some(format!("{}://{authority}{path}", url.scheme()))
-}
-pub(super) fn author_names(authors: &[AdapterAuthor]) -> Vec<String> {
-    let mut names = authors
-        .iter()
-        .map(|author| author.name.trim().to_owned())
-        .collect::<Vec<_>>();
-    names.sort();
-    names
 }

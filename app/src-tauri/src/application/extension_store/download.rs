@@ -199,21 +199,6 @@ pub(super) fn verify_identity(
     Ok(())
 }
 
-pub(super) fn verify_attribution(
-    expected_repository: &str,
-    expected_authors: &[AdapterAuthor],
-    actual_repository: Option<&str>,
-    actual_authors: &[AdapterAuthor],
-) -> AppResult<()> {
-    let same_repository = actual_repository
-        .and_then(normalized_repository)
-        .zip(normalized_repository(expected_repository))
-        .is_some_and(|(actual, expected)| actual == expected);
-    if !same_repository || author_names(expected_authors) != author_names(actual_authors) {
-        return Err("安装包声明的代码仓库或作者与商店条目不符".into());
-    }
-    Ok(())
-}
 pub(super) async fn blocking<T: Send + 'static>(
     task: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {

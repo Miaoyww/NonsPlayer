@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 问题修复
+
+- 修复从插件商店或适配器商店安装时，因安装包声明的作者或代码仓库与商店条目不一致而安装失败的问题。
+
 ## [1.15.0] - 2026-12-25
 
 ![NonsPlayer v1.15.0 听歌识曲与 macOS 版本更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.15.0/docs/release-assets/header.png)

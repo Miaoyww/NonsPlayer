@@ -163,79 +163,50 @@ impl ExtensionStore {
         path: PathBuf,
         id: String,
         version: String,
-        repository: String,
-        authors: Vec<AdapterAuthor>,
     ) -> AppResult<Review> {
         let this = self.clone();
         blocking(move || {
-            let (
-                actual_id,
-                actual_version,
-                name,
-                installed_version,
-                permissions,
-                mut warnings,
-                actual_repository,
-                actual_authors,
-            ) = match kind {
-                Kind::Plugin => {
-                    let manifest = this.plugins.preview(&path)?;
-                    let installed = this.plugins.installed_versions()?.remove(&manifest.id);
-                    let mut permissions = manifest.permissions.clone();
-                    permissions.extend(manifest.file_roots.iter().map(|h| format!("files:{h}")));
-                    let warnings = plugin_review_warnings(&manifest);
-                    let authors = manifest
-                        .authors
-                        .clone()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|author| AdapterAuthor {
-                            name: author.name,
-                            link: author.link,
-                        })
-                        .collect();
-                    (
-                        manifest.id,
-                        manifest.version,
-                        manifest.name,
-                        installed,
-                        permissions,
-                        warnings,
-                        manifest.repository,
-                        authors,
-                    )
-                }
-                Kind::Adapter => {
-                    let preview = this.adapters.preview(&path)?;
-                    let mut permissions = Vec::new();
-                    for (enabled, name) in [
-                        (preview.permissions.system, "system"),
-                        (preview.permissions.state, "state"),
-                        (preview.permissions.credentials, "credentials"),
-                    ] {
-                        if enabled {
-                            permissions.push(name.into());
-                        }
+            let (actual_id, actual_version, name, installed_version, permissions, mut warnings) =
+                match kind {
+                    Kind::Plugin => {
+                        let manifest = this.plugins.preview(&path)?;
+                        let installed = this.plugins.installed_versions()?.remove(&manifest.id);
+                        let mut permissions = manifest.permissions.clone();
+                        permissions
+                            .extend(manifest.file_roots.iter().map(|h| format!("files:{h}")));
+                        let warnings = plugin_review_warnings(&manifest);
+                        (
+                            manifest.id,
+                            manifest.version,
+                            manifest.name,
+                            installed,
+                            permissions,
+                            warnings,
+                        )
                     }
-                    (
-                        preview.id.as_str().to_owned(),
-                        preview.version,
-                        preview.name,
-                        preview.installed_version,
-                        permissions,
-                        preview.permission_changes,
-                        preview.repository,
-                        preview.authors,
-                    )
-                }
-            };
+                    Kind::Adapter => {
+                        let preview = this.adapters.preview(&path)?;
+                        let mut permissions = Vec::new();
+                        for (enabled, name) in [
+                            (preview.permissions.system, "system"),
+                            (preview.permissions.state, "state"),
+                            (preview.permissions.credentials, "credentials"),
+                        ] {
+                            if enabled {
+                                permissions.push(name.into());
+                            }
+                        }
+                        (
+                            preview.id.as_str().to_owned(),
+                            preview.version,
+                            preview.name,
+                            preview.installed_version,
+                            permissions,
+                            preview.permission_changes,
+                        )
+                    }
+                };
             verify_identity(&id, &version, &actual_id, &actual_version)?;
-            verify_attribution(
-                &repository,
-                &authors,
-                actual_repository.as_deref(),
-                &actual_authors,
-            )?;
             higher_version(&version, installed_version.as_deref())?;
             if permissions
                 .iter()
@@ -294,14 +265,7 @@ impl ExtensionStore {
             .clone();
         let file = self.download(&artifact).await?;
         let mut review = self
-            .package_review(
-                kind,
-                file.to_path_buf(),
-                id,
-                version,
-                entry.repository.clone(),
-                entry.authors.clone(),
-            )
+            .package_review(kind, file.to_path_buf(), id, version)
             .await?;
         if entry.flag("deprecated") {
             review.warnings.push("此扩展已弃用，确认后仍可安装".into());
@@ -359,8 +323,6 @@ impl ExtensionStore {
                 pending.file.to_path_buf(),
                 pending.review.id.clone(),
                 pending.review.version.clone(),
-                entry.repository.clone(),
-                entry.authors.clone(),
             )
             .await?;
         if entry.flag("deprecated") {

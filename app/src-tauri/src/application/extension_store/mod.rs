@@ -1,9 +1,6 @@
 use crate::{
-    infrastructure::http::Http,
-    model::AppResult,
-    music::adapter_install::{AdapterAuthor, AdapterInstaller},
-    plugins::PluginManager,
-    storage::Store,
+    infrastructure::http::Http, model::AppResult, music::adapter_install::AdapterInstaller,
+    plugins::PluginManager, storage::Store,
 };
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
@@ -122,8 +119,6 @@ mod tests;
 struct Entry {
     kind: Kind,
     fields: Map<String, Value>,
-    repository: String,
-    authors: Vec<AdapterAuthor>,
     artifact: Option<Artifact>,
     artifact_error: Option<&'static str>,
 }
