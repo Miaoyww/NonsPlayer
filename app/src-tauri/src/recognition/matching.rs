@@ -170,6 +170,7 @@ pub(crate) async fn match_sources(
         .filter(|status| {
             status.enabled
                 && status.load_error.is_none()
+                && !status.account_expired
                 && status.descriptor.capabilities.contains(&Capability::Search)
         })
         .map(|status| (status.descriptor.source, status.descriptor.display_name))
@@ -250,6 +251,46 @@ pub(crate) async fn match_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::music::account::SessionContext;
+    use crate::music::adapter::{AdapterFuture, MusicAdapter, RequestContext, SourceDescriptor};
+    use crate::music::identity::OpaqueId;
+    use crate::music::resource::{PlaybackResource, ResolveRequest};
+    use crate::music::{ErrorCode, CONTRACT_VERSION};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct RejectingAdapter {
+        descriptor: SourceDescriptor,
+        calls: Arc<AtomicU64>,
+    }
+    impl MusicAdapter for RejectingAdapter {
+        fn descriptor(&self) -> &SourceDescriptor {
+            &self.descriptor
+        }
+        fn business<'a>(
+            &'a self,
+            _: &'a BusinessRequest,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, BusinessResponse> {
+            Box::pin(async move {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Err(ErrorCode::Unauthenticated.into())
+            })
+        }
+        fn read_track<'a>(
+            &'a self,
+            _: &'a EntityRef,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, MusicTrack> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+        fn resolve_playback<'a>(
+            &'a self,
+            _: &'a ResolveRequest,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, PlaybackResource> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+    }
 
     #[test]
     fn match_score_prefers_original_over_dj() {
@@ -288,5 +329,45 @@ mod tests {
             "某主播"
         ));
         assert!(!is_same_recording("雪", "Sia", "雪人", "Sia"));
+    }
+
+    #[tokio::test]
+    async fn expired_account_sources_are_skipped() {
+        let manager = Arc::new(AdapterManager::default());
+        let source = SourceId::try_from("jellyfin-emby".to_owned()).unwrap();
+        let calls = Arc::new(AtomicU64::new(0));
+        let session_source = source.clone();
+        manager
+            .register(
+                Arc::new(RejectingAdapter {
+                    descriptor: SourceDescriptor {
+                        source: source.clone(),
+                        display_name: "Jellyfin".into(),
+                        description: None,
+                        platforms: Default::default(),
+                        contract_version: CONTRACT_VERSION,
+                        login_methods: Vec::new(),
+                        share_link_templates: Default::default(),
+                        capabilities: [Capability::Search].into_iter().collect(),
+                    },
+                    calls: calls.clone(),
+                }),
+                Arc::new(move || SessionContext {
+                    source: session_source.clone(),
+                    account: Some(OpaqueId::try_from("user".to_owned()).unwrap()),
+                    generation: 0,
+                }),
+            )
+            .unwrap();
+        let meta = RecognizedMetadata {
+            title: "晴天".into(),
+            artist: "周杰伦".into(),
+            album: String::new(),
+            cover: None,
+        };
+        assert!(match_sources(manager.clone(), &meta, None).await.is_empty());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(match_sources(manager.clone(), &meta, None).await.is_empty());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

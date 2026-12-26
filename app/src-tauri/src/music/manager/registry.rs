@@ -135,6 +135,7 @@ impl AdapterManager {
                 enabled: !entry.generation.load(Ordering::Acquire).is_multiple_of(2),
                 loading: false,
                 load_error: None,
+                account_expired: entry.is_account_expired(),
             })
             .collect();
         for status in loading.values() {
@@ -176,6 +177,7 @@ impl AdapterManager {
                     enabled: false,
                     loading: true,
                     load_error: None,
+                    account_expired: false,
                 },
             );
         Ok(())
@@ -247,6 +249,7 @@ impl AdapterManager {
                 reads: Semaphore::new(4),
                 login_challenges: Default::default(),
                 login_created: Default::default(),
+                account_expired: Default::default(),
                 revision: AtomicU64::new(0),
             }),
         );
@@ -296,6 +299,7 @@ impl AdapterManager {
             reads: Semaphore::new(4),
             login_challenges: Default::default(),
             login_created: Default::default(),
+            account_expired: Default::default(),
             revision: AtomicU64::new(0),
         });
         self.entries

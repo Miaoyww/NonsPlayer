@@ -1,6 +1,7 @@
 use super::super::resource::{HttpAccess, PlaybackExtent, ResourceMetadata};
 use super::playback::validate_access;
 use super::*;
+use std::sync::atomic::AtomicBool;
 struct TestAdapter {
     descriptor: SourceDescriptor,
     blocked: bool,
@@ -10,6 +11,7 @@ struct TestAdapter {
     wrong_identity: bool,
     expiry: Option<u64>,
     cover_reference: bool,
+    unauthorized: Arc<AtomicBool>,
 }
 impl MusicAdapter for TestAdapter {
     fn account<'a>(
@@ -64,6 +66,9 @@ impl MusicAdapter for TestAdapter {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.entered.notify_one();
+            if self.unauthorized.load(Ordering::Acquire) {
+                return Err(ErrorCode::Unauthenticated.into());
+            }
             if self.blocked && !request.is_write() {
                 self.release.notified().await;
             }
@@ -274,6 +279,7 @@ fn adapter(blocked: bool) -> TestAdapter {
         wrong_identity: false,
         expiry: None,
         cover_reference: false,
+        unauthorized: Default::default(),
     }
 }
 fn setup(adapter: TestAdapter) -> (Arc<AdapterManager>, Arc<AtomicU64>, Arc<TestAdapter>) {
@@ -1099,6 +1105,79 @@ async fn business_capabilities_references_and_account_requirements_are_enforced(
             .unwrap_err()
             .code,
         ErrorCode::InvalidData
+    );
+}
+#[tokio::test]
+async fn unauthenticated_marks_the_selected_account_expired_until_recovered() {
+    let manager = Arc::new(AdapterManager::default());
+    let generation = Arc::new(AtomicU64::new(0));
+    let current = generation.clone();
+    let fixture = business_adapter(false);
+    let unauthorized = fixture.unauthorized.clone();
+    manager
+        .register(
+            Arc::new(fixture),
+            Arc::new(move || SessionContext {
+                source: source(),
+                account: Some(OpaqueId::try_from("listener".to_owned()).unwrap()),
+                generation: current.load(Ordering::Acquire),
+            }),
+        )
+        .unwrap();
+    let expired = || {
+        manager
+            .statuses()
+            .unwrap()
+            .into_iter()
+            .find(|status| status.descriptor.source == source())
+            .unwrap()
+            .account_expired
+    };
+    assert!(!expired());
+    unauthorized.store(true, Ordering::Release);
+    assert_eq!(
+        manager
+            .business(&source(), &search("q", None))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Unauthenticated
+    );
+    assert!(expired());
+    unauthorized.store(false, Ordering::Release);
+    manager
+        .business(&source(), &search("q", None))
+        .await
+        .unwrap();
+    assert!(!expired());
+    unauthorized.store(true, Ordering::Release);
+    assert!(manager
+        .business(&source(), &search("q", None))
+        .await
+        .is_err());
+    assert!(expired());
+    generation.fetch_add(1, Ordering::AcqRel);
+    assert!(!expired());
+
+    let anonymous = business_adapter(false);
+    anonymous.unauthorized.store(true, Ordering::Release);
+    let (manager, _, _) = setup(anonymous);
+    assert_eq!(
+        manager
+            .business(&source(), &search("q", None))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Unauthenticated
+    );
+    assert!(
+        !manager
+            .statuses()
+            .unwrap()
+            .into_iter()
+            .find(|status| status.descriptor.source == source())
+            .unwrap()
+            .account_expired
     );
 }
 #[tokio::test]

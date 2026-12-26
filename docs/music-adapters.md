@@ -181,13 +181,15 @@ URL 与请求头只供受控后端消费，不可序列化；`HttpAccess` 的 De
 
 ## 适配器管理
 
-| IPC                   | 参数               | 返回/行为                            |
-| --------------------- | ------------------ | ------------------------------------ |
-| `adapter_list`        | 无                 | `{descriptor,enabled}[]`，含停用来源 |
-| `adapter_set_enabled` | `{source,enabled}` | 保存设备偏好后推进启停代次           |
-| `adapter_reload`      | `{source}`         | 仅启用来源可重载，推进实例代次       |
+| IPC                   | 参数               | 返回/行为                                           |
+| --------------------- | ------------------ | --------------------------------------------------- |
+| `adapter_list`        | 无                 | `{descriptor,enabled,accountExpired}[]`，含停用来源 |
+| `adapter_set_enabled` | `{source,enabled}` | 保存设备偏好后推进启停代次                          |
+| `adapter_reload`      | `{source}`         | 仅启用来源可重载，推进实例代次                      |
 
 以上管理调用通过既有 nativeCall 执行，不加入查询缓存。`musicAdapterEnabledV1:<source>` 存在宿主 SQLite settings，默认启用，启动组装之后恢复；未知来源拒绝，不产生无效设置，数据库保存失败不改变运行启停。设置变更串行，涉及磁盘的操作进入阻塞任务；关闭弹窗后丢弃旧 UI 响应，订阅清理后不会回写。
+
+`accountExpired` 表示适配器以未登录错误拒绝了当前选中账号的凭据：适配器调用返回 `unauthenticated` 时标记，账号切换、重新登录、退出、适配器重载或后续成功调用后清除；标记期间听歌识曲的来源匹配跳过该来源。
 
 成功启停/重载发出 `adapters-changed` 和 `music-changed`；当前窗口同时显式清理 nativeCall 查询缓存。缓存命中前后仍核对 `music_context`，插件 Rust 歌曲缓存实时核对实例，旧代次请求与预加载拒绝发布。状态通知不等于删除账号或队列；停用保留保存账号、选择、混合队列和本地歌词绑定，恢复可重新解析。已交付核心的独立 URL 可播放到结束，下一次解析若来源停用会报不可用。
 

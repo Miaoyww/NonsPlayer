@@ -42,6 +42,7 @@ struct Entry {
     reads: Semaphore,
     login_challenges: Mutex<BTreeMap<String, (SessionContext, u64, Instant)>>,
     login_created: Mutex<Option<Instant>>,
+    account_expired: Mutex<Option<SessionContext>>,
     revision: AtomicU64,
 }
 impl Entry {
@@ -75,6 +76,38 @@ impl Entry {
                 }
             }
         }
+    }
+    /// 适配器明确拒绝当前账号凭据后记录会话代次；账号变化后旧记录自动失效。
+    fn observe_auth<T>(&self, context: &RequestContext, result: &MusicResult<T>) {
+        let mut expired = match self.account_expired.lock() {
+            Ok(expired) => expired,
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("music.account_expired_lock", error);
+                return;
+            }
+        };
+        match result {
+            Err(error)
+                if error.code == ErrorCode::Unauthenticated
+                    && context.session.account.is_some() =>
+            {
+                *expired = Some(context.session.clone());
+            }
+            Ok(_) => *expired = None,
+            _ => {}
+        }
+    }
+    fn is_account_expired(&self) -> bool {
+        let expired = match self.account_expired.lock() {
+            Ok(expired) => expired,
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("music.account_expired_lock", error);
+                return false;
+            }
+        };
+        expired
+            .as_ref()
+            .is_some_and(|session| *session == (self.session)())
     }
 }
 #[derive(Default)]
@@ -286,7 +319,11 @@ impl AdapterManager {
             tokio::select! {
                 biased;
                 _ = checks.tick() => entry.check(context)?,
-                result = &mut future => { entry.check(context)?; return result; }
+                result = &mut future => {
+                    entry.check(context)?;
+                    entry.observe_auth(context, &result);
+                    return result;
+                }
             }
         }
     }
@@ -328,4 +365,6 @@ pub struct AdapterStatus {
     pub enabled: bool,
     pub loading: bool,
     pub load_error: Option<String>,
+    /// 当前账号的凭据已被适配器拒绝，需要重新登录或切换账号。
+    pub account_expired: bool,
 }
