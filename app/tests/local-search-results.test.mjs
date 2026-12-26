@@ -113,10 +113,10 @@ function harness() {
     return exports
   }
   modules['@/lib/use-paged-list'] = load('../src/lib/use-paged-list.ts')
-  const { MediaSearchResults } = load(
-    '../src/features/media-library/media-library-page.tsx',
-    '\nexport { MediaSearchResults };'
-  )
+  modules['./media-results'] = load('../src/features/media-library/media-results.tsx')
+  modules['./media-search-results'] = load('../src/features/media-library/media-search-results.tsx')
+  modules['./local-entity-detail'] = load('../src/features/media-library/local-entity-detail.tsx')
+  const { MediaSearchResults } = load('../src/features/media-library/media-library-page.tsx')
   const provider = { key: 'local', kind: 'local', id: 'local', name: '本机' }
   function render() {
     cursor = 0
