@@ -35,7 +35,7 @@ impl Handler {
         if !manager.has_clipboard_subscribers() {
             return;
         }
-        let Ok(text) = read_text(&manager.app) else {
+        let Ok(text) = read_text_quiet(&manager.app) else {
             return;
         };
         // Coalesce changes; the host does not interpret clipboard contents.
@@ -51,11 +51,22 @@ impl ClipboardHandler for Handler {
 pub const MAX_TEXT: usize = 16 * 1024;
 
 pub fn read_text(app: &tauri::AppHandle) -> AppResult<String> {
+    read_text_inner(app, true)
+}
+
+/// 监听剪贴板变化时剪贴板可能为空或非文本，属于正常状态，不记录失败。
+fn read_text_quiet(app: &tauri::AppHandle) -> AppResult<String> {
+    read_text_inner(app, false)
+}
+
+fn read_text_inner(app: &tauri::AppHandle, report: bool) -> AppResult<String> {
     let text = app
         .clipboard()
         .read_text()
         .inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("plugins.clipboard.read_text", error);
+            if report {
+                crate::infrastructure::diagnostics::warn("plugins.clipboard.read_text", error);
+            }
         })
         .map_err(|_| "剪贴板中没有可读取的文本")?;
     if text.len() > MAX_TEXT {
