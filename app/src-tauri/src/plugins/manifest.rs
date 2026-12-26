@@ -285,41 +285,6 @@ impl Manifest {
         }) {
             return Err("插件描述必须是 1 至 1024 个字符的非空文本".into());
         }
-        if let Some(authors) = &self.authors {
-            if authors.is_empty() || authors.len() > 8 {
-                return Err("插件作者必须为 1 至 8 位".into());
-            }
-            for author in authors {
-                if author.name.trim().is_empty() || author.name.chars().count() > 128 {
-                    return Err("插件作者名称必须是 1 至 128 个字符的非空文本".into());
-                }
-                if author.link.as_deref().is_some_and(|link| {
-                    !valid_http_url(link, "plugins.manifest.validate.author_link")
-                }) {
-                    return Err("插件作者链接必须是最多 2048 个字符的 HTTP(S) 链接".into());
-                }
-            }
-        }
-        if let Some(repository) = &self.repository {
-            let url = url::Url::parse(repository)
-                .inspect_err(|error| {
-                    crate::infrastructure::diagnostics::warn(
-                        "plugins.manifest.validate.repository_url",
-                        error,
-                    );
-                })
-                .map_err(|_| "插件代码仓库链接无效")?;
-            if !(repository.starts_with("https://") || repository.starts_with("http://"))
-                || repository.chars().count() > 2048
-                || repository
-                    .chars()
-                    .any(|c| c.is_whitespace() || c.is_control())
-                || !matches!(url.scheme(), "https" | "http")
-                || url.host_str().is_none()
-            {
-                return Err("插件代码仓库必须是最多 2048 个字符的 HTTP(S) 链接".into());
-            }
-        }
         Version::parse(&self.version)
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn(
@@ -475,19 +440,6 @@ impl Manifest {
     }
 }
 
-fn valid_http_url(value: &str, operation: &str) -> bool {
-    if value.chars().count() > 2048 || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return false;
-    }
-    match url::Url::parse(value) {
-        Ok(url) => matches!(url.scheme(), "http" | "https") && url.host_str().is_some(),
-        Err(error) => {
-            crate::infrastructure::diagnostics::warn(operation, error);
-            false
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,47 +582,34 @@ mod tests {
             attributed_value["authors"]
         );
         assert_eq!(valid.authorization(), attributed.authorization());
-        let mut invalid_authors = attributed.clone();
-        invalid_authors.authors = Some(vec![]);
-        assert!(invalid_authors.validate().is_err());
-        invalid_authors.authors = Some(vec![ManifestAuthor {
+        let mut arbitrary_authors = attributed.clone();
+        arbitrary_authors.authors = Some(vec![]);
+        assert!(arbitrary_authors.validate().is_ok());
+        arbitrary_authors.authors = Some(vec![ManifestAuthor {
             name: "Owner".into(),
             link: Some("git@github.com:owner".into()),
         }]);
-        assert!(invalid_authors.validate().is_err());
+        assert!(arbitrary_authors.validate().is_ok());
         let mut legacy = value.clone();
         legacy.as_object_mut().unwrap().remove("description");
         legacy.as_object_mut().unwrap().remove("repository");
         let legacy: Manifest = serde_json::from_value(legacy).unwrap();
         assert!(legacy.validate().is_ok());
         assert_eq!(valid.authorization(), legacy.authorization());
-        for (field, invalid) in [
-            ("description", "".to_string()),
-            ("description", "  ".to_string()),
-            ("description", "文".repeat(1025)),
-            ("repository", "".to_string()),
-            ("repository", "javascript:alert(1)".to_string()),
-            ("repository", "file:///tmp/repo".to_string()),
-            ("repository", "git@github.com:example/repo.git".to_string()),
-            ("repository", "https://example.org/\nrepo".to_string()),
-            (
-                "repository",
-                format!("https://example.org/{}", "a".repeat(2048)),
-            ),
-        ] {
+        for invalid in ["".to_string(), "  ".to_string(), "文".repeat(1025)] {
             let mut candidate = value.clone();
-            candidate[field] = serde_json::json!(invalid);
+            candidate["description"] = serde_json::json!(invalid);
             assert!(
                 serde_json::from_value::<Manifest>(candidate)
                     .unwrap()
                     .validate()
                     .is_err(),
-                "{field}: {invalid}"
+                "description: {invalid}"
             );
         }
         let mut candidate = valid;
         candidate.description = Some("文".repeat(1024));
-        candidate.repository = Some("http://user:secret@example.org/repo".into());
+        candidate.repository = Some("not a link".into());
         assert!(candidate.validate().is_ok());
     }
     #[test]

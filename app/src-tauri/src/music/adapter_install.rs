@@ -50,40 +50,6 @@ pub(crate) struct AdapterAuthor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) link: Option<String>,
 }
-pub(crate) fn validate_authors(authors: &[AdapterAuthor]) -> AppResult<()> {
-    if authors.len() > 8
-        || authors.iter().any(|author| {
-            author.name.trim().is_empty()
-                || author.name.chars().count() > 128
-                || author
-                    .link
-                    .as_ref()
-                    .is_some_and(|link| !valid_public_link(link))
-        })
-    {
-        return Err("适配器作者信息无效".into());
-    }
-    Ok(())
-}
-pub(crate) fn validate_adapter_metadata(
-    authors: &[AdapterAuthor],
-    repository: Option<&str>,
-) -> AppResult<()> {
-    validate_authors(authors)?;
-    if authors.is_empty() {
-        return Err("适配器必须声明作者".into());
-    }
-    if !repository.is_some_and(valid_public_link) {
-        return Err("适配器必须声明公开的 HTTP(S) 仓库地址".into());
-    }
-    Ok(())
-}
-pub(crate) fn valid_public_link(link: &str) -> bool {
-    link.len() <= 2048
-        && url::Url::parse(link)
-            .map(|url| matches!(url.scheme(), "http" | "https"))
-            .unwrap_or(false)
-}
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PermissionView {
@@ -802,7 +768,6 @@ fn read_package_manifest(directory: &Path) -> AppResult<Package> {
 
 fn read_package(directory: &Path) -> AppResult<PackageWithPath> {
     let package = read_package_manifest(directory)?;
-    validate_adapter_metadata(&package.authors, package.repository.as_deref())?;
     let contract_version = package
         .descriptor
         .as_ref()
@@ -1082,49 +1047,6 @@ mod tests {
     }
 
     #[test]
-    fn adapter_authors_are_bounded_and_use_public_links() {
-        validate_authors(&[AdapterAuthor {
-            name: "Miaoyww".into(),
-            link: Some("https://github.com/Miaoyww".into()),
-        }])
-        .unwrap();
-        assert!(validate_authors(&[AdapterAuthor {
-            name: " ".into(),
-            link: None,
-        }])
-        .is_err());
-        assert!(validate_authors(&[AdapterAuthor {
-            name: "Miaoyww".into(),
-            link: Some("file:///tmp/author".into()),
-        }])
-        .is_err());
-        assert!(validate_authors(
-            &(0..9)
-                .map(|index| AdapterAuthor {
-                    name: format!("Author {index}"),
-                    link: None,
-                })
-                .collect::<Vec<_>>()
-        )
-        .is_err());
-        assert!(valid_public_link("https://github.com/Miaoyww/nsa-subsonic"));
-        assert!(!valid_public_link(
-            "git@github.com:Miaoyww/nsa-subsonic.git"
-        ));
-        let authors = [AdapterAuthor {
-            name: "Miaoyww".into(),
-            link: None,
-        }];
-        validate_adapter_metadata(&authors, Some("https://github.com/Miaoyww/nsa-subsonic"))
-            .unwrap();
-        assert!(
-            validate_adapter_metadata(&[], Some("https://github.com/Miaoyww/nsa-subsonic"))
-                .is_err()
-        );
-        assert!(validate_adapter_metadata(&authors, None).is_err());
-    }
-
-    #[test]
     fn zip_import_rejects_traversal_and_removes_staging() {
         let root = tempfile::tempdir().unwrap();
         let archive = root.path().join("adapter.zip");
@@ -1190,8 +1112,6 @@ mod tests {
             package.join("manifest.json"),
             serde_json::json!({
                 "version": "1.0.0",
-                "authors": [{ "name": "Fixture" }],
-                "repository": "https://example.com/fixture",
                 "resourceProvider": {
                     "id": "fixture",
                     "displayName": "Fixture",
@@ -1443,10 +1363,7 @@ mod tests {
         )
         .unwrap();
         fs::write(old.join("adapter.component.wasm"), b"obsolete component").unwrap();
-        assert!(read_package(&old)
-            .err()
-            .unwrap()
-            .contains("适配器必须声明作者"));
+        assert!(read_package(&old).err().unwrap().contains("契约版本不兼容"));
         installer.startup().await;
         assert_eq!(
             installer.installed_versions().unwrap(),

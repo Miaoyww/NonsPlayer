@@ -278,7 +278,7 @@
       "maxLength": 2048,
       "format": "uri",
       "pattern": "^https?://\\S+$",
-      "description": "公开的 HTTP(S) 代码仓库链接，可省略；商店上架条目必填。Rust 校验 URL。"
+      "description": "公开的 HTTP(S) 代码仓库链接，可省略；商店上架条目必填。"
     },
     "fileRoots": {
       "type": "array",

@@ -15,7 +15,9 @@ struct ComponentPackage {
     #[serde(default)]
     version: Option<String>,
     #[serde(default)]
+    #[allow(dead_code)]
     authors: Vec<super::adapter_install::AdapterAuthor>,
+    #[allow(dead_code)]
     repository: Option<String>,
     descriptor: Option<SourceDescriptor>,
     resource_provider: Option<super::provider::ResourceProviderDescriptor>,
@@ -98,10 +100,6 @@ pub(crate) fn prepare_components(
         if let Some(settings) = &package.settings {
             settings.validate().map_err(|e| e.to_string())?;
         }
-        super::adapter_install::validate_adapter_metadata(
-            &package.authors,
-            package.repository.as_deref(),
-        )?;
         if !LoginMethod::validate_all(&package.connection_methods) {
             return Err("随包适配器连接方式无效".into());
         }

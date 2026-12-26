@@ -264,37 +264,44 @@ fn catalog_rejects_invalid_schema_and_entries_without_panicking() {
     let mut invalid = plugin();
     invalid["engines"]["pluginApi"] = json!("invalid");
     assert!(catalog(vec![invalid], vec![]).is_err());
+    assert!(catalog(vec![plugin(); MAX_ENTRIES + 1], vec![]).is_err());
+}
+
+#[test]
+fn catalog_accepts_entries_without_authors_or_repository() {
     for repository in [
         None,
         Some(json!("")),
         Some(json!("file:///repo")),
-        Some(json!("https://github.com")),
+        Some(json!("not a link")),
     ] {
-        let mut invalid = plugin();
+        let mut value = plugin();
         match repository {
-            Some(value) => invalid["repository"] = value,
+            Some(repository) => value["repository"] = repository,
             None => {
-                invalid.as_object_mut().unwrap().remove("repository");
+                value.as_object_mut().unwrap().remove("repository");
             }
         }
-        assert!(catalog(vec![invalid], vec![]).is_err());
+        assert!(catalog(vec![value], vec![]).is_ok());
     }
     let mut missing_plugin_authors = plugin();
     missing_plugin_authors
         .as_object_mut()
         .unwrap()
         .remove("authors");
-    assert!(catalog(vec![missing_plugin_authors], vec![]).is_err());
+    assert!(catalog(vec![missing_plugin_authors], vec![]).is_ok());
     let mut missing_authors = adapter();
     missing_authors.as_object_mut().unwrap().remove("authors");
-    assert!(catalog(vec![], vec![missing_authors]).is_err());
+    assert!(catalog(vec![], vec![missing_authors]).is_ok());
     let mut missing_adapter_repo = adapter();
     missing_adapter_repo
         .as_object_mut()
         .unwrap()
         .remove("repository");
-    assert!(catalog(vec![], vec![missing_adapter_repo]).is_err());
-    assert!(catalog(vec![plugin(); MAX_ENTRIES + 1], vec![]).is_err());
+    assert!(catalog(vec![], vec![missing_adapter_repo]).is_ok());
+    let mut empty_authors = adapter();
+    empty_authors["authors"] = json!([]);
+    assert!(catalog(vec![], vec![empty_authors]).is_ok());
 }
 
 #[test]

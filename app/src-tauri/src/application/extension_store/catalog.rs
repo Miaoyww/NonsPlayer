@@ -1,5 +1,4 @@
 use super::*;
-use crate::music::adapter_install::AdapterAuthor;
 
 pub(super) fn github_fallbacks(fields: &Map<String, Value>, kind: Kind) -> Vec<String> {
     let Some(repository) = fields.get("repository").and_then(Value::as_str) else {
@@ -74,39 +73,6 @@ pub(super) fn text<'a>(
         .filter(|s| !s.trim().is_empty() && s.len() <= limit && !s.chars().any(char::is_control))
         .ok_or_else(|| format!("商店字段无效：{key}"))
 }
-pub(super) fn validate_repository(fields: &Map<String, Value>) -> AppResult<String> {
-    let repository =
-        text(fields, "repository", 2048).map_err(|_| "商店条目必须声明公开的 HTTP(S) 代码仓库")?;
-    let url = Url::parse(repository).map_err(|_| "商店代码仓库地址无效")?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !url
-            .path_segments()
-            .is_some_and(|mut segments| segments.any(|segment| !segment.is_empty()))
-    {
-        return Err("商店代码仓库地址无效".into());
-    }
-    Ok(repository.to_owned())
-}
-pub(super) fn validate_store_authors(fields: &Map<String, Value>) -> AppResult<Vec<AdapterAuthor>> {
-    let authors: Vec<AdapterAuthor> = serde_json::from_value(
-        fields
-            .get("authors")
-            .cloned()
-            .ok_or("商店条目必须声明作者")?,
-    )
-    .map_err(|_| "商店条目作者信息无效")?;
-    if authors.is_empty() {
-        return Err("商店条目必须声明作者".into());
-    }
-    crate::music::adapter_install::validate_authors(&authors)
-        .map_err(|_| "商店条目作者信息无效")?;
-    Ok(authors)
-}
 pub(super) fn strings(value: &Value) -> AppResult<()> {
     let values = value.as_array().ok_or("商店字段必须是文本列表")?;
     if values.len() > 128
@@ -153,8 +119,6 @@ pub(super) fn parse_catalog(bytes: &[u8]) -> AppResult<Catalog> {
             }
             text(&fields, "name", 512)?;
             Version::parse(text(&fields, "version", 128)?).map_err(|_| "商店版本号无效")?;
-            validate_repository(&fields)?;
-            validate_store_authors(&fields)?;
             for flag in ["blocked", "deprecated", "unavailable"] {
                 if fields.get(flag).and_then(Value::as_bool).is_none() {
                     return Err(format!("商店状态无效：{flag}"));
