@@ -380,7 +380,12 @@ async fn qq_component_live_search_and_optional_login() {
         .unwrap();
     assert_eq!(track.reference, page.page.items[0].reference);
     let methods = std::env::var("NONS_QQ_QR_METHOD").unwrap_or_default();
+    let mut first_method = true;
     for method in methods.split(',').filter(|value| !value.is_empty()) {
+        if !first_method {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+        first_method = false;
         let challenge = manager
             .account(
                 &source,

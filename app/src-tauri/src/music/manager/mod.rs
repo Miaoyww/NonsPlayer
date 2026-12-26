@@ -41,6 +41,7 @@ struct Entry {
     accounts: Semaphore,
     reads: Semaphore,
     login_challenges: Mutex<BTreeMap<String, (SessionContext, u64, Instant)>>,
+    login_created: Mutex<Option<Instant>>,
     revision: AtomicU64,
 }
 impl Entry {

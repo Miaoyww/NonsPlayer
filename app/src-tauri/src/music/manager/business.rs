@@ -468,6 +468,26 @@ impl AdapterManager {
                 return Err(ErrorCode::RateLimited.into());
             }
         }
+        if matches!(request, AccountRequest::BeginLogin { .. }) {
+            const LOGIN_CREATE_INTERVAL: Duration = Duration::from_secs(3);
+            let mut created = entry
+                .login_created
+                .lock()
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn("music.login_create_lock", error);
+                })
+                .map_err(|_| ErrorCode::Internal)?;
+            if let Some(previous) = *created {
+                let elapsed = previous.elapsed();
+                if elapsed < LOGIN_CREATE_INTERVAL {
+                    return Err(crate::music::MusicError {
+                        code: ErrorCode::RateLimited,
+                        retry_after_ms: Some((LOGIN_CREATE_INTERVAL - elapsed).as_millis() as u64),
+                    });
+                }
+            }
+            *created = Some(Instant::now());
+        }
         if matches!(request, AccountRequest::Logout) {
             // Deselect locally. A platform logout could revoke the saved credential,
             // preventing the user from selecting this account again.

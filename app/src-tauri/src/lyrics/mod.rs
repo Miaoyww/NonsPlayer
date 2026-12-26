@@ -62,6 +62,7 @@ pub struct LyricService {
     client: reqwest::Client,
     refreshing: Mutex<HashSet<String>>,
     retry_after: Mutex<HashMap<String, i64>>,
+    qq_rate_limited_until: Mutex<i64>,
     cache: Arc<LyricCache>,
     correction_requests: tokio::sync::Semaphore,
 }
@@ -119,6 +120,13 @@ impl LyricService {
             })
             .map_err(|_| "歌词状态不可用")?
             .clear();
+        *self
+            .qq_rate_limited_until
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("lyrics.sources.set.qq_retry_lock", error);
+            })
+            .map_err(|_| "歌词状态不可用")? = 0;
         Ok(())
     }
     pub fn new(
@@ -141,6 +149,7 @@ impl LyricService {
             client,
             refreshing: Mutex::new(HashSet::new()),
             retry_after: Mutex::new(HashMap::new()),
+            qq_rate_limited_until: Mutex::new(0),
             cache,
             correction_requests: tokio::sync::Semaphore::new(2),
         })
@@ -683,6 +692,18 @@ impl LyricService {
         separators: &[String],
     ) -> AppResult<Option<Lyrics>> {
         let generation = self.cache.generation();
+        let now = now_seconds();
+        if *self
+            .qq_rate_limited_until
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("lyrics.qq.rate_limit_lock", error);
+            })
+            .map_err(|_| "歌词状态不可用")?
+            > now
+        {
+            return Ok(None);
+        }
         if self
             .retry_after
             .lock()
@@ -712,7 +733,7 @@ impl LyricService {
                 Ok(value)
             }
             Err(error) => {
-                crate::infrastructure::diagnostics::warn("lyrics.qq.fetch", error);
+                crate::infrastructure::diagnostics::warn("lyrics.qq.fetch", &error);
                 let mut retries = self
                     .retry_after
                     .lock()
@@ -723,6 +744,22 @@ impl LyricService {
                 retries.retain(|_, t| *t > now_seconds());
                 if generation == self.cache.generation() && retries.len() < 2000 {
                     retries.insert(key.into(), now_seconds() + 30);
+                }
+                if error == qq_lyrics::RATE_LIMITED_ERROR {
+                    let deadline = now_seconds() + 30;
+                    let mut until = self
+                        .qq_rate_limited_until
+                        .lock()
+                        .inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "lyrics.qq.rate_limit_set_lock",
+                                error,
+                            );
+                        })
+                        .map_err(|_| "歌词状态不可用")?;
+                    if *until < deadline {
+                        *until = deadline;
+                    }
                 }
                 Ok(None)
             }

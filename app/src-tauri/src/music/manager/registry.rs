@@ -246,6 +246,7 @@ impl AdapterManager {
                 accounts: Semaphore::new(1),
                 reads: Semaphore::new(4),
                 login_challenges: Default::default(),
+                login_created: Default::default(),
                 revision: AtomicU64::new(0),
             }),
         );
@@ -294,6 +295,7 @@ impl AdapterManager {
             accounts: Semaphore::new(1),
             reads: Semaphore::new(4),
             login_challenges: Default::default(),
+            login_created: Default::default(),
             revision: AtomicU64::new(0),
         });
         self.entries

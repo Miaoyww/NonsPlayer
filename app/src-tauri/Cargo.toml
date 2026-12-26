@@ -55,6 +55,7 @@ ncmdump = { path = "vendor/ncmdump" }
 tempfile = "3"
 url = "2"
 sha2 = "0.10"
+sha1 = "0.10"
 fastrand = "2"
 walkdir = "2"
 notify = "8"

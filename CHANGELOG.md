@@ -12,6 +12,11 @@
 
 - Windows ARM64 便携版需要系统已有 Microsoft Edge WebView2 Runtime；x64 与 ARM64 安装包均未做代码签名，应用内更新校验与 SHA-256 校验和分别生成。
 
+### 问题修复
+
+- 修复 QQ 音乐歌词搜索被上游限流后仍连续重试的问题：搜索改用签名移动端请求并在限流后按来源冷却 30 秒。
+- 修复同一来源在短时间内被连续创建多个登录二维码挑战的问题：登录挑战创建增加 3 秒冷却并遵守来源返回的等待时间。
+
 ## [1.15.1] - 2026-12-26
 
 ![NonsPlayer v1.15.1 商店安装兼容性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.15.1/docs/release-assets/header.png)

@@ -507,6 +507,48 @@ async fn cancelled_login_cannot_publish_late_credentials() {
     assert!(accounts.session(&source()).account.is_none());
 }
 #[tokio::test]
+async fn repeated_login_challenges_are_throttled_per_source() {
+    use super::super::{accounts::*, business::*};
+    struct Secrets;
+    impl CredentialStore for Secrets {
+        fn read(&self, _: &str) -> MusicResult<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn write(&self, _: &str, _: &[u8]) -> MusicResult<()> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> MusicResult<()> {
+            Ok(())
+        }
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let store =
+        Arc::new(crate::storage::Store::open(&directory.path().join("accounts.sqlite3")).unwrap());
+    let accounts = Arc::new(AccountManager::new(store, Arc::new(Secrets)).unwrap());
+    let mut provider = adapter(false);
+    provider.descriptor.capabilities.insert(Capability::Account);
+    let (manager, _, _) = setup(provider);
+    accounts.bind(&manager);
+    manager
+        .account(
+            &source(),
+            &AccountRequest::BeginLogin { method: None },
+            &accounts,
+        )
+        .await
+        .unwrap();
+    let throttled = manager
+        .account(
+            &source(),
+            &AccountRequest::BeginLogin { method: None },
+            &accounts,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(throttled.code, ErrorCode::RateLimited);
+    assert!(throttled.retry_after_ms.is_some());
+}
+#[tokio::test]
 async fn pending_queries_are_cancelled_without_adapter_cooperation() {
     for change in 0..3 {
         let (manager, session, adapter) = setup(adapter(true));

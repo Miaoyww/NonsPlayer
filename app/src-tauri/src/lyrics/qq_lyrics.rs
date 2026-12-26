@@ -12,9 +12,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use quick_xml::{events::Event, Reader};
 use regex::Regex;
 use serde_json::{json, Value};
+use sha1::{Digest, Sha1};
 use std::{
     sync::LazyLock,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(test)]
@@ -37,7 +38,9 @@ const LYRIC_ENDPOINTS: LyricEndpoints<'static> = LyricEndpoints {
     lrc: "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
 };
 
-const SEARCH_URL: &str = "https://u.y.qq.com/cgi-bin/musicu.fcg";
+const SEARCH_URL: &str = "https://u.y.qq.com/cgi-bin/musics.fcg";
+const SEARCH_USER_AGENT: &str = "QQMusic 14090008(android 10)";
+pub(super) const RATE_LIMITED_ERROR: &str = "QQ 搜索被限流";
 
 /// QQ 用子请求 `code=2001` 表示搜索限流；其他业务错误仍按普通失败处理。
 #[derive(Debug)]
@@ -45,49 +48,136 @@ struct RateLimited;
 
 impl std::fmt::Display for RateLimited {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("QQ 搜索被限流")
+        f.write_str(RATE_LIMITED_ERROR)
     }
 }
 
 impl std::error::Error for RateLimited {}
 
-fn search_payload(query: &str, num_per_page: u32) -> Value {
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn zzc_sign(payload: &str) -> String {
+    const PREFIX: [usize; 7] = [23, 14, 6, 36, 16, 7, 19];
+    const SUFFIX: [usize; 8] = [16, 1, 32, 12, 19, 27, 8, 5];
+    const MASK: [u8; 20] = [
+        89, 39, 179, 150, 218, 82, 58, 252, 177, 52, 186, 123, 120, 64, 242, 133, 143, 161, 121,
+        179,
+    ];
+    let hash = hex::encode(Sha1::digest(payload.as_bytes())).to_ascii_uppercase();
+    let bytes = hash.as_bytes();
+    let mut sign = String::from("zzc");
+    for index in PREFIX {
+        sign.push(bytes[index] as char);
+    }
+    let scrambled: Vec<u8> = (0..MASK.len())
+        .map(|index| {
+            let pair = u8::from_str_radix(&hash[index * 2..index * 2 + 2], 16).unwrap_or(0);
+            MASK[index] ^ pair
+        })
+        .collect();
+    sign.push_str(&STANDARD.encode(scrambled).replace(['/', '+', '='], ""));
+    for index in SUFFIX {
+        sign.push(bytes[index] as char);
+    }
+    sign.to_ascii_lowercase()
+}
+
+fn search_id() -> String {
+    let bytes = *uuid::Uuid::new_v4().as_bytes();
+    let mut group_bytes = [0u8; 8];
+    let mut random_bytes = [0u8; 8];
+    group_bytes.copy_from_slice(&bytes[..8]);
+    random_bytes.copy_from_slice(&bytes[8..]);
+    let group = u128::from(u64::from_le_bytes(group_bytes)) % 20 + 1;
+    let random = u128::from(u64::from_le_bytes(random_bytes)) % 4_194_305;
+    let today = u128::from(now_ms() % 86_400_000);
+    (group * 18_014_398_509_481_984 + random * 4_294_967_296 + today).to_string()
+}
+
+fn search_comm() -> Value {
     json!({
-        "comm": {
-            "ct": 11,
-            "cv": "1003006",
-            "v": "1003006",
-            "tmeAppID": "qqmusiclight",
-            "uid": "0",
-            "udid": "0"
-        },
+        "ct": 11,
+        "cv": "1003006",
+        "v": "1003006",
+        "chid": "10003505",
+        "os_ver": "10",
+        "phonetype": "MI 6",
+        "tmeAppID": "qqmusiclight",
+        "nettype": "NETWORK_WIFI",
+        "udid": "0",
+        "OpenUDID": "0",
+        "QIMEI36": "0",
+        "uin": "0"
+    })
+}
+
+fn search_payload(query: &str, num_per_page: u32, search_id: &str) -> Value {
+    json!({
+        "comm": search_comm(),
         "request": {
-            "method": "DoSearchForQQMusicMobile",
+            "method": "DoSearchForQQMusicLite",
             "module": "music.search.SearchCgiService",
             "param": {
-                "searchid": "12345678901234",
+                "search_id": search_id,
+                "remoteplace": "search.android.keyboard",
                 "query": query,
-                "search_type": 0,
-                "num_per_page": num_per_page,
                 "page_num": 1,
-                "highlight": false,
-                "grp": true,
-                "selectors": {},
-                "vec_selectors": []
+                "num_per_page": num_per_page,
+                "search_type": 0,
+                "highlight": 0,
+                "nqc_flag": 0,
+                "page_id": 1,
+                "grp": 1
             }
         }
     })
 }
 
-fn search_request(
-    client: &reqwest::Client,
-    query: &str,
-    num_per_page: u32,
-) -> reqwest::RequestBuilder {
+fn desktop_payload(query: &str, num_per_page: u32) -> Value {
+    json!({
+        "comm": search_comm(),
+        "request": {
+            "method": "DoSearchForQQMusicDesktop",
+            "module": "music.search.SearchCgiService",
+            "param": {
+                "query": query,
+                "search_type": 0,
+                "num_per_page": num_per_page,
+                "page_num": 1
+            }
+        }
+    })
+}
+
+fn signed_search_request(client: &reqwest::Client, payload: &Value) -> reqwest::RequestBuilder {
+    let text = payload.to_string();
+    let sign = zzc_sign(&text);
     client
-        .post(SEARCH_URL)
-        .header("Referer", "https://c.y.qq.com/")
-        .json(&search_payload(query, num_per_page))
+        .post(format!("{SEARCH_URL}?_={}&sign={sign}", now_ms()))
+        .header("Referer", "https://y.qq.com/")
+        .header("User-Agent", SEARCH_USER_AGENT)
+        .header("Content-Type", "application/json")
+        .body(text)
+}
+
+fn search_rate_limited(value: &Value) -> bool {
+    value["code"].as_i64() == Some(2001) || value["request"]["code"].as_i64() == Some(2001)
+}
+
+async fn search(client: &reqwest::Client, query: &str, num_per_page: u32) -> Result<Value> {
+    let payload = search_payload(query, num_per_page, &search_id());
+    let response = read_json(signed_search_request(client, &payload)).await?;
+    if !search_rate_limited(&response) {
+        return Ok(response);
+    }
+    crate::infrastructure::diagnostics::warn("lyrics.qq.search.retry_desktop", "upstream-2001");
+    let desktop = desktop_payload(query, num_per_page);
+    read_json(signed_search_request(client, &desktop)).await
 }
 
 pub const MINIMUM_SCORE: u32 = crate::lyric_matching::PREFERRED_MINIMUM_SCORE;
@@ -96,7 +186,7 @@ pub(super) async fn search_manual(
     client: &reqwest::Client,
     query: &str,
 ) -> AppResult<Vec<super::correction::Candidate>> {
-    let matches = read_json(search_request(client, query, 20))
+    let matches = search(client, query, 20)
         .await
         .and_then(candidates)
         .map_err(|error| report_request_error("lyrics.qq.search.manual", error))?;
@@ -192,10 +282,7 @@ async fn lookup_inner(
     let mut failed = false;
     let mut limited = false;
     for query in queries(track, subject, separators) {
-        let response = match read_json(search_request(client, &query, 20))
-            .await
-            .and_then(candidates)
-        {
+        let response = match search(client, &query, 20).await.and_then(candidates) {
             Ok(value) => value,
             Err(error) => {
                 let rate_limited = error.downcast_ref::<RateLimited>().is_some();
@@ -233,7 +320,7 @@ async fn lookup_inner(
     }
     let Some((candidate, score)) = select_candidate(best) else {
         return if limited {
-            Err("QQ 搜索被限流".into())
+            Err(RATE_LIMITED_ERROR.into())
         } else if failed {
             Err("QQ 歌曲搜索失败".into())
         } else {
@@ -509,16 +596,19 @@ fn candidates(value: Value) -> Result<Vec<Candidate>> {
             request_code.map_or_else(|| "missing_or_invalid".to_owned(), |code| code.to_string());
         if request_code == "2001" {
             return Err(anyhow::Error::new(RateLimited).context(format!(
-                "QQ 搜索被限流 stage=response_code code={code} request_code={request_code}"
+                "{RATE_LIMITED_ERROR} stage=response_code code={code} request_code={request_code}"
             )));
         }
         anyhow::bail!(
             "QQ 搜索返回错误 stage=response_code code={code} request_code={request_code}"
         );
     }
-    let list = value
-        .pointer("/request/data/body/item_song")
-        .and_then(Value::as_array)
+    let body = value
+        .pointer("/request/data/body")
+        .context("QQ 搜索响应无效 stage=body")?;
+    let list = body["item_song"]
+        .as_array()
+        .or_else(|| body["song"]["list"].as_array())
         .context("QQ 搜索响应无效 stage=item_song")?;
     let mut result = Vec::new();
     for track in list.iter().take(20) {
@@ -921,9 +1011,9 @@ mod tests {
     }
     #[test]
     fn mobile_search_payload_targets_the_qq_search_service() {
-        let payload = search_payload("晴天 周杰伦", 20);
+        let payload = search_payload("晴天 周杰伦", 20, "12345678901234");
         assert_eq!(payload["comm"]["tmeAppID"], "qqmusiclight");
-        assert_eq!(payload["request"]["method"], "DoSearchForQQMusicMobile");
+        assert_eq!(payload["request"]["method"], "DoSearchForQQMusicLite");
         assert_eq!(
             payload["request"]["module"],
             "music.search.SearchCgiService"
@@ -931,6 +1021,19 @@ mod tests {
         assert_eq!(payload["request"]["param"]["query"], "晴天 周杰伦");
         assert_eq!(payload["request"]["param"]["search_type"], 0);
         assert_eq!(payload["request"]["param"]["num_per_page"], 20);
+        assert_eq!(payload["request"]["param"]["search_id"], "12345678901234");
+        assert_eq!(
+            payload["request"]["param"]["remoteplace"],
+            "search.android.keyboard"
+        );
+    }
+    #[test]
+    fn search_signature_matches_fixed_vector() {
+        let payload = "{\"comm\":{\"ct\":11},\"request\":{\"method\":\"DoSearchForQQMusicLite\",\"param\":{\"query\":\"晴天\"}}}";
+        assert_eq!(
+            zzc_sign(payload),
+            "zzc6657f86jtlyzkdkpjmyrstxpbicaj2cvqfc2c669b"
+        );
     }
     #[test]
     fn rate_limited_search_is_reported_once_without_response_payloads() {

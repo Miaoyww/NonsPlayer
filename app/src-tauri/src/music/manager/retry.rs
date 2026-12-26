@@ -27,7 +27,7 @@ where
     loop {
         let result = operation().await;
         let busy = match &result {
-            Err(error) => error.code == ErrorCode::RateLimited,
+            Err(error) => error.code == ErrorCode::RateLimited && error.retry_after_ms.is_none(),
             Ok(value) => partially_busy(value),
         };
         if !busy || retries == DELAYS_MS.len() {
@@ -41,6 +41,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::music::MusicError;
     use std::{cell::Cell, time::Instant};
 
     #[tokio::test]
@@ -108,5 +109,20 @@ mod tests {
             assert_eq!(result.unwrap_err().code, code);
             assert_eq!(calls.get(), 2);
         }
+    }
+
+    #[tokio::test]
+    async fn explicit_retry_after_stops_automatic_retries() {
+        let calls = Cell::new(0);
+        let result: MusicResult<()> = rate_limited(|| {
+            calls.set(calls.get() + 1);
+            std::future::ready(Err(MusicError {
+                code: ErrorCode::RateLimited,
+                retry_after_ms: Some(30_000),
+            }))
+        })
+        .await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::RateLimited);
+        assert_eq!(calls.get(), 1);
     }
 }
