@@ -248,6 +248,132 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  build_windows_arm64:
+    name: Build Windows ARM64
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TERM_COLOR: always
+      RELEASE_TAG: ${{ github.ref_name }}
+      FFMPEG_MODE: bundled
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.95.0'
+          targets: wasm32-unknown-unknown
+          components: rustfmt
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            app/src-tauri -> target
+          shared-key: windows-arm64
+
+      - name: Validate release version and notes
+        run: python scripts/release.py notes $env:RELEASE_TAG .local/release-notes.md
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Check Tauri dependency versions
+        run: node scripts/check-tauri-versions.mjs
+
+      - name: Validate LLVM for FFmpeg bindings
+        run: |
+          if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
+            throw "libclang.dll not found under LIBCLANG_PATH: $env:LIBCLANG_PATH"
+          }
+
+      - name: Fetch telemetry statistics snapshot
+        env:
+          NONS_TELEMETRY_STATS_KEY: ${{ secrets.NONS_TELEMETRY_STATS_KEY }}
+        run: |
+          if (-not $env:NONS_TELEMETRY_STATS_KEY) { throw 'Missing NONS_TELEMETRY_STATS_KEY' }
+          $uri = 'https://nons-api.miaoyww.top/v1/summary'
+          $delays = @(0, 2, 5)
+          $response = $null
+          $lastError = $null
+          for ($attempt = 0; $attempt -lt $delays.Count; $attempt++) {
+            if ($delays[$attempt] -gt 0) { Start-Sleep -Seconds $delays[$attempt] }
+            try {
+              $response = Invoke-WebRequest -Uri $uri -Headers @{ 'X-Stats-Key' = $env:NONS_TELEMETRY_STATS_KEY } -TimeoutSec 10 -UseBasicParsing
+              if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 300) { break }
+              if ($response.StatusCode -ne 429 -and $response.StatusCode -lt 500) { throw "Telemetry summary request failed with HTTP $($response.StatusCode)" }
+              $lastError = "HTTP $($response.StatusCode)"
+            } catch {
+              $lastError = $_.Exception.Message
+              $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+              if ($status -and $status -ne 429 -and $status -lt 500) { throw }
+              if ($attempt -eq $delays.Count - 1) { throw "Telemetry summary request failed after retries: $lastError" }
+            }
+          }
+          if (-not $response -or $response.StatusCode -lt 200 -or $response.StatusCode -ge 300) { throw "Telemetry summary request failed after retries: $lastError" }
+          try { $summary = $response.Content | ConvertFrom-Json } catch { throw 'Telemetry summary response is not valid JSON' }
+          $usageText = [string]$summary.usage_count
+          $playsText = [string]$summary.play_count
+          $generated = [string]$summary.generated_at
+          if ($usageText -notmatch '^[0-9]+$' -or $playsText -notmatch '^[0-9]+$' -or [string]::IsNullOrWhiteSpace($generated)) { throw 'Telemetry summary response is invalid' }
+          $usage = [long]$usageText
+          $plays = [long]$playsText
+          @(
+            "VITE_TELEMETRY_USAGE_COUNT=$usage"
+            "VITE_TELEMETRY_PLAY_COUNT=$plays"
+            "VITE_TELEMETRY_STATS_GENERATED_AT=$generated"
+          ) | Set-Content -Encoding utf8 app/.env.production.local
+
+      - name: Build installers
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NONS_TELEMETRY_INGEST_KEY: ${{ secrets.NONS_TELEMETRY_INGEST_KEY }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing TAURI_SIGNING_PRIVATE_KEY' }
+          if (-not $env:NONS_TELEMETRY_INGEST_KEY) { throw 'Missing NONS_TELEMETRY_INGEST_KEY' }
+          pnpm --dir app build:release:arm64
+          Remove-Item -Force app/.env.production.local
+
+      - name: Build portable archive
+        run: python scripts/release.py portable $env:RELEASE_TAG app/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/portable --arch arm64 --target aarch64-pc-windows-msvc
+
+      - name: Collect release files and checksums
+        run: python scripts/release.py files $env:RELEASE_TAG .local/release-files --arch arm64 --target aarch64-pc-windows-msvc
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nons-windows-arm64
+          path: .local/release-files/*
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   build_linux:
     name: Build Linux x64 packages
     runs-on: ubuntu-24.04
@@ -343,6 +469,101 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  build_linux_arm64:
+    name: Build Linux ARM64 packages
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      RELEASE_TAG: ${{ github.ref_name }}
+      FFMPEG_MODE: bundled
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libsecret-1-dev \
+            libdbus-1-dev \
+            libfontconfig-dev \
+            libssl-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libasound2-dev \
+            libpipewire-0.3-dev \
+            libpulse-dev \
+            pkg-config \
+            clang \
+            libclang-dev
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.95.0'
+          targets: wasm32-unknown-unknown
+          components: rustfmt
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+          shared-key: linux-arm64-build
+
+      - name: Install frontend and adapter dependencies
+        run: |
+          pnpm --dir app install --frozen-lockfile
+          npm ci --prefix packages/wasm-crypto --include=dev
+
+      - name: Check Tauri dependency versions
+        run: node scripts/check-tauri-versions.mjs
+
+      - name: Build Linux ARM64 AppImage and deb
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "Missing TAURI_SIGNING_PRIVATE_KEY" >&2
+            exit 1
+          fi
+          pnpm --dir app tauri build --ci --bundles appimage,deb -- --locked
+
+      - name: Collect Linux ARM64 packages and checksums
+        run: python scripts/release.py linux-files "$RELEASE_TAG" .local/linux-release-files --arch arm64
+
+      - name: Upload Linux ARM64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nons-linux-arm64
+          path: .local/linux-release-files/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   build_macos:
     name: Build macOS ${{ matrix.target }} packages
     runs-on: macos-latest
@@ -432,7 +653,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build, build_android, build_linux, build_macos]
+    needs: [build, build_windows_arm64, build_android, build_linux, build_linux_arm64, build_macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -457,6 +678,12 @@ jobs:
           name: nons-windows-x64
           path: artifacts/windows
 
+      - name: Download Windows ARM64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nons-windows-arm64
+          path: artifacts/windows-arm64
+
       - name: Download Android artifact
         uses: actions/download-artifact@v4
         with:
@@ -468,6 +695,12 @@ jobs:
         with:
           name: nons-linux-x64
           path: artifacts/linux
+
+      - name: Download Linux ARM64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nons-linux-arm64
+          path: artifacts/linux-arm64
 
       - name: Download macOS ARM64 artifact
         uses: actions/download-artifact@v4
@@ -485,8 +718,10 @@ jobs:
         run: |
           set -euo pipefail
           (cd artifacts/windows && sha256sum --check SHA256SUMS.txt)
+          (cd artifacts/windows-arm64 && sha256sum --check SHA256SUMS-windows-arm64.txt)
           (cd artifacts/android && sha256sum --check SHA256SUMS-android.txt)
           (cd artifacts/linux && sha256sum --check SHA256SUMS-linux.txt)
+          (cd artifacts/linux-arm64 && sha256sum --check SHA256SUMS-linux-arm64.txt)
           (cd artifacts/macos-arm64 && sha256sum --check SHA256SUMS-mac-aarch64.txt)
           (cd artifacts/macos-x64 && sha256sum --check SHA256SUMS-mac-x64.txt)
 
@@ -504,8 +739,9 @@ jobs:
             gh release create "$TAG" --repo "$REPO" --title "Nons $TAG" \
               --verify-tag --draft --notes-file .local/release-notes.md
           fi
-          find artifacts/windows artifacts/android artifacts/linux artifacts/macos-arm64 artifacts/macos-x64 -type f \
-            ! -name 'SHA256SUMS.txt' ! -name 'SHA256SUMS-android.txt' ! -name 'SHA256SUMS-linux.txt' ! -name 'SHA256SUMS-mac-*.txt' \
+          find artifacts/windows artifacts/windows-arm64 artifacts/android artifacts/linux artifacts/linux-arm64 artifacts/macos-arm64 artifacts/macos-x64 -type f \
+            ! -name 'SHA256SUMS.txt' ! -name 'SHA256SUMS-windows-arm64.txt' ! -name 'SHA256SUMS-android.txt' \
+            ! -name 'SHA256SUMS-linux.txt' ! -name 'SHA256SUMS-linux-arm64.txt' ! -name 'SHA256SUMS-mac-*.txt' \
             -print0 | while IFS= read -r -d '' file; do
             gh release upload "$TAG" "$file" --repo "$REPO" --clobber
           done
@@ -514,7 +750,7 @@ jobs:
       - name: Generate mirror updater feed
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: python scripts/update-manifest.py "$RELEASE_TAG" artifacts/windows .local/release-notes.md --linux-assets artifacts/linux --android-assets artifacts/android --base-url "https://download.miaoyww.top/nons/releases/$RELEASE_TAG" --output .local/r2-latest.json
+        run: python scripts/update-manifest.py "$RELEASE_TAG" artifacts/windows .local/release-notes.md --windows-arm64-assets artifacts/windows-arm64 --linux-assets artifacts/linux --linux-arm64-assets artifacts/linux-arm64 --android-assets artifacts/android --base-url "https://download.miaoyww.top/nons/releases/$RELEASE_TAG" --output .local/r2-latest.json
 
       - name: Publish combined GitHub updater feed
         shell: bash
@@ -526,7 +762,9 @@ jobs:
           set -euo pipefail
           PUB_DATE=$(python -c 'import json; print(json.load(open(".local/r2-latest.json", encoding="utf-8"))["pub_date"])')
           python scripts/update-manifest.py "$TAG" artifacts/windows .local/release-notes.md \
+            --windows-arm64-assets artifacts/windows-arm64 \
             --linux-assets artifacts/linux \
+            --linux-arm64-assets artifacts/linux-arm64 \
             --android-assets artifacts/android \
             --base-url "https://github.com/$REPO/releases/download/$TAG" \
             --pub-date "$PUB_DATE" \
@@ -551,7 +789,11 @@ jobs:
           endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           aws s3 cp artifacts/windows/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
             --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
+          aws s3 cp artifacts/windows-arm64/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
+            --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
           aws s3 cp artifacts/linux/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
+            --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
+          aws s3 cp artifacts/linux-arm64/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
             --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
           aws s3 cp artifacts/android/ "s3://veto/nons/releases/$RELEASE_TAG/" --recursive \
             --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'

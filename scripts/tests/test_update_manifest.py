@@ -90,6 +90,60 @@ class UpdaterManifestTests(unittest.TestCase):
         )
         self.assertTrue(entry["signature"])
 
+    def test_windows_and_linux_arm64_assets_are_published(self):
+        windows = self.assets / "windows-arm64"
+        windows.mkdir()
+        installer = windows / "Nons_1.4.0_arm64-setup.exe"
+        installer.write_bytes(b"installer")
+        installer.with_name(installer.name + ".sig").write_text(
+            base64.b64encode(b"untrusted comment: fixture\nsignature").decode(),
+            encoding="utf-8",
+        )
+        linux = self.assets / "linux-arm64"
+        linux.mkdir()
+        appimage = linux / "Nons_1.4.0_aarch64.AppImage"
+        appimage.write_bytes(b"appimage")
+        appimage.with_name(appimage.name + ".sig").write_text(
+            base64.b64encode(b"untrusted comment: fixture\nsignature").decode(),
+            encoding="utf-8",
+        )
+        value = updater.manifest(
+            "v1.4.0",
+            self.assets,
+            "更新说明",
+            "https://download.miaoyww.top/nons/releases/v1.4.0",
+            windows_arm64_assets=windows,
+            linux_arm64_assets=linux,
+        )
+        windows_entry = value["platforms"]["windows-aarch64"]
+        self.assertEqual(
+            windows_entry["url"],
+            "https://download.miaoyww.top/nons/releases/v1.4.0/Nons_1.4.0_arm64-setup.exe",
+        )
+        self.assertTrue(windows_entry["signature"])
+        linux_entry = value["platforms"]["linux-aarch64-appimage"]
+        self.assertEqual(
+            linux_entry["url"],
+            "https://download.miaoyww.top/nons/releases/v1.4.0/Nons_1.4.0_aarch64.AppImage",
+        )
+        self.assertTrue(linux_entry["signature"])
+
+    def test_incomplete_windows_arm64_assets_fail(self):
+        windows = self.assets / "windows-arm64"
+        windows.mkdir()
+        with self.assertRaisesRegex(ValueError, "Windows ARM64 NSIS installer"):
+            updater.manifest(
+                "v1.4.0", self.assets, "", "https://example.com", windows_arm64_assets=windows
+            )
+
+    def test_missing_linux_arm64_appimage_fails(self):
+        linux = self.assets / "linux-arm64"
+        linux.mkdir()
+        with self.assertRaisesRegex(ValueError, "Missing Linux ARM64 AppImage"):
+            updater.manifest(
+                "v1.4.0", self.assets, "", "https://example.com", linux_arm64_assets=linux
+            )
+
     def test_missing_android_apk_or_signature_fails(self):
         android = self.assets / "android"
         android.mkdir()

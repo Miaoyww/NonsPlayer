@@ -17,7 +17,17 @@ def read_signature(path):
     return signature
 
 
-def manifest(tag, assets, notes, base_url, pub_date=None, linux_assets=None, android_assets=None):
+def manifest(
+    tag,
+    assets,
+    notes,
+    base_url,
+    pub_date=None,
+    linux_assets=None,
+    android_assets=None,
+    windows_arm64_assets=None,
+    linux_arm64_assets=None,
+):
     if not re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag):
         raise ValueError("Expected stable release tag v<major>.<minor>.<patch>")
     if not base_url.startswith("https://"):
@@ -33,6 +43,16 @@ def manifest(tag, assets, notes, base_url, pub_date=None, linux_assets=None, and
             "signature": signature,
         }
     }
+    if windows_arm64_assets is not None:
+        installers = sorted(windows_arm64_assets.glob(f"Nons_{tag[1:]}_arm64-setup.exe"))
+        if len(installers) != 1:
+            raise ValueError("Expected one Windows ARM64 NSIS installer for the release version")
+        installer = installers[0]
+        windows_arm64_signature = read_signature(installer.with_name(installer.name + ".sig"))
+        platforms["windows-aarch64"] = {
+            "url": f"{base_url.rstrip('/')}/{quote(installer.name)}",
+            "signature": windows_arm64_signature,
+        }
     if linux_assets is not None:
         appimage = linux_assets / f"Nons_{tag[1:]}_amd64.AppImage"
         if not appimage.is_file():
@@ -41,6 +61,15 @@ def manifest(tag, assets, notes, base_url, pub_date=None, linux_assets=None, and
         platforms["linux-x86_64-appimage"] = {
             "url": f"{base_url.rstrip('/')}/{quote(appimage.name)}",
             "signature": linux_signature,
+        }
+    if linux_arm64_assets is not None:
+        appimage = linux_arm64_assets / f"Nons_{tag[1:]}_aarch64.AppImage"
+        if not appimage.is_file():
+            raise ValueError(f"Missing Linux ARM64 AppImage: {appimage.name}")
+        linux_arm64_signature = read_signature(appimage.with_name(appimage.name + ".sig"))
+        platforms["linux-aarch64-appimage"] = {
+            "url": f"{base_url.rstrip('/')}/{quote(appimage.name)}",
+            "signature": linux_arm64_signature,
         }
     if android_assets is not None:
         apk = android_assets / f"Nons-{tag[1:]}-android-arm64-release.apk"
@@ -67,6 +96,8 @@ def main():
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--linux-assets", type=Path)
     parser.add_argument("--android-assets", type=Path)
+    parser.add_argument("--windows-arm64-assets", type=Path)
+    parser.add_argument("--linux-arm64-assets", type=Path)
     parser.add_argument("--pub-date")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--checksum", action="store_true")
@@ -85,6 +116,8 @@ def main():
         pub_date,
         args.linux_assets,
         args.android_assets,
+        args.windows_arm64_assets,
+        args.linux_arm64_assets,
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

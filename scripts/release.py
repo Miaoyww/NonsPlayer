@@ -16,6 +16,26 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+WINDOWS_ARCHES = ("x64", "arm64")
+LINUX_ARCH_PACKAGES = {
+    "x64": {"appimage": "amd64", "deb": "amd64"},
+    "arm64": {"appimage": "aarch64", "deb": "arm64"},
+}
+
+
+def validate_arch(arch):
+    if arch not in WINDOWS_ARCHES:
+        raise ValueError(f"Unsupported architecture: {arch}")
+    return arch
+
+
+def target_release_dir(native, target=None):
+    directory = native / "target"
+    if target:
+        directory = directory / target
+    return directory / "release"
+
+
 def validate_version(root, tag):
     if not re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag):
         raise ValueError("Release tag must be v<major>.<minor>.<patch>, for example v1.0.0")
@@ -49,9 +69,9 @@ def release_notes(root, tag):
     raise ValueError(f"No release notes found in CHANGELOG.md for [{version}]")
 
 
-def portable_name(root, version):
+def portable_name(root, version, arch="x64"):
     product = read_json(root / "app/src-tauri/tauri.conf.json")["productName"]
-    return f"{product}_{version}_windows_x64_portable"
+    return f"{product}_{version}_windows_{validate_arch(arch)}_portable"
 
 
 def portable_resources(native, configs):
@@ -112,13 +132,14 @@ def portable_resources(native, configs):
     return files
 
 
-def build_portable(root, tag, output):
+def build_portable(root, tag, output, target=None, arch="x64"):
+    validate_arch(arch)
     version = validate_version(root, tag)
     native = root / "app/src-tauri"
     config = read_json(native / "tauri.conf.json")
     windows = read_json(native / "tauri.windows.conf.json")
-    name = portable_name(root, version)
-    executable = native / "target/release" / f"{config['mainBinaryName']}.exe"
+    name = portable_name(root, version, arch)
+    executable = target_release_dir(native, target) / f"{config['mainBinaryName']}.exe"
     symbols = executable.with_suffix(".pdb")
     if not executable.is_file():
         raise ValueError(f"Missing portable executable: {executable}")
@@ -131,9 +152,10 @@ def build_portable(root, tag, output):
             raise ValueError(f"Invalid or duplicate portable resource path: {relative}")
         files[relative] = path
     output.mkdir(parents=True, exist_ok=True)
-    target = output / f"{name}.zip"
+    archive_path = output / f"{name}.zip"
+    arch_label = "ARM64" if arch == "arm64" else "x64"
     readme = (
-        f"Nons {version} Windows x64 免安装版\n\n"
+        f"Nons {version} Windows {arch_label} 免安装版\n\n"
         f"请完整解压整个目录，再运行 {executable.name}；不要在压缩包内直接启动或单独移动 EXE。\n"
         "需要 Microsoft Edge WebView2 Runtime；缺失时请先从微软官方网站安装：\n"
         "https://developer.microsoft.com/microsoft-edge/webview2/\n\n"
@@ -143,21 +165,22 @@ def build_portable(root, tag, output):
         "请放在可写目录并保留 portable.flag；移动整个目录可携带数据，旧用户数据不会自动迁移。\n"
         "账号与插件凭据以文件保存于 data/credentials，请妥善保管整个目录。\n"
     )
-    with zipfile.ZipFile(target, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(archive_path, "x", compression=zipfile.ZIP_DEFLATED) as archive:
         for relative, source in sorted(files.items()):
             archive.write(source, f"{name}/{relative}")
         archive.writestr(f"{name}/portable.flag", "")
         archive.writestr(f"{name}/README.txt", readme)
-    print(f"Portable: {target}")
-    return target
+    print(f"Portable: {archive_path}")
+    return archive_path
 
 
-def collect_files(root, tag, output):
+def collect_files(root, tag, output, target=None, arch="x64"):
+    validate_arch(arch)
     version = validate_version(root, tag)
     native = root / "app/src-tauri"
     config = read_json(native / "tauri.conf.json")
     product = config["productName"]
-    bundle = native / "target/release/bundle"
+    bundle = target_release_dir(native, target) / "bundle"
     sources = []
     for directory, suffix in [("msi", ".msi"), ("nsis", ".exe")]:
         matches = sorted((bundle / directory).glob(f"{product}_{version}_*{suffix}"))
@@ -169,11 +192,11 @@ def collect_files(root, tag, output):
             if not signature.is_file() or not signature.read_text(encoding="utf-8").strip():
                 raise ValueError(f"Missing updater signature: {signature}")
             sources.append((signature, signature.name))
-    portable = bundle / "portable" / f"{portable_name(root, version)}.zip"
+    portable = bundle / "portable" / f"{portable_name(root, version, arch)}.zip"
     if not portable.is_file():
         raise ValueError(f"Missing portable archive: {portable}")
     sources.append((portable, portable.name))
-    write_assets(output, sources)
+    write_assets(output, sources, "SHA256SUMS.txt" if arch == "x64" else f"SHA256SUMS-windows-{arch}.txt")
 
 
 def collect_android_files(root, tag, output):
@@ -201,24 +224,27 @@ def collect_android_files(root, tag, output):
     write_assets(output, sources, "SHA256SUMS-android.txt")
 
 
-def collect_linux_files(root, tag, output):
+def collect_linux_files(root, tag, output, target=None, arch="x64"):
+    if arch not in LINUX_ARCH_PACKAGES:
+        raise ValueError(f"Unsupported architecture: {arch}")
     version = validate_version(root, tag)
     native = root / "app/src-tauri"
     product = read_json(native / "tauri.conf.json")["productName"]
-    bundle = native / "target/release/bundle"
+    bundle = target_release_dir(native, target) / "bundle"
+    packages = LINUX_ARCH_PACKAGES[arch]
     sources = []
-    for directory, suffix, label in [
-        ("appimage", ".AppImage", "appimage"),
-        ("appimage", ".AppImage.sig", "appimage signature"),
-        ("deb", ".deb", "deb package"),
+    for directory, suffix, label, package_arch in [
+        ("appimage", ".AppImage", "appimage", packages["appimage"]),
+        ("appimage", ".AppImage.sig", "appimage signature", packages["appimage"]),
+        ("deb", ".deb", "deb package", packages["deb"]),
     ]:
-        matches = sorted((bundle / directory).glob(f"{product}_{version}_*{suffix}"))
+        matches = sorted((bundle / directory).glob(f"{product}_{version}_{package_arch}{suffix}"))
         if len(matches) != 1:
-            raise ValueError(f"Expected one {label} for {version}, found {len(matches)}")
+            raise ValueError(f"Expected one {label} for {version} ({arch}), found {len(matches)}")
         if suffix == ".AppImage.sig" and not matches[0].read_text(encoding="utf-8").strip():
             raise ValueError(f"Empty appimage signature for {version}")
         sources.append((matches[0], matches[0].name))
-    write_assets(output, sources, "SHA256SUMS-linux.txt")
+    write_assets(output, sources, "SHA256SUMS-linux.txt" if arch == "x64" else f"SHA256SUMS-linux-{arch}.txt")
 
 
 def collect_mac_files(root, tag, output, target=None):
@@ -226,10 +252,7 @@ def collect_mac_files(root, tag, output, target=None):
     native = root / "app/src-tauri"
     config = read_json(native / "tauri.conf.json")
     product = config["productName"]
-    target_directory = native / "target"
-    if target:
-        target_directory = target_directory / target
-    bundle = target_directory / "release/bundle"
+    bundle = target_release_dir(native, target) / "bundle"
     matches = sorted((bundle / "dmg").glob(f"{product}_{version}_*.dmg"))
     if len(matches) != 1:
         raise ValueError(f"Expected one macOS dmg for {version}, found {len(matches)}")
@@ -272,6 +295,7 @@ def main():
     parser.add_argument("tag")
     parser.add_argument("output", type=Path)
     parser.add_argument("--target")
+    parser.add_argument("--arch", choices=WINDOWS_ARCHES, default="x64")
     args = parser.parse_args()
     if args.command == "notes":
         notes = release_notes(ROOT, args.tag)
@@ -279,15 +303,15 @@ def main():
         args.output.write_text(notes, encoding="utf-8")
         print(f"Release notes: {args.output}")
     elif args.command == "portable":
-        build_portable(ROOT, args.tag, args.output)
+        build_portable(ROOT, args.tag, args.output, args.target, args.arch)
     elif args.command == "android-files":
         collect_android_files(ROOT, args.tag, args.output)
     elif args.command == "linux-files":
-        collect_linux_files(ROOT, args.tag, args.output)
+        collect_linux_files(ROOT, args.tag, args.output, args.target, args.arch)
     elif args.command == "mac-files":
         collect_mac_files(ROOT, args.tag, args.output, args.target)
     else:
-        collect_files(ROOT, args.tag, args.output)
+        collect_files(ROOT, args.tag, args.output, args.target, args.arch)
 
 
 if __name__ == "__main__":

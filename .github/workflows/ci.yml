@@ -173,3 +173,129 @@ jobs:
 
       - name: Enforce clippy disallowed-methods for macOS
         run: cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets --locked -- -D clippy::disallowed_methods
+
+  check_windows_arm:
+    name: Check Windows ARM64 build
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TERM_COLOR: always
+      FFMPEG_MODE: bundled
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.95.0'
+          components: clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+          shared-key: windows-arm64-check
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Check Tauri dependency versions
+        run: node scripts/check-tauri-versions.mjs
+
+      - name: Validate LLVM for FFmpeg bindings
+        run: |
+          if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
+            throw "libclang.dll not found under LIBCLANG_PATH: $env:LIBCLANG_PATH"
+          }
+
+      - name: Build frontend
+        run: pnpm --dir app build
+
+      - name: Enforce clippy disallowed-methods for Windows ARM64
+        run: cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets --locked -- -D clippy::disallowed_methods
+
+  check_linux_arm:
+    name: Check Linux ARM64 build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      FFMPEG_MODE: bundled
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libsecret-1-dev \
+            libdbus-1-dev \
+            libfontconfig-dev \
+            libssl-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libasound2-dev \
+            libpipewire-0.3-dev \
+            libpulse-dev \
+            pkg-config \
+            clang \
+            libclang-dev
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.95.0'
+          components: clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+          shared-key: linux-arm64-check
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Check Tauri dependency versions
+        run: node scripts/check-tauri-versions.mjs
+
+      - name: Build frontend
+        run: pnpm --dir app build
+
+      - name: Enforce clippy disallowed-methods for Linux ARM64
+        run: cargo clippy --manifest-path app/src-tauri/Cargo.toml --all-targets --locked -- -D clippy::disallowed_methods

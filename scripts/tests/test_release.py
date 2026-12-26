@@ -256,6 +256,96 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "appimage signature"):
             release.collect_linux_files(self.root, "v1.0.0", self.output)
 
+    def linux_arm64_assets(self):
+        bundle = self.native / "target/release/bundle"
+        appimage = bundle / "appimage"
+        deb = bundle / "deb"
+        appimage.mkdir(parents=True)
+        deb.mkdir(parents=True)
+        (appimage / "Nons_1.0.0_aarch64.AppImage").write_bytes(b"arm64 appimage fixture")
+        (appimage / "Nons_1.0.0_aarch64.AppImage.sig").write_text(
+            "untrusted comment: fixture\nsignature", encoding="utf-8"
+        )
+        (deb / "Nons_1.0.0_arm64.deb").write_bytes(b"arm64 deb fixture")
+        (appimage / "Nons_1.0.0_amd64.AppImage").write_bytes(b"x64 appimage fixture")
+
+    def test_linux_arm64_collection_uses_arm64_packages_and_checksums(self):
+        self.linux_arm64_assets()
+        release.collect_linux_files(self.root, "v1.0.0", self.output, arch="arm64")
+        self.assertEqual(
+            {path.name for path in self.output.iterdir()},
+            {
+                "Nons_1.0.0_aarch64.AppImage",
+                "Nons_1.0.0_aarch64.AppImage.sig",
+                "Nons_1.0.0_arm64.deb",
+                "SHA256SUMS-linux-arm64.txt",
+            },
+        )
+        for line in (self.output / "SHA256SUMS-linux-arm64.txt").read_text().splitlines():
+            digest, name = line.split("  ")
+            self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())
+
+    def test_missing_linux_arm64_package_blocks_collection(self):
+        self.linux_arm64_assets()
+        (self.native / "target/release/bundle/deb/Nons_1.0.0_arm64.deb").unlink()
+        with self.assertRaisesRegex(ValueError, "deb package"):
+            release.collect_linux_files(self.root, "v1.0.0", self.output, arch="arm64")
+        self.assertFalse(self.output.exists())
+
+    def windows_arm64_assets(self):
+        config = release.read_json(self.native / "tauri.conf.json")
+        config["bundle"]["createUpdaterArtifacts"] = True
+        self.write_json(self.native / "tauri.conf.json", config)
+        bundle = self.native / "target/aarch64-pc-windows-msvc/release/bundle"
+        for directory, name in [
+            ("msi", "Nons_1.0.0_arm64_zh-CN.msi"),
+            ("nsis", "Nons_1.0.0_arm64-setup.exe"),
+        ]:
+            folder = bundle / directory
+            folder.mkdir(parents=True)
+            (folder / name).write_bytes(b"arm64 installer fixture")
+            (folder / (name + ".sig")).write_text(
+                "untrusted comment: fixture\nsignature", encoding="utf-8"
+            )
+        executable = self.native / "target/aarch64-pc-windows-msvc/release/Nons.exe"
+        executable.write_bytes(b"arm64 executable fixture")
+        executable.with_suffix(".pdb").write_bytes(b"arm64 debug symbols")
+        return release.build_portable(
+            self.root,
+            "v1.0.0",
+            bundle / "portable",
+            "aarch64-pc-windows-msvc",
+            "arm64",
+        )
+
+    def test_windows_arm64_portable_uses_target_directory_and_arm64_name(self):
+        portable = self.windows_arm64_assets()
+        self.assertEqual(portable.name, "Nons_1.0.0_windows_arm64_portable.zip")
+        with zipfile.ZipFile(portable) as archive:
+            prefix = "Nons_1.0.0_windows_arm64_portable/"
+            self.assertIn(prefix + "Nons.exe", archive.namelist())
+            self.assertIn("Windows ARM64 免安装版", archive.read(prefix + "README.txt").decode())
+
+    def test_windows_arm64_collection_uses_target_directory_and_arm64_checksums(self):
+        self.windows_arm64_assets()
+        release.collect_files(
+            self.root, "v1.0.0", self.output, "aarch64-pc-windows-msvc", "arm64"
+        )
+        self.assertEqual(
+            {path.name for path in self.output.iterdir()},
+            {
+                "Nons_1.0.0_arm64_zh-CN.msi",
+                "Nons_1.0.0_arm64_zh-CN.msi.sig",
+                "Nons_1.0.0_arm64-setup.exe",
+                "Nons_1.0.0_arm64-setup.exe.sig",
+                "Nons_1.0.0_windows_arm64_portable.zip",
+                "SHA256SUMS-windows-arm64.txt",
+            },
+        )
+        for line in (self.output / "SHA256SUMS-windows-arm64.txt").read_text().splitlines():
+            digest, name = line.split("  ")
+            self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())
+
     def mac_assets(self, arch="aarch64", target=None):
         config = release.read_json(self.native / "tauri.conf.json")
         config["bundle"]["createUpdaterArtifacts"] = True
