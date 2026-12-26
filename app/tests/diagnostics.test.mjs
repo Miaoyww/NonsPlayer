@@ -59,6 +59,15 @@ test('native string failures keep one diagnostic identity through recovery bound
   assert.match(app.calls.at(-1).args.entry.stack, /diagnosticInvoke/)
 })
 
+test('best-effort quote failures log as expected fallback', async () => {
+  const app = harness(false, false, 'error sending request for url')
+  await assert.rejects(app.diagnosticInvoke('discovery_hitokoto'))
+  const entry = app.calls.at(-1).args.entry
+  assert.equal(entry.level, 'info')
+  assert.equal(entry.command, 'discovery_hitokoto')
+  assert.equal(entry.code, 'exception')
+})
+
 test('serialized diagnostics preserve original frames and causes while removing URL secrets', () => {
   const app = harness()
   const inner = new Error('socket closed')

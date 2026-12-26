@@ -165,6 +165,8 @@ const expectedCodes = new Set([
   'writeRevisionChanged',
   'emptyLyrics'
 ])
+/** 页面已有降级表现的一言请求，失败按预期状态记录。 */
+const bestEffortCommands = new Set(['discovery_hitokoto'])
 
 const observationErrors = new WeakSet<object>()
 
@@ -333,7 +335,7 @@ export async function diagnosticInvoke<T>(
     if (error && typeof error === 'object') reportedErrors.add(error)
     const fields = errorFields(error)
     reportDiagnostic({
-      level: expectedCodes.has(fields.code) ? 'info' : 'error',
+      level: expectedCodes.has(fields.code) || bestEffortCommands.has(command) ? 'info' : 'error',
       command,
       operation,
       source,
