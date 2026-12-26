@@ -19,16 +19,11 @@ import {
   type MusicWriteChange
 } from '@/features/music/change-events'
 import { musicClient } from '@/features/music/client'
-import { useMusicSources } from '@/features/music/use-music-sources'
+import { useMusicSources, type SourceStatus } from '@/features/music/use-music-sources'
 import type { FavoriteNotificationMeta } from '@/features/music/references'
-import type {
-  AccountRecord,
-  AccountRef,
-  AdapterDescriptor,
-  AdapterStatus,
-  EntityRef,
-  MusicReadRequest
-} from '@/features/music/types'
+import type { AccountRecord, AccountRef, EntityRef, MusicReadRequest } from '@/features/music/types'
+
+type SourceDescriptor = SourceStatus['descriptor']
 
 export interface AccountProfile {
   reference: AccountRef
@@ -200,7 +195,7 @@ class SourceAccountController {
   readonly source: string
   private readonly notify: () => void
   private readonly isCurrentSource: () => boolean
-  private descriptor?: AdapterDescriptor
+  private descriptor?: SourceDescriptor
   private available = false
   private canToggleLike = false
   private hasFavoritesRead = false
@@ -241,7 +236,7 @@ class SourceAccountController {
 
   constructor(
     source: string,
-    descriptor: AdapterDescriptor | undefined,
+    descriptor: SourceDescriptor | undefined,
     notify: () => void,
     isCurrentSource: () => boolean
   ) {
@@ -261,7 +256,7 @@ class SourceAccountController {
     return this.snapshot
   }
 
-  private applyDescriptorFields(descriptor?: AdapterDescriptor) {
+  private applyDescriptorFields(descriptor?: SourceDescriptor) {
     this.descriptor = descriptor
     this.available = !!descriptor
     this.canToggleLike = !!descriptor?.capabilities.includes('favorites')
@@ -310,7 +305,7 @@ class SourceAccountController {
     this.syncRevalidation()
   }
 
-  syncDescriptor(descriptor?: AdapterDescriptor) {
+  syncDescriptor(descriptor?: SourceDescriptor) {
     if (this.disposed) return
     const prevAvailable = this.available
     const prevCanReadLikes = this.canReadLikes
@@ -791,7 +786,7 @@ class AccountStore {
     return this.controllers.get(source)?.getSnapshot() ?? unavailableAccount
   }
 
-  prepareSources(statuses: readonly AdapterStatus[]) {
+  prepareSources(statuses: readonly SourceStatus[]) {
     for (const item of statuses) {
       const source = item.descriptor.source
       if (!this.controllers.has(source)) {
@@ -811,7 +806,7 @@ class AccountStore {
     }
   }
 
-  syncSources(statuses: readonly AdapterStatus[]) {
+  syncSources(statuses: readonly SourceStatus[]) {
     const activeSources = new Set(statuses.map((item) => item.descriptor.source))
     for (const [source, controller] of [...this.controllers]) {
       if (!activeSources.has(source)) {

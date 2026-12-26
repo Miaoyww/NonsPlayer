@@ -94,7 +94,7 @@ export function LibraryFeaturedSongs({
   summary?: LibrarySummary
   summaryBusy: boolean
   summaryError?: string
-  liked?: MusicCollection
+  liked?: MusicCollection | null
   featuredTracks: Track[]
   playing: boolean
   currentKey?: string
