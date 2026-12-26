@@ -30,6 +30,29 @@ const PROBE_START_SAMPLES: usize = SAMPLE_RATE * 3 + SAMPLE_RATE / 2;
 /// 后续探测间隔（3 秒：3.5 → 6.5 → 9.5 秒）。
 const PROBE_STEP_SAMPLES: usize = SAMPLE_RATE * 3;
 const EVENT_NAME: &str = "recognition-event";
+/// 用户取消识别时的错误文本，命令边界会转换为 `cancelled` 错误码。
+pub(crate) const CANCELLED_MESSAGE: &str = "已取消识别";
+
+/// 识别命令错误：取消归为 `cancelled`，其余失败保留原文。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecognitionError {
+    code: &'static str,
+    message: String,
+}
+
+impl From<String> for RecognitionError {
+    fn from(message: String) -> Self {
+        Self {
+            code: if message == CANCELLED_MESSAGE {
+                "cancelled"
+            } else {
+                "exception"
+            },
+            message,
+        }
+    }
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -159,6 +182,15 @@ pub(crate) fn recognize_cancel(backend: State<'_, crate::application::Backend>) 
 pub(crate) async fn recognize_start(
     app: AppHandle,
     backend: State<'_, crate::application::Backend>,
+) -> Result<RecognitionResult, RecognitionError> {
+    start_recognition(app, backend.inner())
+        .await
+        .map_err(RecognitionError::from)
+}
+
+async fn start_recognition(
+    app: AppHandle,
+    backend: &crate::application::Backend,
 ) -> AppResult<RecognitionResult> {
     let supported = tauri::async_runtime::spawn_blocking(capture::supported)
         .await
@@ -282,7 +314,7 @@ pub(crate) async fn recognize_start(
     service.finish(&stop);
 
     if service.generation.load(Ordering::SeqCst) != generation {
-        return Err("已取消识别".into());
+        return Err(CANCELLED_MESSAGE.into());
     }
     outcome
 }
@@ -300,7 +332,7 @@ async fn finish_recognition(
     stop: &Arc<AtomicBool>,
 ) -> AppResult<RecognitionResult> {
     if stop.load(Ordering::Acquire) && matched.lock().is_ok_and(|slot| slot.is_none()) {
-        return Err("已取消识别".into());
+        return Err(CANCELLED_MESSAGE.into());
     }
 
     let wait_deadline = std::time::Instant::now() + Duration::from_millis(2500);
@@ -320,7 +352,7 @@ async fn finish_recognition(
 
     if hit.is_none() {
         if stop.load(Ordering::Acquire) {
-            return Err("已取消识别".into());
+            return Err(CANCELLED_MESSAGE.into());
         }
         if pcm.len() < SAMPLE_RATE * 2 || active_ms < 800 {
             return Err("未检测到本机播放声音，请先播放歌曲后再试".into());
@@ -341,7 +373,7 @@ async fn finish_recognition(
         }
     }
     if stop.load(Ordering::Acquire) {
-        return Err("已取消识别".into());
+        return Err(CANCELLED_MESSAGE.into());
     }
     let hit = match hit {
         Some(hit) => hit,
@@ -355,7 +387,7 @@ async fn finish_recognition(
     let groups =
         matching::match_sources(Arc::clone(adapters), &hit.meta, hit.direct.as_ref()).await;
     if stop.load(Ordering::Acquire) {
-        return Err("已取消识别".into());
+        return Err(CANCELLED_MESSAGE.into());
     }
     Ok(RecognitionResult {
         recognized: hit.meta,
@@ -398,5 +430,28 @@ async fn probe_recognize(
     match afp_error {
         Some(error) => Err(error),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_errors_classify_cancellation() {
+        let cancelled =
+            serde_json::to_value(RecognitionError::from(CANCELLED_MESSAGE.to_string())).unwrap();
+        assert_eq!(cancelled["code"], "cancelled");
+        assert_eq!(cancelled["message"], CANCELLED_MESSAGE);
+
+        let failed = serde_json::to_value(RecognitionError::from(
+            "未能识别当前片段，建议换到副歌或人声较清晰的段落再试".to_string(),
+        ))
+        .unwrap();
+        assert_eq!(failed["code"], "exception");
+        assert_eq!(
+            failed["message"],
+            "未能识别当前片段，建议换到副歌或人声较清晰的段落再试"
+        );
     }
 }

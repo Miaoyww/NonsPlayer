@@ -518,6 +518,14 @@ export function errorText(error: unknown): string {
     messages[error.code]
   )
     return messages[error.code]
+  if (
+    error &&
+    typeof error === 'object' &&
+    'message' in error &&
+    typeof error.message === 'string' &&
+    error.message
+  )
+    return error.message
   return error instanceof Error ? error.message : String(error)
 }
 

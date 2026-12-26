@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 
 use super::{CaptureOutcome, CaptureSink};
+use crate::recognition::CANCELLED_MESSAGE;
 
 pub(super) fn supported() -> bool {
     crate::platform::android::recognition::supported()
@@ -28,7 +29,7 @@ pub(super) fn capture(
     loop {
         if stop.load(Ordering::Acquire) {
             let _ = crate::platform::android::recognition::stop();
-            return Err("已取消识别".into());
+            return Err(CANCELLED_MESSAGE.into());
         }
         let status = match crate::platform::android::recognition::poll() {
             Ok(status) => status,
@@ -84,7 +85,7 @@ pub(super) fn capture(
                 return Err(error);
             }
             if status.cancelled {
-                return Err("已取消识别".into());
+                return Err(CANCELLED_MESSAGE.into());
             }
             break;
         }
