@@ -45,7 +45,8 @@ export function AdapterLoginCard({
   const [formValues, setFormValues] = useState<Record<string, string>>({})
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-  const initialLogin = useRef(!adapter.current)
+  const needsLogin = !adapter.current || !!adapter.accountExpired
+  const initialLogin = useRef(needsLogin)
   const previousAccount = useRef(adapter.current?.reference.id)
   const generation = useRef(0)
   const intent = useRef<number | undefined>(undefined)
@@ -242,7 +243,7 @@ export function AdapterLoginCard({
         </div>
       </div>
     </div>
-  ) : adapter.current ? (
+  ) : !needsLogin ? (
     adapter.settings ? (
       <div className="flex flex-1 flex-col py-2">
         <AdapterSettingsPage
@@ -264,6 +265,9 @@ export function AdapterLoginCard({
   ) : (
     <div className="flex flex-1 flex-col">
       <div className="my-auto flex flex-col items-center gap-3 py-4 text-center">
+        {adapter.accountExpired && (
+          <p className="text-sm text-destructive">登录已失效，请重新登录。</p>
+        )}
         {methods.length > 1 && (
           <div
             role="group"
@@ -410,7 +414,7 @@ export function AdapterLoginCard({
           <p className="text-sm text-muted-foreground">账号登录</p>
           <h2 className="mt-1 truncate text-lg font-semibold">{displayName}</h2>
         </div>
-        {adapter.enabled && !adapter.current && (
+        {adapter.enabled && needsLogin && (
           <ActionButton
             variant="ghost"
             size="icon-sm"
@@ -513,9 +517,11 @@ export default function AccountLoginPage() {
                     <span className="mt-1 block truncate text-xs text-muted-foreground">
                       {!item.enabled
                         ? '已停用'
-                        : item.current
-                          ? item.current.displayName
-                          : '未登录'}
+                        : item.accountExpired
+                          ? '登录已失效'
+                          : item.current
+                            ? item.current.displayName
+                            : '未登录'}
                     </span>
                   </span>
                   <ChevronRight

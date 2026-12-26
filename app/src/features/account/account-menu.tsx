@@ -60,6 +60,7 @@ export function AccountMenu() {
             <Popover.Description className="mt-1 text-xs text-muted-foreground">
               音乐库与发现：{name}
               {adapter?.enabled ? '' : ' · 不可用'}
+              {adapter?.accountExpired ? ' · 登录已失效' : ''}
             </Popover.Description>
             {(actionError || error || sourceError) && (
               <ErrorNotice error={actionError || error || sourceError} />

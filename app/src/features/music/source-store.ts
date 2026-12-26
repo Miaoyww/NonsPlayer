@@ -6,6 +6,7 @@ export interface SourceStatus {
   enabled: boolean
   loading?: boolean
   loadError?: string | null
+  accountExpired?: boolean
 }
 export interface SourceSnapshot {
   preferences?: SourcePreferences

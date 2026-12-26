@@ -548,3 +548,72 @@ test('source-only adapter login manages its account without switching personal p
     assert.equal(changes, changesBeforeLogout + 1)
   })
 })
+
+test('expired account opens the re-login flow and labels the source', async () => {
+  await withDom(async (root) => {
+    const requests = []
+    const { AdapterLoginCard } = load('../src/features/account/account-login-page.tsx', {
+      ...base,
+      '@/components/ui/input': {
+        Input: (props) => React.createElement('input', props)
+      },
+      '@/components/ui/select': {
+        Select: wrapper,
+        SelectContent: wrapper,
+        SelectItem: wrapper,
+        SelectTrigger: wrapper,
+        SelectValue: wrapper
+      },
+      '@/features/music/client': {
+        musicClient: {
+          connection: (source, request) => {
+            requests.push({ source, request })
+            return Promise.resolve({
+              type: 'form',
+              data: {
+                key: 'server',
+                title: '连接服务器',
+                description: '',
+                submitLabel: '连接',
+                fields: [
+                  {
+                    id: 'serverUrl',
+                    label: '服务器地址',
+                    kind: 'url',
+                    required: true,
+                    options: []
+                  }
+                ]
+              }
+            })
+          },
+          cancelLogin: async () => {}
+        }
+      }
+    })
+    const adapter = {
+      descriptor: {
+        source: 'jellyfin-emby',
+        displayName: 'Jellyfin / Emby',
+        capabilities: ['account', 'search'],
+        loginMethods: []
+      },
+      connectionMethods: [{ id: 'password', label: '账号密码' }],
+      enabled: true,
+      accountExpired: true,
+      current: {
+        reference: { source: 'jellyfin-emby', id: 'user' },
+        displayName: 'User'
+      }
+    }
+    await act(async () =>
+      root.render(React.createElement(AdapterLoginCard, { adapter, onChanged() {} }))
+    )
+    await act(async () => {})
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].request.operation, 'begin')
+    assert.match(document.body.textContent, /登录已失效，请重新登录/)
+    assert.match(document.body.textContent, /连接服务器/)
+    assert.doesNotMatch(document.body.textContent, /当前平台已登录/)
+  })
+})

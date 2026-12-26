@@ -15,6 +15,7 @@ export interface AccountAdapter {
   connectionMethods?: { id: string; label: string }[]
   settings?: AdapterSettingsDefinition
   enabled: boolean
+  accountExpired?: boolean
   current: AccountRecord | null
 }
 
