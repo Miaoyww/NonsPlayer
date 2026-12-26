@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-26
+
+![NonsPlayer v1.15.1 商店安装兼容性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.15.1/docs/release-assets/header.png)
+
+NonsPlayer 1.15.1 商店安装兼容性修复。本次 Release 提供 **Windows x64、Linux x64、macOS、Android ARM64** 构建附件：Windows 提供 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，Android 提供 ARM64 APK。
+
 ### 问题修复
 
 - 修复从插件商店或适配器商店安装时，因安装包声明的作者或代码仓库与商店条目不一致而安装失败的问题。
