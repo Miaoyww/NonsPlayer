@@ -11,25 +11,31 @@ import { JSDOM } from 'jsdom'
 import ts from 'typescript'
 
 test('homepage allows a newer song selection while the previous collection is preparing', async () => {
-  const source = readFileSync(
-    new URL('../src/features/library/music-library/music-library.tsx', import.meta.url),
-    'utf8'
-  )
+  const libraryFiles = [
+    '../src/features/library/music-library/music-library.tsx',
+    '../src/features/library/music-library/use-music-library-controller.ts',
+    '../src/features/library/music-library/music-library-parts.tsx'
+  ]
+  const source = readFileSync(new URL(libraryFiles[0], import.meta.url), 'utf8')
   const placeholder = ({ children }) => React.createElement('div', {}, children)
   const modules = {}
-  for (const statement of ts.createSourceFile(
-    'library.tsx',
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX
-  ).statements) {
-    if (!ts.isImportDeclaration(statement)) continue
-    const bindings = statement.importClause?.namedBindings
-    if (bindings && ts.isNamedImports(bindings))
-      modules[statement.moduleSpecifier.text] = Object.fromEntries(
-        bindings.elements.map((item) => [item.name.text, placeholder])
-      )
+  for (const file of libraryFiles) {
+    const text = readFileSync(new URL(file, import.meta.url), 'utf8')
+    for (const statement of ts.createSourceFile(
+      file,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX
+    ).statements) {
+      if (!ts.isImportDeclaration(statement)) continue
+      const bindings = statement.importClause?.namedBindings
+      if (bindings && ts.isNamedImports(bindings))
+        modules[statement.moduleSpecifier.text] = {
+          ...modules[statement.moduleSpecifier.text],
+          ...Object.fromEntries(bindings.elements.map((item) => [item.name.text, placeholder]))
+        }
+    }
   }
   const collection = { kind: 'playlist', id: 1, name: 'Liked' }
   const summary = {
@@ -131,16 +137,27 @@ test('homepage allows a newer song selection while the previous collection is pr
         )
     }
   })
-  const exports = {}
-  runInNewContext(
-    ts.transpileModule(source, {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
-    }).outputText,
-    {
-      exports,
-      require: (name) => (name === '@/components/error-notice' ? errorNoticeModule : modules[name])
-    }
+  const loadModule = (path) => {
+    const out = {}
+    runInNewContext(
+      ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
+      }).outputText,
+      {
+        exports: out,
+        require: (name) =>
+          name === '@/components/error-notice' ? errorNoticeModule : modules[name]
+      }
+    )
+    return out
+  }
+  modules['./use-music-library-controller'] = loadModule(
+    '../src/features/library/music-library/use-music-library-controller.ts'
   )
+  modules['./music-library-parts'] = loadModule(
+    '../src/features/library/music-library/music-library-parts.tsx'
+  )
+  const exports = loadModule('../src/features/library/music-library/music-library.tsx')
   const dom = new JSDOM('<div id="root"></div>')
   const previous = {
     window: globalThis.window,

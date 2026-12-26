@@ -1,60 +1,15 @@
-import { PlaylistMenu } from '@/features/library/playlist/playlist-menu'
-import { mergeLibraryPlaylists } from '@/features/aggregate/playlist-targets'
-import { CreateAggregatePlaylist } from '@/features/aggregate/aggregate-page'
-import {
-  aggregateCollection,
-  useAggregateLibrary,
-  useAggregateReplacement
-} from '@/features/aggregate/aggregate-library'
-import { presentationKey } from '@/lib/runtime-cache'
-import { reportCaughtError } from '@/lib/diagnostics'
-import { ErrorNotice } from '@/components/error-notice'
-import { FindSongGrid } from '@/components/music/list-find'
-import { onlineReference, collectionReference } from '@/features/music/references'
-import { musicClient } from '@/features/music/client'
-import { Skeleton } from '@/components/ui/skeleton'
-import {
-  TrackListSkeleton,
-  CollectionGridSkeleton,
-  SongGridSkeleton
-} from '@/components/music/loading'
-import { CollectionContent } from '@/features/library/collection/collection-content'
-import { MusicPage } from '@/components/music/music-page'
-import { useCollectionActions } from '@/features/library/collection/collection-actions'
-import { TrackArtists } from '@/components/music/music-links'
-import { AlbumCard } from '@/features/library/album/album-card'
-import { ArtistCard } from '@/features/library/artist/artist-card'
-import { PlaylistCard } from '@/features/library/playlist/playlist-card'
-import { CollectionHeader } from '@/features/library/collection/collection-header'
-import { ListeningStatisticsCard } from '@/features/library/music-library/listening-statistics-card'
-import { SongContextMenu } from '@/components/music/song-actions'
-import { TrackTitle } from '@/components/music/track-title'
 // Layout and interaction adapted from YesPlayMusic src/views/library.vue.
 // Copyright (c) 2020-2023 qier222, MIT. See notices/YesPlayMusic-LICENSE.txt.
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { isTauri } from '@tauri-apps/api/core'
-import { RefreshCw, UserRound } from 'lucide-react'
-import { errorText, nativeCall, usePlayer, type Track } from '@/lib/player'
-import {
-  getLibraryCollections,
-  getLibraryHistory,
-  getLibraryTracks,
-  getMusicLibrary,
-  peekMusicLibrary,
-  peekLibraryCollections,
-  invalidateMusicLibrary,
-  playLibraryCollection,
-  type CollectionTracks,
-  type LibrarySummary,
-  type LibraryTab,
-  type PlaylistFilter
-} from '@/features/library/shared/library-api'
-import { applyFavoriteToSummary, isFavoriteTrack } from '@/features/library/shared/library-favorite'
-import { subscribeFavoriteChanges } from '@/features/music/change-events'
-import {
-  reportCollectionDetailView,
-  reportCollectionView
-} from '@/features/library/shared/library-diagnostics'
+import { UserRound } from 'lucide-react'
+import { PlaylistMenu } from '@/features/library/playlist/playlist-menu'
+import { CreateAggregatePlaylist } from '@/features/aggregate/aggregate-page'
+import { ErrorNotice } from '@/components/error-notice'
+import { Skeleton } from '@/components/ui/skeleton'
+import { TrackListSkeleton, CollectionGridSkeleton } from '@/components/music/loading'
+import { CollectionContent } from '@/features/library/collection/collection-content'
+import { MusicPage } from '@/components/music/music-page'
+import { CollectionHeader } from '@/features/library/collection/collection-header'
+import { ListeningStatisticsCard } from '@/features/library/music-library/listening-statistics-card'
 import { CreatePlaylist } from '@/features/library/playlist/create-playlist'
 import {
   Select,
@@ -68,74 +23,26 @@ import { ActionButton } from '@/components/music/action-button'
 import {
   BatchDownloadButton,
   BatchMenuButton,
-  BatchToolbar,
-  useTrackBatch
+  BatchToolbar
 } from '@/components/music/batch-toolbar'
-import { useAccount } from '@/features/account/account'
 import { Cover } from '@/components/music/cover'
-import { PlayingIndicator } from '@/components/music/playing-indicator'
-import { useMusicNavigation, type MusicCollection } from '@/features/workspace/music-navigation'
 import { TrackList } from '@/components/music/track-list'
 import { InfiniteLoad } from '@/components/music/infinite-load'
-import { usePagedList } from '@/lib/use-paged-list'
-import { reconcileTracks } from '@/features/library/music-library/reconcile-tracks'
+import type { PlaylistFilter } from '@/features/library/shared/library-api'
 import { LikedMusicCard } from './liked-music-card'
+import {
+  LibraryCollectionCards,
+  LibraryFeaturedSongs,
+  PLAYLIST_FILTERS
+} from './music-library-parts'
+import { useMusicLibraryController } from './use-music-library-controller'
 
-const filters = [
-  { value: 'all', label: '全部歌单' },
-  { value: 'mine', label: '创建的歌单' },
-  { value: 'liked', label: '收藏的歌单' }
-]
-const tabs = [
+const DESKTOP_TABS = [
   { value: 'playlist', label: '歌单' },
   { value: 'album', label: '专辑' },
   { value: 'artist', label: '艺人' },
   { value: 'history', label: '听歌记录' }
 ] as const
-
-function CollectionCards({
-  items,
-  busy,
-  onOpen,
-  onPlay
-}: {
-  items: MusicCollection[]
-  busy: boolean
-  onOpen: (item: MusicCollection) => void
-  onPlay: (item: MusicCollection) => void
-}) {
-  return (
-    <div className={items[0]?.kind === 'artist' ? 'library-cover-grid' : 'discover-playlist-grid'}>
-      {items.map((item) =>
-        item.kind === 'album' ? (
-          <AlbumCard
-            key={`${item.kind}:${item.id}`}
-            item={item}
-            busy={busy}
-            onOpen={onOpen}
-            onPlay={onPlay}
-          />
-        ) : item.kind === 'artist' ? (
-          <ArtistCard
-            key={`${item.kind}:${item.id}`}
-            name={item.name}
-            cover={item.cover}
-            meta={item.subtitle}
-            onOpen={() => onOpen(item)}
-          />
-        ) : (
-          <PlaylistCard
-            key={`${item.kind}:${item.id}`}
-            item={item}
-            busy={busy}
-            onOpen={onOpen}
-            onPlay={onPlay}
-          />
-        )
-      )}
-    </div>
-  )
-}
 
 export default function MusicLibrary({
   onError,
@@ -146,328 +53,58 @@ export default function MusicLibrary({
   onNotice: (message: string) => void
   readOnly?: boolean
 }) {
+  const lib = useMusicLibraryController({
+    onError,
+    onNotice,
+    readOnly,
+    diagnosticTag: 'app/src/features/library/music-library/music-library.tsx'
+  })
   const {
     profile,
-    loading: accountLoading,
-    error: accountError,
-    reloadLikes,
-    confirmLikedTracks
-  } = useAccount()
-  const account = profile?.reference
-  const { revision: collectionRevision } = useCollectionActions()
-  const aggregate = useAggregateLibrary()
-  const replacement = useAggregateReplacement()
-  const { page, navigate } = useMusicNavigation()
-  const player = usePlayer('index', 'queue')
-  const currentKey = player.index !== null ? player.queue[player.index]?.key : undefined
-  const [summaryState, setSummary] = useState<LibrarySummary | undefined>(() =>
-    profile ? peekMusicLibrary(profile.userId, profile.reference?.source) : undefined
-  )
-  const summary =
-    summaryState?.profile.userId === profile?.userId &&
-    summaryState?.profile.reference?.source === profile?.reference?.source
-      ? summaryState
-      : undefined
-  const summaryRef = useRef(summary)
-  const summaryVersion = useRef(0)
-  useEffect(() => {
-    summaryRef.current = summary
-  }, [summary])
-  const [summaryBusy, setSummaryBusy] = useState(false)
-  const [summaryError, setSummaryError] = useState<string>()
-  const [tab, setTab] = useState<LibraryTab>('playlist')
-  const [filter, setFilter] = useState<PlaylistFilter>('all')
-  const [week, setWeek] = useState(true)
-  const collection = page.collection
-  const [playing, setPlaying] = useState(false)
-  const playRequest = useRef(0)
-  const [refresh, setRefresh] = useState(0)
-  const showingDetail = page.view === 'collection' && !!collection
-
-  useEffect(() => {
-    let disposed = false
-    setSummaryError(undefined)
-    setSummaryBusy(false)
-    if (!account || !isTauri()) {
-      setSummary(undefined)
-      return
-    }
-    if (showingDetail) return
-    const cached = peekMusicLibrary(account.id, account.source)
-    const current = cached ?? (summary?.profile.userId === account.id ? summary : undefined)
-    setSummary(current)
-    setSummaryBusy(!current)
-    const version = summaryVersion.current
-    void getMusicLibrary(account.id)
-      .then((value) => {
-        if (!disposed && version === summaryVersion.current)
-          setSummary((previous) => ({
-            ...value,
-            likedTracks: reconcileTracks(previous?.likedTracks ?? [], value.likedTracks)
-          }))
-      })
-      .catch((cause) => {
-        reportCaughtError('app/src/features/library/music-library/music-library.tsx', cause)
-
-        if (!disposed) setSummaryError(errorText(cause))
-      })
-      .finally(() => {
-        if (!disposed) setSummaryBusy(false)
-      })
-    return () => {
-      disposed = true
-    }
-  }, [account, refresh, collectionRevision, showingDetail])
-
-  const listLoader = useCallback(
-    async (offset: number) => {
-      if (tab === 'history') {
-        const value = await getLibraryHistory(week, offset)
-        return { items: value.tracks, more: value.more }
-      }
-      const value = await getLibraryCollections(tab, offset, filter, account?.id)
-      return { items: value.items, more: value.more }
-    },
-    [account, tab, filter, week, refresh, showingDetail, collectionRevision]
-  )
-  const list = usePagedList<Track | MusicCollection>(
-    listLoader,
-    tab === 'history' ? 100 : 30,
-    !!profile && isTauri() && !showingDetail,
-    { cacheKey: presentationKey('library', account, tab, filter, week) }
-  )
-  const preview =
-    profile &&
-    tab === 'playlist' &&
-    filter === 'all' &&
-    !list.items.length &&
-    (list.busy || list.error)
-      ? peekLibraryCollections(profile.userId, profile.reference?.source)
-      : undefined
-  const collections = {
-    items: mergeLibraryPlaylists(
-      (preview?.items ?? list.items) as MusicCollection[],
-      tab === 'playlist' && filter !== 'liked' ? aggregate.playlists.map(aggregateCollection) : [],
-      replacement
-    ),
-    more: list.more
-  }
-  const history = { tracks: list.items as Track[], more: list.more }
-  const listBusy = list.busy
-  const hasProfile = !!profile
-  useEffect(() => {
-    if (showingDetail || tab !== 'playlist' || !list.settled) return
-    reportCollectionView({
-      source: account?.source,
-      profile: hasProfile,
-      accountLoading,
-      filter,
-      sourceItems: list.items.length,
-      displayedItems: collections.items.length,
-      more: list.more,
-      busy: listBusy,
-      error: !!list.error
-    })
-  }, [
-    account?.source,
-    accountLoading,
-    collections.items.length,
-    filter,
-    hasProfile,
-    list.error,
-    list.items.length,
-    list.more,
-    list.settled,
-    listBusy,
-    showingDetail,
-    tab
-  ])
-  const detailLoader = useCallback(
-    async (offset: number) => {
-      const value = await getLibraryTracks(collection!, offset, account!.id)
-      return { items: value.tracks, more: value.more, metadata: value }
-    },
-    [collection, account, showingDetail]
-  )
-  const detailList = usePagedList<Track, CollectionTracks>(
-    detailLoader,
-    100,
-    !!collection && !!profile && showingDetail && isTauri(),
-    {
-      cacheKey: presentationKey('library-detail', account, collection?.reference ?? collection),
-      refreshKey: `${refresh}:${collectionRevision}`,
-      reconcile: reconcileTracks
-    }
-  )
-  useEffect(() => {
-    if (!account) return
-    return subscribeFavoriteChanges((change) => {
-      if (change.source !== account.source) return
-      summaryVersion.current++
-      const previous = summaryRef.current
-      if (!previous || previous.profile.reference.source !== account.source) {
-        setRefresh((value) => value + 1)
-        return
-      }
-      const next = applyFavoriteToSummary(previous, change)
-      if (next !== previous) {
-        summaryRef.current = next
-        setSummary(next)
-      }
-      const likedPlaylist = previous.likedPlaylist?.reference
-      const current = collection?.reference
-      if (
-        !showingDetail ||
-        !current ||
-        !likedPlaylist ||
-        current.source !== likedPlaylist.source ||
-        current.kind !== likedPlaylist.kind ||
-        current.id !== likedPlaylist.id
-      )
-        return
-      detailList.update((value) => {
-        const present = value.items.some((track) => isFavoriteTrack(track, change.track))
-        if (change.liked === present) return {}
-        const total = value.metadata?.total
-        return {
-          items: change.liked
-            ? value.items
-            : value.items.filter((track) => !isFavoriteTrack(track, change.track)),
-          metadata:
-            value.metadata && typeof total === 'number'
-              ? { ...value.metadata, total: Math.max(0, total + (change.liked ? 1 : -1)) }
-              : value.metadata
-        }
-      })
-    })
-  }, [account, collection, detailList.update, showingDetail])
-  const detail = {
-    ...detailList.metadata,
-    tracks: detailList.items,
-    total: detailList.metadata?.total ?? 0,
-    more: detailList.more
-  }
-  const selection = useTrackBatch(detail.tracks)
-  useEffect(() => {
-    selection.exit()
-  }, [collection?.id, showingDetail])
-  const detailBusy = detailList.busy
-  const detailId = collection?.id
-  const detailKind = collection?.kind ?? 'playlist'
-  const detailLiked = !!collection?.liked
-  useEffect(() => {
-    if (!showingDetail || detailId === undefined) return
-    reportCollectionDetailView({
-      source: account?.source,
-      profile: hasProfile,
-      kind: detailKind,
-      liked: detailLiked,
-      loadedItems: detailList.items.length,
-      total: detail.total,
-      more: detailList.more,
-      busy: detailBusy,
-      error: !!detailList.error
-    })
-  }, [
-    account?.source,
-    detailBusy,
-    detailId,
-    detailKind,
-    detailLiked,
-    detail.total,
-    detailList.error,
-    detailList.items.length,
-    detailList.more,
-    hasProfile,
-    showingDetail
-  ])
-  useEffect(() => {
-    if (!summary || summary.likedError || !account) return
-    confirmLikedTracks(summary.likedTracks)
-    const expected = summary.likedPlaylist?.reference
-    const actual = collection?.reference
-    if (
-      showingDetail &&
-      !detailBusy &&
-      !detailList.error &&
-      expected &&
-      actual &&
-      expected.source === account.source &&
-      expected.source === actual.source &&
-      expected.kind === actual.kind &&
-      expected.id === actual.id
-    )
-      confirmLikedTracks(detailList.items)
-  }, [
-    summary,
     account,
+    accountLoading,
+    accountError,
+    aggregate,
+    navigate,
+    currentKey,
+    summary,
+    summaryBusy,
+    summaryError,
+    tab,
+    setTab,
+    filter,
+    setFilter,
+    week,
+    setWeek,
     collection,
     showingDetail,
+    playing,
+    removing,
+    list,
+    listBusy,
+    collections,
+    history,
+    detailList,
+    detail,
     detailBusy,
-    detailList.error,
-    detailList.items,
-    confirmLikedTracks
-  ])
-
-  function openCollection(item: MusicCollection) {
-    navigate('collection', '', item)
-  }
-  async function playCollection(item: MusicCollection, key?: string) {
-    if (playing && !key) return
-    const request = ++playRequest.current
-    setPlaying(true)
-    try {
-      const truncated = await playLibraryCollection(item, key)
-      if (request === playRequest.current && truncated)
-        onNotice('已将前 1000 首歌曲加入播放队列。其余歌曲可在收藏详情中继续浏览并播放。')
-    } catch (cause) {
-      reportCaughtError('app/src/features/library/music-library/music-library.tsx', cause)
-
-      if (request === playRequest.current) onError(cause)
-    } finally {
-      if (request === playRequest.current) setPlaying(false)
-    }
-  }
-  function playPage(tracks: Track[], index: number) {
-    void nativeCall('play_queue', { keys: tracks.map((track) => track.key), index }).catch(onError)
-  }
-  function append(track: Track) {
-    void nativeCall('append_queue', { keys: [track.key] })
-      .then(() => onNotice(`已将「${track.title}」设为下一首播放。`))
-      .catch(onError)
-  }
-  async function removeFromPlaylist(item: MusicCollection, track: Track) {
-    const reference = onlineReference(track),
-      playlist = collectionReference(item)
-    if (!reference || reference.source !== playlist.source) return
-    await musicClient.write(playlist.source, {
-      operation: 'playlistTrack',
-      playlist,
-      track: reference,
-      add: false
-    })
-    reloadLikes()
-    setRefresh((value) => value + 1)
-  }
-  const liked = summary?.likedPlaylist
-  const featuredTracks = summary?.likedTracks.slice(0, 12) ?? []
-  const retry = (
-    <ActionButton
-      size="sm"
-      variant="ghost"
-      onClick={() => {
-        invalidateMusicLibrary()
-        setRefresh((value) => value + 1)
-      }}
-    >
-      <RefreshCw aria-hidden="true" />
-      重试
-    </ActionButton>
-  )
+    selection,
+    liked,
+    featuredTracks,
+    canEditCollection,
+    canEditLiked,
+    openCollection,
+    playCollection,
+    playPage,
+    append,
+    removeFromPlaylist,
+    removeSelected,
+    triggerRefresh,
+    retrySummary
+  } = lib
 
   return (
     <MusicPage aria-label="音乐库">
-      {showingDetail ? (
+      {showingDetail && collection ? (
         <CollectionContent
           key={`${collection.kind}:${collection.id}`}
           hasMore={detail.more}
@@ -511,9 +148,14 @@ export default function MusicLibrary({
               {selection.active && (
                 <BatchToolbar
                   tracks={selection.selectedTracks}
-                  busy={playing}
+                  busy={playing || removing}
                   onInvert={selection.invert}
                   onDone={selection.exit}
+                  onError={onError}
+                  onNotice={onNotice}
+                  onRemove={canEditCollection ? removeSelected : undefined}
+                  removeLabel={collection.kind === 'playlist' ? '从歌单删除' : '从列表删除'}
+                  removeDisabled={removing || !selection.selectedCount}
                 >
                   <BatchDownloadButton
                     tracks={selection.selectedTracks}
@@ -538,11 +180,7 @@ export default function MusicLibrary({
                 onAppend={append}
                 removeLabel={collection.kind === 'playlist' ? '从歌单删除' : '从列表删除'}
                 onRemove={
-                  !readOnly &&
-                  collection.kind === 'playlist' &&
-                  collection.creatorId === profile.userId
-                    ? (track) => removeFromPlaylist(collection, track)
-                    : undefined
+                  canEditCollection ? (track) => removeFromPlaylist(collection, track) : undefined
                 }
               />
             </>
@@ -600,94 +238,22 @@ export default function MusicLibrary({
               onError={onError}
             />
             <div className="library-featured-songs">
-              {!profile && !accountLoading ? (
-                <div className="library-empty">
-                  <p>登录音乐账号，找回你喜欢的旋律。</p>
-                  <ActionButton variant="secondary" onClick={() => navigate('accounts')}>
-                    登录账号
-                  </ActionButton>
-                </div>
-              ) : summaryError || summary?.likedError ? (
-                <div className="library-empty text-destructive">
-                  <ErrorNotice error={summaryError ?? summary?.likedError} />
-                  {retry}
-                </div>
-              ) : summaryBusy || accountLoading ? (
-                <SongGridSkeleton />
-              ) : featuredTracks.length ? (
-                <FindSongGrid
-                  tracks={featuredTracks}
-                  busy={playing}
-                  onPlay={(track) => {
-                    if (liked) void playCollection(liked, track.key)
-                  }}
-                >
-                  {featuredTracks.map((track) => (
-                    <SongContextMenu
-                      key={track.key}
-                      track={track}
-                      onPlay={() => {
-                        if (liked) void playCollection(liked, track.key)
-                      }}
-                      removeLabel="从歌单删除"
-                      onRemove={
-                        !readOnly && liked && liked.creatorId === profile?.userId
-                          ? () => removeFromPlaylist(liked, track)
-                          : undefined
-                      }
-                      render={
-                        <div
-                          role="group"
-                          onClick={(event) => {
-                            if (liked && !(event.target as HTMLElement).closest('button'))
-                              void playCollection(liked, track.key)
-                          }}
-                          onKeyDown={(event) => {
-                            if (
-                              liked &&
-                              event.target === event.currentTarget &&
-                              ['Enter', ' '].includes(event.key)
-                            ) {
-                              event.preventDefault()
-                              void playCollection(liked, track.key)
-                            }
-                          }}
-                          className="library-song"
-                          data-current={track.key === currentKey}
-                          title={`${track.title} · ${track.artist}`}
-                        />
-                      }
-                    >
-                      <button
-                        type="button"
-                        aria-label={`播放 ${track.title}`}
-                        onClick={() => {
-                          if (liked) void playCollection(liked, track.key)
-                        }}
-                      >
-                        <Cover size="small" cover={track.cover} className="size-10" />
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <button
-                          type="button"
-                          className="block max-w-full truncate text-left font-semibold"
-                          onClick={() => {
-                            if (liked) void playCollection(liked, track.key)
-                          }}
-                        >
-                          <TrackTitle track={track} />
-                        </button>
-                        <p className="truncate text-xs opacity-75">
-                          <TrackArtists track={track} />
-                        </p>
-                      </div>
-                      {track.key === currentKey && <PlayingIndicator />}
-                    </SongContextMenu>
-                  ))}
-                </FindSongGrid>
-              ) : (
-                <p className="library-empty text-muted-foreground">喜欢的歌曲会出现在这里。</p>
-              )}
+              <LibraryFeaturedSongs
+                signedIn={!!profile}
+                accountLoading={accountLoading}
+                summary={summary}
+                summaryBusy={summaryBusy}
+                summaryError={summaryError}
+                liked={liked}
+                featuredTracks={featuredTracks}
+                playing={playing}
+                currentKey={currentKey}
+                canEditLiked={canEditLiked}
+                onLogin={() => navigate('accounts')}
+                onRetry={retrySummary}
+                onPlay={(item, key) => void playCollection(item, key)}
+                onRemove={removeFromPlaylist}
+              />
             </div>
           </div>
           <div className="library-tabs-row">
@@ -697,14 +263,12 @@ export default function MusicLibrary({
                   variant="ghost"
                   className="library-tab"
                   aria-pressed={tab === 'playlist'}
-                  onClick={() => {
-                    setTab('playlist')
-                  }}
+                  onClick={() => setTab('playlist')}
                 >
-                  {filters.find((item) => item.value === filter)?.label}
+                  {PLAYLIST_FILTERS.find((item) => item.value === filter)?.label}
                 </ActionButton>
                 <Select
-                  items={filters}
+                  items={PLAYLIST_FILTERS}
                   value={filter}
                   onValueChange={(value) => {
                     if (value) {
@@ -720,7 +284,7 @@ export default function MusicLibrary({
                   </SelectTrigger>
                   <SelectContent alignItemWithTrigger={false}>
                     <SelectGroup>
-                      {filters.map((item) => (
+                      {PLAYLIST_FILTERS.map((item) => (
                         <SelectItem key={item.value} value={item.value}>
                           {item.label}
                         </SelectItem>
@@ -729,8 +293,7 @@ export default function MusicLibrary({
                   </SelectContent>
                 </Select>
               </div>
-              {tabs
-                .slice(1)
+              {DESKTOP_TABS.slice(1)
                 .filter((item) => !readOnly || item.value !== 'history')
                 .map((item) => (
                   <ActionButton
@@ -739,9 +302,7 @@ export default function MusicLibrary({
                     className="library-tab"
                     data-active={tab === item.value}
                     aria-pressed={tab === item.value}
-                    onClick={() => {
-                      setTab(item.value)
-                    }}
+                    onClick={() => setTab(item.value)}
                   >
                     {item.label}
                   </ActionButton>
@@ -750,11 +311,7 @@ export default function MusicLibrary({
             <div className="flex items-center gap-2">
               {tab === 'playlist' && <CreateAggregatePlaylist onError={onError} />}
               {tab === 'playlist' && profile && !readOnly && (
-                <CreatePlaylist
-                  onCreated={() => {
-                    setRefresh((value) => value + 1)
-                  }}
-                />
+                <CreatePlaylist onCreated={triggerRefresh} />
               )}
             </div>
           </div>
@@ -765,9 +322,7 @@ export default function MusicLibrary({
                 variant={week ? 'secondary' : 'ghost'}
                 size="sm"
                 aria-pressed={week}
-                onClick={() => {
-                  setWeek(true)
-                }}
+                onClick={() => setWeek(true)}
               >
                 最近一周
               </ActionButton>
@@ -775,9 +330,7 @@ export default function MusicLibrary({
                 variant={!week ? 'secondary' : 'ghost'}
                 size="sm"
                 aria-pressed={!week}
-                onClick={() => {
-                  setWeek(false)
-                }}
+                onClick={() => setWeek(false)}
               >
                 所有时间
               </ActionButton>
@@ -808,9 +361,10 @@ export default function MusicLibrary({
               <p className="library-empty text-muted-foreground">这段时间还没有听歌记录。</p>
             )
           ) : collections.items.length ? (
-            <CollectionCards
+            <LibraryCollectionCards
               items={collections.items}
               busy={playing}
+              includeArtists
               onOpen={openCollection}
               onPlay={(item) => void playCollection(item)}
             />
