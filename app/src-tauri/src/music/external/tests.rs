@@ -350,3 +350,103 @@ async fn external_descriptor_version_and_identity_are_verified_before_registrati
         ErrorCode::Unsupported
     );
 }
+
+#[tokio::test]
+async fn external_form_connection_survives_past_tick_interval_without_runtime_event() {
+    use crate::music::accounts::{AccountManager, CredentialStore};
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct MemorySecrets(std::sync::Mutex<BTreeMap<String, Vec<u8>>>);
+    impl CredentialStore for MemorySecrets {
+        fn read(&self, key: &str) -> MusicResult<Option<Vec<u8>>> {
+            Ok(self.0.lock().unwrap().get(key).cloned())
+        }
+        fn write(&self, key: &str, data: &[u8]) -> MusicResult<()> {
+            self.0.lock().unwrap().insert(key.into(), data.into());
+            Ok(())
+        }
+        fn delete(&self, key: &str) -> MusicResult<()> {
+            self.0.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+
+    let _guard = LOADS.lock().await;
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(
+        crate::storage::Store::open(&directory.path().join("connection.sqlite3")).unwrap(),
+    );
+    let accounts =
+        Arc::new(AccountManager::new(store.clone(), Arc::new(MemorySecrets::default())).unwrap());
+    let manager = Arc::new(AdapterManager::default());
+    accounts.bind(&manager);
+    let services = Arc::new(
+        host::Services::new(
+            accounts.clone(),
+            Arc::downgrade(&manager),
+            store,
+            Arc::new(crate::infrastructure::http::Http::new().unwrap()),
+            host::Permissions {
+                system: false,
+                state: false,
+                credentials: true,
+            },
+            descriptor(),
+        )
+        .unwrap(),
+    );
+    let adapter = Arc::new(
+        ExternalAdapter::load_with_host(&path(), services)
+            .await
+            .expect("Build music fixture before running tests"),
+    );
+    let current = accounts.clone();
+    let current_source = source();
+    manager
+        .register(
+            adapter.clone(),
+            Arc::new(move || current.session(&current_source)),
+        )
+        .unwrap();
+
+    let (session, adapter_generation) = manager.stamp(&source()).unwrap();
+    let context = RequestContext {
+        session,
+        adapter_generation,
+        deadline: None,
+        cancellation: Cancellation::default(),
+    };
+    let outcome = adapter
+        .connection(
+            &ConnectionRequest::Begin {
+                method: Some("password".into()),
+            },
+            &context,
+        )
+        .await
+        .unwrap();
+    let ConnectionPresentation::Form { key, .. } = outcome.presentation else {
+        panic!("expected form presentation");
+    };
+
+    tokio::time::sleep(Duration::from_millis(1250)).await;
+
+    let reply = adapter
+        .connection(
+            &ConnectionRequest::Submit {
+                key: key.clone(),
+                values: BTreeMap::from([("url".into(), "http://emby.local:8096".into())]),
+            },
+            &context,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        reply.presentation,
+        ConnectionPresentation::Progress { code: 801, .. }
+    ));
+
+    adapter.cancel_login(&key);
+    assert!(adapter.sessions.is_empty());
+}

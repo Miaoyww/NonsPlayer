@@ -28,6 +28,9 @@ impl Guest for Fixture {
             );
         }
         let args: Value = serde_json::from_str(&args).map_err(|_| "bad args")?;
+        if args["session"]["source"] != "fixture-radio" {
+            return error("permissionDenied");
+        }
         let request = &args["request"];
         match method.as_str() {
             "music.read-track" => {
@@ -82,6 +85,35 @@ impl Guest for Fixture {
                     json!({"metadata":{"actualQuality":"fixture-cross","extent":{"kind":"full"},"expiresAtMs":null},"url":"https://example.com/alternate.wav","headers":[]}),
                 )
             }
+            "music.connection" => match request["operation"].as_str() {
+                Some("begin") => ok(json!({
+                    "type": "form",
+                    "data": {
+                        "key": "server",
+                        "title": "连接测试服务器",
+                        "description": "",
+                        "submitLabel": "连接",
+                        "fields": [{
+                            "id": "url",
+                            "label": "服务器地址",
+                            "kind": "url",
+                            "required": true,
+                            "placeholder": "",
+                            "options": []
+                        }]
+                    }
+                })),
+                Some("submit") => {
+                    if request["key"].as_str() != Some("server") {
+                        return error("staleContext");
+                    }
+                    ok(json!({
+                        "type": "progress",
+                        "data": { "code": 801, "message": "已收到连接提交" }
+                    }))
+                }
+                _ => error("unsupported"),
+            },
             _ => error("unsupported"),
         }
     }

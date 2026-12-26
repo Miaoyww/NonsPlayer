@@ -113,6 +113,9 @@ impl Context {
         *current = next;
         Ok(())
     }
+    pub async fn has_open_sockets(&self) -> bool {
+        self.sockets.has_connections().await
+    }
     pub async fn release(&self) {
         self.active.store(false, Ordering::Release);
         self.sockets.clear().await;

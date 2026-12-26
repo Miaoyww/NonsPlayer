@@ -371,6 +371,9 @@ impl Sockets {
             _ = wait_inactive(&self.active) => Err("WebSocket 上下文已失效".into()),
         }
     }
+    pub async fn has_connections(&self) -> bool {
+        !self.connections.lock().await.is_empty()
+    }
     pub async fn clear(&self) {
         let mut connections = self.connections.lock().await;
         for (_, connection) in connections.drain() {

@@ -154,22 +154,23 @@ URL 与请求头只供受控后端消费，不可序列化；`HttpAccess` 的 De
 
 外部 Component 复用 `plugins/wit/plugin.wit` 的 `nons:plugin@1.0.0` transport：initialize、call、shutdown 的签名不变。适配器描述符使用当前契约版本 3，宿主仍可加载版本 2 适配器；功能插件版本协商与其分开。当前外部方法：
 
-| method                                                       | args                                       | 成功 data                                   |
-| ------------------------------------------------------------ | ------------------------------------------ | ------------------------------------------- |
-| `music.descriptor`                                           | null                                       | `SourceDescriptor`，必须与宿主预期完全相同  |
-| `music.resource-descriptor`                                  | null                                       | `ResourceProviderDescriptor`                |
-| `music.read-track`                                           | 请求封套，request 为 EntityRef             | `MusicTrack`                                |
-| `music.business`                                             | 请求封套，request 为 BusinessRequest       | `BusinessResponse`，继续使用 type/data      |
-| `music.resolve-playback`                                     | 请求封套，request 为 ResolveRequest        | 后端 `WireResource`：metadata、url、headers |
-| `music.resolve-resource`                                     | 请求封套，request 为 ResourceRequest       | 后端 `WireResource`                         |
-| `music.search-resources`                                     | 请求封套，request 为 ResourceSearchRequest | 资源音源分页结果                            |
-| `music.resolve-cover`                                        | 请求封套，request 为 CoverRequest          | 后端 `CoverResource`：url、headers          |
-| `music.search-mvs`                                           | 请求封套                                   | MV 候选列表                                 |
-| `music.resolve-mv`                                           | 请求封套                                   | MV 资源                                     |
-| `music.lyric-match`                                          | 请求封套，request 为 MusicTrack            | `LyricMatchSubject`                         |
-| `music.prepare-login` / `music.account` / `music.connection` | 请求封套                                   | 登录、账号或连接展示与结果                  |
+| method                                                       | args                                                          | 成功 data                                   |
+| ------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------- |
+| `music.descriptor`                                           | null                                                          | `SourceDescriptor`，必须与宿主预期完全相同  |
+| `music.resource-descriptor`                                  | null                                                          | `ResourceProviderDescriptor`                |
+| `music.read-track`                                           | 请求封套，request 为 EntityRef                                | `MusicTrack`                                |
+| `music.business`                                             | 请求封套，request 为 BusinessRequest                          | `BusinessResponse`，继续使用 type/data      |
+| `music.resolve-playback`                                     | 请求封套，request 为 ResolveRequest                           | 后端 `WireResource`：metadata、url、headers |
+| `music.resolve-resource`                                     | 请求封套，request 为 ResourceRequest                          | 后端 `WireResource`                         |
+| `music.search-resources`                                     | 请求封套，request 为 ResourceSearchRequest                    | 资源音源分页结果                            |
+| `music.resolve-cover`                                        | 请求封套，request 为 CoverRequest                             | 后端 `CoverResource`：url、headers          |
+| `music.search-mvs`                                           | 请求封套                                                      | MV 候选列表                                 |
+| `music.resolve-mv`                                           | 请求封套                                                      | MV 资源                                     |
+| `music.lyric-match`                                          | 请求封套，request 为 MusicTrack                               | `LyricMatchSubject`                         |
+| `music.prepare-login` / `music.account` / `music.connection` | 请求封套                                                      | 登录、账号或连接展示与结果                  |
+| `runtime:event`（可选，仅会话使用 WebSocket 时触发）         | 裸事件对象（无 `session` 封套）：`binary` / `closed` / `tick` | `null`                                      |
 
-请求封套为 `{ request, session: { source, account, generation }, adapterGeneration }`，不包含凭据、文件路径或宿主 deadline。会话不是 guest 可自行选择的权限；管理器构造并在执行期间及发布时核对它。成功封套为 `{ "status": "ok", "data": ... }`，业务失败为 `{ "status": "error", "data": { "code": "notFound", "retryAfterMs": null } }`。transport 字符串错误或 trap 转为稳定 `internal`，不交付 guest 原始错误文本；无效 JSON、无效封套或 DTO 错误返回 `invalidData`。响应 JSON 不设固定字节上限。
+请求封套为 `{ request, session: { source, account, generation }, adapterGeneration }`，不包含凭据、文件路径或宿主 deadline。会话不是 guest 可自行选择的权限；管理器构造并在执行期间及发布时核对它。成功封套为 `{ "status": "ok", "data": ... }`，业务失败为 `{ "status": "error", "data": { "code": "notFound", "retryAfterMs": null } }`。不使用 WebSocket 的登录与连接表单会话不会收到 `runtime:event`，适配器无需实现该回调；若在打开 WebSocket 后返回 `unsupported`，宿主停止后续事件派发而不销毁会话。transport 字符串错误或 trap 转为稳定 `internal`，不交付 guest 原始错误文本；无效 JSON、无效封套或 DTO 错误返回 `invalidData`。响应 JSON 不设固定字节上限。
 
 执行器不设资源配额，详细规则见 [WASM 适配器执行与组合模块](wasm-adapter-runtime.md)。每次调用新建 Store 并共享已编译 Component；取消、停用或账号／实例变化会丢弃整个执行 future 及其 Store。guest trap 等只影响该请求的 Store，后续请求从干净实例恢复。外部桥不保存 guest 状态，initialize 每次调用执行；新增 Host Capability 必须绑定宿主 `RequestContext`，不能相信 guest 自报来源或账号。资源 URL 仍由既有宿主音频管线读取，后端执行不进入 streaming thread。
 

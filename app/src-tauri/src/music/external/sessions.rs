@@ -83,6 +83,7 @@ impl Sessions {
         let registry = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut tick = Instant::now();
+            let mut events_supported = true;
             loop {
                 let Some(slot) = weak.upgrade() else {
                     break;
@@ -95,6 +96,10 @@ impl Sessions {
                     log::info!(target: "nons::adapter", "operation=login.renew reason={error}");
                     break;
                 }
+                if !events_supported {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
                 let event = match slot.host.next_event(100).await {
                     Ok(event) => event,
                     Err(error) => {
@@ -102,7 +107,9 @@ impl Sessions {
                         break;
                     }
                 };
-                if event.is_some() || tick.elapsed() >= Duration::from_secs(1) {
+                let should_tick =
+                    tick.elapsed() >= Duration::from_secs(1) && slot.host.has_open_sockets().await;
+                if event.is_some() || should_tick {
                     use base64::Engine as _;
                     let value = match event {
                         Some(runtime::host_io::Event::Binary(message)) => {
@@ -120,6 +127,10 @@ impl Sessions {
                         result = runtime.call("runtime:event", &arguments) => {
                             match result.inspect_err(|error| { crate::infrastructure::diagnostics::warn("adapter.login_event_call", error); }).ok().and_then(|reply| serde_json::from_str::<Reply<serde_json::Value>>(&reply).inspect_err(|error| { crate::infrastructure::diagnostics::warn("adapter.login_event_reply_decode", error); }).ok()) {
                                 Some(Reply::Ok(_)) => {},
+                                Some(Reply::Error(error)) if error.code == ErrorCode::Unsupported => {
+                                    crate::infrastructure::diagnostics::warn("login.runtime_event", error);
+                                    events_supported = false;
+                                },
                                 Some(Reply::Error(error)) => {
                                     crate::infrastructure::diagnostics::warn("login.runtime_event", error);
                                     break;
