@@ -120,6 +120,25 @@ fn refresh_bundled(root: &Path, source: &Path, id: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// 随包插件只包含目录；`.gitkeep` 等占位文件直接忽略。
+fn bundled_plugin_directories(bundled: &Path) -> AppResult<Vec<PathBuf>> {
+    let mut directories = Vec::new();
+    for entry in std::fs::read_dir(bundled).map_err(|e| e.to_string())? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("plugins.bundled_entry", error);
+                continue;
+            }
+        };
+        let path = entry.path();
+        if path.is_dir() {
+            directories.push(path);
+        }
+    }
+    Ok(directories)
+}
+
 impl PluginManager {
     pub(crate) fn shared_http(&self) -> Arc<crate::infrastructure::http::Http> {
         self.http.clone()
@@ -164,18 +183,8 @@ impl PluginManager {
         // Bundled fixtures are available only to debug builds.
         if let Some(bundled) = bundled_directory {
             if bundled.is_dir() {
-                for entry in std::fs::read_dir(&bundled).map_err(|e| e.to_string())? {
-                    let entry = match entry {
-                        Ok(entry) => entry,
-                        Err(error) => {
-                            crate::infrastructure::diagnostics::warn(
-                                "plugins.bundled_entry",
-                                error,
-                            );
-                            continue;
-                        }
-                    };
-                    let manifest = match Manifest::read(&entry.path()) {
+                for path in bundled_plugin_directories(&bundled)? {
+                    let manifest = match Manifest::read(&path) {
                         Ok(manifest) => manifest,
                         Err(error) => {
                             crate::infrastructure::diagnostics::warn(
@@ -185,8 +194,7 @@ impl PluginManager {
                             continue;
                         }
                     };
-                    if let Err(error) = refresh_bundled(&manager.root, &entry.path(), &manifest.id)
-                    {
+                    if let Err(error) = refresh_bundled(&manager.root, &path, &manifest.id) {
                         crate::infrastructure::diagnostics::warn("plugins.bundled_refresh", error);
                     }
                 }
@@ -1067,5 +1075,21 @@ pub fn protocol(
                 .body(Vec::new())
                 .expect("valid response")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_plugin_scan_ignores_placeholder_files() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join(".gitkeep"), b"").unwrap();
+        std::fs::create_dir(temp.path().join("sample")).unwrap();
+        assert_eq!(
+            bundled_plugin_directories(temp.path()).unwrap(),
+            vec![temp.path().join("sample")]
+        );
     }
 }
