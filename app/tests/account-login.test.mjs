@@ -555,7 +555,8 @@ test('expired account opens the re-login flow and labels the source', async () =
     const { AdapterLoginCard } = load('../src/features/account/account-login-page.tsx', {
       ...base,
       '@/components/ui/input': {
-        Input: (props) => React.createElement('input', props)
+        Input: ({ onChange, ...props }) =>
+          React.createElement('input', { ...props, onInput: onChange })
       },
       '@/components/ui/select': {
         Select: wrapper,
@@ -615,5 +616,99 @@ test('expired account opens the re-login flow and labels the source', async () =
     assert.match(document.body.textContent, /登录已失效，请重新登录/)
     assert.match(document.body.textContent, /连接服务器/)
     assert.doesNotMatch(document.body.textContent, /当前平台已登录/)
+  })
+})
+
+test('stale form submit restarts the connection session while preserving typed fields', async () => {
+  await withDom(async (root, dom) => {
+    const requests = []
+    let beginCount = 0
+    let submitCount = 0
+    let changed = 0
+    const { AdapterLoginCard } = load('../src/features/account/account-login-page.tsx', {
+      ...base,
+      '@/components/ui/input': {
+        Input: ({ onChange, ...props }) =>
+          React.createElement('input', { ...props, onInput: onChange })
+      },
+      '@/components/ui/select': {
+        Select: wrapper,
+        SelectContent: wrapper,
+        SelectItem: wrapper,
+        SelectTrigger: wrapper,
+        SelectValue: wrapper
+      },
+      '@/features/music/client': {
+        musicClient: {
+          connection: async (source, request) => {
+            requests.push({ source, request })
+            if (request.operation === 'begin') {
+              beginCount++
+              return {
+                type: 'form',
+                data: {
+                  key: `server-${beginCount}`,
+                  title: '连接服务器',
+                  description: '',
+                  submitLabel: '连接',
+                  fields: [
+                    {
+                      id: 'serverUrl',
+                      label: '服务器地址',
+                      kind: 'url',
+                      required: true,
+                      placeholder: '',
+                      options: []
+                    }
+                  ]
+                }
+              }
+            }
+            submitCount++
+            if (submitCount === 1) throw { code: 'staleContext', message: 'staleContext' }
+            return { type: 'progress', data: { code: 803, message: '连接成功' } }
+          },
+          cancelLogin: async () => {}
+        }
+      }
+    })
+    const adapter = {
+      descriptor: {
+        source: 'jellyfin-emby',
+        displayName: 'Jellyfin / Emby',
+        capabilities: ['account', 'mediaLibrary'],
+        loginMethods: []
+      },
+      connectionMethods: [{ id: 'password', label: '账号密码' }],
+      enabled: true,
+      current: null
+    }
+    await act(async () =>
+      root.render(React.createElement(AdapterLoginCard, { adapter, onChanged: () => changed++ }))
+    )
+    const input = document.querySelector('input')
+    const setValue = Object.getOwnPropertyDescriptor(
+      dom.window.HTMLInputElement.prototype,
+      'value'
+    ).set
+    await act(async () => {
+      setValue.call(input, 'http://emby.local:8096')
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+    const formElement = document.querySelector('form')
+    await act(async () => {
+      formElement.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }))
+    })
+    assert.equal(beginCount, 2)
+    assert.equal(document.querySelector('input').value, 'http://emby.local:8096')
+    assert.match(document.body.textContent, /连接会话已过期，已重新准备连接/)
+    await act(async () => {
+      document
+        .querySelector('form')
+        .dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }))
+    })
+    assert.equal(requests.at(-1).request.key, 'server-2')
+    assert.equal(requests.at(-1).request.values.serverUrl, 'http://emby.local:8096')
+    assert.equal(changed, 1)
   })
 })

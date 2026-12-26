@@ -25,6 +25,13 @@ import { AccountAvatar } from './account-avatar'
 import { useAccountAdapters, type AccountAdapter } from './use-account-adapters'
 const noLoginMethods: { id: string; label: string }[] = []
 type LoginForm = Extract<ConnectionPresentation, { type: 'form' }>['data']
+const isStaleContext = (cause: unknown): boolean =>
+  Boolean(
+    cause &&
+    typeof cause === 'object' &&
+    'code' in cause &&
+    (cause as { code?: unknown }).code === 'staleContext'
+  )
 
 export function AdapterLoginCard({
   adapter,
@@ -216,11 +223,48 @@ export function AdapterLoginCard({
       onChanged()
     } catch (cause) {
       reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
-      if (serial === generation.current) setMessage(errorText(cause))
+      if (serial !== generation.current) return
+      if (isStaleContext(cause)) {
+        cancel()
+        try {
+          const nextIntent = hasPersonalPages(adapter.descriptor)
+            ? await sourcePreferences.beginIntent()
+            : undefined
+          if (serial !== generation.current) return
+          intent.current = nextIntent
+          const restarted = await musicClient.connection(source, { operation: 'begin', method })
+          if (serial !== generation.current) {
+            if (restarted.type === 'challenge' || restarted.type === 'form') {
+              void musicClient.cancelLogin(source, restarted.data.key).catch((cancelCause) => {
+                reportCaughtError('app/src/features/account/account-login-page.tsx', cancelCause)
+              })
+            }
+            return
+          }
+          if (restarted.type === 'form') {
+            challenge.current = restarted.data.key
+            acceptForm(restarted.data)
+            setMessage('连接会话已过期，已重新准备连接，请重试。')
+            return
+          }
+          if (restarted.type === 'challenge') {
+            challenge.current = restarted.data.key
+            setForm(undefined)
+            setQr(restarted.data)
+            setMessage('连接会话已过期，请重新扫码确认。')
+            return
+          }
+        } catch (restartCause) {
+          reportCaughtError('app/src/features/account/account-login-page.tsx', restartCause)
+          if (serial === generation.current) setMessage(errorText(restartCause))
+          return
+        }
+      }
+      setMessage(errorText(cause))
     } finally {
       if (serial === generation.current) setBusy(false)
     }
-  }, [form, formValues, busy, source, adapter.descriptor, onChanged, acceptForm])
+  }, [form, formValues, busy, source, method, adapter.descriptor, onChanged, acceptForm, cancel])
 
   // An account change from the host ends any in-progress login state.
   useEffect(() => {
