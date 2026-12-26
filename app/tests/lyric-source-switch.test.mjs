@@ -168,19 +168,26 @@ async function harness(track, settle = true, localSource = 'local', offsetMs = n
       usePluginViews: () => []
     }
   }
-  const exports = {}
-  const { outputText } = ts.transpileModule(
-    readFileSync(new URL('../src/features/lyrics/lyrics-view.tsx', import.meta.url), 'utf8'),
-    { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }
-  )
-  runInNewContext(outputText, {
-    exports,
-    document,
-    require: (name) => {
-      if (name === './lyric-renderer') rendererLoads++
-      return name === '@/components/error-notice' ? errorNoticeModule : (modules[name] ?? {})
-    }
-  })
+  const loadFile = (path) => {
+    const out = {}
+    const { outputText } = ts.transpileModule(
+      readFileSync(new URL(path, import.meta.url), 'utf8'),
+      {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
+      }
+    )
+    runInNewContext(outputText, {
+      exports: out,
+      document,
+      require: (name) => {
+        if (name === './lyric-renderer') rendererLoads++
+        return name === '@/components/error-notice' ? errorNoticeModule : (modules[name] ?? {})
+      }
+    })
+    return out
+  }
+  modules['./use-lyrics-playback'] = loadFile('../src/features/lyrics/use-lyrics-playback.ts')
+  const exports = loadFile('../src/features/lyrics/lyrics-view.tsx')
   const render = () => {
     cursor = 0
     return exports.default({
