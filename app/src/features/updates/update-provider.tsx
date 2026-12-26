@@ -222,7 +222,7 @@ export function UpdateCard() {
         description={
           supported
             ? '优先使用下载镜像，失败时切换至 GitHub；发现新版本时弹出更新提示。'
-            : 'Windows x64 安装版与 Linux AppImage 支持自动更新；Windows 便携版、Linux deb 及其他平台请从 GitHub 下载。'
+            : 'Windows（x64、ARM64）安装版与 Linux AppImage 支持自动更新；Windows 便携版、Linux deb 及其他平台请从 GitHub 下载。'
         }
       >
         {mobile ? (

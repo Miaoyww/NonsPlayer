@@ -501,6 +501,17 @@ mod tests {
         .await
         .is_err());
     }
+    #[test]
+    fn portable_archive_name_matches_platform_architecture() {
+        assert_eq!(
+            portable_archive_name("1.4.0", "x64"),
+            "Nons_1.4.0_windows_x64_portable.zip"
+        );
+        assert_eq!(
+            portable_archive_name("1.4.0", "arm64"),
+            "Nons_1.4.0_windows_arm64_portable.zip"
+        );
+    }
 }
 
 #[tauri::command]
@@ -610,7 +621,7 @@ pub async fn update_open_download(
     let snapshot = updates.snapshot()?;
     let version = snapshot.version.ok_or("请先检查更新")?;
     semver::Version::parse(&version).map_err(|_| "更新版本无效")?;
-    let name = format!("Nons_{version}_windows_x64_portable.zip");
+    let name = portable_archive_name(&version, portable_archive_arch());
     let mirror = format!("https://download.miaoyww.top/nons/releases/v{version}/{name}");
     let github = format!("https://github.com/Miaoyww/Nons/releases/download/v{version}/{name}");
     let reachable = if snapshot.source == "r2" {
@@ -630,12 +641,25 @@ pub async fn update_open_download(
         .map_err(|e| e.to_string())
 }
 
+fn portable_archive_arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    }
+}
+
+fn portable_archive_name(version: &str, arch: &str) -> String {
+    format!("Nons_{version}_windows_{arch}_portable.zip")
+}
+
 fn update_supported() -> bool {
     if cfg!(windows) {
-        return cfg!(target_arch = "x86_64");
+        return cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
     }
     if cfg!(target_os = "linux") {
-        return cfg!(target_arch = "x86_64") && std::env::var_os("APPIMAGE").is_some();
+        return cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
+            && std::env::var_os("APPIMAGE").is_some();
     }
     if cfg!(target_os = "android") {
         return cfg!(target_arch = "aarch64");

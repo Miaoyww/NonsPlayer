@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 新功能
+
+- 新增 Windows ARM64 与 Linux ARM64 构建附件：Windows 提供 ARM64 的 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 ARM64 的 AppImage 与 deb；Windows ARM64 安装版与 Linux ARM64 AppImage 支持应用内自动更新。
+
+### 安装
+
+- Windows ARM64 便携版需要系统已有 Microsoft Edge WebView2 Runtime；x64 与 ARM64 安装包均未做代码签名，应用内更新校验与 SHA-256 校验和分别生成。
+
 ## [1.15.1] - 2026-12-26
 
 ![NonsPlayer v1.15.1 商店安装兼容性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.15.1/docs/release-assets/header.png)
