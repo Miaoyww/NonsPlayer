@@ -197,6 +197,16 @@ async function harness(run, android = false, rangeStart = 0, rangeSize = Infinit
         getAccount: () => favoriteAccount,
         likesError,
         reloadLikes
+      }),
+      useTrackFavorite: (source, trackId) => ({
+        signedIn: Boolean(source && favoriteAccount.profile?.reference?.source === source),
+        status: trackId === undefined ? 'unknown' : favoriteAccount.favoriteStatus(trackId),
+        pending: trackId !== undefined && Boolean(favoriteAccount.pendingLikes?.has(trackId)),
+        canToggle: favoriteAccount.canToggleLike !== false,
+        refreshing: Boolean(favoriteAccount.likesRefreshing),
+        stale: Boolean(favoriteAccount.likesStale),
+        error: favoriteAccount.likesError,
+        toggle: (meta) => Promise.resolve(favoriteAccount.toggleLike(trackId, meta))
       })
     },
     '@/features/music/source-label': {
@@ -258,6 +268,10 @@ async function harness(run, android = false, rangeStart = 0, rangeSize = Infinit
   modules['@/components/music/music-links'] = load('../src/components/music/music-links.tsx')
   modules['./track-column-sizing'] = load('../src/components/music/track-column-sizing.tsx')
   modules['@/components/music/track-identity'] = load('../src/components/music/track-identity.tsx')
+  modules['./track-list/track-row'] = load('../src/components/music/track-list/track-row.tsx')
+  modules['./track-list/use-track-reorder'] = load(
+    '../src/components/music/track-list/use-track-reorder.ts'
+  )
   const exports = {}
   runInNewContext(
     ts.transpileModule(
