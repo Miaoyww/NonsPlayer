@@ -81,9 +81,11 @@ function replaceElementText(source, tag, id, value) {
 }
 
 function replaceInputValue(source, id, value) {
-  const pattern = new RegExp(`(<input id="${escapeRegExp(id)}" value=")[^"]*(")`)
-  if (!pattern.test(source)) throw new ReleaseError(`找不到输入框 #${id}`)
-  return source.replace(pattern, (_, open, close) => `${open}${escapeAttribute(value)}${close}`)
+  const element = source.match(new RegExp(`<input\\b[^>]*\\bid="${escapeRegExp(id)}"[^>]*>`))?.[0]
+  if (!element) throw new ReleaseError(`找不到输入框 #${id}`)
+  if (!/\bvalue="[^"]*"/.test(element)) throw new ReleaseError(`找不到输入框 #${id}`)
+  const replaced = element.replace(/\bvalue="[^"]*"/, `value="${escapeAttribute(value)}"`)
+  return source.replace(element, () => replaced)
 }
 
 async function readJsonFile(relativePath) {
