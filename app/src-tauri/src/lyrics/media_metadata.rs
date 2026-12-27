@@ -2,7 +2,7 @@
 use crate::model::AppResult;
 use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Line {
     pub start_time: u64,

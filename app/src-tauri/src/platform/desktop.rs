@@ -34,7 +34,7 @@ impl Default for WindowSizeSave {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum CloseBehavior {
     #[default]
@@ -43,7 +43,7 @@ pub(crate) enum CloseBehavior {
     Minimize,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum CloseAction {
     Close,

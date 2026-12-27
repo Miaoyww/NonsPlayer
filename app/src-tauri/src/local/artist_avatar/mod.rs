@@ -28,7 +28,7 @@ const DELAY_KEY: &str = "localArtistAvatarRequestDelayMs";
 const DEFAULT_DELAY_MS: u64 = 1_500;
 const MAX_DELAY_MS: u64 = 5_000;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ArtistAvatarStatus {
     Auto,
@@ -80,7 +80,7 @@ pub(crate) struct ArtistAvatarRecord {
     pub updated_at: i64,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ArtistAvatarItem {
     pub id: String,
@@ -105,7 +105,7 @@ pub(crate) struct ArtistAvatarItem {
     pub error: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ArtistAvatarPage {
     pub items: Vec<ArtistAvatarItem>,
@@ -113,7 +113,7 @@ pub(crate) struct ArtistAvatarPage {
     pub total: u64,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ArtistAvatarCandidate {
     pub source: String,
@@ -124,13 +124,13 @@ pub(crate) struct ArtistAvatarCandidate {
     pub cover: CoverImage,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ArtistAvatarOptions {
     pub delay_ms: u64,
 }
 
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ArtistAvatarProgress {
     pub running: bool,

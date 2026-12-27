@@ -2,8 +2,8 @@ use crate::model::AppResult;
 use serde::Deserialize;
 use tauri::State;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Deserialize, specta::Type)]
+#[serde(rename = "CoverExportAction", rename_all = "lowercase")]
 pub(crate) enum Action {
     Copy,
     Save,

@@ -34,7 +34,7 @@ const EVENT_NAME: &str = "recognition-event";
 pub(crate) const CANCELLED_MESSAGE: &str = "已取消识别";
 
 /// 识别命令错误：取消归为 `cancelled`，其余失败保留原文。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecognitionError {
     code: &'static str,

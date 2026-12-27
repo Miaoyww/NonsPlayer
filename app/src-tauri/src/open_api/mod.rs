@@ -27,8 +27,8 @@ const LAN: &str = "openApiLan";
 const DEFAULT_PORT: u16 = 46321;
 const STATUS_EVENT: &str = "open-api-status-changed";
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "OpenApiConfig", rename_all = "camelCase")]
 pub struct Config {
     pub enabled: bool,
     pub port: u16,
@@ -55,8 +55,8 @@ impl Config {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename = "OpenApiStatus", rename_all = "camelCase")]
 pub struct Status {
     pub config: Config,
     pub running: bool,

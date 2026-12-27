@@ -16,7 +16,7 @@ pub(crate) fn initialize(db: &Connection) -> rusqlite::Result<()> {
     crate::infrastructure::storage::initialize_playlists_in(db)
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Link {
     pub reference: EntityRef,
@@ -26,14 +26,14 @@ pub struct Link {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum PlaylistType {
     Local,
     Aggregate,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Playlist {
     pub id: String,
@@ -44,7 +44,7 @@ pub struct Playlist {
     pub link: Option<Link>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
     pub track: Track,
@@ -52,7 +52,7 @@ pub struct Member {
     pub unavailable: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 pub struct ReadPage {
     pub items: Vec<Member>,
     pub more: bool,
@@ -75,7 +75,7 @@ where
     Option::<Link>::deserialize(deserializer).map(Some)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(
     tag = "operation",
     rename_all = "camelCase",

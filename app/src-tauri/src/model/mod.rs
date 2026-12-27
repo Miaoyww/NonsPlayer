@@ -4,7 +4,7 @@ pub use nons_music_adapter_sdk::queue::{Lyrics, MusicCredit, Track, TrackSource,
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum PlaybackStatus {
     #[default]
@@ -16,14 +16,14 @@ pub enum PlaybackStatus {
     Error,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum PlaybackMode {
     Local,
     Stream,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlaybackOptions {
     pub fades: bool,
@@ -338,7 +338,7 @@ impl PlayerSnapshot {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub revision: u64,
@@ -347,7 +347,7 @@ pub struct Progress {
     pub status: PlaybackStatus,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ListeningStatistics {
     pub seconds: i64,
@@ -379,7 +379,7 @@ pub fn next_index(index: Option<usize>, count: usize) -> Option<usize> {
     index.and_then(|i| i.checked_add(1)).filter(|i| *i < count)
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RepeatMode {
     #[default]

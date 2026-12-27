@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, State};
 const API_BASE_URL: &str = "https://nons-api.miaoyww.top";
 const DEVICE_KEY: &str = "anonymousInstallationId";
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AccountSyncSnapshot {
     playlists_updated_at: i64,

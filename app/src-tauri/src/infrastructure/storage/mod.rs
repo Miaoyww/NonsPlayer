@@ -13,19 +13,14 @@ pub(crate) use collections::{CollectionAppendParams, CollectionSnapshotRow};
 #[allow(unused_imports)]
 pub use favorites::FavoriteSyncState;
 #[allow(unused_imports)]
-pub(crate) use favorites::{
-    favorites_replace, favorites_set_track, favorites_snapshot, FavoritesChangedEvent,
-    FavoritesSnapshot,
-};
+pub(crate) use favorites::{FavoritesChangedEvent, FavoritesSnapshot};
 #[allow(unused_imports)]
 pub use migrations::CURRENT_SCHEMA_VERSION;
 #[allow(unused_imports)]
 pub use mv::TrackMvLink;
 pub(crate) use playlists::{initialize_playlists_in, MAX_PLAYLIST_TRACKS};
 #[allow(unused_imports)]
-pub(crate) use settings::{
-    settings_import_legacy, settings_patch, settings_snapshot, SettingsChangedEvent,
-};
+pub(crate) use settings::SettingsChangedEvent;
 #[allow(unused_imports)]
 pub(crate) use sync::{ListeningDay, LocalSyncState};
 
@@ -176,14 +171,14 @@ mod accounts;
 mod artist_avatars;
 mod cache;
 mod collections;
-mod favorites;
+pub(crate) mod favorites;
 mod history;
 mod library;
 mod media;
 mod migrations;
 mod mv;
 mod playlists;
-mod settings;
+pub(crate) mod settings;
 mod sync;
 #[cfg(test)]
 mod tests;

@@ -34,11 +34,8 @@ use std::{
 const MISS_TTL: i64 = 86400;
 const BACKOFF_SECONDS: i64 = 30;
 const MAX_BACKOFF_ENTRIES: usize = 2000;
-#[allow(dead_code)] // Consumed by Stage 1.2 `track_parsed_lyrics` / `local_track_parsed_lyrics` once wired in `ipc.rs`.
 pub(crate) const GLOBAL_OFFSET_SETTING_KEY: &str = "lyricGlobalOffsetMs";
-#[allow(dead_code)]
 pub(crate) const DEFAULT_GLOBAL_OFFSET_MS: i64 = -200;
-#[allow(dead_code)]
 pub(crate) const MAX_GLOBAL_OFFSET_MS: i64 = 60_000;
 
 /// Notification delivered when a background SWR refresh produces newer lyrics.

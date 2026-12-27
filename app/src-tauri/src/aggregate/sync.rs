@@ -22,8 +22,8 @@ use tokio::sync::{watch, Semaphore};
 #[path = "sync_tests.rs"]
 mod tests;
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Serialize, specta::Type)]
+#[serde(rename = "AggregateSyncProgress", rename_all = "camelCase")]
 pub struct Progress {
     pub key: String,
     pub running: bool,

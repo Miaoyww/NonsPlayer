@@ -9,7 +9,7 @@ use crate::model::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerState {
     pub sequence: u64,
@@ -33,7 +33,7 @@ pub struct PlayerState {
     pub media_error: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerQueue {
     pub sequence: u64,
@@ -42,14 +42,14 @@ pub struct PlayerQueue {
     pub shuffle_order: Arc<Vec<usize>>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, specta::Type)]
 pub struct PlayerProgress {
     pub sequence: u64,
     #[serde(flatten)]
     pub value: Progress,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, specta::Type)]
 pub struct PlayerBootstrap {
     pub state: PlayerState,
     pub queue: PlayerQueue,

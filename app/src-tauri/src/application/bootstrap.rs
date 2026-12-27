@@ -72,6 +72,7 @@ pub fn run() {
         }
     }
     let specta = ipc::specta_builder();
+    let invoke_handler = specta.invoke_handler();
     let builder = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(desktop)]
     let builder = if crate::performance::root().is_some() {
@@ -462,7 +463,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(ipc::invoke_handler())
+        .invoke_handler(invoke_handler)
         .build(context)
         .expect("无法启动 NonsPlayer");
     app.run(|app, event| {

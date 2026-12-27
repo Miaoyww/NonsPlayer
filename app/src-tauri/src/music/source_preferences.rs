@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 const KEY: &str = "musicSourcePreferencesV1";
 const MAX_SUPPLEMENTARY: usize = 16;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SourcePreferences {
     pub current: SourceId,

@@ -191,7 +191,6 @@ impl Store {
     }
 }
 
-#[allow(dead_code)]
 #[tauri::command]
 pub(crate) async fn favorites_snapshot(
     source: String,
@@ -203,7 +202,6 @@ pub(crate) async fn favorites_snapshot(
         .map_err(|error| AppError::Internal(error.to_string()))?
 }
 
-#[allow(dead_code)]
 #[tauri::command]
 pub(crate) async fn favorites_replace(
     source: String,
@@ -233,7 +231,6 @@ pub(crate) async fn favorites_replace(
     Ok(snapshot)
 }
 
-#[allow(dead_code)]
 #[tauri::command]
 pub(crate) async fn favorites_set_track(
     source: String,

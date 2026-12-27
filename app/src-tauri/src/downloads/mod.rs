@@ -35,7 +35,7 @@ const DIRECTORY_KEY: &str = "downloadDirectoryV1";
 const DEFAULT_FILENAME_FORMAT: &str = "title-artist";
 const FILENAME_FORMATS: &[&str] = &["title-artist", "title", "artist-title"];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum DownloadState {
     Waiting,
@@ -45,14 +45,14 @@ pub enum DownloadState {
     Cancelled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum DownloadSkipReason {
     AlreadyQueued,
     AlreadyDownloaded,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadEnqueueResult {
     pub track_key: String,
@@ -64,7 +64,7 @@ pub struct DownloadEnqueueResult {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadTask {
     pub id: u64,
@@ -88,7 +88,7 @@ pub struct DownloadTask {
     pub completed_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadSettings {
     pub directory: String,

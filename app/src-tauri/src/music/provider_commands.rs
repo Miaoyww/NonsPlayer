@@ -8,7 +8,7 @@ use crate::{
 use serde::Serialize;
 use tauri::State;
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LocalPlaybackInfo {
     track_key: String,
@@ -47,7 +47,7 @@ pub(crate) async fn resource_provider_set_enabled(
     });
     Ok(())
 }
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchPage {
     items: Vec<Track>,

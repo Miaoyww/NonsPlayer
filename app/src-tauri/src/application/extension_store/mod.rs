@@ -35,8 +35,8 @@ fn token_expiry() -> Instant {
         .unwrap_or_else(Instant::now)
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
+#[serde(rename = "ExtensionStoreSource", rename_all = "lowercase")]
 pub(crate) enum Source {
     #[default]
     Cdn,
@@ -57,8 +57,10 @@ impl Source {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "lowercase")]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, specta::Type,
+)]
+#[serde(rename = "ExtensionStoreKind", rename_all = "lowercase")]
 pub(crate) enum Kind {
     Plugin,
     Adapter,
@@ -238,8 +240,8 @@ impl Inventory {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, specta::Type)]
+#[serde(rename = "ExtensionStoreIndex", rename_all = "camelCase")]
 pub(crate) struct Index {
     source: Source,
     url: &'static str,
@@ -247,8 +249,8 @@ pub(crate) struct Index {
     plugins: Vec<Value>,
     adapters: Vec<Value>,
 }
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq, specta::Type)]
+#[serde(rename = "ExtensionStoreReview", rename_all = "camelCase")]
 pub(crate) struct Review {
     token: String,
     kind: Kind,

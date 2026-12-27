@@ -22,7 +22,7 @@ const SAVE_ENABLED_KEY: &str = "mvSaveEnabled";
 const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_NETWORK_WAIT: Duration = Duration::from_secs(10 * 60);
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MvSaveSettings {
     pub directory: String,

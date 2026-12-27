@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalDuplicateGroup {
     pub title: String,
@@ -11,7 +11,7 @@ pub struct LocalDuplicateGroup {
     pub has_saf: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalDuplicateReport {
     pub group_count: usize,
@@ -21,7 +21,7 @@ pub struct LocalDuplicateReport {
     pub groups: Vec<LocalDuplicateGroup>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalDedupeSummary {
     pub removed: usize,

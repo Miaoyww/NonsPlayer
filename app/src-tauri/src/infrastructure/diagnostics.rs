@@ -288,7 +288,7 @@ fn plugin<R: tauri::Runtime>(file: Option<TargetKind>) -> tauri::plugin::TauriPl
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 /// Host IPC diagnostics are separate from the stable public adapter error contract.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CommandError {
     #[serde(flatten)]
@@ -367,7 +367,7 @@ pub(crate) async fn observe<T>(
     result
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FrontendEntry {
     level: String,

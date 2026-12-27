@@ -382,7 +382,7 @@ impl AdapterManager {
     }
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AdapterStatus {
     pub descriptor: SourceDescriptor,

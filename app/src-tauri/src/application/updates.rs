@@ -20,8 +20,8 @@ pub fn auto_check_enabled(store: &crate::storage::Store) -> AppResult<bool> {
     Ok(store.setting(AUTO_CHECK)?.as_deref() != Some("false"))
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Serialize, specta::Type)]
+#[serde(rename = "UpdateSnapshot", rename_all = "camelCase")]
 pub struct Snapshot {
     auto_check: bool,
     phase: &'static str,

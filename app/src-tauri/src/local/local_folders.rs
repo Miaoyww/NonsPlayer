@@ -9,7 +9,7 @@ use std::{
 };
 use tauri::Emitter;
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicFolder {
     pub path: String,

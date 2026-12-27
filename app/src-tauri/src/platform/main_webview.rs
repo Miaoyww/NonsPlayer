@@ -52,14 +52,14 @@ pub(crate) fn set_background_webview_release(
     Ok(enabled)
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, specta::Type)]
 pub(crate) struct SleepShortcut {
     action: String,
     binding: String,
 }
 #[derive(Default)]
 struct SleepShortcuts(Mutex<Vec<SleepShortcut>>);
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReadyState {
     settings: bool,

@@ -27,15 +27,15 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(20);
 const EVICT_BATCH: usize = 64;
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename = "SongCacheOptions", rename_all = "camelCase")]
 pub struct CacheOptions {
     pub enabled: bool,
     pub max_mb: u64,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, specta::Type)]
+#[serde(rename = "SongCacheStatus", rename_all = "camelCase")]
 pub struct CacheStatus {
     pub options: CacheOptions,
     pub used_bytes: i64,

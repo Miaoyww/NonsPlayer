@@ -12,8 +12,8 @@ use std::{
 };
 use tauri::{Emitter, State};
 
-#[derive(Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Default, Serialize, specta::Type)]
+#[serde(rename = "CoverRebuildProgress", rename_all = "camelCase")]
 pub(crate) struct Progress {
     processed: u64,
     total: u64,

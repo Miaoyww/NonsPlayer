@@ -48,15 +48,15 @@ static UNLOCK_HOVER: Mutex<UnlockHover> = Mutex::new(UnlockHover {
     revision: 0,
 });
 
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, Serialize, specta::Type)]
+#[serde(rename = "DesktopLyricsState", rename_all = "camelCase")]
 pub(crate) struct State {
     pub enabled: bool,
     pub locked: bool,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, Serialize, specta::Type)]
+#[serde(rename = "DesktopLyricsHoverState", rename_all = "camelCase")]
 pub(crate) struct HoverState {
     pub hovered: bool,
     pub revision: u64,

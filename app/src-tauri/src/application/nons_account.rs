@@ -10,7 +10,7 @@ const TOKEN_KEY: &str = "nons-account-token-v1";
 const USER_KEY: &str = "nonsAccountUserV2";
 const PENDING_PROVIDER_KEY: &str = "nonsAccountPendingProviderV1";
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum NonsAccountProvider {
     Google,
@@ -26,7 +26,7 @@ impl NonsAccountProvider {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NonsAccountUser {
     display_name: String,
@@ -36,7 +36,7 @@ pub(crate) struct NonsAccountUser {
     providers: Vec<NonsAccountProvider>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NonsAccountSession {
     user: NonsAccountUser,

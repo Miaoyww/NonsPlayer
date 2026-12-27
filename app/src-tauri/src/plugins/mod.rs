@@ -42,7 +42,7 @@ use std::{
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Descriptor {
     pub manifest: Manifest,

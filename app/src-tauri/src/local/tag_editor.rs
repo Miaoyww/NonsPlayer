@@ -24,7 +24,7 @@ const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_COVER_BYTES: u64 = 64 * 1024 * 1024;
 const COVER_PREVIEW_SIZE: u32 = 512;
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalTrackTags {
     pub title: String,
@@ -38,7 +38,7 @@ pub struct LocalTrackTags {
     pub comment: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum CoverChange {
     Keep,
@@ -46,7 +46,7 @@ pub enum CoverChange {
     Replace { path: String },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalTrackTagUpdate {
     pub title: String,

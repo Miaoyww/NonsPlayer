@@ -18,7 +18,7 @@ fn aggregate_entity(p: crate::aggregate::Playlist) -> LocalEntity {
         avatar_error: None,
     }
 }
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalEntity {
     pub id: String,
@@ -36,12 +36,13 @@ pub struct LocalEntity {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar_error: Option<String>,
 }
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 pub struct EntityPage {
     pub items: Vec<LocalEntity>,
     pub more: bool,
 }
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
+#[serde(rename = "LocalTrackPage")]
 pub struct TrackPage {
     pub items: Vec<Track>,
     pub more: bool,

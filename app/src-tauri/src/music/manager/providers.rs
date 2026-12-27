@@ -65,7 +65,7 @@ impl ProviderLease {
         )
     }
 }
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceProviderStatus {
     pub descriptor: ResourceProviderDescriptor,

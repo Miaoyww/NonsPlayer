@@ -25,7 +25,6 @@ pub(crate) fn app_notifier(app: tauri::AppHandle) -> LyricNotifier {
     })
 }
 
-#[allow(dead_code)] // Registered in `application/ipc.rs` in Stage 1.2.
 fn effective_offset_ms(
     store: &crate::storage::Store,
     correction: &lyrics::correction::Correction,
@@ -101,7 +100,7 @@ pub(crate) async fn track_lyrics(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments, dead_code)] // Registered in `application/ipc.rs` in Stage 1.2.
+#[allow(clippy::too_many_arguments)] // Flat IPC arguments retain the existing source-skip contract.
 pub(crate) async fn track_parsed_lyrics(
     key: String,
     refresh: bool,
@@ -190,7 +189,6 @@ pub(crate) async fn local_track_lyrics(
 }
 
 #[tauri::command]
-#[allow(dead_code)] // Registered in `application/ipc.rs` in Stage 1.2.
 pub(crate) async fn local_track_parsed_lyrics(
     key: String,
     skip_embedded: Option<bool>,

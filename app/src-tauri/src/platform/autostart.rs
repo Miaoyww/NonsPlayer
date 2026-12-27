@@ -51,7 +51,7 @@ pub(crate) fn set_silent_startup(
     Ok(enabled)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AutostartStatus {
     enabled: bool,

@@ -6,15 +6,15 @@ use tauri::State;
 #[cfg(not(target_os = "android"))]
 use tauri_plugin_opener::OpenerExt;
 
-#[derive(Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Default, Serialize, specta::Type)]
+#[serde(rename = "OtherCacheUsage", rename_all = "camelCase")]
 pub(crate) struct Usage {
     pub(crate) used_bytes: u64,
     pub(crate) entries: u64,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, specta::Type)]
+#[serde(rename = "OtherCacheStatus", rename_all = "camelCase")]
 pub(crate) struct Status {
     covers: Usage,
     collections: Usage,
@@ -23,8 +23,8 @@ pub(crate) struct Status {
     logs: Usage,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Deserialize, specta::Type)]
+#[serde(rename = "OtherCacheKind", rename_all = "camelCase")]
 pub(crate) enum Kind {
     Covers,
     Collections,

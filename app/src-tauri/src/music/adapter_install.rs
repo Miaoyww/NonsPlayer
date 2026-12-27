@@ -43,14 +43,14 @@ pub(crate) struct Package {
     pub(crate) connection_methods: Vec<super::adapter::LoginMethod>,
     pub(crate) permissions: Permissions,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AdapterAuthor {
     pub(crate) name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) link: Option<String>,
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PermissionView {
     pub system: bool,
@@ -67,7 +67,7 @@ impl From<&Permissions> for PermissionView {
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AdapterPackageInfo {
     pub id: SourceId,

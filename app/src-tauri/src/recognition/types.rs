@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::music::identity::MusicTrack;
 
 /// 识别出的曲目元数据。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecognizedMetadata {
     pub title: String,
@@ -16,7 +16,7 @@ pub(crate) struct RecognizedMetadata {
 }
 
 /// 单个音乐来源的候选曲目。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecognitionGroup {
     pub source: String,
@@ -25,7 +25,7 @@ pub(crate) struct RecognitionGroup {
 }
 
 /// 一次识别的最终结果。
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecognitionResult {
     pub recognized: RecognizedMetadata,

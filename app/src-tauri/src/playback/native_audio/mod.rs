@@ -32,7 +32,7 @@ pub(crate) type Resource = Option<Arc<crate::music::manager::ResourceTicket>>;
 const CROSSFADE_MS: u32 = 3000;
 const OUTPUT_STALL_TIMEOUT: Duration = Duration::from_millis(1200);
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OutputDevice {
     pub id: String,

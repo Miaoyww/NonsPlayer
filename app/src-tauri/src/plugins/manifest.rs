@@ -28,7 +28,7 @@ pub const PERMISSIONS: &[&str] = &[
     "window:manage",
 ];
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
     pub id: String,
@@ -48,21 +48,21 @@ pub struct Manifest {
     #[serde(default)]
     pub contributes: Contributions,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ManifestAuthor {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Engines {
     pub app: String,
     pub plugin_api: String,
     pub ui_api: String,
 }
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Contributions {
     #[serde(default)]
@@ -84,13 +84,13 @@ pub struct Contributions {
     #[serde(default)]
     pub shortcuts: Vec<serde_json::Value>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct PluginWindow {
     pub id: String,
     pub export: String,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct View {
     pub id: String,
@@ -99,14 +99,14 @@ pub struct View {
     pub label: Option<String>,
     pub export: String,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
+#[serde(rename = "PluginPage", deny_unknown_fields)]
 pub struct Page {
     pub id: String,
     pub path: String,
     pub export: String,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct Navigation {
     #[serde(default)]
@@ -116,7 +116,7 @@ pub struct Navigation {
     pub page: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct ContextMenu {
     pub id: String,

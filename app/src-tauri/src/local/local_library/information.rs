@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalInformation {
     pub track_number: Option<u32>,
@@ -71,7 +71,7 @@ pub async fn local_track_information(
     .map_err(|e| e.to_string())?
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedLocalInformation {
     path: String,

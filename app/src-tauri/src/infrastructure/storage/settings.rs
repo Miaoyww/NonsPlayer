@@ -128,7 +128,6 @@ impl Store {
     }
 }
 
-#[allow(dead_code)]
 #[tauri::command]
 pub(crate) async fn settings_snapshot(
     backend: tauri::State<'_, crate::application::Backend>,
@@ -139,7 +138,6 @@ pub(crate) async fn settings_snapshot(
         .map_err(|error| AppError::Internal(error.to_string()))?
 }
 
-#[allow(dead_code)]
 #[tauri::command]
 pub(crate) async fn settings_patch(
     patch: BTreeMap<String, Option<String>>,
@@ -161,7 +159,6 @@ pub(crate) async fn settings_patch(
     Ok(applied)
 }
 
-#[allow(dead_code)]
 #[tauri::command]
 pub(crate) async fn settings_import_legacy(
     entries: BTreeMap<String, String>,

@@ -16,7 +16,7 @@ const MAX_PATH_BYTES: usize = 32 * 1024;
 const MAX_OFFSET_MS: i64 = 10 * 60 * 1000;
 const VIDEO_EXTENSIONS: [&str; 3] = ["mp4", "m4v", "webm"];
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMv {
     pub name: String,
@@ -25,7 +25,7 @@ pub struct LocalMv {
     pub offset_ms: i64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MvBinding {
     pub source: String,
@@ -35,7 +35,7 @@ pub struct MvBinding {
     pub local: Option<LocalMv>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MvSearchGroup {
     pub source: String,
@@ -45,7 +45,7 @@ pub struct MvSearchGroup {
     pub error: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MvSearchInput {
     pub query: String,
@@ -53,7 +53,7 @@ pub struct MvSearchInput {
     pub cursor: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedMv {
     pub source: String,
