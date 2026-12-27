@@ -11,10 +11,11 @@ function harness() {
     requests = []
   let cursor = 0
   const sources = { amll: true, qq: true }
+  const localPreferences = { artistSeparators: [] }
   const modules = {
     '@/components/music/loading': { TextSkeleton: 'div' },
     '@/features/local/use-local-preferences': {
-      useLocalPreferences: () => ({ options: { artistSeparators: [] } })
+      useLocalPreferences: () => ({ options: localPreferences })
     },
     react: {
       useState(initial) {

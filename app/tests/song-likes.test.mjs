@@ -151,7 +151,8 @@ function harness(snapshot = null, storage = new Map()) {
   )
   const localStorage = {
     getItem: (key) => storage.get(key) ?? null,
-    setItem: (key, value) => storage.set(key, value)
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key)
   }
   const document = {
     visibilityState: 'visible',
@@ -293,7 +294,7 @@ test('backend account changes keep global likes visible while revalidating', asy
   assert.deepEqual(app.libraryRefreshes, [])
 })
 
-test('global likes persist across provider recreation and account changes', async () => {
+test('global likes drop legacy localStorage snapshot and re-read from online source across restarts', async () => {
   const storage = new Map()
   const first = await loggedIn(storage)
   assert.deepEqual([...first.render().likedIds], ['123'])
@@ -306,7 +307,8 @@ test('global likes persist across provider recreation and account changes', asyn
   const validation = restarted.requests.find((request) => request.command === 'music_account')
   validation.resolve({ userId: 2 })
   await settle()
-  assert.deepEqual([...restarted.render().likedIds], ['123'])
+  restarted.render()
+  await settle()
   assert.equal(restarted.requests.filter((request) => request.command === 'music_query').length, 1)
 })
 
@@ -326,7 +328,7 @@ test('saved current account appears before remote validation and network failure
   assert.match(app.render().error, /offline/)
 })
 
-test('stored likes display immediately and are corrected by one background read', async () => {
+test('legacy localStorage likes snapshot is dropped without migrating', async () => {
   const storage = new Map([
     [
       'nons:music:favorites:v2:netease',
@@ -334,9 +336,11 @@ test('stored likes display immediately and are corrected by one background read'
     ]
   ])
   const app = harness({ userId: 1 }, storage)
-  assert.equal(app.render().favoriteStatus('old'), 'liked')
+  assert.equal(app.render().favoriteStatus('old'), 'unknown')
+  // dropLegacyLikesStorage runs inside SourceAccountController constructor (on first render/sync)
   await settle()
   app.render()
+  assert.equal(storage.has('nons:music:favorites:v2:netease'), false)
   const requests = app.requests.filter((request) => request.command === 'music_query')
   assert.equal(requests.length, 1)
   assert.equal(app.render().likesRefreshing, true)

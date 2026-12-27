@@ -369,7 +369,7 @@ test('background renderer follows another window changing the setting', () => {
   const settings = load()
   assert.equal(settings.useLyricsSettings().backgroundRenderer, 'blur')
   settings.values.set('nons-lyrics-background-renderer', 'isolation')
-  settings.dispatchWindow('storage', { key: 'nons-lyrics-background-renderer' })
+  settings.dispatchWindow('settings', {})
   assert.equal(settings.useLyricsSettings().backgroundRenderer, 'isolation')
 })
 

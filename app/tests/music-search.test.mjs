@@ -80,13 +80,15 @@ function harness(saved = '[]', storageUnavailable = false, pageMode = false) {
       useMusicNavigation: () => ({ page, navigate: (...args) => navigations.push(args) })
     },
     '@/lib/settings-store': {
-      getSetting: (k) => globalThis.localStorage?.getItem?.(k) ?? null,
+      getSetting: (k) => (storageUnavailable ? null : (storage.get(k) ?? null)),
       setSetting: async (k, v) => {
-        if (v === null) globalThis.localStorage?.removeItem?.(k)
-        else globalThis.localStorage?.setItem?.(k, v)
+        if (storageUnavailable) return
+        if (v === null) storage.delete(k)
+        else storage.set(k, v)
       },
       removeSetting: async (k) => {
-        globalThis.localStorage?.removeItem?.(k)
+        if (storageUnavailable) return
+        storage.delete(k)
       },
       subscribeSetting: () => () => {},
       subscribeSettings: () => () => {}
