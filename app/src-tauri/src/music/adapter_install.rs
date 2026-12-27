@@ -10,18 +10,20 @@ use super::{
     provider::ResourceProviderDescriptor,
     service::MusicService,
 };
-use crate::{infrastructure::http::Http, model::AppResult, storage::Store};
+use crate::{
+    infrastructure::{http::Http, package_archive},
+    model::AppResult,
+    storage::Store,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Read, Write},
-    path::{Component, Path, PathBuf},
+    io::Read,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
-const MAX_FILES: usize = 1024;
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MANIFEST_BYTES: usize = 64 * 1024;
 const AUTH_PREFIX: &str = "musicAdapterAuthorizationV1:";
 const ENABLED_PREFIX: &str = "musicAdapterEnabledV1:";
@@ -818,25 +820,7 @@ fn component_path(directory: &Path) -> AppResult<PathBuf> {
     Err("适配器包缺少 adapter.component.wasm（应位于包根或 dist/）".into())
 }
 fn is_link(meta: &fs::Metadata) -> bool {
-    meta.file_type().is_symlink()
-}
-fn safe_relative(value: &str) -> AppResult<PathBuf> {
-    let normalized = value.replace('\\', "/");
-    if normalized.is_empty() || normalized.starts_with('/') || normalized.contains(':') {
-        return Err("包内路径无效".into());
-    }
-    let mut output = PathBuf::new();
-    for component in Path::new(&normalized).components() {
-        match component {
-            Component::Normal(part) => output.push(part),
-            _ => return Err("包内路径无效".into()),
-        }
-    }
-    if output.as_os_str().is_empty() {
-        Err("包内路径无效".into())
-    } else {
-        Ok(output)
-    }
+    package_archive::is_link(meta)
 }
 fn install_source(source: &Path, target: &Path) -> AppResult<()> {
     fs::create_dir(target).map_err(|e| e.to_string())?;
@@ -847,9 +831,9 @@ fn install_source(source: &Path, target: &Path) -> AppResult<()> {
             return Err("安装来源不允许链接".into());
         }
         if meta.is_dir() {
-            copy_directory(source, target)
+            package_archive::copy_directory(source, target, "适配器包")
         } else {
-            extract_zip(source, target)
+            package_archive::extract_zip(source, target, "适配器包")
         }
     })()
     .and_then(|_| normalize_package_root(target));
@@ -873,116 +857,12 @@ fn normalize_package_root(target: &Path) -> AppResult<()> {
     if is_link(&fs::symlink_metadata(&nested).map_err(|e| e.to_string())?) {
         return Err("适配器包根目录不允许链接".into());
     }
-    copy_directory(&nested, target)?;
+    package_archive::copy_directory(&nested, target, "适配器包")?;
     fs::remove_dir_all(&nested).map_err(|e| e.to_string())?;
     Ok(())
 }
 fn move_directory(source: &Path, target: &Path) -> AppResult<()> {
-    if target.exists() {
-        return Err("目标适配器目录已存在".into());
-    }
-    fs::create_dir_all(target).map_err(|e| e.to_string())?;
-    if let Err(error) = copy_directory(source, target) {
-        let _ = fs::remove_dir_all(target);
-        return Err(error);
-    }
-    if let Err(error) = fs::remove_dir_all(source) {
-        let _ = fs::remove_dir_all(target);
-        return Err(error.to_string());
-    }
-    Ok(())
-}
-fn copy_directory(source: &Path, target: &Path) -> AppResult<()> {
-    let mut files = 0usize;
-    let mut bytes = 0u64;
-    for item in walkdir::WalkDir::new(source)
-        .follow_links(false)
-        .max_open(8)
-    {
-        let item = item.map_err(|e| e.to_string())?;
-        if item.path() == source {
-            continue;
-        }
-        let meta = fs::symlink_metadata(item.path()).map_err(|e| e.to_string())?;
-        if is_link(&meta) {
-            return Err("适配器包不允许链接".into());
-        }
-        files += 1;
-        bytes = bytes.checked_add(meta.len()).ok_or("适配器包过大")?;
-        if files > MAX_FILES || bytes > MAX_BYTES {
-            return Err("适配器包超过文件数或容量上限".into());
-        }
-        let relative = item
-            .path()
-            .strip_prefix(source)
-            .map_err(|e| e.to_string())?;
-        let destination = target.join(safe_relative(&relative.to_string_lossy())?);
-        if meta.is_dir() {
-            fs::create_dir_all(destination).map_err(|e| e.to_string())?;
-        } else if meta.is_file() {
-            fs::create_dir_all(destination.parent().ok_or("文件路径无效")?)
-                .map_err(|e| e.to_string())?;
-            let mut input = fs::File::open(item.path())
-                .map_err(|e| e.to_string())?
-                .take(meta.len() + 1);
-            let mut output = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(destination)
-                .map_err(|e| e.to_string())?;
-            if std::io::copy(&mut input, &mut output).map_err(|e| e.to_string())? != meta.len() {
-                return Err("安装时源文件发生变化".into());
-            }
-        } else {
-            return Err("适配器包包含非常规文件".into());
-        }
-    }
-    Ok(())
-}
-fn extract_zip(source: &Path, target: &Path) -> AppResult<()> {
-    let file = fs::File::open(source).map_err(|e| e.to_string())?;
-    if file.metadata().map_err(|e| e.to_string())?.len() > MAX_BYTES {
-        return Err("压缩包过大".into());
-    }
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-    if zip.len() > MAX_FILES {
-        return Err("压缩包文件数过多".into());
-    }
-    let mut total = 0u64;
-    for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        if entry
-            .unix_mode()
-            .is_some_and(|mode| mode & 0o170000 == 0o120000)
-        {
-            return Err("压缩包不允许链接".into());
-        }
-        let name = entry.name().trim_end_matches('/');
-        let destination = target.join(safe_relative(name)?);
-        total = total.checked_add(entry.size()).ok_or("压缩包过大")?;
-        if total > MAX_BYTES {
-            return Err("压缩包解压容量过大".into());
-        }
-        if entry.is_dir() {
-            fs::create_dir_all(destination).map_err(|e| e.to_string())?;
-        } else {
-            fs::create_dir_all(destination.parent().ok_or("文件路径无效")?)
-                .map_err(|e| e.to_string())?;
-            let expected = entry.size();
-            let mut output = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(destination)
-                .map_err(|e| e.to_string())?;
-            let actual = std::io::copy(&mut (&mut entry).take(expected + 1), &mut output)
-                .map_err(|e| e.to_string())?;
-            if actual != expected {
-                return Err("压缩包大小无效".into());
-            }
-            output.flush().map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
+    package_archive::move_directory(source, target, "适配器")
 }
 
 #[tauri::command]
@@ -1038,10 +918,13 @@ mod tests {
     #[test]
     fn package_paths_reject_traversal_and_absolute_names() {
         for path in ["../escape", "/absolute", "C:/absolute", "a/../b"] {
-            assert!(safe_relative(path).is_err(), "accepted unsafe path {path}");
+            assert!(
+                package_archive::safe_relative(path).is_err(),
+                "accepted unsafe path {path}"
+            );
         }
         assert_eq!(
-            safe_relative("assets/icon.png").unwrap(),
+            package_archive::safe_relative("assets/icon.png").unwrap(),
             PathBuf::from("assets/icon.png")
         );
     }

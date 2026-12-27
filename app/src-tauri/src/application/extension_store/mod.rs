@@ -149,8 +149,10 @@ impl Entry {
             })
         } else {
             self.text("distribution") == "source"
-                || self.fields["contractVersion"].as_u64()
-                    == Some(crate::music::CONTRACT_VERSION as u64)
+                || self.fields["contractVersion"]
+                    .as_u64()
+                    .and_then(|value| u32::try_from(value).ok())
+                    .is_some_and(nons_music_adapter_sdk::supports_contract_version)
         }
     }
     fn reason(&self, bundled: bool) -> Option<&'static str> {

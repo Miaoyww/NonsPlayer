@@ -7,6 +7,7 @@ pub(crate) mod directories;
 pub(crate) mod error;
 pub(crate) mod http;
 pub(crate) mod other_cache;
+pub(crate) mod package_archive;
 pub(crate) mod storage;
 pub(crate) mod transfer;
 pub(crate) mod wasm_runtime;

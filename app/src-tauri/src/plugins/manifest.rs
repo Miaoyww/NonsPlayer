@@ -3,7 +3,7 @@ use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 pub const PLUGIN_API_VERSION: &str = "3.0.0";
@@ -162,19 +162,7 @@ pub fn valid_id(id: &str) -> bool {
         )
 }
 pub fn safe_relative(path: &str) -> AppResult<PathBuf> {
-    if path.is_empty()
-        || path.len() > 512
-        || path.contains(['\\', ':', '\0', '%', '?', '#'])
-        || path
-            .split('/')
-            .any(|p| p.is_empty() || p == "." || p == ".." || p.ends_with(['.', ' ']))
-        || Path::new(path)
-            .components()
-            .any(|p| !matches!(p, Component::Normal(_)))
-    {
-        return Err("插件资源路径无效".into());
-    }
-    Ok(PathBuf::from(path))
+    crate::infrastructure::package_archive::safe_relative(path)
 }
 pub fn checked_file(root: &Path, relative: &str) -> AppResult<PathBuf> {
     if is_link(&std::fs::symlink_metadata(root).map_err(|e| e.to_string())?) {
@@ -204,15 +192,7 @@ pub fn checked_file(root: &Path, relative: &str) -> AppResult<PathBuf> {
     Ok(file)
 }
 pub fn is_link(meta: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.is_symlink() || meta.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        meta.is_symlink()
-    }
+    crate::infrastructure::package_archive::is_link(meta)
 }
 impl Manifest {
     pub fn authorization_permissions(&self) -> Vec<String> {
