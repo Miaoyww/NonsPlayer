@@ -458,3 +458,36 @@ fn previous_wraps_only_when_repeating_and_requires_current_track() {
     state = snapshot(3, 179_000, RepeatMode::All);
     assert!(previous_command(&state).is_none());
 }
+
+#[tokio::test]
+async fn periodic_save_does_not_block_caller_and_coalesces_while_write_lock_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&dir.path().join("player.sqlite3")).unwrap());
+    let in_flight = Arc::new(AtomicBool::new(false));
+    let saved = snapshot(1, 12_345, RepeatMode::All);
+
+    // Hold the SQLite write lock to simulate a long-running local library scan.
+    let write_guard = store.write_conn().lock().unwrap();
+    assert!(run::spawn_periodic_save(
+        Arc::clone(&store),
+        saved.clone(),
+        &in_flight
+    ));
+    // A second tick while the first save is waiting must coalesce immediately.
+    assert!(!run::spawn_periodic_save(
+        Arc::clone(&store),
+        saved.clone(),
+        &in_flight
+    ));
+    drop(write_guard);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while in_flight.load(Ordering::Acquire) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!in_flight.load(Ordering::Acquire));
+    let persisted: PlayerSnapshot =
+        serde_json::from_str(&store.setting("player").unwrap().unwrap()).unwrap();
+    assert_eq!(persisted.position_ms, 12_345);
+    assert_eq!(persisted.repeat_mode, RepeatMode::All);
+}

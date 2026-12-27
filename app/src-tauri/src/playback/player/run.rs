@@ -119,6 +119,7 @@ impl Actor {
         let mut save_interval =
             tokio::time::interval_at(now + Duration::from_secs(5), Duration::from_secs(5));
         save_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let save_running = Arc::new(AtomicBool::new(false));
 
         loop {
             tokio::select! {
@@ -146,13 +147,7 @@ impl Actor {
                     self.tick().await;
                 }
                 _ = save_interval.tick() => {
-                    let snapshot = self.state.clone();
-                    if let Err(error) = store_blocking(self.store.clone(), move |store| {
-                        store.save_player(&snapshot)
-                    }).await {
-                        self.state.error = Some(format!("播放记录保存失败：{error}"));
-                        self.publish();
-                    }
+                    spawn_periodic_save(self.store.clone(), self.state.clone(), &save_running);
                 }
             }
         }
@@ -168,4 +163,27 @@ impl Actor {
             crate::infrastructure::diagnostics::warn("playback.persist.snapshot", error);
         });
     }
+}
+
+/// Persists the player snapshot off the actor loop with single-flight coalescing so long-running
+/// SQLite writes (such as local library scans) never stall playback commands.
+pub(super) fn spawn_periodic_save(
+    store: Arc<Store>,
+    snapshot: PlayerSnapshot,
+    in_flight: &Arc<AtomicBool>,
+) -> bool {
+    if in_flight
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return false;
+    }
+    let guard = CacheTaskGuard(Arc::clone(in_flight));
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        if let Err(error) = store.save_player(&snapshot) {
+            crate::infrastructure::diagnostics::warn("playback.persist.periodic", error);
+        }
+    });
+    true
 }

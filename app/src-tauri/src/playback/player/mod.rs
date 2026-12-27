@@ -124,7 +124,6 @@ pub enum Command {
     Volume(f64),
     Theme(tauri::Theme),
     Device(Option<String>, oneshot::Sender<AppResult<()>>),
-    OutputDevices(oneshot::Sender<AppResult<Vec<OutputDevice>>>),
     #[cfg_attr(not(windows), allow(dead_code))]
     DefaultDeviceChanged,
     Options(PlaybackOptions, oneshot::Sender<AppResult<()>>),
@@ -601,15 +600,28 @@ impl Player {
     }
 
     pub async fn output_devices_async(&self) -> AppResult<Vec<OutputDevice>> {
-        let (sender, receiver) = oneshot::channel();
-        self.send(Command::OutputDevices(sender))?;
-        tokio::time::timeout(Duration::from_secs(5), receiver)
-            .await
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("playback.devices.reply_timeout", error);
-            })
-            .map_err(|_| "读取音频设备超时".to_string())?
-            .map_err(|_| "读取音频设备失败".to_string())?
+        // Output device enumeration is stateless and must never wait behind the playback actor
+        // command queue or SQLite writes.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::task::spawn_blocking(|| {
+                #[cfg(windows)]
+                let _com = super::native_audio::ComScope::initialize();
+                super::native_audio::output_devices()
+            }),
+        )
+        .await
+        .inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("playback.devices.reply_timeout", error);
+        })
+        .map_err(|_| "读取音频设备超时".to_string())?
+        .inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("playback.devices.join", error);
+        })
+        .map_err(|_| "读取音频设备失败".to_string())?
+        .inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("playback.audio.devices", error);
+        })
     }
 
     pub fn autoplay_on_startup(&self) -> AppResult<()> {

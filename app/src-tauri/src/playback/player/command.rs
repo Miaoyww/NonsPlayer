@@ -723,22 +723,6 @@ impl Actor {
                 let _ = reply.send(result.clone());
                 result.map_err(AppError::Playback)?;
             }
-            Command::OutputDevices(reply) => {
-                let result =
-                    tokio::task::spawn_blocking(super::super::native_audio::output_devices)
-                        .await
-                        .map_err(|error| error.to_string())
-                        .and_then(|res| res);
-                if let Err(error) = &result {
-                    crate::infrastructure::diagnostics::warn("playback.audio.devices", error);
-                }
-                let _ = reply.send(result).inspect_err(|_| {
-                    crate::infrastructure::diagnostics::warn(
-                        "playback.audio.devices_reply",
-                        "音频设备列表接收端已关闭",
-                    );
-                });
-            }
             Command::DefaultDeviceChanged => self
                 .default_device_changed()
                 .await
