@@ -313,6 +313,55 @@ fn settings_batch_patch_and_non_clobbering_legacy_import_work() {
 }
 
 #[test]
+fn frontend_settings_snapshot_and_initial_script_filter_scopes_and_escape_js() {
+    let store = Store::initialize(Connection::open_in_memory().unwrap()).unwrap();
+    store
+        .set_setting("nons-welcome-completed-v1", "true")
+        .unwrap();
+    store.set_setting("nons-theme", "dark").unwrap();
+    store
+        .set_setting("nons-font-settings", "{\"app\":\"Inter</script>\u{2028}\"}")
+        .unwrap();
+    store
+        .set_setting("nons-search-history", "[\"secret\"]")
+        .unwrap();
+    store
+        .set_setting("musicAccountsV2", "{\"token\":\"private\"}")
+        .unwrap();
+    store.set_setting("player", "{\"queue\":[]}").unwrap();
+
+    let frontend = store.frontend_settings_snapshot().unwrap();
+    assert_eq!(
+        frontend
+            .get("nons-welcome-completed-v1")
+            .map(String::as_str),
+        Some("true")
+    );
+    assert_eq!(frontend.get("nons-theme").map(String::as_str), Some("dark"));
+    assert!(!frontend.contains_key("musicAccountsV2"));
+    assert!(!frontend.contains_key("player"));
+
+    let app_script = initial_settings_script(&store, SettingsInjectionScope::App, true);
+    assert!(app_script.contains("window.__NONS_PERFORMANCE__ = true;"));
+    assert!(app_script.contains("window.__NONS_INITIAL_SETTINGS__ = "));
+    assert!(app_script.contains("nons-welcome-completed-v1"));
+    assert!(app_script.contains("nons-search-history"));
+    assert!(!app_script.contains("musicAccountsV2"));
+    assert!(!app_script.contains("</script>"));
+    assert!(!app_script.contains('\u{2028}'));
+    assert!(app_script.contains("\\u2028"));
+
+    let plugin_script =
+        initial_settings_script(&store, SettingsInjectionScope::PluginWindow, false);
+    assert!(!plugin_script.contains("__NONS_PERFORMANCE__"));
+    assert!(plugin_script.contains("nons-theme"));
+    assert!(plugin_script.contains("nons-font-settings"));
+    assert!(!plugin_script.contains("nons-search-history"));
+    assert!(!plugin_script.contains("nons-welcome-completed-v1"));
+    assert!(!plugin_script.contains("musicAccountsV2"));
+}
+
+#[test]
 fn favorite_tracks_and_sync_state_crud_round_trip() {
     let store = Store::initialize(Connection::open_in_memory().unwrap()).unwrap();
     assert!(store.favorite_track_ids("netease").unwrap().is_empty());

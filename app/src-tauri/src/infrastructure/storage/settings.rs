@@ -3,6 +3,18 @@ use crate::infrastructure::error::{AppError, TypedResult};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub const FRONTEND_SETTING_PREFIX: &str = "nons-";
+
+#[cfg(any(desktop, test))]
+const PLUGIN_WINDOW_SETTING_KEYS: &[&str] = &["nons-theme", "nons-font-settings"];
+
+#[cfg(any(desktop, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SettingsInjectionScope {
+    App,
+    PluginWindow,
+}
+
 #[derive(
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type, tauri_specta::Event,
 )]
@@ -42,6 +54,7 @@ impl Store {
         })
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn settings_snapshot(&self) -> TypedResult<BTreeMap<String, String>> {
         self.read_typed("storage.settings_snapshot", |db| {
             let mut stmt = db.prepare("SELECT key, value FROM settings ORDER BY key")?;
@@ -52,6 +65,40 @@ impl Store {
             for row in rows {
                 let (key, value) = row?;
                 snapshot.insert(key, value);
+            }
+            Ok(snapshot)
+        })
+    }
+
+    pub fn frontend_settings_snapshot(&self) -> TypedResult<BTreeMap<String, String>> {
+        self.read_typed("storage.frontend_settings_snapshot", |db| {
+            let pattern = format!("{FRONTEND_SETTING_PREFIX}%");
+            let mut stmt =
+                db.prepare("SELECT key, value FROM settings WHERE key LIKE ?1 ORDER BY key")?;
+            let rows = stmt.query_map([pattern], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut snapshot = BTreeMap::new();
+            for row in rows {
+                let (key, value) = row?;
+                snapshot.insert(key, value);
+            }
+            Ok(snapshot)
+        })
+    }
+
+    #[cfg(any(desktop, test))]
+    pub fn settings_subset(&self, keys: &[&str]) -> TypedResult<BTreeMap<String, String>> {
+        self.read_typed("storage.settings_subset", |db| {
+            let mut stmt = db.prepare_cached("SELECT value FROM settings WHERE key=?1")?;
+            let mut snapshot = BTreeMap::new();
+            for &key in keys {
+                if let Some(value) = stmt
+                    .query_row([key], |row| row.get::<_, String>(0))
+                    .optional()?
+                {
+                    snapshot.insert(key.to_string(), value);
+                }
             }
             Ok(snapshot)
         })
@@ -128,12 +175,48 @@ impl Store {
     }
 }
 
+#[cfg(any(desktop, test))]
+pub(crate) fn initial_settings_script(
+    store: &Store,
+    scope: SettingsInjectionScope,
+    performance_probe: bool,
+) -> String {
+    let mut script = String::new();
+    if performance_probe {
+        script.push_str("window.__NONS_PERFORMANCE__ = true;\n");
+    }
+    let snapshot = match scope {
+        SettingsInjectionScope::App => store.frontend_settings_snapshot(),
+        SettingsInjectionScope::PluginWindow => store.settings_subset(PLUGIN_WINDOW_SETTING_KEYS),
+    };
+    match snapshot {
+        Ok(map) => match serde_json::to_string(&map) {
+            Ok(json) => {
+                let safe = json
+                    .replace('\u{2028}', "\\u2028")
+                    .replace('\u{2029}', "\\u2029")
+                    .replace("</", "<\\/");
+                script.push_str("window.__NONS_INITIAL_SETTINGS__ = ");
+                script.push_str(&safe);
+                script.push_str(";\n");
+            }
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("settings.initial_script.encode", error);
+            }
+        },
+        Err(error) => {
+            crate::infrastructure::diagnostics::warn("settings.initial_script.read", error);
+        }
+    }
+    script
+}
+
 #[tauri::command]
 pub(crate) async fn settings_snapshot(
     backend: tauri::State<'_, crate::application::Backend>,
 ) -> TypedResult<BTreeMap<String, String>> {
     let store = backend.store.clone();
-    tauri::async_runtime::spawn_blocking(move || store.settings_snapshot())
+    tauri::async_runtime::spawn_blocking(move || store.frontend_settings_snapshot())
         .await
         .map_err(|error| AppError::Internal(error.to_string()))?
 }

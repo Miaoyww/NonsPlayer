@@ -194,7 +194,14 @@ fn ensure_webview(app: &AppHandle) -> AppResult<bool> {
     app.global_shortcut()
         .unregister_all()
         .map_err(|e| e.to_string())?;
-    let builder = WebviewBuilder::from_config(config).auto_resize();
+    let init_script = crate::storage::initial_settings_script(
+        &app.state::<Backend>().store,
+        crate::storage::SettingsInjectionScope::App,
+        crate::performance::root().is_some(),
+    );
+    let builder = WebviewBuilder::from_config(config)
+        .auto_resize()
+        .initialization_script(&init_script);
     let builder = match crate::infrastructure::directories::portable() {
         Some(data) => builder.data_directory(data.join("webview")),
         None => builder,

@@ -264,6 +264,11 @@ fn build(app: &AppHandle) -> AppResult<WebviewWindow> {
         set_window_lock(&window, locked)?;
         return Ok(window);
     }
+    let init_script = crate::storage::initial_settings_script(
+        &app.state::<Backend>().store,
+        crate::storage::SettingsInjectionScope::App,
+        false,
+    );
     let mut builder =
         WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("desktop-lyrics.html".into()))
             .title("桌面歌词")
@@ -277,10 +282,11 @@ fn build(app: &AppHandle) -> AppResult<WebviewWindow> {
             .focused(false)
             .visible(false)
             .background_color(tauri::webview::Color(0, 0, 0, 0))
+            .initialization_script(&init_script)
             .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
     // WebView2 reuses the environment for a data directory only when the
-    // browser arguments match. Sharing the main profile keeps lyric and font
-    // settings available through the existing localStorage transport.
+    // browser arguments match. Sharing the main profile avoids spawning a
+    // second browser environment while UI settings arrive via SQLite injection.
     #[cfg(windows)]
     if let Some(args) = app
         .config()

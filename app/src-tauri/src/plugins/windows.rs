@@ -218,6 +218,11 @@ impl Windows {
                         .map(|url| url.origin().ascii_serialization())
                 })
                 .flatten();
+            let init_script = crate::storage::initial_settings_script(
+                &context.app.state::<crate::application::Backend>().store,
+                crate::storage::SettingsInjectionScope::PluginWindow,
+                false,
+            );
             let mut builder = tauri::WebviewWindowBuilder::new(
                 &context.app,
                 &native_label,
@@ -232,6 +237,7 @@ impl Windows {
             .decorations(options.decorations.unwrap_or(true))
             .always_on_top(options.always_on_top.unwrap_or(false))
             .visible(false)
+            .initialization_script(&init_script)
             .on_navigation(move |url| {
                 let local = matches!(
                     url.origin().ascii_serialization().as_str(),

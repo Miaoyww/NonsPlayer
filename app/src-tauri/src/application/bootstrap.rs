@@ -24,6 +24,7 @@ pub fn run() {
         return;
     }
     #[cfg(not(feature = "plugin-probe"))]
+    #[cfg_attr(not(desktop), allow(unused_mut))]
     let mut context = tauri::generate_context!();
     #[cfg(feature = "plugin-probe")]
     let mut context = {
@@ -65,11 +66,11 @@ pub fn run() {
             }
         }
     }
-    if crate::infrastructure::directories::portable().is_some() {
-        // Absolute WebView paths must be supplied through the builder, not WindowConfig.
-        for window in &mut context.config_mut().app.windows {
-            window.create = false;
-        }
+    #[cfg(desktop)]
+    for window in &mut context.config_mut().app.windows {
+        // Desktop windows are created in setup() after SQLite opens so initial UI settings
+        // are injected before the first JS module executes.
+        window.create = false;
     }
     let specta = ipc::specta_builder();
     let invoke_handler = specta.invoke_handler();
@@ -112,19 +113,6 @@ pub fn run() {
             #[cfg(desktop)]
             if let Err(error) = autostart::refresh_registration(app.handle()) {
                 crate::infrastructure::diagnostics::warn("autostart.refresh_registration", error);
-            }
-            #[cfg(windows)]
-            if let Some(data) = crate::infrastructure::directories::portable() {
-                for config in &app.config().app.windows {
-                    tauri::WebviewWindowBuilder::from_config(app, config)?
-                        .initialization_script(if crate::performance::root().is_some() {
-                            "window.__NONS_PERFORMANCE__ = true;"
-                        } else {
-                            ""
-                        })
-                        .data_directory(data.join("webview"))
-                        .build()?;
-                }
             }
             #[cfg(not(feature = "plugin-probe"))]
             let data = match crate::infrastructure::directories::portable() {
@@ -171,6 +159,31 @@ pub fn run() {
                 std::fs::write(&fallback, include_bytes!("../../icons/128x128.png"))?;
             }
             let store = Arc::new(storage::Store::open(&data.join("nons.sqlite3"))?);
+            if crate::performance::root().is_some() {
+                store.set_setting("anonymousTelemetryEnabled", "false")?;
+                store.set_setting("updateAutoCheck", "false")?;
+                store.set_setting(
+                    "lyricSources",
+                    r#"{"localSource":"local","amll":false,"qq":false}"#,
+                )?;
+            }
+            #[cfg(desktop)]
+            {
+                let init_script = storage::initial_settings_script(
+                    &store,
+                    storage::SettingsInjectionScope::App,
+                    crate::performance::root().is_some(),
+                );
+                for config in &app.config().app.windows {
+                    let mut builder = tauri::WebviewWindowBuilder::from_config(app, config)?
+                        .initialization_script(&init_script);
+                    #[cfg(windows)]
+                    if let Some(data) = crate::infrastructure::directories::portable() {
+                        builder = builder.data_directory(data.join("webview"));
+                    }
+                    builder.build()?;
+                }
+            }
             #[cfg(desktop)]
             if autostart::launched_by_autostart() {
                 let silent = autostart::silent_startup_enabled(&store).unwrap_or_else(|error| {
@@ -185,14 +198,6 @@ pub fn run() {
                     window.show().map_err(|e| e.to_string())?;
                     window.set_focus().map_err(|e| e.to_string())?;
                 }
-            }
-            if crate::performance::root().is_some() {
-                store.set_setting("anonymousTelemetryEnabled", "false")?;
-                store.set_setting("updateAutoCheck", "false")?;
-                store.set_setting(
-                    "lyricSources",
-                    r#"{"localSource":"local","amll":false,"qq":false}"#,
-                )?;
             }
             let telemetry = telemetry::Telemetry::new(store.clone())?;
             app.manage(telemetry.clone());

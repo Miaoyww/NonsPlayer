@@ -21,6 +21,8 @@ pub use mv::TrackMvLink;
 pub(crate) use playlists::{initialize_playlists_in, MAX_PLAYLIST_TRACKS};
 #[allow(unused_imports)]
 pub(crate) use settings::SettingsChangedEvent;
+#[cfg(any(desktop, test))]
+pub(crate) use settings::{initial_settings_script, SettingsInjectionScope};
 #[allow(unused_imports)]
 pub(crate) use sync::{ListeningDay, LocalSyncState};
 
