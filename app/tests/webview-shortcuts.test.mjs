@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom'
 function session(development = false) {
   const { window } = new JSDOM('<input>')
   const source = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8')
-    .split('ReactDOM.createRoot')[0]
+    .split('const root = ReactDOM.createRoot')[0]
     .replace(/^import .*$/gm, '')
     .replaceAll('import.meta.env.DEV', String(development))
   runInNewContext(source, {
@@ -26,7 +26,7 @@ function desktopLyricsSession() {
   const { window } = new JSDOM('<div id="root"></div>')
   let diagnosticsInstalled = 0
   const source = readFileSync(new URL('../src/desktop-lyrics/main.tsx', import.meta.url), 'utf8')
-    .split('createRoot(')[0]
+    .split('const root = createRoot(')[0]
     .replace(/^import .*$/gm, '')
   runInNewContext(source, {
     window,

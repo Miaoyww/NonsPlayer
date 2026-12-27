@@ -15,7 +15,11 @@ import { isAndroid } from '@/lib/platform'
 import { UpdateProvider } from '@/features/updates/update-provider'
 import { DownloadProvider } from '@/features/downloads/download-provider'
 import { WelcomePage } from '@/features/onboarding/welcome-page'
-import { hasCompletedWelcome, openWelcomeEvent } from '@/features/onboarding/welcome-state'
+import {
+  hasCompletedWelcome,
+  openWelcomeEvent,
+  subscribeWelcomeCompleted
+} from '@/features/onboarding/welcome-state'
 import { useEffect } from 'react'
 import { CloseBehaviorDialog } from '@/features/settings/general/close-behavior-dialog'
 import { GlobalSettingsScrim } from '@/features/settings/shell/global-settings-scrim'
@@ -34,8 +38,16 @@ function App() {
       setWelcomeOpen(true)
       setPlayerPhase('closed')
     }
+    const syncCompleted = () => {
+      if (hasCompletedWelcome()) setWelcomeOpen(false)
+    }
+    syncCompleted()
+    const stopSetting = subscribeWelcomeCompleted(syncCompleted)
     window.addEventListener(openWelcomeEvent, open)
-    return () => window.removeEventListener(openWelcomeEvent, open)
+    return () => {
+      stopSetting()
+      window.removeEventListener(openWelcomeEvent, open)
+    }
   }, [])
 
   const completeWelcome = () => {

@@ -4,6 +4,7 @@ import App from './App'
 import '@/styles/globals.css'
 import { initializeFontSettings } from '@/features/settings/appearance/font-settings'
 import { initializeGlassEffect } from '@/features/settings/appearance/use-glass-effect'
+import { initializeSettingsStore } from '@/lib/settings-store'
 import { installPluginBridge } from '@/plugins/host'
 import { isAndroid } from '@/lib/platform'
 import { installDiagnostics } from '@/lib/diagnostics'
@@ -67,8 +68,13 @@ window.addEventListener(
   { capture: true }
 )
 
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-)
+const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement)
+void initializeSettingsStore().finally(() => {
+  initializeFontSettings()
+  initializeGlassEffect()
+  root.render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>
+  )
+})
