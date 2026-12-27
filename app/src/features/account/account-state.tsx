@@ -10,6 +10,12 @@ import {
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { errorText, nativeCall, type Track } from '@/lib/player'
+import {
+  loadFavoritesSnapshot,
+  replaceFavoritesSnapshot,
+  setFavoriteTrackState,
+  subscribeFavoritesChanged
+} from '@/lib/favorites-store'
 import { invalidateNativeCache } from '@/lib/runtime-cache'
 import { resetAccountCache, setLibraryAccount } from '@/features/library/shared/library-api'
 import { patchLibraryPreviewFavorite } from '@/features/library/shared/library-preview'
@@ -108,41 +114,14 @@ const errorCode = (cause: unknown): string | undefined => {
   return undefined
 }
 
-const likesStorageKey = (source: string) => `nons:music:favorites:v2:${source}`
-
-function readGlobalLikes(source: string): { ids: Set<string>; updatedAt: number } | null {
+function dropLegacyLikesStorage(source: string) {
   try {
-    const raw = globalThis.localStorage?.getItem(likesStorageKey(source))
-    if (raw === null || raw === undefined || raw.length > 4 * 1024 * 1024) return null
-    const parsed = JSON.parse(raw) as { ids?: unknown; updatedAt?: unknown }
-    if (
-      !parsed ||
-      !Array.isArray(parsed.ids) ||
-      parsed.ids.length > 100_000 ||
-      parsed.ids.some((id) => typeof id !== 'string' || id.length > 2048) ||
-      typeof parsed.updatedAt !== 'number' ||
-      !Number.isFinite(parsed.updatedAt) ||
-      parsed.updatedAt <= 0 ||
-      parsed.updatedAt > Date.now()
-    )
-      return null
-    return { ids: new Set(parsed.ids), updatedAt: parsed.updatedAt }
+    globalThis.localStorage?.removeItem(`nons:music:favorites:v2:${source}`)
   } catch (cause) {
-    reportCaughtError('account.favorites.snapshot.read', cause, {
+    reportCaughtError('account.favorites.legacy.remove', cause, {
       level: 'warn',
       includeDetails: false
     })
-    return null
-  }
-}
-
-function persistGlobalLikes(source: string, likedIds: ReadonlySet<string>, updatedAt: number) {
-  try {
-    const value = JSON.stringify({ ids: [...likedIds], updatedAt })
-    if (likedIds.size <= 100_000 && value.length <= 4 * 1024 * 1024)
-      globalThis.localStorage?.setItem(likesStorageKey(source), value)
-  } catch (cause) {
-    reportCaughtError('app/src/features/account/account-state.tsx', cause)
   }
 }
 
@@ -243,11 +222,11 @@ class SourceAccountController {
     this.source = source
     this.notify = notify
     this.isCurrentSource = isCurrentSource
-    const storedLikes = readGlobalLikes(source)
-    this.globalLikesReady = storedLikes !== null
-    this.likedIds = storedLikes?.ids ?? new Set()
-    this.lastSuccess = storedLikes?.updatedAt ?? 0
-    this.likesReady = storedLikes !== null
+    dropLegacyLikesStorage(source)
+    this.globalLikesReady = false
+    this.likedIds = new Set()
+    this.lastSuccess = 0
+    this.likesReady = false
     this.applyDescriptorFields(descriptor)
     this.snapshot = this.buildSnapshot()
   }
@@ -301,8 +280,23 @@ class SourceAccountController {
     if (this.started || this.disposed) return
     this.started = true
     this.setupListeners()
+    this.hydrateStoredFavorites()
     this.loadProfile()
     this.syncRevalidation()
+  }
+
+  private hydrateStoredFavorites() {
+    if (!isTauri()) return
+    const snapshotRevision = this.editRevision
+    void loadFavoritesSnapshot(this.source).then((stored) => {
+      if (this.disposed || !stored || this.globalLikesReady) return
+      if (this.editRevision !== snapshotRevision) return
+      this.likedIds = stored.ids
+      this.lastSuccess = stored.syncedAt
+      this.globalLikesReady = stored.complete
+      this.likesReady = stored.complete || stored.ids.size > 0
+      this.emit()
+    })
   }
 
   syncDescriptor(descriptor?: SourceDescriptor) {
@@ -357,6 +351,33 @@ class SourceAccountController {
         })
       )
     }
+    this.eventCleanups.push(
+      subscribeFavoritesChanged((event) => {
+        if (this.disposed || event.source !== this.source) return
+        if (event.replaced) {
+          void loadFavoritesSnapshot(this.source).then((stored) => {
+            if (this.disposed || !stored) return
+            this.likedIds = stored.ids
+            this.lastSuccess = stored.syncedAt
+            this.globalLikesReady = stored.complete
+            this.likesReady = stored.complete || stored.ids.size > 0
+            this.emit()
+          })
+          return
+        }
+        if (event.trackId === null || event.liked === null) return
+        const next = new Set(this.likedIds)
+        if (event.liked) {
+          next.add(event.trackId)
+          this.knownUnliked.delete(event.trackId)
+        } else {
+          next.delete(event.trackId)
+          this.knownUnliked.add(event.trackId)
+        }
+        this.likedIds = next
+        this.emit()
+      })
+    )
     retain(
       listen<MusicWriteChange>('music-write', ({ payload }) => {
         if (this.disposed || payload.source !== this.source) return
@@ -378,7 +399,7 @@ class SourceAccountController {
             this.knownUnliked.add(id)
           }
           this.likedIds = next
-          if (this.globalLikesReady) persistGlobalLikes(this.source, next, this.lastSuccess)
+          void setFavoriteTrackState(this.source, id, payload.liked)
           this.emit()
           const change: FavoriteChange = {
             source: this.source,
@@ -637,7 +658,7 @@ class SourceAccountController {
         this.likedIds = next
         this.likesReady = true
         this.likesStale = false
-        persistGlobalLikes(this.source, next, this.lastSuccess)
+        void replaceFavoritesSnapshot(this.source, next, this.lastSuccess, true)
         this.emit()
       })
       .catch((cause) => {
@@ -689,7 +710,6 @@ class SourceAccountController {
     }
     if (next.size === this.likedIds.size) return
     this.likedIds = next
-    if (this.globalLikesReady) persistGlobalLikes(this.source, next, this.lastSuccess)
     this.emit()
   }
 
@@ -729,7 +749,7 @@ class SourceAccountController {
         this.knownUnliked.add(id)
       }
       this.likedIds = next
-      if (this.globalLikesReady) persistGlobalLikes(this.source, next, this.lastSuccess)
+      void setFavoriteTrackState(this.source, id, nextLiked)
       this.emit()
       const change: FavoriteChange = {
         source: this.source,

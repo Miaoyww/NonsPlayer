@@ -96,6 +96,12 @@ for (const changedMetadata of [false, true])
             return () => callbacks.delete(changed)
           }
         },
+        '@/lib/favorites-store': {
+          loadFavoritesSnapshot: async () => null,
+          replaceFavoritesSnapshot: async () => {},
+          setFavoriteTrackState: async () => {},
+          subscribeFavoritesChanged: () => () => {}
+        },
         '@/lib/player': { errorText: String, usePlayer: () => ({ index: null, queue: [] }) },
         '@/lib/runtime-cache': cache,
         '@/features/music/use-music-sources': {

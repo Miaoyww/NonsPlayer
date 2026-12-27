@@ -80,6 +80,12 @@ function harness(snapshot = null, storage = new Map()) {
         statuses: [{ descriptor, enabled: true }]
       })
     },
+    '@/lib/favorites-store': {
+      loadFavoritesSnapshot: async () => null,
+      replaceFavoritesSnapshot: async () => {},
+      setFavoriteTrackState: async () => {},
+      subscribeFavoritesChanged: () => () => {}
+    },
     '@/lib/runtime-cache': { invalidateNativeCache() {} },
     '@/features/music/client': {
       musicClient: {

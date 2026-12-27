@@ -66,6 +66,12 @@ async function readonlyFavoritesScenario(scenario = 'complete') {
       'react/jsx-runtime': jsx,
       '@tauri-apps/api/core': { isTauri: () => true },
       '@tauri-apps/api/event': { listen: async () => () => {} },
+      '@/lib/favorites-store': {
+        loadFavoritesSnapshot: async () => null,
+        replaceFavoritesSnapshot: async () => {},
+        setFavoriteTrackState: async () => {},
+        subscribeFavoritesChanged: () => () => {}
+      },
       '@/lib/player': { errorText: String, nativeCall: async () => {} },
       '@/lib/runtime-cache': { invalidateNativeCache() {} },
       '@/features/library/shared/library-api': {
@@ -254,6 +260,12 @@ test('page source selection preserves every platform account and routes favorite
           listeners.set(event, handlers)
           return () => handlers.delete(callback)
         }
+      },
+      '@/lib/favorites-store': {
+        loadFavoritesSnapshot: async () => null,
+        replaceFavoritesSnapshot: async () => {},
+        setFavoriteTrackState: async () => {},
+        subscribeFavoritesChanged: () => () => {}
       },
       '@/lib/player': { errorText: String, nativeCall: async () => {} },
       '@/lib/runtime-cache': { invalidateNativeCache() {} },

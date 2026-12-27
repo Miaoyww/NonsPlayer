@@ -65,6 +65,12 @@ function createHarness(initialStatuses) {
         return () => set.delete(callback)
       }
     },
+    '@/lib/favorites-store': {
+      loadFavoritesSnapshot: async () => null,
+      replaceFavoritesSnapshot: async () => {},
+      setFavoriteTrackState: async () => {},
+      subscribeFavoritesChanged: () => () => {}
+    },
     '@/lib/player': { errorText: String, nativeCall: async () => {} },
     '@/lib/runtime-cache': { invalidateNativeCache() {} },
     '@/features/library/shared/library-api': {
