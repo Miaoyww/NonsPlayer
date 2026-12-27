@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { getSetting, setSetting } from '@/lib/settings-store'
+import { getSetting, setSetting, subscribeSetting } from '@/lib/settings-store'
 import { useAccountAdapters, type AccountAdapter } from '@/features/account/use-account-adapters'
 import type { AccountRecord, SourceDescriptor } from '@/features/music/types'
 
@@ -88,6 +88,10 @@ export function useMediaLibraryProviders() {
 
 export function useMediaLibraryProvider(providers: MediaLibraryProvider[], loading: boolean) {
   const [selectedKey, setSelectedKey] = useState(readSelection)
+  useEffect(() => {
+    setSelectedKey(readSelection())
+    return subscribeSetting(selectionKey, () => setSelectedKey(readSelection()))
+  }, [])
   useEffect(() => {
     if (!loading && selectedKey !== 'local' && !providers.some((item) => item.key === selectedKey))
       setSelectedKey('local')

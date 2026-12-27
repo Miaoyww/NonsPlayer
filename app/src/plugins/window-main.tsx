@@ -2,12 +2,12 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import '@/styles/globals.css'
 import { initializeFontSettings } from '@/features/settings/appearance/font-settings'
+import { mountWithSettings } from '@/lib/settings-store'
 import { installPluginBridge } from '@/plugins/host'
 import { installDiagnostics } from '@/lib/diagnostics'
 import PluginWindowHost from '@/plugins/window-host'
 
 installDiagnostics()
-initializeFontSettings()
 installPluginBridge()
 document.documentElement.dataset.pluginWindow = 'true'
 document.documentElement.style.background = 'transparent'
@@ -27,8 +27,12 @@ window.addEventListener('contextmenu', (event) => {
   event.preventDefault()
 })
 
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-  <React.StrictMode>
-    <PluginWindowHost />
-  </React.StrictMode>
-)
+const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement)
+mountWithSettings(() => {
+  initializeFontSettings()
+  root.render(
+    <React.StrictMode>
+      <PluginWindowHost />
+    </React.StrictMode>
+  )
+})

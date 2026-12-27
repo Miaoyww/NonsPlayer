@@ -1,5 +1,10 @@
 import { reportCaughtError } from '@/lib/diagnostics'
-import { getSetting, setSetting, subscribeSetting } from '@/lib/settings-store'
+import {
+  getSetting,
+  isSettingsInitialized,
+  setSetting,
+  subscribeSetting
+} from '@/lib/settings-store'
 import { normalizeShortcut } from '@/features/playback/shortcuts/shortcut-keys'
 import { isTauri } from '@tauri-apps/api/core'
 import { register, unregister, unregisterAll } from '@tauri-apps/plugin-global-shortcut'
@@ -42,7 +47,10 @@ function readStoredShortcuts(): ShortcutSettings {
   }
   return next
 }
-settings = readStoredShortcuts()
+settings =
+  typeof isSettingsInitialized !== 'function' || isSettingsInitialized()
+    ? readStoredShortcuts()
+    : empty()
 let status = { settings, busy: false, error: undefined as string | undefined }
 const listeners = new Set<() => void>()
 const notify = () => {
@@ -50,7 +58,10 @@ const notify = () => {
   listeners.forEach((fn) => fn())
 }
 subscribeSetting(key, () => {
-  settings = readStoredShortcuts()
+  settings =
+    typeof isSettingsInitialized !== 'function' || isSettingsInitialized()
+      ? readStoredShortcuts()
+      : empty()
   notify()
 })
 export const getShortcutStatus = () => status

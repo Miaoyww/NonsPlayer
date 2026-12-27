@@ -16,9 +16,9 @@ import { UpdateProvider } from '@/features/updates/update-provider'
 import { DownloadProvider } from '@/features/downloads/download-provider'
 import { WelcomePage } from '@/features/onboarding/welcome-page'
 import {
-  hasCompletedWelcome,
   openWelcomeEvent,
-  subscribeWelcomeCompleted
+  shouldOpenWelcome,
+  subscribeWelcomeState
 } from '@/features/onboarding/welcome-state'
 import { useEffect } from 'react'
 import { CloseBehaviorDialog } from '@/features/settings/general/close-behavior-dialog'
@@ -27,7 +27,7 @@ import { useAppBootstrap } from '@/lib/app-bootstrap'
 
 function App() {
   useAppBootstrap()
-  const [welcomeOpen, setWelcomeOpen] = useState(() => !hasCompletedWelcome())
+  const [welcomeOpen, setWelcomeOpen] = useState(() => shouldOpenWelcome())
   const [playerPhase, setPlayerPhase] = useState<'closed' | 'open' | 'closing'>('closed')
   const nowPlaying = playerPhase === 'open'
   useAndroidWindowLayout(playerPhase !== 'closed')
@@ -38,11 +38,11 @@ function App() {
       setWelcomeOpen(true)
       setPlayerPhase('closed')
     }
-    const syncCompleted = () => {
-      if (hasCompletedWelcome()) setWelcomeOpen(false)
+    const syncWelcome = () => {
+      setWelcomeOpen(shouldOpenWelcome())
     }
-    syncCompleted()
-    const stopSetting = subscribeWelcomeCompleted(syncCompleted)
+    syncWelcome()
+    const stopSetting = subscribeWelcomeState(syncWelcome)
     window.addEventListener(openWelcomeEvent, open)
     return () => {
       stopSetting()

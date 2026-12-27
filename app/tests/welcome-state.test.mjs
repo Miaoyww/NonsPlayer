@@ -40,23 +40,33 @@ function loadTs(relativePath, modules) {
   return { exports, window }
 }
 
-function createFakeSettingsStore(initial = {}) {
+function createFakeSettingsStore(initial = {}, initialStatus = 'idle') {
   let values = { ...initial }
+  let status = initialStatus
   const subscribers = new Map()
-  const emit = (key) => {
+  const statusSubscribers = new Set()
+  const emitKey = (key) => {
     for (const listener of subscribers.get(key) ?? []) listener()
   }
+  const emitStatus = () => {
+    for (const listener of statusSubscribers) listener()
+  }
   return {
+    getSettingsStatus: () => status,
+    subscribeSettingsStatus: (listener) => {
+      statusSubscribers.add(listener)
+      return () => statusSubscribers.delete(listener)
+    },
     getSetting: (key) => (Object.prototype.hasOwnProperty.call(values, key) ? values[key] : null),
     setSetting: (key, value) => {
       if (value === null) delete values[key]
       else values[key] = value
-      emit(key)
+      emitKey(key)
       return Promise.resolve({ [key]: value })
     },
     removeSetting: (key) => {
       delete values[key]
-      emit(key)
+      emitKey(key)
       return Promise.resolve({ [key]: null })
     },
     subscribeSetting: (key, listener) => {
@@ -65,47 +75,21 @@ function createFakeSettingsStore(initial = {}) {
       subscribers.set(key, set)
       return () => set.delete(listener)
     },
-    seed(next) {
+    seed(next, nextStatus = 'ready') {
       const changed = new Set([...Object.keys(values), ...Object.keys(next)])
       values = { ...next }
-      for (const key of changed) emit(key)
+      status = nextStatus
+      for (const key of changed) emitKey(key)
+      emitStatus()
+    },
+    setStatus(nextStatus) {
+      status = nextStatus
+      emitStatus()
     }
   }
 }
 
-test('welcome state reacts to async settings snapshot loading and reopening', () => {
-  const store = createFakeSettingsStore()
-  const { exports: welcome, window } = loadTs('../src/features/onboarding/welcome-state.ts', {
-    '@/lib/settings-store': store
-  })
-
-  assert.equal(welcome.hasCompletedWelcome(), false)
-
-  let notifications = 0
-  const stop = welcome.subscribeWelcomeCompleted(() => {
-    notifications += 1
-  })
-  store.seed({ 'nons-welcome-completed-v1': 'true' })
-  assert.equal(welcome.hasCompletedWelcome(), true)
-  assert.equal(notifications, 1)
-
-  let reopened = 0
-  window.addEventListener(welcome.openWelcomeEvent, () => {
-    reopened += 1
-  })
-  welcome.reopenWelcome()
-  assert.equal(welcome.hasCompletedWelcome(), false)
-  assert.equal(reopened, 1)
-
-  stop()
-})
-
-test('App closes welcome page once completed setting arrives asynchronously', () => {
-  const store = createFakeSettingsStore()
-  const { exports: welcome } = loadTs('../src/features/onboarding/welcome-state.ts', {
-    '@/lib/settings-store': store
-  })
-
+function mountApp(welcome) {
   const states = []
   const effects = []
   let stateIndex = 0
@@ -161,15 +145,71 @@ test('App closes welcome page once completed setting arrives asynchronously', ()
     return [node.props?.children].flat().some((child) => hasNode(child, type))
   }
 
-  stateIndex = 0
-  let tree = App()
-  assert.equal(hasNode(tree, 'WelcomePage'), true)
+  const render = () => {
+    stateIndex = 0
+    return App()
+  }
+
+  return { render, effects, hasNode }
+}
+
+test('welcome state gates on ready status, degrades cleanly on error, and supports reopening', () => {
+  const store = createFakeSettingsStore({}, 'idle')
+  const { exports: welcome, window } = loadTs('../src/features/onboarding/welcome-state.ts', {
+    '@/lib/settings-store': store
+  })
+
+  // Before settings load, do not flash onboarding.
+  assert.equal(welcome.shouldOpenWelcome(), false)
+
+  // On settings snapshot error, degrade into main workspace without onboarding.
+  store.setStatus('error')
+  assert.equal(welcome.shouldOpenWelcome(), false)
+
+  // On ready with empty snapshot (first-time user), onboarding should open.
+  store.seed({}, 'ready')
+  assert.equal(welcome.shouldOpenWelcome(), true)
+
+  // Once completed, onboarding stays closed.
+  store.seed({ 'nons-welcome-completed-v1': 'true' }, 'ready')
+  assert.equal(welcome.shouldOpenWelcome(), false)
+
+  // Explicit reopen clears completion and fires the event.
+  let reopened = 0
+  window.addEventListener(welcome.openWelcomeEvent, () => {
+    reopened += 1
+  })
+  welcome.reopenWelcome()
+  assert.equal(welcome.hasCompletedWelcome(), false)
+  assert.equal(welcome.shouldOpenWelcome(), true)
+  assert.equal(reopened, 1)
+})
+
+test('App renders workspace when settings load as completed or fail with error, and opens welcome for fresh ready state', () => {
+  const store = createFakeSettingsStore({}, 'idle')
+  const { exports: welcome } = loadTs('../src/features/onboarding/welcome-state.ts', {
+    '@/lib/settings-store': store
+  })
+  const { render, effects, hasNode } = mountApp(welcome)
+
+  let tree = render()
+  assert.equal(hasNode(tree, 'WelcomePage'), false)
   const cleanups = effects.splice(0).map((fn) => fn())
 
-  // Simulate SQLite settings snapshot finishing after initial mount.
-  store.seed({ 'nons-welcome-completed-v1': 'true' })
-  stateIndex = 0
-  tree = App()
+  // Error degrades into main workspace rather than popping onboarding.
+  store.setStatus('error')
+  tree = render()
+  assert.equal(hasNode(tree, 'WelcomePage'), false)
+  assert.equal(hasNode(tree, 'MusicWorkspace'), true)
+
+  // Fresh user with ready status opens WelcomePage.
+  store.seed({}, 'ready')
+  tree = render()
+  assert.equal(hasNode(tree, 'WelcomePage'), true)
+
+  // Completion closes WelcomePage.
+  store.seed({ 'nons-welcome-completed-v1': 'true' }, 'ready')
+  tree = render()
   assert.equal(hasNode(tree, 'WelcomePage'), false)
   assert.equal(hasNode(tree, 'MusicWorkspace'), true)
 

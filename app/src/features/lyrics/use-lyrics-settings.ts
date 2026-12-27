@@ -3,7 +3,13 @@ import { listen } from '@tauri-apps/api/event'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { nativeCall } from '@/lib/player'
 import { isAndroid } from '@/lib/platform'
-import { getSetting, setSetting, subscribeSettings } from '@/lib/settings-store'
+import {
+  getSetting,
+  initializeSettingsStore,
+  isSettingsInitialized,
+  setSetting,
+  subscribeSettings
+} from '@/lib/settings-store'
 import { useSyncExternalStore } from 'react'
 
 const storageKey = 'nons-lyrics-background-speed'
@@ -72,56 +78,80 @@ function isBackgroundRenderer(value: string): value is BackgroundRendererKind {
   return (backgroundRendererValues as readonly string[]).includes(value)
 }
 
-let backgroundSpeed = readNumber(
-  storageKey,
-  defaultBackgroundSpeed,
-  (value) => Number.isFinite(value) && value >= 0 && value <= 4
-)
-let backgroundRenderer = readChoice(
-  rendererStorageKey,
-  defaultBackgroundRenderer,
-  isBackgroundRenderer
-)
-let staticBackground = readBoolean(staticStorageKey, defaultStaticBackground)
-const legacyLyricsOffsetMs = readNumber(
-  offsetStorageKey,
-  defaultLyricsOffsetMs,
-  (value) => Number.isInteger(value) && value >= -60000 && value <= 60000
-)
-let lyricsOffsetMs = runsInNativeOffset ? defaultLyricsOffsetMs : legacyLyricsOffsetMs
+const initialSettingsReady =
+  typeof isSettingsInitialized === 'function' ? isSettingsInitialized() : true
+
+let backgroundSpeed = initialSettingsReady
+  ? readNumber(
+      storageKey,
+      defaultBackgroundSpeed,
+      (value) => Number.isFinite(value) && value >= 0 && value <= 4
+    )
+  : defaultBackgroundSpeed
+let backgroundRenderer = initialSettingsReady
+  ? readChoice(rendererStorageKey, defaultBackgroundRenderer, isBackgroundRenderer)
+  : defaultBackgroundRenderer
+let staticBackground = initialSettingsReady
+  ? readBoolean(staticStorageKey, defaultStaticBackground)
+  : defaultStaticBackground
+let lyricsOffsetMs =
+  runsInNativeOffset || !initialSettingsReady
+    ? defaultLyricsOffsetMs
+    : readNumber(
+        offsetStorageKey,
+        defaultLyricsOffsetMs,
+        (value) => Number.isInteger(value) && value >= -60000 && value <= 60000
+      )
 let lyricsOffsetTarget = lyricsOffsetMs
 let offsetRequest = 0
 let offsetPending = 0
 let offsetEventVersion = 0
 let offsetSave: Promise<void> = Promise.resolve()
-let autoBlur = readBoolean(blurStorageKey, !isAndroid())
-let fontWeight = readNumber(
-  weightStorageKey,
-  defaultLyricsFontWeight,
-  (value) => Number.isInteger(value) && value >= minLyricsFontWeight && value <= maxLyricsFontWeight
-)
-let fontScale = readNumber(
-  scaleStorageKey,
-  defaultLyricsFontScale,
-  (value) => Number.isFinite(value) && value >= minLyricsFontScale && value <= maxLyricsFontScale
-)
-let desktopLyricsFontScale = readNumber(
-  desktopLyricsFontScaleStorageKey,
-  defaultLyricsFontScale,
-  (value) => Number.isFinite(value) && value >= minLyricsFontScale && value <= maxLyricsFontScale
-)
-let desktopLyricsFontWeight = readNumber(
-  desktopLyricsFontWeightStorageKey,
-  defaultLyricsFontWeight,
-  (value) => Number.isInteger(value) && value >= minLyricsFontWeight && value <= maxLyricsFontWeight
-)
-let showDesktopLyricsDoubleLine = readBoolean(desktopLyricsDoubleLineStorageKey, true)
-let showDesktopLyricsTranslation = readBoolean(desktopLyricsTranslationStorageKey, true)
-let showDesktopLyricsPronunciation = readBoolean(desktopLyricsPronunciationStorageKey, true)
-let desktopLyricsSungColor = readColor(
-  desktopLyricsSungColorStorageKey,
-  defaultDesktopLyricsSungColor
-)
+let autoBlur = initialSettingsReady ? readBoolean(blurStorageKey, !isAndroid()) : !isAndroid()
+let fontWeight = initialSettingsReady
+  ? readNumber(
+      weightStorageKey,
+      defaultLyricsFontWeight,
+      (value) =>
+        Number.isInteger(value) && value >= minLyricsFontWeight && value <= maxLyricsFontWeight
+    )
+  : defaultLyricsFontWeight
+let fontScale = initialSettingsReady
+  ? readNumber(
+      scaleStorageKey,
+      defaultLyricsFontScale,
+      (value) =>
+        Number.isFinite(value) && value >= minLyricsFontScale && value <= maxLyricsFontScale
+    )
+  : defaultLyricsFontScale
+let desktopLyricsFontScale = initialSettingsReady
+  ? readNumber(
+      desktopLyricsFontScaleStorageKey,
+      defaultLyricsFontScale,
+      (value) =>
+        Number.isFinite(value) && value >= minLyricsFontScale && value <= maxLyricsFontScale
+    )
+  : defaultLyricsFontScale
+let desktopLyricsFontWeight = initialSettingsReady
+  ? readNumber(
+      desktopLyricsFontWeightStorageKey,
+      defaultLyricsFontWeight,
+      (value) =>
+        Number.isInteger(value) && value >= minLyricsFontWeight && value <= maxLyricsFontWeight
+    )
+  : defaultLyricsFontWeight
+let showDesktopLyricsDoubleLine = initialSettingsReady
+  ? readBoolean(desktopLyricsDoubleLineStorageKey, true)
+  : true
+let showDesktopLyricsTranslation = initialSettingsReady
+  ? readBoolean(desktopLyricsTranslationStorageKey, true)
+  : true
+let showDesktopLyricsPronunciation = initialSettingsReady
+  ? readBoolean(desktopLyricsPronunciationStorageKey, true)
+  : true
+let desktopLyricsSungColor = initialSettingsReady
+  ? readColor(desktopLyricsSungColorStorageKey, defaultDesktopLyricsSungColor)
+  : defaultDesktopLyricsSungColor
 
 function validLyricsOffset(value: number) {
   return Number.isInteger(value) && value >= -60000 && value <= 60000
@@ -141,6 +171,14 @@ function applyLyricsOffset(value: number, updateTarget = true) {
 }
 
 async function initializeNativeLyricsOffset() {
+  if (typeof initializeSettingsStore === 'function') {
+    await initializeSettingsStore()
+  }
+  const legacyLyricsOffsetMs = readNumber(
+    offsetStorageKey,
+    defaultLyricsOffsetMs,
+    (value) => Number.isInteger(value) && value >= -60000 && value <= 60000
+  )
   let eventVersion = offsetEventVersion
   try {
     await listen<number>('lyric-global-offset-changed', ({ payload }) => {

@@ -132,8 +132,9 @@ function harness(initialMode = 'collapsible', storage) {
       '@/features/onboarding/welcome-page': { WelcomePage: 'WelcomePage' },
       '@/features/onboarding/welcome-state': {
         hasCompletedWelcome: () => true,
+        shouldOpenWelcome: () => false,
         openWelcomeEvent: 'nons-open-welcome',
-        subscribeWelcomeCompleted: () => () => {}
+        subscribeWelcomeState: () => () => {}
       },
       '@/features/playback/now-playing/music-options': {
         MusicOptionsProvider: 'MusicOptionsProvider'

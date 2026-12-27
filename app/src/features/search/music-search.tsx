@@ -1,5 +1,5 @@
 import { reportCaughtError } from '@/lib/diagnostics'
-import { getSetting, removeSetting, setSetting } from '@/lib/settings-store'
+import { getSetting, removeSetting, setSetting, subscribeSetting } from '@/lib/settings-store'
 import { useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { Combobox as Primitive } from '@base-ui/react/combobox'
@@ -42,6 +42,10 @@ export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
   const [keyword, setKeyword] = useState(page.view === 'search' ? page.query : '')
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [history, setHistory] = useState(() => readHistory(historyLimit))
+  useEffect(() => {
+    setHistory(readHistory(historyLimit))
+    return subscribeSetting(historyKey, () => setHistory(readHistory(historyLimit)))
+  }, [historyLimit])
   const [focused, setFocused] = useState(false)
   const [open, setOpen] = useState(false)
   const [composing, setComposing] = useState(false)

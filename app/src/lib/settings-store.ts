@@ -1,7 +1,13 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { useSyncExternalStore } from 'react'
-import { reportCaughtError } from '@/lib/diagnostics'
+import { reportCaughtError, reportDiagnostic } from '@/lib/diagnostics'
 import { ipc, ipcEvents } from '@/lib/ipc'
+
+declare global {
+  var __NONS_INITIAL_SETTINGS__: Record<string, string> | undefined
+}
+
+export type SettingsStoreStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 /** Mirror key retained in localStorage exclusively to prevent first-frame theme flash. */
 export const THEME_MIRROR_KEY = 'nons-theme'
@@ -37,9 +43,13 @@ export const LEGACY_SETTING_KEYS = [
 const LEGACY_FAVORITES_PREFIX = 'nons:music:favorites:v2:'
 
 const listeners = new Set<() => void>()
+const statusListeners = new Set<() => void>()
 const keyListeners = new Map<string, Set<() => void>>()
+const warnedPreReadyKeys = new Set<string>()
 let values: Record<string, string> = {}
-let initialized = false
+let status: SettingsStoreStatus = 'idle'
+let hydratedFromInjection = false
+let inFlightPatches: Map<string, string | null> | null = null
 let initPromise: Promise<void> | undefined
 let eventCleanup: (() => void) | undefined
 
@@ -61,6 +71,13 @@ function notifyKeys(keys: Iterable<string>) {
   }
 }
 
+function setStatus(next: SettingsStoreStatus) {
+  if (status === next) return
+  status = next
+  for (const listener of statusListeners) listener()
+  for (const listener of listeners) listener()
+}
+
 function mirrorTheme(value: string | null | undefined) {
   try {
     const storage = globalThis.localStorage
@@ -75,11 +92,35 @@ function mirrorTheme(value: string | null | undefined) {
   }
 }
 
+function consumeInjectedSettings(): boolean {
+  const raw = (globalThis as { __NONS_INITIAL_SETTINGS__?: unknown }).__NONS_INITIAL_SETTINGS__
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const seeded: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'string') seeded[key] = value
+  }
+  try {
+    delete (globalThis as { __NONS_INITIAL_SETTINGS__?: unknown }).__NONS_INITIAL_SETTINGS__
+  } catch {
+    ;(globalThis as { __NONS_INITIAL_SETTINGS__?: unknown }).__NONS_INITIAL_SETTINGS__ = undefined
+  }
+  values = seeded
+  hydratedFromInjection = true
+  status = 'ready'
+  if (THEME_MIRROR_KEY in values) mirrorTheme(values[THEME_MIRROR_KEY])
+  return true
+}
+
+// Desktop WebViews inject a read-only SQLite frontend settings snapshot via Tauri
+// `initialization_script` so module evaluation and frame 0 read real values synchronously.
+consumeInjectedSettings()
+
 function applyPatchLocal(patch: Record<string, string | null | undefined>) {
   const changed: string[] = []
   let next: Record<string, string> | undefined
   for (const [key, raw] of Object.entries(patch)) {
     if (raw === undefined) continue
+    inFlightPatches?.set(key, raw)
     const prev = values[key]
     if (raw === null) {
       if (!(key in values)) continue
@@ -146,11 +187,36 @@ export function cleanupLegacyFavoritesStorage() {
   }
 }
 
+export function getSettingsStatus(): SettingsStoreStatus {
+  return status
+}
+
+export function subscribeSettingsStatus(listener: () => void): () => void {
+  statusListeners.add(listener)
+  return () => {
+    statusListeners.delete(listener)
+  }
+}
+
+export function useSettingsStatus(): SettingsStoreStatus {
+  return useSyncExternalStore(subscribeSettingsStatus, getSettingsStatus)
+}
+
 export function isSettingsInitialized() {
-  return initialized
+  return status === 'ready'
 }
 
 export function getSetting(key: string): string | null {
+  if ((status === 'idle' || status === 'loading') && isTauri() && !warnedPreReadyKeys.has(key)) {
+    warnedPreReadyKeys.add(key)
+    reportDiagnostic({
+      level: 'warn',
+      command: 'settings_get',
+      operation: 'settings.read_before_ready',
+      code: 'notReady',
+      message: `Setting "${key}" read while SettingsStore status is "${status}"`
+    })
+  }
   return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : null
 }
 
@@ -204,66 +270,128 @@ export function removeSetting(key: string) {
   return setSetting(key, null)
 }
 
+function mergeSnapshotWithOverlay(
+  snapshot: Record<string, string>,
+  overlay: ReadonlyMap<string, string | null> | null
+) {
+  const merged: Record<string, string> = { ...snapshot }
+  if (overlay) {
+    for (const [key, raw] of overlay) {
+      if (raw === null) delete merged[key]
+      else merged[key] = raw
+    }
+  }
+  const changed = new Set<string>()
+  for (const key of new Set([...Object.keys(values), ...Object.keys(merged)])) {
+    if (values[key] !== merged[key]) changed.add(key)
+  }
+  values = merged
+  if (THEME_MIRROR_KEY in values) mirrorTheme(values[THEME_MIRROR_KEY])
+  return changed
+}
+
 /**
  * Bootstrap settings from SQLite, migrate any legacy localStorage keys once,
  * and subscribe to cross-window `settings-changed-event` updates.
  */
 export function initializeSettingsStore(): Promise<void> {
   if (initPromise) return initPromise
+  if (!hydratedFromInjection) setStatus('loading')
+  const overlay = new Map<string, string | null>()
+  inFlightPatches = overlay
+
   initPromise = (async () => {
-    cleanupLegacyFavoritesStorage()
-    if (!isTauri()) {
-      const { entries } = collectLegacySettings()
-      values = { ...entries }
-      initialized = true
-      notifyKeys(Object.keys(entries))
-      return
-    }
     try {
-      const unlisten = await ipcEvents.settingsChangedEvent.listen(({ payload }) => {
-        if (payload?.patch) applyPatchLocal(payload.patch)
-      })
-      eventCleanup?.()
-      eventCleanup = unlisten
-    } catch (cause) {
-      reportCaughtError('settings.subscribe', cause)
-    }
-
-    const { entries, removeKeys } = collectLegacySettings()
-    if (Object.keys(entries).length > 0) {
-      try {
-        await ipc.settingsImportLegacy(entries)
-        removeLegacyKeys(removeKeys)
-      } catch (cause) {
-        reportCaughtError('settings.legacy.import', cause, { level: 'warn' })
+      cleanupLegacyFavoritesStorage()
+      if (!isTauri()) {
+        if (!hydratedFromInjection) {
+          const { entries } = collectLegacySettings()
+          const changed = mergeSnapshotWithOverlay(entries, overlay)
+          inFlightPatches = null
+          setStatus('ready')
+          if (changed.size > 0) notifyKeys(changed)
+          return
+        }
+        inFlightPatches = null
+        return
       }
-    }
+      try {
+        const unlisten = await ipcEvents.settingsChangedEvent.listen(({ payload }) => {
+          if (payload?.patch) applyPatchLocal(payload.patch)
+        })
+        eventCleanup?.()
+        eventCleanup = unlisten
+      } catch (cause) {
+        reportCaughtError('settings.subscribe', cause)
+      }
 
-    try {
-      const snapshot = await ipc.settingsSnapshot()
-      const changed = new Set([...Object.keys(values), ...Object.keys(snapshot)])
-      values = { ...snapshot }
-      if (THEME_MIRROR_KEY in values) mirrorTheme(values[THEME_MIRROR_KEY])
-      initialized = true
-      notifyKeys(changed)
-    } catch (cause) {
-      reportCaughtError('settings.snapshot', cause)
-      initialized = true
+      let importedCount = 0
+      const { entries, removeKeys } = collectLegacySettings()
+      if (Object.keys(entries).length > 0) {
+        try {
+          importedCount = await ipc.settingsImportLegacy(entries)
+          removeLegacyKeys(removeKeys)
+        } catch (cause) {
+          reportCaughtError('settings.legacy.import', cause, { level: 'warn' })
+        }
+      }
+
+      if (!hydratedFromInjection || importedCount > 0) {
+        try {
+          const snapshot = await ipc.settingsSnapshot()
+          const changed = mergeSnapshotWithOverlay(snapshot, overlay)
+          inFlightPatches = null
+          setStatus('ready')
+          if (changed.size > 0) notifyKeys(changed)
+        } catch (cause) {
+          reportCaughtError('settings.snapshot', cause)
+          inFlightPatches = null
+          if (!hydratedFromInjection) setStatus('error')
+        }
+      } else {
+        inFlightPatches = null
+      }
+    } finally {
+      if (inFlightPatches === overlay) inFlightPatches = null
     }
   })()
   return initPromise
+}
+
+/**
+ * Mount a WebView entry point immediately when Rust injected initial settings,
+ * or wait for the async SQLite snapshot on platforms without injection (e.g. Android).
+ */
+export function mountWithSettings(mount: () => void) {
+  if (status === 'ready') {
+    void initializeSettingsStore()
+    mount()
+    return
+  }
+  void initializeSettingsStore().finally(mount)
 }
 
 export function disposeSettingsStore() {
   eventCleanup?.()
   eventCleanup = undefined
   initPromise = undefined
+  inFlightPatches = null
 }
 
 /** Test-only helper to seed or clear in-memory settings state. */
-export function __resetSettingsStoreForTests(seed: Record<string, string> = {}) {
+export function __resetSettingsStoreForTests(
+  seed: Record<string, string> = {},
+  options?: { status?: SettingsStoreStatus; consumeGlobal?: boolean }
+) {
   disposeSettingsStore()
+  warnedPreReadyKeys.clear()
+  hydratedFromInjection = false
+  if (options?.consumeGlobal && consumeInjectedSettings()) {
+    notifyKeys(Object.keys(values))
+    return
+  }
+  const previousKeys = Object.keys(values)
   values = { ...seed }
-  initialized = Object.keys(seed).length > 0
-  notifyKeys(Object.keys(seed))
+  status = options?.status ?? (Object.keys(seed).length > 0 ? 'ready' : 'idle')
+  notifyKeys(new Set([...previousKeys, ...Object.keys(seed)]))
 }
