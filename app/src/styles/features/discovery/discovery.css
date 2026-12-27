@@ -217,13 +217,38 @@
 }
 .discover-playlist-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 26px 24px;
 }
 .discover-playlist-grid > * {
   width: 100%;
-  max-width: 240px;
   min-width: 0;
+}
+@media (max-width: 2160px) {
+  .discover-playlist-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1680px) {
+  .discover-playlist-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1200px) {
+  .discover-playlist-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .discover-playlist-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .discover-playlist-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px 16px;
+  }
 }
 .discover-category-dialog {
   width: min(720px, calc(100vw - 48px));
@@ -280,9 +305,5 @@
   }
   .discover-tabs button {
     padding-inline: 14px;
-  }
-  .discover-playlist-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px 16px;
   }
 }

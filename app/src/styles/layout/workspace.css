@@ -91,11 +91,6 @@
 .search-empty span {
   font-size: 14px;
 }
-@media (max-width: 1050px) {
-  .music-page {
-    --music-page-inline: 32px;
-  }
-}
 #music-content > .relative.overflow-auto {
   padding-bottom: 112px;
 }

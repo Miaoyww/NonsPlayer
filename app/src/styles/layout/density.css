@@ -70,12 +70,50 @@
 }
 :where(.music-workspace[data-density='compact']) .discover-playlist-grid,
 :where(.music-workspace[data-density='compact']) .library-cover-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
+  grid-template-columns: repeat(9, minmax(0, 1fr));
   gap: 20px 16px;
 }
-:where(.music-workspace[data-density='compact']) .discover-playlist-grid > *,
-:where(.music-workspace[data-density='compact']) .library-cover-grid > * {
-  max-width: 200px;
+@media (max-width: 2120px) {
+  :where(.music-workspace[data-density='compact']) .discover-playlist-grid,
+  :where(.music-workspace[data-density='compact']) .library-cover-grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1760px) {
+  :where(.music-workspace[data-density='compact']) .discover-playlist-grid,
+  :where(.music-workspace[data-density='compact']) .library-cover-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1460px) {
+  :where(.music-workspace[data-density='compact']) .discover-playlist-grid,
+  :where(.music-workspace[data-density='compact']) .library-cover-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1180px) {
+  :where(.music-workspace[data-density='compact']) .discover-playlist-grid,
+  :where(.music-workspace[data-density='compact']) .library-cover-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+@media (max-width: 960px) {
+  :where(.music-workspace[data-density='compact']) .discover-playlist-grid,
+  :where(.music-workspace[data-density='compact']) .library-cover-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  :where(.music-workspace[data-density='compact']) .discover-playlist-grid,
+  :where(.music-workspace[data-density='compact']) .library-cover-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  :where(.music-workspace[data-density='compact']) .discover-playlist-grid,
+  :where(.music-workspace[data-density='compact']) .library-cover-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 :where(.music-workspace[data-density='compact']) .artist-releases {
   margin-block: 24px;
@@ -213,10 +251,6 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr));
   gap: 24px 20px;
 }
-:where(.music-workspace[data-density='mobile']) .discover-playlist-grid > *,
-:where(.music-workspace[data-density='mobile']) .library-cover-grid > * {
-  max-width: 220px;
-}
 :where(.music-workspace[data-density='mobile']) .artist-releases {
   margin-block: 28px;
 }
@@ -312,13 +346,9 @@
     font-size: 28px;
   }
 }
-@container (max-width: 560px) {
-  :where(.music-workspace[data-density='compact']) .discover-playlist-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@container (max-width: 560px) {
-  :where(.music-workspace[data-density='mobile']) .discover-playlist-grid {
+@media (max-width: 560px) {
+  :where(.music-workspace[data-density='mobile']) .discover-playlist-grid,
+  :where(.music-workspace[data-density='mobile']) .library-cover-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
