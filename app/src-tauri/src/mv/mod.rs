@@ -1,7 +1,7 @@
-//! Temporary per-track local MV association for the fullscreen player.
-//! Remove `local_mv_links` and these commands when MV becomes a first-class media source.
+//! Per-track MV association for the fullscreen player backed by the unified `track_mv_links` table.
 
-use crate::{application::Backend, model::AppResult};
+use crate::{application::Backend, infrastructure::storage::TrackMvLink, model::AppResult};
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tauri::{Manager, State};
@@ -107,13 +107,17 @@ fn inspect(
     })
 }
 
-fn default_bilibili_mv_link(
+fn default_mv_link(
     track: &crate::model::Track,
-) -> Option<crate::infrastructure::storage::MvLink> {
+    adapters: &crate::music::manager::AdapterManager,
+) -> Option<TrackMvLink> {
     let crate::model::TrackSource::Online { track: online } = &track.source else {
         return None;
     };
-    if online.reference.source.as_str() != "bilibili" {
+    if !adapters.supports(
+        online.reference.source.as_str(),
+        crate::music::adapter::Capability::Mv,
+    ) {
         return None;
     }
     let mv_id = online.reference.id.as_str().trim();
@@ -125,8 +129,8 @@ fn default_bilibili_mv_link(
     } else {
         track.title.clone()
     };
-    Some(crate::infrastructure::storage::MvLink {
-        source: "bilibili".into(),
+    Some(TrackMvLink::Adapter {
+        source: online.reference.source.as_str().to_owned(),
         mv_id: mv_id.to_owned(),
         title,
         offset_ms: 0,
@@ -135,14 +139,14 @@ fn default_bilibili_mv_link(
 
 fn available_mv_binding(
     backend: &Backend,
-    link: crate::infrastructure::storage::MvLink,
+    source_name: String,
+    mv_id: String,
+    title: String,
+    offset_ms: i64,
 ) -> AppResult<Option<MvBinding>> {
-    let source = crate::music::identity::SourceId::try_from(link.source.clone())
+    let source = crate::music::identity::SourceId::try_from(source_name.clone())
         .map_err(|error| error.to_string())?;
-    let saved = backend
-        .saved_mvs
-        .saved_path(&source, &link.mv_id)?
-        .is_some();
+    let saved = backend.saved_mvs.saved_path(&source, &mv_id)?.is_some();
     let source_available = backend
         .music
         .adapters
@@ -152,10 +156,10 @@ fn available_mv_binding(
         .any(|descriptor| descriptor.source == source);
     if saved || source_available {
         return Ok(Some(MvBinding {
-            source: link.source,
-            id: link.mv_id,
-            title: link.title,
-            offset_ms: link.offset_ms,
+            source: source_name,
+            id: mv_id,
+            title,
+            offset_ms,
             local: None,
         }));
     }
@@ -163,30 +167,55 @@ fn available_mv_binding(
 }
 
 #[tauri::command]
-pub fn track_mv(
+pub async fn track_mv(
     key: String,
     app: tauri::AppHandle,
     backend: State<'_, Backend>,
 ) -> AppResult<Option<MvBinding>> {
-    let track = backend.store.track(&key)?;
-    if let Some(link) = backend.store.mv_link(&key)? {
-        if let Some(binding) = available_mv_binding(&backend, link)? {
-            return Ok(Some(binding));
+    let store = backend.store.clone();
+    let lookup_key = key.clone();
+    let (track, existing) = tauri::async_runtime::spawn_blocking(move || -> AppResult<_> {
+        let track = store.track(&lookup_key)?;
+        let link = store.track_mv_link(&lookup_key).map_err(String::from)?;
+        Ok((track, link))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if let Some(link) = existing {
+        match link {
+            TrackMvLink::Adapter {
+                source,
+                mv_id,
+                title,
+                offset_ms,
+            } => {
+                if let Some(binding) =
+                    available_mv_binding(&backend, source, mv_id, title, offset_ms)?
+                {
+                    return Ok(Some(binding));
+                }
+            }
+            TrackMvLink::Local { path, offset_ms } => {
+                return Ok(Some(MvBinding {
+                    source: "local".into(),
+                    id: String::new(),
+                    title: String::new(),
+                    offset_ms,
+                    local: Some(inspect(&app, Path::new(&path), offset_ms, true)?),
+                }));
+            }
         }
     }
-    if let Some(link) = backend.store.local_mv_link(&key)? {
-        return Ok(Some(MvBinding {
-            source: "local".into(),
-            id: String::new(),
-            title: String::new(),
-            offset_ms: link.offset_ms,
-            local: Some(inspect(&app, Path::new(&link.path), link.offset_ms, true)?),
-        }));
-    }
-    let Some(link) = default_bilibili_mv_link(&track) else {
+    let Some(TrackMvLink::Adapter {
+        source,
+        mv_id,
+        title,
+        offset_ms,
+    }) = default_mv_link(&track, &backend.music.adapters)
+    else {
         return Ok(None);
     };
-    available_mv_binding(&backend, link)
+    available_mv_binding(&backend, source, mv_id, title, offset_ms)
 }
 
 #[tauri::command]
@@ -195,7 +224,10 @@ pub async fn search_track_mvs(
     input: MvSearchInput,
     backend: State<'_, Backend>,
 ) -> AppResult<Vec<MvSearchGroup>> {
-    let track = backend.store.track(&key)?;
+    let store = backend.store.clone();
+    let track = tauri::async_runtime::spawn_blocking(move || store.track(&key))
+        .await
+        .map_err(|e| e.to_string())??;
     let mut query = input.query.trim().to_owned();
     if query.is_empty() {
         query = [track.title.as_str(), track.artist.as_str()]
@@ -233,31 +265,30 @@ pub async fn search_track_mvs(
         .adapters
         .mv_sources()
         .map_err(|error| error.to_string())?;
-    let mut groups = Vec::new();
-    for source in sources {
-        let result = backend
-            .music
-            .adapters
-            .search_mvs(&source.source, &request)
-            .await;
-        groups.push(match result {
-            Ok(page) => MvSearchGroup {
-                source: source.source.as_str().to_owned(),
-                display_name: source.display_name,
-                items: page.items,
-                next_cursor: page.next_cursor.map(|cursor| cursor.as_str().to_owned()),
-                error: None,
-            },
-            Err(error) => MvSearchGroup {
-                source: source.source.as_str().to_owned(),
-                display_name: source.display_name,
-                items: vec![],
-                next_cursor: None,
-                error: Some(error.to_string()),
-            },
-        });
-    }
-    Ok(groups)
+    let searches = sources.into_iter().map(|source| {
+        let adapters = backend.music.adapters.clone();
+        let request = request.clone();
+        async move {
+            let result = adapters.search_mvs(&source.source, &request).await;
+            match result {
+                Ok(page) => MvSearchGroup {
+                    source: source.source.as_str().to_owned(),
+                    display_name: source.display_name,
+                    items: page.items,
+                    next_cursor: page.next_cursor.map(|cursor| cursor.as_str().to_owned()),
+                    error: None,
+                },
+                Err(error) => MvSearchGroup {
+                    source: source.source.as_str().to_owned(),
+                    display_name: source.display_name,
+                    items: vec![],
+                    next_cursor: None,
+                    error: Some(error.to_string()),
+                },
+            }
+        }
+    });
+    Ok(join_all(searches).await)
 }
 
 #[tauri::command]
@@ -268,7 +299,11 @@ pub async fn bind_mv(
     title: String,
     backend: State<'_, Backend>,
 ) -> AppResult<MvBinding> {
-    backend.store.track(&key)?;
+    let store = backend.store.clone();
+    let check_key = key.clone();
+    tauri::async_runtime::spawn_blocking(move || store.track(&check_key))
+        .await
+        .map_err(|e| e.to_string())??;
     if title.trim().is_empty() || title.len() > 512 {
         return Err("MV 标题无效".into());
     }
@@ -304,9 +339,15 @@ pub async fn bind_mv(
                 .map_err(|error| error.to_string())?,
         );
     }
-    backend
-        .store
-        .link_mv(&key, source.as_str(), &mv_id, &title)?;
+    let store = backend.store.clone();
+    let link_source = source.as_str().to_owned();
+    let link_mv_id = mv_id.clone();
+    let link_title = title.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        store.link_mv(&key, &link_source, &link_mv_id, &link_title)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     if let Some(ticket) = ticket {
         backend.saved_mvs.start_save(&source, &mv_id, ticket);
     }
@@ -321,17 +362,25 @@ pub async fn bind_mv(
 
 #[tauri::command]
 pub async fn resolve_track_mv(key: String, backend: State<'_, Backend>) -> AppResult<ResolvedMv> {
-    let track = backend.store.track(&key)?;
-    let link = backend
-        .store
-        .mv_link(&key)?
-        .or_else(|| default_bilibili_mv_link(&track))
-        .ok_or("当前歌曲未绑定 MV")?;
-    let source = link
-        .source
+    let store = backend.store.clone();
+    let (track, existing) = tauri::async_runtime::spawn_blocking(move || -> AppResult<_> {
+        let track = store.track(&key)?;
+        let link = store.track_mv_link(&key).map_err(String::from)?;
+        Ok((track, link))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let (source_name, mv_id) = match existing
+        .filter(|link| matches!(link, TrackMvLink::Adapter { .. }))
+        .or_else(|| default_mv_link(&track, &backend.music.adapters))
+    {
+        Some(TrackMvLink::Adapter { source, mv_id, .. }) => (source, mv_id),
+        _ => return Err("当前歌曲未绑定 MV".into()),
+    };
+    let source = source_name
         .try_into()
         .map_err(|error: crate::music::MusicError| error.to_string())?;
-    if let Some(path) = backend.saved_mvs.saved_path(&source, &link.mv_id)? {
+    if let Some(path) = backend.saved_mvs.saved_path(&source, &mv_id)? {
         return Ok(ResolvedMv {
             source: path,
             local: true,
@@ -340,8 +389,7 @@ pub async fn resolve_track_mv(key: String, backend: State<'_, Backend>) -> AppRe
     let reference = crate::music::identity::EntityRef {
         source: source.clone(),
         kind: crate::music::identity::EntityKind::Track,
-        id: link
-            .mv_id
+        id: mv_id
             .clone()
             .try_into()
             .map_err(|error: crate::music::MusicError| error.to_string())?,
@@ -354,7 +402,7 @@ pub async fn resolve_track_mv(key: String, backend: State<'_, Backend>) -> AppRe
         .map_err(|error| error.to_string())?;
     backend
         .saved_mvs
-        .start_save(&source, &link.mv_id, ticket.clone());
+        .start_save(&source, &mv_id, ticket.clone());
     Ok(ResolvedMv {
         source: backend.mv_proxy.issue(ticket, 0)?,
         local: false,
@@ -362,29 +410,48 @@ pub async fn resolve_track_mv(key: String, backend: State<'_, Backend>) -> AppRe
 }
 
 #[tauri::command]
-pub fn unlink_mv_binding(key: String, backend: State<'_, Backend>) -> AppResult<()> {
-    backend.store.track(&key)?;
-    backend.store.unlink_mv(&key)
+pub async fn unlink_mv_binding(key: String, backend: State<'_, Backend>) -> AppResult<()> {
+    let store = backend.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        store.track(&key)?;
+        store.unlink_mv(&key)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn set_mv_offset(key: String, offset_ms: i64, backend: State<'_, Backend>) -> AppResult<()> {
-    let track = backend.store.track(&key)?;
+pub async fn set_mv_offset(
+    key: String,
+    offset_ms: i64,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
     if !(-MAX_OFFSET_MS..=MAX_OFFSET_MS).contains(&offset_ms) {
         return Err("MV 偏移须在 ±10 分钟之间".into());
     }
-    if backend.store.mv_link(&key)?.is_some() {
-        backend.store.set_mv_offset(&key, offset_ms)
-    } else if backend.store.local_mv_link(&key)?.is_some() {
-        backend.store.set_local_mv_offset(&key, offset_ms)
-    } else if let Some(link) = default_bilibili_mv_link(&track) {
-        backend
-            .store
-            .link_mv(&key, &link.source, &link.mv_id, &link.title)?;
-        backend.store.set_mv_offset(&key, offset_ms)
-    } else {
-        backend.store.set_local_mv_offset(&key, offset_ms)
-    }
+    let store = backend.store.clone();
+    let adapters = backend.music.adapters.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let track = store.track(&key)?;
+        match store.track_mv_link(&key).map_err(String::from)? {
+            Some(TrackMvLink::Adapter { .. }) => store.set_mv_offset(&key, offset_ms),
+            Some(TrackMvLink::Local { .. }) => store.set_local_mv_offset(&key, offset_ms),
+            None => match default_mv_link(&track, &adapters) {
+                Some(TrackMvLink::Adapter {
+                    source,
+                    mv_id,
+                    title,
+                    ..
+                }) => {
+                    store.link_mv(&key, &source, &mv_id, &title)?;
+                    store.set_mv_offset(&key, offset_ms)
+                }
+                _ => store.set_local_mv_offset(&key, offset_ms),
+            },
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -393,7 +460,10 @@ pub async fn pick_local_mv(
     app: tauri::AppHandle,
     backend: State<'_, Backend>,
 ) -> AppResult<Option<LocalMv>> {
-    backend.store.track(&key)?;
+    let store = backend.store.clone();
+    tauri::async_runtime::spawn_blocking(move || store.track(&key))
+        .await
+        .map_err(|e| e.to_string())??;
     #[cfg(desktop)]
     {
         use tauri_plugin_dialog::DialogExt;
@@ -430,24 +500,32 @@ pub async fn pick_local_mv(
 }
 
 #[tauri::command]
-pub fn link_local_mv(
+pub async fn link_local_mv(
     key: String,
     path: String,
     app: tauri::AppHandle,
     backend: State<'_, Backend>,
 ) -> AppResult<LocalMv> {
-    backend.store.track(&key)?;
+    let store = backend.store.clone();
+    let check_key = key.clone();
+    tauri::async_runtime::spawn_blocking(move || store.track(&check_key))
+        .await
+        .map_err(|e| e.to_string())??;
     #[cfg(desktop)]
     {
-        let path = Path::new(&path);
-        validate_path(path)?;
+        let path_buf = std::path::PathBuf::from(&path);
+        validate_path(&path_buf)?;
         app.asset_protocol_scope()
-            .allow_file(path)
+            .allow_file(&path_buf)
             .map_err(|error| error.to_string())?;
-        let path_text = path.to_string_lossy().into_owned();
-        backend.store.link_local_mv(&key, &path_text)?;
+        let path_text = path_buf.to_string_lossy().into_owned();
+        let store = backend.store.clone();
+        let saved_path = path_text.clone();
+        tauri::async_runtime::spawn_blocking(move || store.link_local_mv(&key, &saved_path))
+            .await
+            .map_err(|e| e.to_string())??;
         Ok(LocalMv {
-            name: name(path),
+            name: name(&path_buf),
             path: path_text,
             available: true,
             offset_ms: 0,
@@ -548,12 +626,71 @@ mod tests {
     }
 
     #[test]
-    fn default_bilibili_mv_link_matches_bilibili_online_tracks_only() {
+    fn default_mv_link_reads_adapter_capability_instead_of_hardcoded_source() {
         use crate::model::{Track, TrackSource};
+        use crate::music::{
+            account::SessionContext,
+            adapter::{Capability, MusicAdapter, RequestContext, SourceDescriptor},
+            manager::AdapterManager,
+            resource::{PlaybackResource, ResolveRequest},
+        };
         use nons_music_adapter_sdk::{
             cover::CoverImage,
-            identity::{EntityKind, EntityRef, MusicTrack},
+            identity::{EntityKind, EntityRef, MusicTrack, SourceId},
         };
+        use std::{
+            collections::{BTreeMap, BTreeSet},
+            sync::Arc,
+        };
+
+        struct StubAdapter(SourceDescriptor);
+        impl MusicAdapter for StubAdapter {
+            fn descriptor(&self) -> &SourceDescriptor {
+                &self.0
+            }
+            fn read_track<'a>(
+                &'a self,
+                _: &'a EntityRef,
+                _: &'a RequestContext,
+            ) -> nons_music_adapter_sdk::adapter::AdapterFuture<'a, MusicTrack> {
+                Box::pin(async { Err(crate::music::ErrorCode::Unsupported.into()) })
+            }
+            fn resolve_playback<'a>(
+                &'a self,
+                _: &'a ResolveRequest,
+                _: &'a RequestContext,
+            ) -> nons_music_adapter_sdk::adapter::AdapterFuture<'a, PlaybackResource> {
+                Box::pin(async { Err(crate::music::ErrorCode::Unsupported.into()) })
+            }
+        }
+
+        let adapters = AdapterManager::default();
+        let register = |id: &str, caps: BTreeSet<Capability>| {
+            let source: SourceId = id.to_owned().try_into().unwrap();
+            let descriptor = SourceDescriptor {
+                source: source.clone(),
+                display_name: id.to_owned(),
+                description: None,
+                platforms: BTreeSet::new(),
+                contract_version: nons_music_adapter_sdk::CONTRACT_VERSION,
+                login_methods: vec![],
+                capabilities: caps,
+                share_link_templates: BTreeMap::new(),
+            };
+            let session_source = source.clone();
+            adapters
+                .register(
+                    Arc::new(StubAdapter(descriptor)),
+                    Arc::new(move || SessionContext {
+                        source: session_source.clone(),
+                        account: None,
+                        generation: 1,
+                    }),
+                )
+                .unwrap();
+        };
+        register("video-source", BTreeSet::from([Capability::Mv]));
+        register("audio-only", BTreeSet::new());
 
         let make_online = |source: &str, id: &str, title: &str| {
             let reference = EntityRef {
@@ -565,7 +702,7 @@ mod tests {
                 reference,
                 title: title.into(),
                 aliases: vec![],
-                artist: "UP主".into(),
+                artist: "Uploader".into(),
                 artists: vec![],
                 album_reference: None,
                 album: "".into(),
@@ -578,16 +715,21 @@ mod tests {
             .unwrap()
         };
 
-        let bili_track = make_online("bilibili", "BV1xx411c7mD", "B站测试曲");
-        let link =
-            default_bilibili_mv_link(&bili_track).expect("Bilibili track must provide default MV");
-        assert_eq!(link.source, "bilibili");
-        assert_eq!(link.mv_id, "BV1xx411c7mD");
-        assert_eq!(link.title, "B站测试曲");
-        assert_eq!(link.offset_ms, 0);
+        let mv_track = make_online("video-source", "VID123", "测试视频曲");
+        let link = default_mv_link(&mv_track, &adapters)
+            .expect("MV-capable source should provide default MV link");
+        assert_eq!(
+            link,
+            TrackMvLink::Adapter {
+                source: "video-source".into(),
+                mv_id: "VID123".into(),
+                title: "测试视频曲".into(),
+                offset_ms: 0,
+            }
+        );
 
-        let netease_track = make_online("netease", "123456", "网易云曲目");
-        assert!(default_bilibili_mv_link(&netease_track).is_none());
+        let audio_track = make_online("audio-only", "123456", "纯音频曲目");
+        assert!(default_mv_link(&audio_track, &adapters).is_none());
 
         let local_track = Track {
             key: "local:a".into(),
@@ -604,6 +746,6 @@ mod tests {
                 cue: None,
             },
         };
-        assert!(default_bilibili_mv_link(&local_track).is_none());
+        assert!(default_mv_link(&local_track, &adapters).is_none());
     }
 }

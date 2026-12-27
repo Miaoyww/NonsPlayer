@@ -179,6 +179,7 @@ impl SavedMvs {
         identity: &str,
         ticket: &ResourceTicket,
     ) -> AppResult<()> {
+        ticket.check(0).map_err(|error| error.to_string())?;
         let urls = ticket
             .urls()
             .into_iter()
@@ -190,6 +191,7 @@ impl SavedMvs {
         }
         let mut last_error = None;
         for (index, url) in urls.iter().enumerate() {
+            ticket.check(0).map_err(|error| error.to_string())?;
             let temporary = self
                 .directory
                 .join(format!(".nons-mv-{identity}-{}.part", uuid::Uuid::new_v4()));
