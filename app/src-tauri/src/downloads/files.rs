@@ -132,41 +132,9 @@ pub(super) fn display_path(path: &Path) -> String {
         .to_string()
 }
 
-pub(super) async fn move_file(source: &Path, target: &Path) -> std::io::Result<()> {
-    match tokio::fs::rename(source, target).await {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
-            copy_across_devices(source, target).await
-        }
-        Err(error) => Err(error),
-    }
-}
-
+#[cfg(test)]
 pub(super) async fn copy_across_devices(source: &Path, target: &Path) -> std::io::Result<()> {
-    let mut reader = tokio::fs::File::open(source).await?;
-    let mut writer = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(target)
-        .await?;
-    let copied = async {
-        tokio::io::copy(&mut reader, &mut writer).await?;
-        writer.flush().await?;
-        writer.sync_all().await
-    }
-    .await;
-    if let Err(error) = copied {
-        drop(writer);
-        if let Err(cleanup) = tokio::fs::remove_file(target).await {
-            crate::infrastructure::diagnostics::warn("downloads.publish.cleanup", cleanup);
-        }
-        return Err(error);
-    }
-    drop(writer);
-    if let Err(error) = tokio::fs::remove_file(source).await {
-        crate::infrastructure::diagnostics::warn("downloads.publish.source", error);
-    }
-    Ok(())
+    crate::infrastructure::transfer::copy_across_devices(source, target, false).await
 }
 
 pub(super) fn filename(track: &Track, format: &str) -> String {
@@ -239,15 +207,5 @@ pub(super) fn sanitize(value: &str) -> String {
 }
 
 pub(super) fn cleanup_temporary_files(directory: &Path) {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name.to_string_lossy().starts_with(".nons-download-") {
-            let _ = std::fs::remove_file(entry.path()).inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("downloads.cleanup", error);
-            });
-        }
-    }
+    crate::infrastructure::transfer::cleanup_part_files(directory, Some(".nons-download-"));
 }
