@@ -92,6 +92,7 @@ impl Context {
         self.connections.load(Ordering::Relaxed)
     }
 
+    #[cfg(test)]
     pub fn publish<T: Serialize>(&self, event_type: &str, value: &T) {
         self.publish_inner(event_type, None, value);
     }
