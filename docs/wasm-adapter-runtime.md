@@ -25,6 +25,6 @@
 
 ## 验证范围
 
-验证依赖版本为 Windows x64、Rust 1.95.0、Wasmtime 46.0.1；密码模块构建工具使用 ComponentizeJS 0.23.0、jco 1.37.0、wac 0.12.0。CI 覆盖共享执行器、外部适配器、账号、缓存、播放与插件回归；执行器测试覆盖 trap、非法 JSON、故障后实例恢复以及不再计量指令数与内存分配。密码模块测试与 Clippy 由 `packages/wasm-crypto` 与 CI 验证。
+验证依赖版本为 Windows x64、Rust 1.95.0、Wasmtime 46.0.1（`wasmtime` 与 `wasmtime-wasi` p2 受控子集）。CI 覆盖共享执行器、外部适配器、账号、缓存、播放与插件回归；执行器测试覆盖 trap、非法 JSON、故障后实例恢复、随包 Rust 适配器实例化以及不再计量指令数与内存分配。
 
 本仓库验证不替代 macOS/Linux 原生构建、真实音频播放、真实平台账号、WebView 释放或 Release 性能验收；共享 HTTP、安全随机数、时钟、计时器与 WebSocket 由各平台适配器按需使用。

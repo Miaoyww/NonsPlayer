@@ -140,6 +140,9 @@ impl Drop for Context {
     }
 }
 impl HostHandler for Context {
+    fn system_capabilities(&self) -> bool {
+        self.services.permissions.system
+    }
     fn call<'a>(
         &'a self,
         operation: &'a str,

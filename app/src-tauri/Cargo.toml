@@ -76,6 +76,7 @@ regex = "1"
 flate2 = "1"
 hex = "0.4"
 wasmtime = { version = "=46.0.1", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "async", "cache", "parallel-compilation"] }
+wasmtime-wasi = { version = "=46.0.1", default-features = false, features = ["p2"] }
 rayon = "1.11"
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }

@@ -26,6 +26,10 @@ pub(crate) mod host_io {
 type HostFuture<'a, T> = Pin<Box<dyn Future<Output = AppResult<T>> + Send + 'a>>;
 
 pub(crate) trait HostHandler: Send + Sync {
+    /// Declared by the trusted loader, never chosen by guest request arguments.
+    fn system_capabilities(&self) -> bool {
+        false
+    }
     fn http_request(&self, _value: host_io::Request) -> HostFuture<'_, host_io::Response> {
         Box::pin(async { Err("permissionDenied".into()) })
     }
@@ -74,6 +78,20 @@ pub(crate) trait HostHandler: Send + Sync {
 
 struct State {
     host: Arc<dyn HostHandler>,
+    wasi: wasmtime_wasi::WasiCtx,
+    table: wasmtime::component::ResourceTable,
+}
+impl wasmtime_wasi::WasiView for State {
+    fn ctx(&mut self) -> wasmtime_wasi::WasiCtxView<'_> {
+        wasmtime_wasi::WasiCtxView {
+            ctx: &mut self.wasi,
+            table: &mut self.table,
+        }
+    }
+}
+struct PollData;
+impl wasmtime::component::HasData for PollData {
+    type Data<'a> = &'a mut wasmtime::component::ResourceTable;
 }
 impl nons::plugin::host::Host for State {
     async fn call(&mut self, operation: String, args: String) -> Result<String, String> {
@@ -181,7 +199,8 @@ impl Runtime {
         host: Arc<dyn HostHandler>,
     ) -> AppResult<Self> {
         let mut linker = Linker::<State>::new(&engine);
-        // Only our WIT imports are linked: no WASI filesystem, network or process APIs.
+        // Only our WIT imports and an explicit minimal WASI subset (clocks/random/io/stderr sink)
+        // are linked: never filesystem, network, process or environment APIs.
         Plugin::add_to_linker::<_, wasmtime::component::HasSelf<State>>(&mut linker, |state| state)
             .map_err(|e| e.to_string())?;
         host_io::Host_::add_to_linker::<_, wasmtime::component::HasSelf<State>>(
@@ -189,7 +208,48 @@ impl Runtime {
             |state| state,
         )
         .map_err(|e| e.to_string())?;
-        let mut store = Store::new(&engine, State { host });
+        if host.system_capabilities() {
+            use wasmtime_wasi::p2::bindings::{clocks, io, random};
+            use wasmtime_wasi::{
+                cli::{WasiCli, WasiCliView},
+                clocks::{WasiClocks, WasiClocksView},
+                random::{WasiRandom, WasiRandomView},
+            };
+            clocks::wall_clock::add_to_linker::<State, WasiClocks>(&mut linker, State::clocks)
+                .map_err(|e| e.to_string())?;
+            clocks::monotonic_clock::add_to_linker::<State, WasiClocks>(&mut linker, State::clocks)
+                .map_err(|e| e.to_string())?;
+            random::random::add_to_linker::<State, WasiRandom>(&mut linker, State::random)
+                .map_err(|e| e.to_string())?;
+            random::insecure::add_to_linker::<State, WasiRandom>(&mut linker, State::random)
+                .map_err(|e| e.to_string())?;
+            random::insecure_seed::add_to_linker::<State, WasiRandom>(&mut linker, State::random)
+                .map_err(|e| e.to_string())?;
+            io::poll::add_to_linker::<State, PollData>(&mut linker, |s| &mut s.table)
+                .map_err(|e| e.to_string())?;
+            io::error::add_to_linker::<State, PollData>(&mut linker, |s| &mut s.table)
+                .map_err(|e| e.to_string())?;
+            io::streams::add_to_linker::<State, PollData>(&mut linker, |s| &mut s.table)
+                .map_err(|e| e.to_string())?;
+            // The engine retains stderr plumbing for runtime errors. It is a sink,
+            // never inherited process stderr or arbitrary CLI/environment access.
+            wasmtime_wasi::p2::bindings::cli::stderr::add_to_linker::<State, WasiCli>(
+                &mut linker,
+                State::cli,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let table = wasmtime::component::ResourceTable::new();
+        let mut store = Store::new(
+            &engine,
+            State {
+                host,
+                wasi: wasmtime_wasi::WasiCtxBuilder::new()
+                    .max_random_size(65536)
+                    .build(),
+                table,
+            },
+        );
         store.epoch_deadline_async_yield_and_update(1);
         store.set_epoch_deadline(1);
         let bindings = Plugin::instantiate_async(&mut store, component, &linker)
@@ -363,7 +423,11 @@ mod tests {
         }
         run(async {
             let host = Arc::new(RecordingHost::default());
-            let mut state = State { host: host.clone() };
+            let mut state = State {
+                host: host.clone(),
+                wasi: wasmtime_wasi::WasiCtxBuilder::new().build(),
+                table: wasmtime::component::ResourceTable::new(),
+            };
             let response = host_io::TransportHost::http_request(
                 &mut state,
                 host_io::Request {
@@ -508,5 +572,56 @@ mod tests {
                 path.display()
             );
         }
+    }
+    #[test]
+    fn bundled_adapters_instantiate_with_system_capabilities() {
+        struct SystemHost;
+        impl HostHandler for SystemHost {
+            fn system_capabilities(&self) -> bool {
+                true
+            }
+            fn call<'a>(
+                &'a self,
+                _: &'a str,
+                _: &'a str,
+            ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'a>> {
+                Box::pin(async { Ok("null".into()) })
+            }
+        }
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("bundled-adapters");
+        let Ok(entries) = std::fs::read_dir(&bundled) else {
+            return;
+        };
+        let mut components = Vec::new();
+        for entry in entries.flatten() {
+            let wasm = entry.path().join("adapter.component.wasm");
+            if wasm.is_file() {
+                components.push(wasm);
+            }
+        }
+        if components.is_empty() {
+            return;
+        }
+        let engine = engine().unwrap();
+        run(async move {
+            for path in components {
+                let mut runtime = Runtime::load_host(engine.clone(), &path, Arc::new(SystemHost))
+                    .await
+                    .unwrap_or_else(|error| {
+                        panic!("{} failed to instantiate: {error}", path.display())
+                    });
+                let reply = runtime
+                    .call("music.descriptor", "null")
+                    .await
+                    .unwrap_or_else(|error| {
+                        panic!("{} music.descriptor failed: {error}", path.display())
+                    });
+                assert!(
+                    reply.contains("\"status\":\"ok\""),
+                    "{}: {reply}",
+                    path.display()
+                );
+            }
+        });
     }
 }

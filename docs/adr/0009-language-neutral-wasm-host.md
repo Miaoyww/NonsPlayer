@@ -1,6 +1,6 @@
 # 外部适配器采用 Rust WASM Component 与通用 Host
 
-状态：已接受。外部适配器与桌面功能插件后端统一面向 Rust 编译的 WebAssembly Component，宿主共享单一 `wasmtime::Engine` 与通用 Host 能力，不提供 WASI 接口或重型多语言（JS/Go）运行时支持；前端 React 插件继续通过 `@nonsplayer/plugin-sdk` 正常开发与运行。
+状态：已接受。外部适配器与桌面功能插件后端统一面向 Rust 编译的 WebAssembly Component，宿主共享单一 `wasmtime::Engine` 与通用 Host 能力，按权限开放最小受控 WASI 子集（时钟、安全随机数、基础 IO 与 stderr sink，不开放文件系统、网络、进程或环境），不提供重型多语言（JS/Go）运行时支持；前端 React 插件继续通过 `@nonsplayer/plugin-sdk` 正常开发与运行。
 
 ## 背景与决定
 
