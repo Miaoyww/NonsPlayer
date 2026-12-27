@@ -7,21 +7,19 @@ pub(crate) mod lyric_cache;
 pub(crate) mod lyric_matching;
 pub(crate) mod media_metadata;
 pub(crate) mod netease_lyrics;
-pub(crate) mod parser;
 pub(crate) mod qq_lyrics;
 pub(crate) mod qrc_decrypt;
 
-pub use parser::valid_ttml;
-
 use crate::{
-    infrastructure::{diagnostics, error::AppError, http::Http},
-    model::{AppResult, Lyrics, Track, TrackSource},
+    infrastructure::{diagnostics, http::Http},
+    model::{AppResult, Lyrics, Track, TrackSource, MAX_LYRIC_BYTES},
     music::manager::AdapterManager,
     storage::{now_seconds, Store},
 };
 use lyric_cache::LyricCache;
 use nons_adapter_netease::platform::Netease;
 use nons_music_adapter_sdk::identity::EntityKind;
+use quick_xml::{events::Event, Reader};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -34,9 +32,66 @@ use std::{
 const MISS_TTL: i64 = 86400;
 const BACKOFF_SECONDS: i64 = 30;
 const MAX_BACKOFF_ENTRIES: usize = 2000;
-pub(crate) const GLOBAL_OFFSET_SETTING_KEY: &str = "lyricGlobalOffsetMs";
-pub(crate) const DEFAULT_GLOBAL_OFFSET_MS: i64 = -200;
-pub(crate) const MAX_GLOBAL_OFFSET_MS: i64 = 60_000;
+const MAX_XML_DEPTH: usize = 64;
+
+/// Validates the TTML XML envelope (size, no DOCTYPE, root `<tt>`, `<body>`,
+/// balanced nesting, and `MAX_XML_DEPTH`) in a single `quick_xml` pass.
+pub fn valid_ttml(content: &str) -> bool {
+    if content.len() > MAX_LYRIC_BYTES || content.contains("<!DOCTYPE") {
+        return false;
+    }
+    let mut reader = Reader::from_str(content);
+    let mut root = false;
+    let mut body = false;
+    let mut depth = 0usize;
+    let mut closed = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                if closed {
+                    return false;
+                }
+                if !root {
+                    if e.local_name().as_ref() != b"tt" {
+                        return false;
+                    }
+                    root = true;
+                }
+                if e.local_name().as_ref() == b"body" {
+                    body = true;
+                }
+                depth += 1;
+                if depth > MAX_XML_DEPTH {
+                    return false;
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                if closed || !root {
+                    return false;
+                }
+                if e.local_name().as_ref() == b"body" {
+                    body = true;
+                }
+            }
+            Ok(Event::End(_)) => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+                if depth == 0 {
+                    closed = true;
+                }
+            }
+            Ok(Event::DocType(_)) => return false,
+            Err(error) => {
+                diagnostics::warn("lyrics.validate_ttml", error);
+                return false;
+            }
+            Ok(Event::Eof) => return root && body && closed && depth == 0,
+            _ => {}
+        }
+    }
+}
 
 /// Notification delivered when a background SWR refresh produces newer lyrics.
 #[derive(Clone, Debug)]
@@ -162,46 +217,6 @@ impl TrackFingerprint {
         let encoded = serde_json::to_vec(self).map_err(|error| error.to_string())?;
         hasher.update(encoded);
         Ok(())
-    }
-}
-
-#[allow(dead_code)] // Consumed by `track_parsed_lyrics` / `local_track_parsed_lyrics`.
-pub(crate) fn global_offset_ms(store: &Store) -> AppResult<i64> {
-    let Some(value) = store
-        .setting(GLOBAL_OFFSET_SETTING_KEY)
-        .inspect_err(|error| {
-            diagnostics::warn("lyrics.global_offset.read", error);
-        })?
-    else {
-        return Ok(DEFAULT_GLOBAL_OFFSET_MS);
-    };
-    let parsed = value.parse::<i64>().inspect_err(|error| {
-        diagnostics::warn("lyrics.global_offset.parse", error);
-    });
-    if let Ok(value) = parsed {
-        if (-MAX_GLOBAL_OFFSET_MS..=MAX_GLOBAL_OFFSET_MS).contains(&value) {
-            return Ok(value);
-        }
-    }
-    diagnostics::warn(
-        "lyrics.global_offset.range",
-        format_args!("persisted={value}"),
-    );
-    Ok(DEFAULT_GLOBAL_OFFSET_MS)
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum LoadLyricsError {
-    Unavailable(String),
-    Parse(parser::ConversionError),
-}
-
-impl From<LoadLyricsError> for AppError {
-    fn from(error: LoadLyricsError) -> Self {
-        match error {
-            LoadLyricsError::Unavailable(message) => Self::Unavailable(message),
-            LoadLyricsError::Parse(error) => Self::InvalidInput(error.to_string()),
-        }
     }
 }
 
@@ -357,96 +372,6 @@ impl LyricService {
             return Ok(None);
         }
         Ok(value)
-    }
-
-    pub(crate) async fn load_online_prepared(
-        self: &Arc<Self>,
-        track: Track,
-        refresh: bool,
-        sources: LyricSources,
-        correction: correction::Correction,
-        base_skips: LyricSkips,
-        on_update: Option<LyricNotifier>,
-    ) -> Result<Option<(Lyrics, parser::PreparedLyrics)>, LoadLyricsError> {
-        let (manual, selected) = match correction.source {
-            Some(source) => (true, Some(source)),
-            None => (
-                correction.candidate.is_some() || correction.local_ttml.is_some(),
-                correction.candidate.map(|candidate| candidate.source),
-            ),
-        };
-        let mut skip_amll = manual || base_skips.amll || !sources.amll;
-        let mut skip_qq = base_skips.qq
-            || selected.map_or(!sources.qq, |source| source != correction::Source::Qq);
-        let mut skip_qrc = base_skips.qrc;
-        let mut skip_netease = base_skips.netease || selected == Some(correction::Source::Qq);
-        let duration = track.duration_ms;
-        let cue = matches!(track.source, TrackSource::Local { .. })
-            .then(|| track.cue())
-            .flatten()
-            .map(|cue| parser::LyricCue {
-                start_ms: cue.start_ms,
-                end_ms: cue.end_ms,
-            });
-        for attempt in 0..5 {
-            let skips = LyricSkips {
-                amll: skip_amll,
-                qq: skip_qq,
-                qrc: skip_qrc,
-                netease: skip_netease,
-            };
-            let value = self
-                .get(
-                    track.clone(),
-                    attempt == 0 && refresh,
-                    skips,
-                    on_update.clone(),
-                )
-                .await
-                .map_err(|error| {
-                    diagnostics::warn("lyrics.online.fetch", &error);
-                    LoadLyricsError::Unavailable(error)
-                })?;
-            let Some(value) = value else {
-                return Ok(None);
-            };
-            let cloned = value.clone();
-            let parsed = tauri::async_runtime::spawn_blocking(move || {
-                parser::parse_prepared(&cloned, duration, cue)
-            })
-            .await
-            .map_err(|error| {
-                LoadLyricsError::Parse(parser::ConversionError::new(
-                    parser::ConvertStage::Parse,
-                    error.to_string(),
-                ))
-            })?;
-            match parsed {
-                Ok(prepared) => return Ok(Some((value, prepared))),
-                Err(error) => {
-                    diagnostics::warn(
-                        &format!("lyrics.online.parse.attempt{}", attempt + 1),
-                        &error,
-                    );
-                    if manual && !(value.source == "qq" && value.format == "qrc" && !skip_qrc) {
-                        return Err(LoadLyricsError::Parse(error));
-                    }
-                    match value.source.as_str() {
-                        "amll" if !skip_amll => skip_amll = true,
-                        "qq" if value.format == "qrc" && !skip_qrc => skip_qrc = true,
-                        "qq" if !skip_qq => skip_qq = true,
-                        "netease"
-                            if matches!(track.source, TrackSource::Local { .. })
-                                && !skip_netease =>
-                        {
-                            skip_netease = true
-                        }
-                        _ => return Err(LoadLyricsError::Parse(error)),
-                    }
-                }
-            }
-        }
-        Err(LoadLyricsError::Unavailable("在线歌词源均解析失败".into()))
     }
 
     async fn get_online(
@@ -1043,62 +968,6 @@ impl LyricService {
     }
 }
 
-pub(crate) async fn load_local_prepared(
-    track: Track,
-    mut skip_embedded: bool,
-    mut skip_ttml: bool,
-) -> Result<Option<(Lyrics, parser::PreparedLyrics)>, LoadLyricsError> {
-    let duration = track.duration_ms;
-    let cue = track.cue().map(|cue| parser::LyricCue {
-        start_ms: cue.start_ms,
-        end_ms: cue.end_ms,
-    });
-    for attempt in 0..3 {
-        let value = local_lyrics::get(track.clone(), skip_embedded, skip_ttml)
-            .await
-            .map_err(|error| {
-                diagnostics::warn("lyrics.local.read", &error);
-                LoadLyricsError::Unavailable(error)
-            })?;
-        let Some(value) = value else {
-            return Ok(None);
-        };
-        let cloned = value.clone();
-        let parsed = tauri::async_runtime::spawn_blocking(move || {
-            parser::parse_prepared(&cloned, duration, cue)
-        })
-        .await
-        .map_err(|error| {
-            LoadLyricsError::Parse(parser::ConversionError::new(
-                parser::ConvertStage::Parse,
-                error.to_string(),
-            ))
-        })?;
-        match parsed {
-            Ok(prepared) => return Ok(Some((value, prepared))),
-            Err(error) if attempt < 2 => {
-                diagnostics::warn(
-                    &format!("lyrics.local.parse.attempt{}", attempt + 1),
-                    &error,
-                );
-                if value.format == "ttml" {
-                    skip_embedded = true;
-                    skip_ttml = true;
-                } else if value.format == "lrc" && !skip_embedded {
-                    skip_embedded = true;
-                } else {
-                    return Err(LoadLyricsError::Parse(error));
-                }
-            }
-            Err(error) => {
-                diagnostics::warn("lyrics.local.parse", &error);
-                return Err(LoadLyricsError::Parse(error));
-            }
-        }
-    }
-    Ok(None)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1149,22 +1018,5 @@ mod tests {
         assert!(valid_ttml(
             "<tt xmlns='http://www.w3.org/ns/ttml'><body/></tt>"
         ));
-    }
-
-    #[test]
-    fn global_offset_reads_default_valid_and_rejects_corrupted_values() {
-        let dir = crate::test_support::TestDir::new();
-        let store = Store::open(&dir.0.join("library.sqlite3")).unwrap();
-        assert_eq!(global_offset_ms(&store).unwrap(), DEFAULT_GLOBAL_OFFSET_MS);
-        store.set_setting(GLOBAL_OFFSET_SETTING_KEY, "350").unwrap();
-        assert_eq!(global_offset_ms(&store).unwrap(), 350);
-        store
-            .set_setting(GLOBAL_OFFSET_SETTING_KEY, "invalid")
-            .unwrap();
-        assert_eq!(global_offset_ms(&store).unwrap(), DEFAULT_GLOBAL_OFFSET_MS);
-        store
-            .set_setting(GLOBAL_OFFSET_SETTING_KEY, "999999")
-            .unwrap();
-        assert_eq!(global_offset_ms(&store).unwrap(), DEFAULT_GLOBAL_OFFSET_MS);
     }
 }

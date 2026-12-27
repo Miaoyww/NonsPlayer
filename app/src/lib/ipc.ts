@@ -8,9 +8,6 @@ export type {
   ListeningDay,
   NonsAccountProvider,
   NonsAccountSession_Serialize,
-  ParsedLyricLine,
-  ParsedLyricWord,
-  ParsedLyrics,
   SettingsChangedEvent
 } from '@/bindings'
 

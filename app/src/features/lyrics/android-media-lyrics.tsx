@@ -2,13 +2,14 @@ import { reportCaughtError } from '@/lib/diagnostics'
 import { useEffect, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { nativeCall, usePlayer } from '@/lib/player'
-import { loadParsedLyrics, parsedLyricsToLines } from './load-lyrics'
+import { loadLyrics } from './load-lyrics'
+import { parseLyrics } from './parse-lyrics'
 import { useLyricSources } from './use-lyric-sources'
 import { mediaLyricLines } from './media-lyric-lines'
 import { offsetLyrics, type LyricCorrection } from './correction'
 import { useLyricsSettings } from './use-lyrics-settings'
 
-// Fetch through the Rust lyric engine once; native code advances lines in the background.
+// Fetch/parse through the existing lyric pipeline once; native code advances lines in the background.
 // This component renders nothing and has no animation or progress subscription.
 export function AndroidMediaLyrics() {
   const state = usePlayer('index', 'queue')
@@ -47,29 +48,35 @@ export function AndroidMediaLyrics() {
       .then((correction) =>
         disposed
           ? null
-          : loadParsedLyrics(
+          : loadLyrics(
               track,
               !!correction.localTtml,
               sources,
+              (value) =>
+                value
+                  ? mediaLyricLines(
+                      offsetLyrics(
+                        parseLyrics(
+                          value,
+                          track.durationMs,
+                          track.source.kind === 'local' ? track.source.cue : undefined
+                        ),
+                        lyricsOffsetMs + (correction.offsetMs ?? 0)
+                      )
+                    )
+                  : [],
               () => !disposed,
               !!(correction.candidate || correction.localTtml || correction.source),
               correction.source
-            ).then((parsed) => ({ correction, parsed }))
-      )
-      .then((result) => {
-        if (disposed || !result) return
-        const lines = result.parsed
-          ? mediaLyricLines(
-              offsetLyrics(
-                parsedLyricsToLines(result.parsed),
-                lyricsOffsetMs + (result.correction.offsetMs ?? 0)
-              )
             )
-          : []
-        return nativeCall('android_media_lyrics', { key: track.key, lines })
+      )
+      .then((value) => {
+        if (!disposed && value)
+          return nativeCall('android_media_lyrics', { key: track.key, lines: value.parsed })
       })
       .catch((cause) => {
         reportCaughtError('app/src/features/lyrics/android-media-lyrics.tsx', cause)
+
         // Missing/invalid lyrics do not interrupt playback; the normal lyric page exposes retry.
       })
     return () => {

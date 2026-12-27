@@ -53,8 +53,6 @@ moka = { version = "0.12", features = ["future"] }
 tokio = { version = "1", features = ["sync", "time", "fs", "macros", "io-util"] }
 tokio-util = "0.7"
 rusqlite = { version = "0.38", features = ["bundled"] }
-amll-lyric = { version = "0.3", default-features = false, features = ["lrc", "qrc", "yrc"] }
-ttml_processor = { path = "vendor/ttml_processor" }
 lofty = "0.25"
 cue_lib = "0.1.0"
 encoding_rs = "0.8"

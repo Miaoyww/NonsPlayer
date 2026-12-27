@@ -242,7 +242,6 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::playback::commands::player_devices,
             crate::playback::commands::set_playback_options,
             crate::lyrics::commands::track_lyrics,
-            crate::lyrics::commands::track_parsed_lyrics,
             crate::lyrics::correction::lyric_correction,
             crate::lyrics::correction::lyric_candidates,
             crate::lyrics::correction::preview_lyric_candidate,
@@ -262,7 +261,6 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::mv::saved::set_mv_save_enabled,
             crate::mv::saved::open_mv_directory,
             crate::lyrics::commands::local_track_lyrics,
-            crate::lyrics::commands::local_track_parsed_lyrics,
             crate::lyrics::commands::lyric_sources,
             crate::lyrics::commands::android_media_lyrics,
             crate::lyrics::commands::android_media_status,
@@ -300,10 +298,9 @@ mod tests {
         assert!(output.contains("export type TrackMvLink"));
         assert!(output.contains("export type MusicError"));
         assert!(output.contains("export type SourceDescriptor"));
-        assert!(output.contains("export type ParsedLyrics"));
         assert!(output.contains("settingsSnapshot"));
-        assert!(output.contains("trackParsedLyrics"));
-        assert!(output.contains("localTrackParsedLyrics"));
+        assert!(output.contains("trackLyrics"));
+        assert!(output.contains("localTrackLyrics"));
         assert!(output.contains("settingsChangedEvent"));
         assert!(output.contains("favoritesChangedEvent"));
     }

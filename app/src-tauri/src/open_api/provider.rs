@@ -1,6 +1,6 @@
 use super::{
     api::{check_queue_revision, ApiError, Provider, ProviderFuture, MAX_COVER_BYTES},
-    dto::{public_track_id, CoverAsset, LyricsAsset, PlayerCommand},
+    dto::{public_track_id, CoverAsset, PlayerCommand},
 };
 use crate::{
     infrastructure::error::AppError,
@@ -101,10 +101,6 @@ impl Provider for BackendProvider {
 
     fn track(&self, track_id: &str) -> Result<Track, ApiError> {
         find_track(&self.bootstrap()?, track_id).cloned()
-    }
-
-    fn lyrics(&self, track: Track) -> ProviderFuture<'_, Option<LyricsAsset>> {
-        Box::pin(super::lyrics::load(&self.app, track))
     }
 
     fn cover(&self, track: Track) -> ProviderFuture<'_, Option<CoverAsset>> {

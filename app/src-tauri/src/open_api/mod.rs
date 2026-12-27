@@ -1,9 +1,7 @@
 mod api;
 mod dto;
-pub(crate) mod lyrics;
 mod provider;
 pub(crate) mod settings;
-pub(crate) mod ttml;
 
 use api::Context;
 use dto::{Progress, Queue, State as PublicState};
@@ -18,7 +16,7 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{Emitter, EventId, Listener, Manager as TauriManager, State as TauriState};
+use tauri::{Emitter, Manager as TauriManager, State as TauriState};
 use tokio::sync::{broadcast, watch, Mutex as AsyncMutex};
 
 const ENABLED: &str = "openApiEnabled";
@@ -73,7 +71,6 @@ struct LocalState {
 struct Running {
     shutdown: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
-    listeners: Vec<EventId>,
 }
 
 pub struct Manager {
@@ -225,7 +222,6 @@ impl Manager {
             context.clone(),
             player_receiver,
         );
-        let listeners = attach_lyric_events(self.app.clone(), context.clone());
         let router = api::router(context.clone());
         let app = self.app.clone();
         let running = self.running.clone();
@@ -255,11 +251,8 @@ impl Manager {
         *self
             .runtime
             .lock()
-            .map_err(|_| "开放 API 生命周期锁不可用".to_string())? = Some(Running {
-            shutdown,
-            task,
-            listeners,
-        });
+            .map_err(|_| "开放 API 生命周期锁不可用".to_string())? =
+            Some(Running { shutdown, task });
         self.set_error(None);
         self.emit_status();
         Ok(())
@@ -273,9 +266,6 @@ impl Manager {
             .and_then(|mut runtime| runtime.take());
         self.running.store(false, Ordering::Release);
         if let Some(mut running) = running {
-            for listener in running.listeners.drain(..) {
-                self.app.unlisten(listener);
-            }
             let _ = running.shutdown.send(true);
             if tokio::time::timeout(Duration::from_secs(3), &mut running.task)
                 .await
@@ -477,95 +467,6 @@ fn forward_player_events(
             }
         }
     });
-}
-
-fn attach_lyric_events(app: tauri::AppHandle, context: Arc<Context>) -> Vec<EventId> {
-    let mut ids = Vec::new();
-    let lyric_context = context.clone();
-    ids.push(app.listen_any("lyrics-updated", move |event| {
-        match serde_json::from_str::<serde_json::Value>(event.payload()) {
-            Ok(value) => {
-                if let Some(key) = value.get("key").and_then(|value| value.as_str()) {
-                    lyric_context.publish(
-                        "lyrics.invalidated",
-                        &serde_json::json!({"trackId": dto::public_track_id(key)}),
-                    );
-                }
-            }
-            Err(error) => crate::infrastructure::diagnostics::warn("open_api.event.lyrics", error),
-        }
-    }));
-    ids.push(invalidate_key_event(
-        app.clone(),
-        context.clone(),
-        "lyric-correction-changed",
-    ));
-    ids.push(invalidate_key_event(
-        app.clone(),
-        context.clone(),
-        "lyric-offset-changed",
-    ));
-    ids.push(invalidate_current_event(
-        app.clone(),
-        context.clone(),
-        "lyric-sources-changed",
-    ));
-    ids.push(invalidate_current_event(
-        app.clone(),
-        context.clone(),
-        "lyric-global-offset-changed",
-    ));
-    ids.push(invalidate_current_event(
-        app.clone(),
-        context.clone(),
-        "lyric-cache-changed",
-    ));
-    ids.push(invalidate_current_event(
-        app.clone(),
-        context.clone(),
-        "local-library-updated",
-    ));
-    ids
-}
-
-fn invalidate_key_event(
-    app: tauri::AppHandle,
-    context: Arc<Context>,
-    name: &'static str,
-) -> EventId {
-    app.listen_any(name, move |event| {
-        match serde_json::from_str::<serde_json::Value>(event.payload()) {
-            Ok(value) => {
-                let key = value
-                    .as_str()
-                    .or_else(|| value.get("key").and_then(|value| value.as_str()));
-                if let Some(key) = key {
-                    context.publish(
-                        "lyrics.invalidated",
-                        &serde_json::json!({"trackId": dto::public_track_id(key)}),
-                    );
-                }
-            }
-            Err(error) => {
-                crate::infrastructure::diagnostics::warn("open_api.event.invalidate_key", error);
-            }
-        }
-    })
-}
-
-fn invalidate_current_event(
-    app: tauri::AppHandle,
-    context: Arc<Context>,
-    name: &'static str,
-) -> EventId {
-    app.listen_any(name, move |_| {
-        let track = context.provider.bootstrap().ok().and_then(|bootstrap| {
-            let index = bootstrap.state.index?;
-            let key = bootstrap.queue.queue.get(index)?.key.clone();
-            Some(dto::public_track_id(&key))
-        });
-        context.publish("lyrics.invalidated", &serde_json::json!({"trackId": track}));
-    })
 }
 
 fn monitor_connections(

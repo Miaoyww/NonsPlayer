@@ -1,6 +1,4 @@
-use super::dto::{
-    Accepted, CoverAsset, Health, LyricsAsset, Player, PlayerCommand, Progress, Queue, State,
-};
+use super::dto::{Accepted, CoverAsset, Health, Player, PlayerCommand, Progress, Queue, State};
 use crate::{model::Track, playback::publication::PlayerBootstrap};
 use axum::{
     extract::{
@@ -9,8 +7,8 @@ use axum::{
         DefaultBodyLimit, Query, State as AxumState, WebSocketUpgrade,
     },
     http::{
-        header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, HOST, IF_NONE_MATCH, X_CONTENT_TYPE_OPTIONS},
-        HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode,
+        header::{CACHE_CONTROL, CONTENT_TYPE, HOST, X_CONTENT_TYPE_OPTIONS},
+        HeaderValue, Method, Request, StatusCode,
     },
     middleware::{from_fn_with_state, Next},
     response::{IntoResponse, Response},
@@ -46,7 +44,6 @@ pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>
 pub trait Provider: Send + Sync {
     fn bootstrap(&self) -> Result<PlayerBootstrap, ApiError>;
     fn track(&self, track_id: &str) -> Result<Track, ApiError>;
-    fn lyrics(&self, track: Track) -> ProviderFuture<'_, Option<LyricsAsset>>;
     fn cover(&self, track: Track) -> ProviderFuture<'_, Option<CoverAsset>>;
     fn command(&self, command: PlayerCommand) -> ProviderFuture<'_, ()>;
 }
@@ -200,18 +197,11 @@ pub fn router(context: Arc<Context>) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_headers(Any)
-        .expose_headers([
-            ETAG,
-            HeaderName::from_static("x-nons-profile-version"),
-            HeaderName::from_static("x-nons-effective-offset-ms"),
-            HeaderName::from_static("x-nons-lyric-source"),
-        ])
         .allow_methods([Method::GET, Method::POST, Method::OPTIONS]);
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/player", get(player))
         .route("/v1/queue", get(queue))
-        .route("/v1/lyrics", get(lyrics))
         .route("/v1/cover", get(cover))
         .route("/v1/docs", get(docs))
         .route("/v1/player/commands", post(command))
@@ -284,7 +274,6 @@ async fn health() -> Json<Health> {
             "player.read",
             "player.control",
             "queue.read",
-            "lyrics.ttml",
             "cover.read",
             "events",
             "docs",
@@ -315,53 +304,6 @@ async fn queue(AxumState(context): AxumState<Arc<Context>>) -> Result<Json<Queue
 #[serde(rename_all = "camelCase")]
 struct TrackQuery {
     track_id: String,
-}
-
-async fn lyrics(
-    AxumState(context): AxumState<Arc<Context>>,
-    query: Result<Query<TrackQuery>, QueryRejection>,
-    headers: HeaderMap,
-) -> Result<Response, ApiError> {
-    let Query(query) = track_query(query)?;
-    let track = context.provider.track(&query.track_id)?;
-    let Some(asset) = context.provider.lyrics(track).await? else {
-        return Err(ApiError::not_found("当前曲目没有可用歌词"));
-    };
-    let etag = format!("\"{}\"", asset.etag);
-    let mut response = if headers
-        .get(IF_NONE_MATCH)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.split(',').any(|value| value.trim() == etag))
-    {
-        StatusCode::NOT_MODIFIED.into_response()
-    } else {
-        (StatusCode::OK, asset.body).into_response()
-    };
-    response.headers_mut().insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("application/ttml+xml; charset=utf-8"),
-    );
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
-    response.headers_mut().insert(
-        ETAG,
-        HeaderValue::from_str(&etag).map_err(|_| ApiError::internal())?,
-    );
-    response.headers_mut().insert(
-        "x-nons-profile-version",
-        HeaderValue::from_str(&asset.profile).map_err(|_| ApiError::internal())?,
-    );
-    response.headers_mut().insert(
-        "x-nons-effective-offset-ms",
-        HeaderValue::from_str(&asset.effective_offset_ms.to_string())
-            .map_err(|_| ApiError::internal())?,
-    );
-    response.headers_mut().insert(
-        "x-nons-lyric-source",
-        HeaderValue::from_str(&asset.source).map_err(|_| ApiError::internal())?,
-    );
-    Ok(response)
 }
 
 async fn cover(
@@ -777,18 +719,6 @@ mod tests {
             }
         }
 
-        fn lyrics(&self, _track: Track) -> ProviderFuture<'_, Option<LyricsAsset>> {
-            Box::pin(async {
-                Ok(Some(LyricsAsset {
-                    body: "<tt><body/></tt>".into(),
-                    source: "test".into(),
-                    profile: "test-v1".into(),
-                    effective_offset_ms: -20_000,
-                    etag: "stable".into(),
-                }))
-            })
-        }
-
         fn cover(&self, _track: Track) -> ProviderFuture<'_, Option<CoverAsset>> {
             Box::pin(async {
                 Ok(Some(CoverAsset {
@@ -900,7 +830,7 @@ mod tests {
             "invalid_request"
         );
         let invalid_query = client
-            .get(format!("http://{address}/v1/lyrics"))
+            .get(format!("http://{address}/v1/cover"))
             .send()
             .await
             .unwrap();
@@ -909,6 +839,16 @@ mod tests {
             invalid_query.json::<serde_json::Value>().await.unwrap()["code"],
             "invalid_request"
         );
+
+        let removed_lyrics = client
+            .get(format!(
+                "http://{address}/v1/lyrics?trackId={}",
+                public_track_id(&provider.track.key)
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(removed_lyrics.status(), StatusCode::NOT_FOUND);
 
         let command = PlayerCommand::Shuffle {
             queue_revision: 7,
@@ -923,23 +863,6 @@ mod tests {
         assert_eq!(accepted.status(), StatusCode::ACCEPTED);
         assert_eq!(provider.commands.lock().unwrap().len(), 1);
 
-        let cors = client
-            .get(format!(
-                "http://{address}/v1/lyrics?trackId={}",
-                public_track_id(&provider.track.key)
-            ))
-            .header("origin", "http://localhost:3000")
-            .send()
-            .await
-            .unwrap();
-        assert!(cors
-            .headers()
-            .get("access-control-expose-headers")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .contains("x-nons-effective-offset-ms"));
-
         let host = client
             .get(format!("http://{address}/v1/health"))
             .header(HOST, "attacker.example")
@@ -947,27 +870,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(host.status(), StatusCode::NOT_FOUND);
-        let _ = shutdown.send(true);
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn lyric_304_keeps_latest_offset_and_etag() {
-        let provider = Arc::new(MockProvider::new());
-        let (context, shutdown) = context(provider.clone(), 64);
-        let (address, server, shutdown) = serve(context, shutdown).await;
-        let id = public_track_id(&provider.track.key);
-        let response = crate::infrastructure::http::client_builder()
-            .build()
-            .unwrap()
-            .get(format!("http://{address}/v1/lyrics?trackId={id}"))
-            .header(IF_NONE_MATCH, "\"stable\"")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
-        assert_eq!(response.headers()["x-nons-effective-offset-ms"], "-20000");
-        assert_eq!(response.headers()[ETAG], "\"stable\"");
         let _ = shutdown.send(true);
         server.await.unwrap();
     }

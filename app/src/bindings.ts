@@ -610,20 +610,6 @@ export const commands = {
       { key, refresh, skipAmll, skipQq, skipQrc, skipNetease },
       options
     ),
-  trackParsedLyrics: (
-    key: string,
-    refresh: boolean,
-    skipAmll: boolean,
-    skipQq: boolean,
-    skipQrc: boolean | null,
-    skipNetease: boolean | null,
-    options?: InvokeOptions
-  ) =>
-    __TAURI_INVOKE<ParsedLyrics | null>(
-      'track_parsed_lyrics',
-      { key, refresh, skipAmll, skipQq, skipQrc, skipNetease },
-      options
-    ),
   lyricCorrection: (key: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<Correction_Serialize>('lyric_correction', { key }, options),
   lyricCandidates: (key: string, source: Source, query: string, options?: InvokeOptions) =>
@@ -677,17 +663,6 @@ export const commands = {
   ) =>
     __TAURI_INVOKE<Lyrics_Serialize | null>(
       'local_track_lyrics',
-      { key, skipEmbedded, skipTtml },
-      options
-    ),
-  localTrackParsedLyrics: (
-    key: string,
-    skipEmbedded: boolean | null,
-    skipTtml: boolean | null,
-    options?: InvokeOptions
-  ) =>
-    __TAURI_INVOKE<ParsedLyrics | null>(
-      'local_track_parsed_lyrics',
       { key, skipEmbedded, skipTtml },
       options
     ),
@@ -2095,8 +2070,6 @@ export type LyricSources_Serialize = {
   qq: boolean
 }
 
-export type LyricTiming = 'word' | 'line'
-
 export type Lyrics = Lyrics_Serialize | Lyrics_Deserialize
 
 export type Lyrics_Deserialize = {
@@ -2478,30 +2451,6 @@ export type Page_Deserialize<T> = {
 export type Page_Serialize<T> = {
   items: T[]
   nextCursor: Cursor_Serialize | null
-}
-
-export type ParsedLyricLine = {
-  words: ParsedLyricWord[]
-  translatedLyric: string
-  romanLyric: string
-  startTime: number
-  endTime: number
-  isBG: boolean
-  isDuet: boolean
-}
-
-export type ParsedLyricWord = {
-  startTime: number
-  endTime: number
-  word: string
-}
-
-export type ParsedLyrics = {
-  source: string
-  format: string
-  timing: LyricTiming
-  effectiveOffsetMs: number
-  lines: ParsedLyricLine[]
 }
 
 export type PermissionView = {

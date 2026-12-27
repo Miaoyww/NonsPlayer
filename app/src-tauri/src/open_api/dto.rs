@@ -247,16 +247,7 @@ pub struct Accepted {
 pub struct Health {
     pub version: &'static str,
     pub protocol_version: u32,
-    pub capabilities: [&'static str; 7],
-}
-
-#[derive(Clone)]
-pub struct LyricsAsset {
-    pub body: String,
-    pub source: String,
-    pub profile: String,
-    pub effective_offset_ms: i64,
-    pub etag: String,
+    pub capabilities: [&'static str; 6],
 }
 
 #[derive(Clone)]

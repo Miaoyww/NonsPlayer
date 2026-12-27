@@ -50,40 +50,10 @@ function harness() {
       getLyricSources: () => sources
     },
     'lucide-react': { Heart: 'heart' },
-    '@/lib/ipc': {
-      ipc: {
-        trackParsedLyrics: (key, refresh, skipAmll, skipQq, skipQrc, skipNetease) =>
-          new Promise((resolve, reject) =>
-            requests.push({
-              command: 'track_parsed_lyrics',
-              args: { key, refresh, skipAmll, skipQq, skipQrc, skipNetease },
-              resolve: (value) =>
-                resolve(
-                  value
-                    ? value.broken
-                      ? Promise.reject(Error('解析失败'))
-                      : { lines: value.content }
-                    : null
-                ),
-              reject
-            })
-          ),
-        localTrackParsedLyrics: (key, skipEmbedded, skipTtml) =>
-          new Promise((resolve, reject) =>
-            requests.push({
-              command: 'local_track_parsed_lyrics',
-              args: { key, skipEmbedded, skipTtml },
-              resolve: (value) =>
-                resolve(
-                  value
-                    ? value.broken
-                      ? Promise.reject(Error('解析失败'))
-                      : { lines: value.content }
-                    : null
-                ),
-              reject
-            })
-          )
+    '@/features/lyrics/parse-lyrics': {
+      parseLyrics: (value) => {
+        if (value.broken) throw Error('解析失败')
+        return value.content
       }
     },
     '@/lib/player': {

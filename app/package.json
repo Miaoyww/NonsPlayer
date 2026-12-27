@@ -27,6 +27,7 @@
   "dependencies": {
     "@animate-ui/react": "^2.4.1",
     "@applemusic-like-lyrics/core": "^0.7.2",
+    "@applemusic-like-lyrics/lyric": "^1.1.0",
     "@applemusic-like-lyrics/react": "^0.7.2",
     "@base-ui/react": "^1.8.0",
     "@tailwindcss/vite": "^4.3.3",
@@ -40,6 +41,7 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.4.0",
     "fastest-levenshtein": "^1.0.16",
+    "fastpriorityqueue": "^0.8.0",
     "lru-cache": "^11.5.3",
     "lucide-react": "^1.48.0",
     "motion": "^14.9.0",

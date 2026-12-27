@@ -114,75 +114,25 @@ async function harness(track, settle = true, localSource = 'local', offsetMs = n
         return { candidate: null, localTtml: null, offsetMs }
       }
     },
-    '@/lib/ipc': {
-      ipc: {
-        trackParsedLyrics: (key, refresh) =>
-          new Promise((resolve) => {
-            requests.push({ key, refresh })
-            pending.push((value) => {
-              if (value) parsed.push(value)
-              resolve(
-                value
-                  ? {
-                      source: value.source ?? 'netease',
-                      format: value.format ?? 'lrc',
-                      timing: 'line',
-                      effectiveOffsetMs: 0,
-                      lines: [
-                        {
-                          words: [],
-                          translatedLyric: '',
-                          romanLyric: '',
-                          startTime: 0,
-                          endTime: 1000,
-                          isBG: false,
-                          isDuet: false
-                        }
-                      ]
-                    }
-                  : null
-              )
-            })
-          })
-      }
-    },
     '@/features/lyrics/load-lyrics': {
       lyricTrackVersion: (track) => JSON.stringify(track),
-      parsedLyricsToLines: (value) => (value ? value.lines : []),
-      loadParsedLyrics: (_track, _refresh, _sources, isCurrent) =>
+      loadLyrics: (_track, _refresh, _sources, apply, isCurrent) =>
         new Promise((resolve) => {
           requests.push({ key: _track.key, refresh: _refresh })
           pending.push((value) => {
-            if (!isCurrent()) {
-              resolve(null)
-              return
-            }
-            if (value) parsed.push(value)
-            resolve(
-              value
-                ? {
-                    source: value.source ?? 'netease',
-                    format: value.format ?? 'lrc',
-                    timing: 'line',
-                    effectiveOffsetMs: 0,
-                    lines: [
-                      {
-                        words: [],
-                        translatedLyric: '',
-                        romanLyric: '',
-                        startTime: 0,
-                        endTime: 1000,
-                        isBG: false,
-                        isDuet: false
-                      }
-                    ]
-                  }
-                : null
-            )
+            if (isCurrent()) apply(value)
+            resolve(null)
           })
         })
     },
     '@/features/playback/now-playing/now-playing-menu': { NowPlayingMenu: 'NowPlayingMenu' },
+    '@/features/lyrics/parse-lyrics': {
+      EmptyLyricsError: class extends Error {},
+      parseLyrics: (value) => {
+        parsed.push(value)
+        return [{ words: [], translatedLyric: '', romanLyric: '' }]
+      }
+    },
     '@/features/local/use-local-preferences': {
       useLocalPreferences: () => ({ options: localPreferences })
     },
@@ -414,7 +364,7 @@ test('lyrics and renderer load during entry and ready lyrics render before anima
   assert.equal(app.rendererLoads(), 1, 'renderer module starts loading while lyrics are pending')
   assert.equal(app.requests.length, 1)
   app.pending[0](streamLyrics)
-  await new Promise(setImmediate)
+  await Promise.resolve()
   const count = (tree) => {
     if (!tree || typeof tree !== 'object') return 0
     if (tree.type?.name === 'LyricRenderer') return 1
@@ -510,7 +460,7 @@ test('returning to the same song rejects responses from its previous playback in
 test('the first stream render hides local lyrics even before the new loading effect runs', async () => {
   const app = await harness(local)
   app.pending[0](localLyrics)
-  await new Promise(setImmediate)
+  await Promise.resolve()
   const renderedLines = (tree) => {
     if (!tree || typeof tree !== 'object') return 0
     if (tree.type?.name === 'LyricRenderer') return tree.props.lines.length
@@ -526,7 +476,7 @@ test('the first stream render hides local lyrics even before the new loading eff
 test('switching tracks keeps the lyric player mounted with no lines until the next lyrics arrive', async () => {
   const app = await harness(local)
   app.pending[0](localLyrics)
-  await new Promise(setImmediate)
+  await Promise.resolve()
   const initial = lyricRenderer(app.render())
   assert.equal(initial.key, undefined)
   assert.equal(initial.lines.length, 1)
@@ -539,7 +489,7 @@ test('switching tracks keeps the lyric player mounted with no lines until the ne
   await app.transition(true)
   assert.equal(app.requests.length, 2)
   app.pending[1](streamLyrics)
-  await new Promise(setImmediate)
+  await Promise.resolve()
   const next = lyricRenderer(app.render())
   assert.equal(next.key, undefined)
   assert.equal(next.lines.length, 1)
@@ -564,7 +514,7 @@ test('same-song metadata changes reject pending responses before effect cleanup'
 test('reopening reuses current lyrics without requesting or parsing them again', async () => {
   const app = await harness(streamed)
   app.pending[0](streamLyrics)
-  await new Promise(setImmediate)
+  await Promise.resolve()
   const closing = await app.transition(false)
   assert.equal(closing.props.inert, true)
   closing.props.onAnimationComplete('closed')
@@ -633,7 +583,7 @@ function lyricRenderer(tree) {
 test('global offsets update the lyric clock without requesting or replacing lyrics', async () => {
   const app = await harness(streamed)
   app.pending[0](streamLyrics)
-  await new Promise(setImmediate)
+  await Promise.resolve()
   const initial = lyricRenderer(app.render())
   assert.equal(initial.offsetMs, -200)
   app.setGlobalOffset(-150)
@@ -649,7 +599,7 @@ test('saved single-song offsets, including zero, add to the global offset', asyn
   for (const offset of [0, 500, -300]) {
     const app = await harness(streamed, true, 'online', offset)
     app.pending[0](streamLyrics)
-    await new Promise(setImmediate)
+    await Promise.resolve()
     assert.equal(lyricRenderer(app.render()).offsetMs, -200 + offset)
   }
 })
@@ -657,7 +607,7 @@ test('saved single-song offsets, including zero, add to the global offset', asyn
 test('offset events update the clock while retaining existing lyric lines', async () => {
   const app = await harness(streamed)
   app.pending[0](streamLyrics)
-  await new Promise(setImmediate)
+  await Promise.resolve()
   const original = lyricRenderer(app.render()).lines
   app.events[2]({ payload: { key: streamed.key, offsetMs: 100 } })
   const updated = lyricRenderer(app.render())
@@ -673,7 +623,7 @@ test('offset events update the clock while retaining existing lyric lines', asyn
 test('the quick control saves only the song adjustment and rejects stale track callbacks', async () => {
   const app = await harness(streamed)
   app.pending[0](streamLyrics)
-  await new Promise(setImmediate)
+  await Promise.resolve()
   const control = (tree) => find(tree, (node) => node.type === 'LyricOffsetControl').props
   const firstControl = control(app.render())
   assert.equal(firstControl.offsetMs, 0)

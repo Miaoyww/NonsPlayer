@@ -3,7 +3,6 @@ import { listen } from '@tauri-apps/api/event'
 import { isTauri } from '@tauri-apps/api/core'
 import type { LyricLine } from '@applemusic-like-lyrics/core'
 import { reportCaughtError } from '@/lib/diagnostics'
-import { ipc, type ParsedLyrics } from '@/lib/ipc'
 import { useLocalPreferences } from '@/features/local/use-local-preferences'
 import { errorText, getPlayer, nativeCall, usePlayer, type Lyrics, type Track } from '@/lib/player'
 import {
@@ -11,11 +10,8 @@ import {
   useLyricSources,
   type LyricSources
 } from '@/features/lyrics/use-lyric-sources'
-import {
-  loadParsedLyrics,
-  lyricTrackVersion,
-  parsedLyricsToLines
-} from '@/features/lyrics/load-lyrics'
+import { loadLyrics, lyricTrackVersion } from '@/features/lyrics/load-lyrics'
+import { EmptyLyricsError, parseLyrics } from '@/features/lyrics/parse-lyrics'
 import { requestCache, RUNTIME_TTL } from '@/lib/runtime-cache'
 import { automaticLyrics, type LyricCorrection } from './correction'
 import { useLyricsSettings } from './use-lyrics-settings'
@@ -108,9 +104,15 @@ export function useLyricsPlayback(isPresent: boolean) {
     | undefined
   >(undefined)
 
-  const applyParsed = useCallback(
-    (value: ParsedLyrics | null, key: string, revision: number) => {
-      const parsed = parsedLyricsToLines(value)
+  const apply = useCallback(
+    (
+      value: Lyrics | null,
+      duration: number,
+      key: string,
+      revision: number,
+      cue?: { startMs: number; endMs: number }
+    ) => {
+      const parsed = value ? parseLyrics(value, duration, cue) : []
       appliedSource.current = value?.source
       reusable.current = value
         ? {
@@ -131,7 +133,7 @@ export function useLyricsPlayback(isPresent: boolean) {
         preferences: localPreferences,
         lines: parsed,
         offsetMs: correction.current.offsetMs ?? 0,
-        format: value?.format as Lyrics['format'] | undefined
+        format: value?.format
       })
     },
     [sources, trackVersion, localPreferences]
@@ -183,21 +185,28 @@ export function useLyricsPlayback(isPresent: boolean) {
               ? selected.offsetMs
               : correction.current.offsetMs
         }
-        const value = await loadParsedLyrics(
+        await loadLyrics(
           track,
           refresh || !!selected.localTtml,
           sources,
+          (value) => {
+            if (!value && (selected.candidate || selected.localTtml || selected.source))
+              throw new Error('已选歌词版本暂不可用，请刷新重试或在歌词来源中恢复自动匹配。')
+            return apply(
+              value,
+              track.durationMs,
+              track.key,
+              state.revision,
+              track.source.kind === 'local' ? track.source.cue : undefined
+            )
+          },
           isCurrent,
           !!(selected.candidate || selected.localTtml || selected.source),
           selected.source
         )
-        if (!isCurrent()) return
-        if (!value && (selected.candidate || selected.localTtml || selected.source))
-          throw new Error('已选歌词版本暂不可用，请刷新重试或在歌词来源中恢复自动匹配。')
-        applyParsed(value, track.key, state.revision)
       } catch (cause) {
         reportCaughtError('app/src/features/lyrics/use-lyrics-playback.ts', cause)
-        if (isCurrent()) {
+        if (isCurrent() && !(cause instanceof EmptyLyricsError)) {
           const message = errorText(cause)
           const isBackgroundNetwork =
             !refresh &&
@@ -210,7 +219,7 @@ export function useLyricsPlayback(isPresent: boolean) {
         if (isCurrent()) setLoading(false)
       }
     },
-    [trackVersion, state.revision, applyParsed, sources, localPreferences]
+    [trackVersion, state.revision, apply, sources, localPreferences]
   )
 
   useEffect(() => {
@@ -244,28 +253,12 @@ export function useLyricsPlayback(isPresent: boolean) {
         (payload.lyrics.source !== 'amll' || sources.amll) &&
         (payload.lyrics.source !== 'qq' || sources.qq || correction.current.source === 'qq')
       ) {
-        void ipc
-          .trackParsedLyrics(
-            track.key,
-            false,
-            !!correction.current.source || !sources.amll,
-            correction.current.source ? correction.current.source !== 'qq' : !sources.qq,
-            false,
-            correction.current.source === 'qq'
-          )
-          .then((parsed) => {
-            if (
-              !disposed &&
-              openRef.current &&
-              parsed &&
-              isCurrentPlayback(track.key, state.revision, trackVersion)
-            )
-              applyParsed(parsed, track.key, state.revision)
-          })
-          .catch((cause) => {
-            reportCaughtError('app/src/features/lyrics/use-lyrics-playback.ts', cause)
-            /* Retain the last usable lyrics. */
-          })
+        try {
+          apply(payload.lyrics, track.durationMs, track.key, state.revision)
+        } catch (cause) {
+          reportCaughtError('app/src/features/lyrics/use-lyrics-playback.ts', cause)
+          /* Retain the last usable lyrics. */
+        }
       }
     })
       .then((unlisten) => {
@@ -281,7 +274,7 @@ export function useLyricsPlayback(isPresent: boolean) {
       disposed = true
       stop?.()
     }
-  }, [trackVersion, state.revision, applyParsed, sources, localPreferences])
+  }, [trackVersion, state.revision, apply, sources, localPreferences])
 
   useEffect(() => {
     if (!isTauri()) return

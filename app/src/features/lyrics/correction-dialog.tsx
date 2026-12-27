@@ -8,6 +8,7 @@ import { isAndroid } from '@/lib/platform'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { cn } from '@/lib/utils'
 import { automaticLyrics, type LyricCorrection } from './correction'
+import { parseLyrics } from './parse-lyrics'
 
 function fileName(path: string) {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path
@@ -77,7 +78,7 @@ export function LyricCorrectionContent({
       if (!current() || !path) return
       const lyrics = await nativeCall<Lyrics>('preview_local_ttml', { path })
       if (!current()) return
-      if (!lyrics.content.trim()) throw new Error('本地歌词内容为空。')
+      if (!parseLyrics(lyrics, track.durationMs).length) throw new Error('本地歌词内容为空。')
       setChoice((previous) => ({
         ...previous,
         source: null,

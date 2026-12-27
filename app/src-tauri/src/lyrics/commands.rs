@@ -1,10 +1,7 @@
 use crate::{
     application::Backend,
-    infrastructure::{
-        diagnostics,
-        error::{AppError, TypedResult},
-    },
-    lyrics::{self, lyric_cache, parser, LyricNotifier, LyricUpdate},
+    infrastructure::diagnostics,
+    lyrics::{self, lyric_cache, LyricNotifier, LyricUpdate},
     model::{AppResult, Lyrics, TrackSource},
 };
 use std::sync::Arc;
@@ -23,14 +20,6 @@ pub(crate) fn app_notifier(app: tauri::AppHandle) -> LyricNotifier {
             diagnostics::warn("lyrics.emit", error);
         }
     })
-}
-
-fn effective_offset_ms(
-    store: &crate::storage::Store,
-    correction: &lyrics::correction::Correction,
-) -> AppResult<i64> {
-    let global = lyrics::global_offset_ms(store)?;
-    Ok(global + i64::from(correction.offset_ms.unwrap_or_default()))
 }
 
 #[tauri::command]
@@ -100,62 +89,6 @@ pub(crate) async fn track_lyrics(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)] // Flat IPC arguments retain the existing source-skip contract.
-pub(crate) async fn track_parsed_lyrics(
-    key: String,
-    refresh: bool,
-    skip_amll: bool,
-    skip_qq: bool,
-    skip_qrc: Option<bool>,
-    skip_netease: Option<bool>,
-    app: tauri::AppHandle,
-    backend: State<'_, Backend>,
-) -> TypedResult<Option<parser::ParsedLyrics>> {
-    let store = backend.store.clone();
-    let lyric_service = backend.lyrics.clone();
-    let track = store.track(&key).map_err(AppError::from)?;
-    let (sources, correction, offset_ms) = tauri::async_runtime::spawn_blocking({
-        let store = store.clone();
-        let lyric_service = lyric_service.clone();
-        let key = key.clone();
-        move || {
-            let sources = lyric_service.sources()?;
-            let correction = lyric_service.correction(&key)?;
-            let offset_ms = effective_offset_ms(&store, &correction)?;
-            Ok::<_, String>((sources, correction, offset_ms))
-        }
-    })
-    .await
-    .map_err(|error| AppError::Internal(error.to_string()))?
-    .map_err(AppError::from)?;
-    let base_skips = lyrics::LyricSkips {
-        amll: skip_amll,
-        qq: skip_qq,
-        qrc: skip_qrc.unwrap_or(false),
-        netease: skip_netease.unwrap_or(false),
-    };
-    let Some((_, prepared)) = lyric_service
-        .load_online_prepared(
-            track,
-            refresh,
-            sources,
-            correction,
-            base_skips,
-            Some(app_notifier(app)),
-        )
-        .await
-        .map_err(AppError::from)?
-    else {
-        return Ok(None);
-    };
-    let parsed =
-        tauri::async_runtime::spawn_blocking(move || prepared.into_parsed_lyrics(offset_ms))
-            .await
-            .map_err(|error| AppError::Internal(error.to_string()))?;
-    Ok(Some(parsed))
-}
-
-#[tauri::command]
 pub(crate) fn bind_local_lyrics(
     key: String,
     netease_id: Option<u64>,
@@ -186,40 +119,6 @@ pub(crate) async fn local_track_lyrics(
         skip_ttml.unwrap_or(false),
     )
     .await
-}
-
-#[tauri::command]
-pub(crate) async fn local_track_parsed_lyrics(
-    key: String,
-    skip_embedded: Option<bool>,
-    skip_ttml: Option<bool>,
-    backend: State<'_, Backend>,
-) -> TypedResult<Option<parser::ParsedLyrics>> {
-    let store = backend.store.clone();
-    let lyric_service = backend.lyrics.clone();
-    let track = store.track(&key).map_err(AppError::from)?;
-    let offset_ms = tauri::async_runtime::spawn_blocking(move || {
-        let correction = lyric_service.correction(&key)?;
-        effective_offset_ms(&store, &correction)
-    })
-    .await
-    .map_err(|error| AppError::Internal(error.to_string()))?
-    .map_err(AppError::from)?;
-    let Some((_, prepared)) = lyrics::load_local_prepared(
-        track,
-        skip_embedded.unwrap_or(false),
-        skip_ttml.unwrap_or(false),
-    )
-    .await
-    .map_err(AppError::from)?
-    else {
-        return Ok(None);
-    };
-    let parsed =
-        tauri::async_runtime::spawn_blocking(move || prepared.into_parsed_lyrics(offset_ms))
-            .await
-            .map_err(|error| AppError::Internal(error.to_string()))?;
-    Ok(Some(parsed))
 }
 
 #[tauri::command]
