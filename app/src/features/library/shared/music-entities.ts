@@ -1,4 +1,4 @@
-import { requestCache, presentationKey } from '@/lib/runtime-cache'
+import { requestCache, presentationKey, registeredPresentationMeta } from '@/lib/runtime-cache'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { useEffect, useState } from 'react'
 import { queryMusic } from '@/features/music/queries'
@@ -36,7 +36,8 @@ export function useEntityDetail(collection: MusicCollection, refresh: number, en
       void readDetail(collection)
         .then((value) => {
           if (!disposed) {
-            if (requestCache.revision === revision) requestCache.set(cacheKey, value)
+            if (requestCache.revision === revision)
+              requestCache.set(cacheKey, value, registeredPresentationMeta(cacheKey))
             setDetail(value)
           }
         })

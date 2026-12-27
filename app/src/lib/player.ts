@@ -242,6 +242,11 @@ export async function nativeCall<T>(command: string, args?: Record<string, unkno
       refresh: Boolean(args?.refresh),
       diagnostic,
       trigger: `nativeCall.${command}${args?.refresh ? '.refresh' : ''}`,
+      meta: {
+        command,
+        kind: typeof args?.kind === 'string' ? args.kind : undefined,
+        id: typeof args?.id === 'string' ? args.id : undefined
+      },
       retryInvalidated:
         command === 'local_entities' ||
         command === 'local_entity_detail' ||

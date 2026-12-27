@@ -1,7 +1,7 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { errorText } from './player'
-import { requestCache } from '@/lib/runtime-cache'
+import { registeredPresentationMeta, requestCache } from '@/lib/runtime-cache'
 
 export interface ListPage<T, M = undefined> {
   items: T[]
@@ -66,7 +66,7 @@ export function usePagedList<T, M = undefined>(
           page = await loader(offset)
           if (request.current !== state) return
           if (offset === 0 && cacheKey && requestCache.revision === revision)
-            requestCache.set(cacheKey, page)
+            requestCache.set(cacheKey, page, registeredPresentationMeta(cacheKey))
           items.push(...page.items)
           offset += size
           if (!page.more) break

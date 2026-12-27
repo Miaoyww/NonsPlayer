@@ -91,12 +91,26 @@ export class ScopedMusicQueries {
           check(next)
           if (scope !== next) throw new WriteRevisionChangedError()
         }
+        const req = args?.request as
+          | {
+              operation?: string
+              kind?: string
+              entity?: { source: string; kind?: string; id: string }
+            }
+          | undefined
         const value = cached
           ? await this.cache.get<T>(key, load, {
               validate,
               refresh: attempt === 0 && Boolean(args?.refresh),
               diagnostic: { ...diagnostic, attempt: attempt + 1, attempts: 3 },
-              trigger: `${command}.refresh`
+              trigger: `${command}.refresh`,
+              meta: {
+                command,
+                source,
+                operation: req?.operation,
+                kind: req?.kind,
+                entity: req?.entity
+              }
             })
           : await load()
         if (!cached) await validate()

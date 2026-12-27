@@ -1,5 +1,10 @@
 import { useAccount } from '@/features/account/account'
-import { invalidateNativeCache, requestCache, presentationKey } from '@/lib/runtime-cache'
+import {
+  invalidateNativeCache,
+  registeredPresentationMeta,
+  requestCache,
+  presentationKey
+} from '@/lib/runtime-cache'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
@@ -193,7 +198,11 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
       const next = await musicClient.storedTracks(reference.source, response.data.items)
       if (query.current !== state || !active.current) return
       if (state.cursor === null && requestCache.revision === revision)
-        requestCache.set(cacheKey, { tracks: next, total: response.data.total })
+        requestCache.set(
+          cacheKey,
+          { tracks: next, total: response.data.total },
+          registeredPresentationMeta(cacheKey)
+        )
       const firstPage = state.cursor === null
       setTracks((previous) => {
         if (firstPage) return next

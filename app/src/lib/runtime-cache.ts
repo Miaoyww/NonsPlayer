@@ -25,8 +25,13 @@ export interface CacheEntryMeta {
   command?: string
   source?: string
   operation?: string
+  kind?: string
+  id?: string
   entity?: { source: string; kind?: string; id: string }
   presentationKind?: string
+  presentationSource?: string
+  presentationEntity?: { source: string; kind?: string; id: string }
+  presentationEntities?: Array<{ source: string; kind?: string; id: string }>
 }
 interface ReadOptions {
   validate?: () => Promise<void>
@@ -216,6 +221,10 @@ export class RuntimeCache {
       pending.refresh = Boolean(options.refresh)
       this.pending.set(key, pending)
       if (options.meta) this.meta.set(key, options.meta)
+      else if (!this.meta.has(key)) {
+        const registered = keyMetaRegistry.get(key)
+        if (registered) this.meta.set(key, registered)
+      }
       pending.promise = this.load(key, load, pending)
     }
     pending.readers++
@@ -289,6 +298,10 @@ export class RuntimeCache {
     const pending = this.pending.get(key)
     if (pending) this.invalidatePending(key, pending, 'replace', 'cache.set')
     if (meta) this.meta.set(key, meta)
+    else if (!this.meta.has(key)) {
+      const registered = keyMetaRegistry.get(key)
+      if (registered) this.meta.set(key, registered)
+    }
     this.cache.set(key, { value }, { noUpdateTTL: this.cache.has(key) })
   }
   getMeta(key: string): CacheEntryMeta | undefined {
@@ -342,19 +355,14 @@ export function invalidateCollectionCache(entity: { source: string; kind: string
     )
   }
   requestCache.invalidateMatching(
-    (key, meta) => {
-      if (meta?.command === 'music_query') return same(meta.entity)
-      try {
-        if (key.startsWith('music_query:'))
-          return same(JSON.parse(key.slice('music_query:'.length)).request?.entity)
-        if (key.startsWith('presentation:'))
-          return (JSON.parse(key.slice('presentation:'.length)) as unknown[]).some(same)
-      } catch (cause) {
-        reportCaughtError('cache.invalidate.entityKey', cause, {
-          level: 'warn',
-          includeDetails: false
-        })
-        return false
+    (_key, meta) => {
+      if (!meta) return false
+      if (meta.command === 'music_query') return same(meta.entity)
+      if (meta.presentationKind) {
+        return (
+          same(meta.presentationEntity) ||
+          Boolean(meta.presentationEntities?.some((candidate) => same(candidate)))
+        )
       }
       return false
     },
@@ -370,29 +378,17 @@ export function invalidateAggregateCache(
   trigger = 'invalidateAggregateCache'
 ) {
   requestCache.invalidateMatching(
-    (key) => {
-      const separator = key.indexOf(':')
-      const command = key.slice(0, separator)
-      try {
-        const args = JSON.parse(key.slice(separator + 1))
-        if (command === 'aggregate_playlists') return true
-        if (command === 'aggregate_tracks' || command === 'aggregate_playlist')
-          return !id || args.id === id
-        if (command === 'local_entities') return args.kind === 'playlist'
-        if (command === 'local_entity_detail' || command === 'local_entity_tracks')
-          return args.kind === 'playlist' && (!id || args.id === id)
-        if (command === 'presentation')
-          return (
-            args[0] === 'aggregate-playlist-picker' ||
-            (args[0] === 'local-detail' && args[1] === 'playlist' && (!id || args[2] === id))
-          )
-      } catch (cause) {
-        reportCaughtError('cache.invalidate.aggregateKey', cause, {
-          level: 'warn',
-          includeDetails: false
-        })
-        return false
-      }
+    (_key, meta) => {
+      if (!meta) return false
+      if (meta.command === 'aggregate_playlists') return true
+      if (meta.command === 'aggregate_tracks' || meta.command === 'aggregate_playlist')
+        return !id || meta.id === id
+      if (meta.command === 'local_entities') return meta.kind === 'playlist'
+      if (meta.command === 'local_entity_detail' || meta.command === 'local_entity_tracks')
+        return meta.kind === 'playlist' && (!id || meta.id === id)
+      if (meta.presentationKind === 'aggregate-playlist-picker') return true
+      if (meta.presentationKind === 'local-detail' && meta.kind === 'playlist')
+        return !id || meta.id === id
       return false
     },
     reason,
@@ -428,14 +424,42 @@ export const cachedCommands = new Set([
   'local_track_information',
   'track_lyrics'
 ])
+const keyMetaRegistry = new Map<string, CacheEntryMeta>()
+
+function rememberKeyMeta(key: string, meta: CacheEntryMeta) {
+  if (keyMetaRegistry.size >= RUNTIME_MAX_ENTRIES) keyMetaRegistry.clear()
+  keyMetaRegistry.set(key, meta)
+}
+
 export function requestKey(command: string, args?: Record<string, unknown>) {
-  return `${command}:${JSON.stringify(
+  const key = `${command}:${JSON.stringify(
     Object.fromEntries(
       Object.entries(args ?? {})
         .filter(([key]) => key !== 'refresh')
         .sort(([a], [b]) => a.localeCompare(b))
     )
   )}`
+  const request = args?.request as
+    | {
+        operation?: unknown
+        kind?: unknown
+        entity?: { source: string; kind?: string; id: string }
+      }
+    | undefined
+  rememberKeyMeta(key, {
+    command,
+    source: typeof args?.source === 'string' ? args.source : undefined,
+    operation: typeof request?.operation === 'string' ? request.operation : undefined,
+    kind:
+      typeof request?.kind === 'string'
+        ? request.kind
+        : typeof args?.kind === 'string'
+          ? args.kind
+          : undefined,
+    id: typeof args?.id === 'string' ? args.id : undefined,
+    entity: request?.entity
+  })
+  return key
 }
 export function invalidateNativeCache(
   commands?: readonly string[],
@@ -445,9 +469,62 @@ export function invalidateNativeCache(
   requestCache.invalidate(commands ? [...commands] : undefined, reason, trigger)
 }
 
+export function presentationMetaFromParts(parts: readonly unknown[]): CacheEntryMeta {
+  const presentationKind = typeof parts[0] === 'string' ? parts[0] : undefined
+  const isEntity = (value: unknown): value is { source: string; kind?: string; id: string } =>
+    Boolean(
+      value &&
+      typeof value === 'object' &&
+      typeof (value as { source?: unknown }).source === 'string' &&
+      typeof (value as { id?: unknown }).id === 'string'
+    )
+  const entities = parts.filter(isEntity)
+  if (presentationKind === 'local-detail') {
+    return {
+      presentationKind,
+      kind: typeof parts[1] === 'string' ? parts[1] : undefined,
+      id: typeof parts[2] === 'string' ? parts[2] : undefined
+    }
+  }
+  if (presentationKind === 'entity-tracks' || presentationKind === 'entity-detail') {
+    const entity = isEntity(parts[1]) ? parts[1] : undefined
+    return {
+      presentationKind,
+      presentationSource: entity?.source,
+      presentationEntity: entity,
+      presentationEntities: entities
+    }
+  }
+  if (presentationKind === 'library-detail') {
+    const account = parts[1] as { source?: string } | undefined
+    const collection = parts[2] as { reference?: unknown; source?: string; id?: string } | undefined
+    const entity = isEntity(collection?.reference)
+      ? collection.reference
+      : isEntity(collection)
+        ? collection
+        : undefined
+    return {
+      presentationKind,
+      presentationSource: account?.source ?? entity?.source,
+      presentationEntity: entity,
+      presentationEntities: entities
+    }
+  }
+  return {
+    presentationKind,
+    presentationEntities: entities.length ? entities : undefined
+  }
+}
+
 // Derived first-page display state shares the query cache's capacity and invalidation.
 export function presentationKey(...parts: unknown[]) {
-  return `presentation:${JSON.stringify(parts)}`
+  const key = `presentation:${JSON.stringify(parts)}`
+  rememberKeyMeta(key, presentationMetaFromParts(parts))
+  return key
+}
+
+export function registeredPresentationMeta(key: string): CacheEntryMeta | undefined {
+  return keyMetaRegistry.get(key)
 }
 
 interface MusicCacheEntity {
@@ -469,9 +546,10 @@ const sameEntity = (value: unknown, target: MusicCacheEntity | undefined) => {
 
 export function invalidateMusicWriteCache(change: MusicWriteCacheChange) {
   requestCache.invalidateMatching(
-    (key, meta) => {
-      if (meta?.command === 'music_query' && meta.source && meta.operation) {
-        if (meta.source !== change.source) return false
+    (_key, meta) => {
+      if (!meta) return false
+      if (meta.command === 'music_query') {
+        if (meta.source !== change.source || !meta.operation) return false
         const operation = meta.operation
         if (change.operation === 'setFavorite')
           return [
@@ -500,80 +578,17 @@ export function invalidateMusicWriteCache(change: MusicWriteCacheChange) {
           )
         if (change.operation === 'createPlaylist')
           return ['librarySummary', 'libraryCollections'].includes(operation)
+        if (change.operation === 'dislike')
+          return operation === 'recommendedTracks' && meta.kind === 'fm'
+        return false
       }
-      try {
-        if (key.startsWith('music_query:')) {
-          const args = JSON.parse(key.slice('music_query:'.length)) as {
-            source?: string
-            request?: {
-              operation?: string
-              kind?: string
-              entity?: MusicCacheEntity
-            }
-          }
-          if (args.source !== change.source || !args.request) return false
-          const operation = args.request.operation
-          if (change.operation === 'setFavorite')
-            return [
-              'favorites',
-              'favoritesPage',
-              'favoritesTracks',
-              'librarySummary',
-              'libraryCollections'
-            ].includes(operation ?? '')
-          if (change.operation === 'playlistTrack') {
-            if (operation === 'tracks' || operation === 'detail')
-              return sameEntity(args.request.entity, change.playlist)
-            return [
-              'favorites',
-              'favoritesPage',
-              'favoritesTracks',
-              'librarySummary',
-              'libraryCollections'
-            ].includes(operation ?? '')
-          }
-          if (change.operation === 'updatePlaylist' || change.operation === 'deletePlaylist')
-            return (
-              ((operation === 'tracks' || operation === 'detail') &&
-                sameEntity(args.request.entity, change.playlist)) ||
-              ['librarySummary', 'libraryCollections'].includes(operation ?? '')
-            )
-          if (change.operation === 'createPlaylist')
-            return ['librarySummary', 'libraryCollections'].includes(operation ?? '')
-          if (change.operation === 'dislike')
-            return operation === 'recommendedTracks' && args.request.kind === 'fm'
-          return false
-        }
-        if (key.startsWith('presentation:')) {
-          const parts = JSON.parse(key.slice('presentation:'.length))
-          if (!Array.isArray(parts)) return false
-          if (parts[0] === 'entity-tracks') {
-            const reference = parts[1] as MusicCacheEntity | undefined
-            if (reference?.source !== change.source) return false
-            if (change.operation === 'setFavorite') return true
-            return (
-              ['playlistTrack', 'updatePlaylist', 'deletePlaylist'].includes(change.operation) &&
-              sameEntity(reference, change.playlist)
-            )
-          }
-          if (parts[0] === 'library-detail') {
-            const account = parts[1] as { source?: string } | undefined
-            const collection = parts[2] as
-              { reference?: MusicCacheEntity; source?: string } | undefined
-            const source = account?.source ?? collection?.reference?.source ?? collection?.source
-            if (source !== change.source) return false
-            if (change.operation === 'setFavorite') return true
-            return (
-              ['playlistTrack', 'updatePlaylist', 'deletePlaylist'].includes(change.operation) &&
-              sameEntity(collection?.reference ?? collection, change.playlist)
-            )
-          }
-        }
-      } catch (cause) {
-        reportCaughtError('cache.invalidate.musicWriteKey', cause, {
-          level: 'warn',
-          includeDetails: false
-        })
+      if (meta.presentationKind === 'entity-tracks' || meta.presentationKind === 'library-detail') {
+        if (meta.presentationSource !== change.source) return false
+        if (change.operation === 'setFavorite') return true
+        return (
+          ['playlistTrack', 'updatePlaylist', 'deletePlaylist'].includes(change.operation) &&
+          sameEntity(meta.presentationEntity, change.playlist)
+        )
       }
       return false
     },
