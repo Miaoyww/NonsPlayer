@@ -195,17 +195,34 @@ function errorFields(cause: unknown) {
     seen.add(current)
     const error =
       typeof current === 'object'
-        ? (current as { message?: unknown; stack?: unknown; cause?: unknown })
+        ? (current as {
+            message?: unknown
+            detail?: unknown
+            stack?: unknown
+            cause?: unknown
+          })
         : undefined
+    const detailText =
+      typeof error?.detail === 'string' && error.detail
+        ? error.detail
+        : error?.detail && typeof error.detail === 'object'
+          ? typeof (error.detail as { message?: unknown }).message === 'string'
+            ? (error.detail as { message: string }).message || undefined
+            : typeof (error.detail as { code?: unknown }).code === 'string'
+              ? (error.detail as { code: string }).code || undefined
+              : undefined
+          : undefined
     messages.push(
       redactDiagnostic(
-        typeof error?.message === 'string'
+        typeof error?.message === 'string' && error.message
           ? error.message
-          : typeof current === 'string'
-            ? current
-            : depth === 0
-              ? code
-              : 'Unknown cause'
+          : detailText
+            ? detailText
+            : typeof current === 'string'
+              ? current
+              : depth === 0
+                ? code
+                : 'Unknown cause'
       )
     )
     if (typeof error?.stack === 'string' && error.stack.trim()) {

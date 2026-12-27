@@ -1,7 +1,7 @@
 use crate::model::AppResult;
 use rusqlite::{params, Connection};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
 pub(super) fn run(connection: &mut Connection) -> AppResult<()> {
     connection
@@ -38,6 +38,9 @@ pub(super) fn run(connection: &mut Connection) -> AppResult<()> {
     if version < 2 {
         migrate_to_v2(connection)?;
     }
+    if version < 3 {
+        migrate_to_v3(connection)?;
+    }
 
     crate::local_library::initialize_index(connection)?;
     crate::aggregate::initialize(connection).map_err(|e| e.to_string())?;
@@ -46,8 +49,7 @@ pub(super) fn run(connection: &mut Connection) -> AppResult<()> {
     Ok(())
 }
 
-fn migrate_to_v1(connection: &mut Connection) -> AppResult<()> {
-    let tx = connection.transaction().map_err(|e| e.to_string())?;
+fn ensure_v1_schema(tx: &rusqlite::Transaction<'_>) -> AppResult<()> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS tracks (key TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, value TEXT NOT NULL);
          CREATE INDEX IF NOT EXISTS tracks_source ON tracks(source);
@@ -122,14 +124,14 @@ fn migrate_to_v1(connection: &mut Connection) -> AppResult<()> {
     )
     .map_err(|e| e.to_string())?;
 
-    if !has_column(&tx, "local_playlists", "playlist_type").map_err(|e| e.to_string())? {
+    if !has_column(tx, "local_playlists", "playlist_type").map_err(|e| e.to_string())? {
         tx.execute(
             "ALTER TABLE local_playlists ADD COLUMN playlist_type TEXT NOT NULL DEFAULT 'aggregate'",
             [],
         )
         .map_err(|e| e.to_string())?;
     }
-    if !has_column(&tx, "local_playlists", "sync_id").map_err(|e| e.to_string())? {
+    if !has_column(tx, "local_playlists", "sync_id").map_err(|e| e.to_string())? {
         tx.execute("ALTER TABLE local_playlists ADD COLUMN sync_id TEXT", [])
             .map_err(|e| e.to_string())?;
     }
@@ -182,7 +184,7 @@ fn migrate_to_v1(connection: &mut Connection) -> AppResult<()> {
     )
     .map_err(|e| e.to_string())?;
 
-    if !has_column(&tx, "local_mv_links", "offset_ms").map_err(|e| e.to_string())? {
+    if !has_column(tx, "local_mv_links", "offset_ms").map_err(|e| e.to_string())? {
         tx.execute(
             "ALTER TABLE local_mv_links ADD COLUMN offset_ms INTEGER NOT NULL DEFAULT 0",
             [],
@@ -191,14 +193,14 @@ fn migrate_to_v1(connection: &mut Connection) -> AppResult<()> {
     }
 
     let legacy_playlist_members =
-        !has_column(&tx, "local_playlist_tracks", "value").map_err(|e| e.to_string())?;
+        !has_column(tx, "local_playlist_tracks", "value").map_err(|e| e.to_string())?;
     for (column, declaration) in [
         ("manual", "INTEGER NOT NULL DEFAULT 1"),
         ("remote", "INTEGER NOT NULL DEFAULT 0"),
         ("excluded", "INTEGER NOT NULL DEFAULT 0"),
         ("value", "TEXT NOT NULL DEFAULT ''"),
     ] {
-        if !has_column(&tx, "local_playlist_tracks", column).map_err(|e| e.to_string())? {
+        if !has_column(tx, "local_playlist_tracks", column).map_err(|e| e.to_string())? {
             tx.execute(
                 &format!("ALTER TABLE local_playlist_tracks ADD COLUMN {column} {declaration}"),
                 [],
@@ -225,13 +227,18 @@ fn migrate_to_v1(connection: &mut Connection) -> AppResult<()> {
         .map_err(|e| e.to_string())?;
     }
 
+    Ok(())
+}
+
+fn migrate_to_v1(connection: &mut Connection) -> AppResult<()> {
+    let tx = connection.transaction().map_err(|e| e.to_string())?;
+    ensure_v1_schema(&tx)?;
     tx.pragma_update(None, "user_version", 1u32)
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
 }
 
-fn migrate_to_v2(connection: &mut Connection) -> AppResult<()> {
-    let tx = connection.transaction().map_err(|e| e.to_string())?;
+fn ensure_favorites_and_track_mv_links(tx: &rusqlite::Transaction<'_>) -> AppResult<()> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS favorite_tracks (
              source TEXT NOT NULL,
@@ -259,7 +266,7 @@ fn migrate_to_v2(connection: &mut Connection) -> AppResult<()> {
     )
     .map_err(|e| e.to_string())?;
 
-    if has_table(&tx, "mv_links").map_err(|e| e.to_string())? {
+    if has_table(tx, "mv_links").map_err(|e| e.to_string())? {
         tx.execute_batch(
             "INSERT OR IGNORE INTO track_mv_links(track_key, kind, source, mv_id, local_path, title, offset_ms, updated_at)
              SELECT track_key, 'adapter', source, mv_id, NULL, title, offset_ms, updated_at FROM mv_links;
@@ -268,7 +275,7 @@ fn migrate_to_v2(connection: &mut Connection) -> AppResult<()> {
         .map_err(|e| e.to_string())?;
     }
 
-    if has_table(&tx, "local_mv_links").map_err(|e| e.to_string())? {
+    if has_table(tx, "local_mv_links").map_err(|e| e.to_string())? {
         tx.execute_batch(
             "INSERT OR IGNORE INTO track_mv_links(track_key, kind, source, mv_id, local_path, title, offset_ms, updated_at)
              SELECT track_key, 'local', NULL, NULL, path, '', offset_ms, updated_at FROM local_mv_links;
@@ -277,7 +284,24 @@ fn migrate_to_v2(connection: &mut Connection) -> AppResult<()> {
         .map_err(|e| e.to_string())?;
     }
 
+    Ok(())
+}
+
+fn migrate_to_v2(connection: &mut Connection) -> AppResult<()> {
+    let tx = connection.transaction().map_err(|e| e.to_string())?;
+    ensure_favorites_and_track_mv_links(&tx)?;
     tx.pragma_update(None, "user_version", 2u32)
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn migrate_to_v3(connection: &mut Connection) -> AppResult<()> {
+    let tx = connection.transaction().map_err(|e| e.to_string())?;
+    // Earlier releases already stamped `user_version = 2` before favorites and unified MV tables
+    // existed, so v3 ensures base tables, favorites, and MV link migrations run idempotently.
+    ensure_v1_schema(&tx)?;
+    ensure_favorites_and_track_mv_links(&tx)?;
+    tx.pragma_update(None, "user_version", 3u32)
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
 }

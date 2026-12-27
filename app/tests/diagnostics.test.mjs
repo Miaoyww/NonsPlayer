@@ -143,6 +143,23 @@ test('caught errors keep the original cause, deduplicate recovery boundaries and
   assert.match(app.calls.at(-1).args.entry.message, /fallback failed/)
 })
 
+test('structured AppError detail strings and nested codes are preserved in diagnostic messages', () => {
+  const app = harness()
+  app.reportCaughtError('favorites.snapshot.read', {
+    code: 'storage',
+    detail: 'no such table: favorite_tracks'
+  })
+  assert.equal(app.calls.at(-1).args.entry.code, 'storage')
+  assert.equal(app.calls.at(-1).args.entry.message, 'no such table: favorite_tracks')
+
+  app.reportCaughtError('music.query', {
+    code: 'music',
+    detail: { code: 'notFound', retryAfterMs: null }
+  })
+  assert.equal(app.calls.at(-1).args.entry.code, 'music')
+  assert.equal(app.calls.at(-1).args.entry.message, 'notFound')
+})
+
 test('cache invalidations retain safe operation context while omitting their stack once', () => {
   const app = harness()
   const error = Object.assign(new Error('缓存请求已失效，请重试。'), {

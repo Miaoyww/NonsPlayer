@@ -400,3 +400,63 @@ fn favorite_tracks_and_sync_state_crud_round_trip() {
     assert!(store.favorite_track_ids("netease").unwrap().is_empty());
     assert!(store.favorite_sync_state("netease").unwrap().is_none());
 }
+
+#[test]
+fn legacy_v2_database_without_favorites_or_track_mv_links_upgrades_to_v3() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy-v2.sqlite3");
+    {
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 CREATE TABLE mv_links (
+                     track_key TEXT PRIMARY KEY,
+                     source TEXT NOT NULL,
+                     mv_id TEXT NOT NULL,
+                     title TEXT NOT NULL,
+                     offset_ms INTEGER NOT NULL DEFAULT 0,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE local_mv_links (
+                     track_key TEXT PRIMARY KEY,
+                     path TEXT NOT NULL,
+                     offset_ms INTEGER NOT NULL DEFAULT 0,
+                     updated_at INTEGER NOT NULL
+                 );
+                 INSERT INTO mv_links VALUES ('t:adapter', 'bilibili', 'BV777', 'Legacy MV', 50, 10);
+                 INSERT INTO local_mv_links VALUES ('t:local', 'C:/legacy.mp4', -30, 20);
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    let snapshot = store.favorites_snapshot("netease").unwrap();
+    assert!(snapshot.track_ids.is_empty());
+    assert!(snapshot.state.is_none());
+    store
+        .replace_favorites("netease", &["1".into(), "2".into()], 1_700_000_000, true)
+        .unwrap();
+    assert_eq!(
+        store.favorites_snapshot("netease").unwrap().track_ids,
+        vec!["1", "2"]
+    );
+    assert_eq!(
+        store.track_mv_link("t:adapter").unwrap(),
+        Some(TrackMvLink::Adapter {
+            source: "bilibili".into(),
+            mv_id: "BV777".into(),
+            title: "Legacy MV".into(),
+            offset_ms: 50,
+        })
+    );
+    assert_eq!(
+        store.track_mv_link("t:local").unwrap(),
+        Some(TrackMvLink::Local {
+            path: "C:/legacy.mp4".into(),
+            offset_ms: -30,
+        })
+    );
+}

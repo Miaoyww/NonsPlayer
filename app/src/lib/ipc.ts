@@ -49,9 +49,15 @@ function errorCodeOf(cause: unknown): string {
 function errorMessageOf(cause: unknown): string {
   if (cause instanceof Error) return cause.message
   if (typeof cause === 'string') return cause
-  if (cause && typeof cause === 'object' && 'message' in cause) {
-    const message = (cause as { message?: unknown }).message
-    if (typeof message === 'string') return message
+  if (cause && typeof cause === 'object') {
+    const record = cause as { message?: unknown; detail?: unknown }
+    if (typeof record.message === 'string' && record.message) return record.message
+    if (typeof record.detail === 'string' && record.detail) return record.detail
+    if (record.detail && typeof record.detail === 'object') {
+      const detail = record.detail as { message?: unknown; code?: unknown }
+      if (typeof detail.message === 'string' && detail.message) return detail.message
+      if (typeof detail.code === 'string' && detail.code) return detail.code
+    }
   }
   return errorCodeOf(cause)
 }
