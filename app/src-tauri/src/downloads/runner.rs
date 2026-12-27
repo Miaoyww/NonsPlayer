@@ -1,5 +1,6 @@
 use super::files::*;
 use super::*;
+use crate::infrastructure::transfer::{self, DownloadOptions, PartFileGuard, TransferError};
 
 impl Downloads {
     pub(super) async fn run_task(self: &Arc<Self>, id: u64) {
@@ -20,22 +21,32 @@ impl Downloads {
                 cancel,
             )
         };
-        if cancel.load(Ordering::Acquire) {
+        if cancel.is_cancelled() {
             return;
         }
         if let Ok(directory) = self.current_directory() {
-            if let Some(existing_path) =
-                self.find_existing_local(&track, &directory, &filename_format)
-            {
-                let size = crate::local::source::metadata(&existing_path)
-                    .inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn(
-                            "downloads.skip_existing.metadata",
-                            error,
-                        );
+            let this = Arc::clone(self);
+            let check_track = track.clone();
+            let check_format = filename_format.clone();
+            let existing = tokio::task::spawn_blocking(move || {
+                this.find_existing_local(&check_track, &directory, &check_format)
+                    .map(|path| {
+                        let size = crate::local::source::metadata(&path)
+                            .inspect_err(|error| {
+                                crate::infrastructure::diagnostics::warn(
+                                    "downloads.skip_existing.metadata",
+                                    error,
+                                );
+                            })
+                            .map(|m| m.len())
+                            .unwrap_or(0);
+                        (path, size)
                     })
-                    .map(|m| m.len())
-                    .unwrap_or(0);
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some((existing_path, size)) = existing {
                 let mut state = match self.state.lock() {
                     Ok(state) => state,
                     Err(error) => {
@@ -69,7 +80,7 @@ impl Downloads {
         let result = self
             .download(id, &track, &quality, &filename_format, &cancel)
             .await;
-        let cancelled = cancel.load(Ordering::Acquire);
+        let cancelled = cancel.is_cancelled();
         let mut state = match self.state.lock() {
             Ok(state) => state,
             Err(error) => {
@@ -114,7 +125,7 @@ impl Downloads {
         track: &Track,
         quality: &str,
         filename_format: &str,
-        cancel: &AtomicBool,
+        cancel: &CancellationToken,
     ) -> AppResult<DownloadOutcome> {
         let source = online_source(track)?;
         let identity = self
@@ -128,81 +139,66 @@ impl Downloads {
             .resolve(track.clone(), quality, true, generation)
             .await?;
         let ticket = ticket.ok_or("无法解析下载资源")?;
+        ticket
+            .check(generation)
+            .map_err(|error| error.to_string())?;
         let actual_quality = ticket.quality().to_owned();
-        let url = ticket.uri().to_owned();
-        let headers = ticket.headers().to_vec();
-        drop(ticket);
         self.check_identity(&source, &identity)?;
 
-        let parsed = download_url(&url)?;
+        let urls: Vec<&str> = ticket.urls();
+        let headers: Vec<(String, String)> = ticket.headers().to_vec();
+        let valid_urls: Vec<String> = urls
+            .into_iter()
+            .filter_map(|url| download_url(url).ok().map(|parsed| parsed.into()))
+            .collect();
+        if valid_urls.is_empty() {
+            return Err("下载地址无效".into());
+        }
+        let url_refs: Vec<&str> = valid_urls.iter().map(String::as_str).collect();
+
         let temporary = self.temporary.join(format!(
             ".nons-download-{id}-{:016x}.part",
             fastrand::u64(..)
         ));
-        let downloaded = self
-            .download_to_temp(id, &temporary, &parsed, &headers, cancel)
-            .await;
-        let (bytes, total) = match downloaded {
-            Ok(value) => value,
-            Err(error) => {
-                if let Err(remove_error) = tokio::fs::remove_file(&temporary).await {
-                    crate::infrastructure::diagnostics::warn(
-                        "downloads.cleanup_temp.download_failed",
-                        &remove_error,
-                    );
-                }
-                return Err(error);
-            }
+        let mut guard = PartFileGuard::new(temporary.clone());
+        let check_ticket = ticket.clone();
+        let allow = move || check_ticket.check(generation).is_ok();
+        let options = DownloadOptions {
+            headers: &headers,
+            max_bytes: MAX_BYTES,
+            connect_timeout: Duration::from_secs(30),
+            chunk_timeout: Duration::from_secs(30),
+            max_network_wait: Some(MAX_NETWORK_WAIT),
+            follow_redirects: true,
+            require_exact_length: true,
+            cancel: Some(cancel),
+            allow: Some(&allow),
+            log_target: "downloads.http",
         };
-        let format = match audio_format(&temporary).await {
-            Ok(format) => format,
-            Err(error) => {
-                if let Err(remove_error) = tokio::fs::remove_file(&temporary).await {
-                    crate::infrastructure::diagnostics::warn(
-                        "downloads.cleanup_temp.format_failed",
-                        &remove_error,
-                    );
-                }
-                return Err(error);
-            }
-        };
+        let stats = transfer::download_with_fallback(
+            &self.http,
+            &url_refs,
+            &temporary,
+            &options,
+            |bytes, total| self.progress(id, bytes, total),
+            |_| true,
+        )
+        .await
+        .map_err(|error| match error {
+            TransferError::Cancelled => "下载已取消".to_owned(),
+            other => other.message(),
+        })?;
+        drop(ticket);
+
+        let format = audio_format(&temporary).await?;
         let cover = self.cover_bytes(track).await;
-        let cover_warning = match self.write_tags(&temporary, track, cover.clone()).await {
-            Ok(warning) => warning,
-            Err(error) => {
-                if let Err(remove_error) = tokio::fs::remove_file(&temporary).await {
-                    crate::infrastructure::diagnostics::warn(
-                        "downloads.cleanup_temp.tags_failed",
-                        &remove_error,
-                    );
-                }
-                return Err(error);
-            }
-        };
-        if let Err(error) = self.check_identity(&source, &identity) {
-            if let Err(remove_error) = tokio::fs::remove_file(&temporary).await {
-                crate::infrastructure::diagnostics::warn(
-                    "downloads.cleanup_temp.identity_changed",
-                    &remove_error,
-                );
-            }
-            return Err(error);
-        }
-        let path = match self
+        let cover_warning = self.write_tags(&temporary, track, cover).await?;
+        self.check_identity(&source, &identity)?;
+        let path = self
             .publish(&temporary, track, filename_format, format)
-            .await
-        {
-            Ok(path) => path,
-            Err(error) => {
-                if let Err(remove_error) = tokio::fs::remove_file(&temporary).await {
-                    crate::infrastructure::diagnostics::warn(
-                        "downloads.cleanup_temp.publish_failed",
-                        &remove_error,
-                    );
-                }
-                return Err(error);
-            }
-        };
+            .await?;
+        guard.disarm();
+
         let mut warnings = Vec::new();
         if let Some(cover) = cover_warning {
             warnings.push(cover);
@@ -211,18 +207,25 @@ impl Downloads {
             .to_string_lossy()
             .trim_start_matches(r"\\?\")
             .to_string();
-        if let Err(error) = self
-            .store
-            .link_download(&track.key, &path_text, Some(&actual_quality))
+        let store = self.store.clone();
+        let link_key = track.key.clone();
+        let link_path = path_text.clone();
+        let link_quality = actual_quality.clone();
+        match tokio::task::spawn_blocking(move || {
+            store.link_download(&link_key, &link_path, Some(&link_quality))
+        })
+        .await
         {
-            warnings.push(format!("本地播放关联保存失败：{error}"));
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => warnings.push(format!("本地播放关联保存失败：{error}")),
+            Err(error) => warnings.push(format!("本地播放关联保存失败：{error}")),
         }
         if let Err(error) = self.index_file(&path).await {
             warnings.push(error);
         }
         Ok(DownloadOutcome {
-            bytes,
-            total,
+            bytes: stats.bytes,
+            total: stats.total,
             actual_quality,
             path: path_text,
             warning: (!warnings.is_empty()).then(|| warnings.join("；")),
@@ -242,109 +245,12 @@ impl Downloads {
         Ok(())
     }
 
-    pub(super) async fn download_to_temp(
-        &self,
-        id: u64,
-        path: &Path,
-        url: &url::Url,
-        headers: &[(String, String)],
-        cancel: &AtomicBool,
-    ) -> AppResult<(u64, Option<u64>)> {
-        if headers.len() > 32 {
-            return Err("下载请求头过多".into());
-        }
-        let mut request = self
-            .http
-            .client(url)
-            .get(url.clone())
-            .timeout(Duration::from_secs(24 * 60 * 60));
-        for (name, value) in headers {
-            let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
-                .map_err(|_| "下载请求头无效")?;
-            if matches!(
-                name.as_str(),
-                "host" | "content-length" | "transfer-encoding" | "connection"
-            ) {
-                continue;
-            }
-            let value =
-                reqwest::header::HeaderValue::from_str(value).map_err(|_| "下载请求头无效")?;
-            request = request.header(name, value);
-        }
-        let mut response = tokio::time::timeout(Duration::from_secs(30), request.send())
-            .await
-            .map_err(|_| "连接下载资源超时")?
-            .map_err(|error| {
-                crate::infrastructure::diagnostics::warn("downloads.http.send", &error);
-                "连接下载资源失败".to_owned()
-            })?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "下载服务器返回 HTTP {}",
-                response.status().as_u16()
-            ));
-        }
-        let total = response.content_length();
-        if total.is_some_and(|total| total > MAX_BYTES) {
-            return Err("下载资源超过 512MiB 上限".into());
-        }
-        let mut file = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .await
-            .map_err(|error| format!("无法创建下载文件：{error}"))?;
-        let mut bytes = 0u64;
-        let mut network_wait = Duration::ZERO;
-        let mut last_progress = Instant::now();
-        loop {
-            if cancel.load(Ordering::Acquire) {
-                return Err("下载已取消".into());
-            }
-            let started = Instant::now();
-            let chunk = tokio::time::timeout(Duration::from_secs(30), response.chunk())
-                .await
-                .map_err(|_| "读取下载内容超时")?
-                .map_err(|error| {
-                    crate::infrastructure::diagnostics::warn("downloads.http.chunk", &error);
-                    "读取下载内容失败".to_owned()
-                })?;
-            network_wait += started.elapsed();
-            if network_wait > MAX_NETWORK_WAIT {
-                return Err("下载网络等待超过 10 分钟".into());
-            }
-            let Some(chunk) = chunk else {
-                break;
-            };
-            bytes = bytes.saturating_add(chunk.len() as u64);
-            if bytes > MAX_BYTES {
-                return Err("下载资源超过 512MiB 上限".into());
-            }
-            file.write_all(&chunk)
-                .await
-                .map_err(|error| format!("写入下载文件失败：{error}"))?;
-            if last_progress.elapsed() >= Duration::from_millis(250) {
-                last_progress = Instant::now();
-                self.progress(id, bytes, total);
-            }
-        }
-        file.flush()
-            .await
-            .map_err(|error| format!("保存下载文件失败：{error}"))?;
-        file.sync_all()
-            .await
-            .map_err(|error| format!("保存下载文件失败：{error}"))?;
-        drop(file);
-        if bytes == 0 || total.is_some_and(|total| total != bytes) {
-            return Err("下载内容不完整".into());
-        }
-        self.progress(id, bytes, total);
-        Ok((bytes, total))
-    }
-
     pub(super) async fn cover_bytes(&self, track: &Track) -> Option<Vec<u8>> {
         let url = track.cover.to_string();
-        if !url.starts_with("http://") && !url.starts_with("https://") {
+        if !url.starts_with("http://")
+            && !url.starts_with("https://")
+            && !nons_music_adapter_sdk::cover::is_host_cover_url(&url)
+        {
             return None;
         }
         match tokio::time::timeout(Duration::from_secs(8), self.covers.read(url, &self.app)).await {
@@ -424,7 +330,7 @@ impl Downloads {
             if tokio::fs::try_exists(&target).await.unwrap_or(false) {
                 continue;
             }
-            match move_file(temporary, &target).await {
+            match transfer::atomic_commit(temporary, &target, false).await {
                 Ok(()) => return Ok(target),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(format!("保存下载文件失败：{error}")),

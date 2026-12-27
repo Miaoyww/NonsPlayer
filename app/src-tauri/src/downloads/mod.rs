@@ -12,14 +12,15 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{Emitter, State};
 use tauri_plugin_opener::OpenerExt;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
+use tokio_util::sync::CancellationToken;
 
 const MAX_FINISHED_TASKS: usize = 32;
 const MAX_BATCH_TRACKS: usize = 1000;
@@ -106,7 +107,7 @@ struct DownloadProgress {
 struct StateData {
     tasks: Vec<DownloadTask>,
     worker: bool,
-    cancels: HashMap<u64, Arc<AtomicBool>>,
+    cancels: HashMap<u64, CancellationToken>,
 }
 
 struct DownloadOutcome {

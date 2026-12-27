@@ -7,12 +7,14 @@ use serde_json::{json, Value};
 use std::{sync::LazyLock, time::Duration};
 
 pub(super) async fn fetch(
-    client: &reqwest::Client,
+    resolve: &super::ClientResolver<'_>,
     candidate: &Candidate,
     skip_qrc: bool,
     endpoint: &str,
 ) -> AppResult<Option<Lyrics>> {
-    let request = client.post(endpoint)
+    let (client, url) = super::request_client(resolve, endpoint)
+        .map_err(|error| super::report_request_error("lyrics.qq.play_lyric.url", error))?;
+    let request = client.post(url)
         .header("Referer", "https://c.y.qq.com/")
         .header("User-Agent", "okhttp/3.14.9")
         .json(&json!({

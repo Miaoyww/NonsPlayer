@@ -2,8 +2,8 @@
 use crate::{
     lyric_matching,
     model::{AppResult, Lyrics, Track},
-    netease::Netease,
 };
+use nons_adapter_netease::platform::Netease;
 use std::time::Duration;
 
 pub(crate) async fn lookup(

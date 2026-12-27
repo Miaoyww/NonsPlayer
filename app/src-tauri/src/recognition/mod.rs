@@ -74,7 +74,6 @@ fn emit_event(app: &AppHandle, phase: &'static str, level: Option<f32>) {
 pub(crate) struct RecognitionService {
     generation: AtomicU64,
     active: Mutex<Option<Arc<AtomicBool>>>,
-    #[allow(dead_code)]
     http: Arc<crate::infrastructure::http::Http>,
 }
 
@@ -222,29 +221,21 @@ async fn start_recognition(
 
     let adapters = backend.music.adapters.clone();
     let service = backend.recognition.clone();
-    let client = match crate::infrastructure::http::client_builder()
-        .timeout(Duration::from_secs(12))
-        .build()
-    {
-        Ok(client) => client,
-        Err(error) => {
-            crate::infrastructure::diagnostics::warn("recognition.http.client", error);
-            service.finish(&stop);
-            return Err("无法初始化识别网络客户端".to_string());
-        }
-    };
+    let http = service.http.clone();
 
     let matched: Arc<Mutex<Option<EngineHit>>> = Arc::new(Mutex::new(None));
     let probe_busy = Arc::new(AtomicBool::new(false));
+    let probe_done = Arc::new(tokio::sync::Notify::new());
     let shazam_tried = Arc::new(AtomicBool::new(false));
     let probe_err: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
     let capture = {
         let app = app.clone();
         let stop = Arc::clone(&stop);
-        let client = client.clone();
+        let http = http.clone();
         let matched = Arc::clone(&matched);
         let probe_busy = Arc::clone(&probe_busy);
+        let probe_done = Arc::clone(&probe_done);
         let shazam_tried = Arc::clone(&shazam_tried);
         let probe_err = Arc::clone(&probe_err);
         tauri::async_runtime::spawn_blocking(move || {
@@ -265,12 +256,13 @@ async fn start_recognition(
                         let allow_shazam =
                             probe_round >= 3 && !shazam_tried.swap(true, Ordering::AcqRel);
                         let snapshot = samples.to_vec();
-                        let client = client.clone();
+                        let http = http.clone();
                         let matched = Arc::clone(&matched);
                         let probe_busy = Arc::clone(&probe_busy);
+                        let probe_done = Arc::clone(&probe_done);
                         let probe_err = Arc::clone(&probe_err);
                         tauri::async_runtime::spawn(async move {
-                            match probe_recognize(&client, &snapshot, allow_shazam).await {
+                            match probe_recognize(&http, &snapshot, allow_shazam).await {
                                 Ok(Some(hit)) => {
                                     if let Ok(mut slot) = matched.lock() {
                                         *slot = Some(hit);
@@ -284,6 +276,7 @@ async fn start_recognition(
                                 }
                             }
                             probe_busy.store(false, Ordering::Release);
+                            probe_done.notify_waiters();
                         });
                     }
                     false
@@ -298,9 +291,10 @@ async fn start_recognition(
             finish_recognition(
                 &app,
                 &adapters,
-                &client,
+                &http,
                 &matched,
                 &probe_busy,
+                &probe_done,
                 &shazam_tried,
                 &probe_err,
                 captured,
@@ -326,9 +320,10 @@ async fn start_recognition(
 async fn finish_recognition(
     app: &AppHandle,
     adapters: &Arc<crate::music::manager::AdapterManager>,
-    client: &reqwest::Client,
+    http: &crate::infrastructure::http::Http,
     matched: &Arc<Mutex<Option<EngineHit>>>,
     probe_busy: &Arc<AtomicBool>,
+    probe_done: &Arc<tokio::sync::Notify>,
     shazam_tried: &Arc<AtomicBool>,
     probe_err: &Arc<Mutex<Option<String>>>,
     captured: capture::CaptureOutcome,
@@ -338,12 +333,23 @@ async fn finish_recognition(
         return Err(CANCELLED_MESSAGE.into());
     }
 
-    let wait_deadline = std::time::Instant::now() + Duration::from_millis(2500);
-    while probe_busy.load(Ordering::Acquire) && std::time::Instant::now() < wait_deadline {
+    let wait_deadline = tokio::time::Instant::now() + Duration::from_millis(2500);
+    while probe_busy.load(Ordering::Acquire) {
         if matched.lock().is_ok_and(|slot| slot.is_some()) || stop.load(Ordering::Acquire) {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(30)).await;
+        let notified = probe_done.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if !probe_busy.load(Ordering::Acquire) {
+            break;
+        }
+        if tokio::time::timeout_at(wait_deadline, notified)
+            .await
+            .is_err()
+        {
+            break;
+        }
     }
 
     let mut last_error = probe_err.lock().ok().and_then(|mut slot| slot.take());
@@ -362,7 +368,7 @@ async fn finish_recognition(
         }
         emit_event(app, "fingerprinting", None);
         let allow_shazam = !shazam_tried.swap(true, Ordering::AcqRel);
-        match probe_recognize(client, &pcm, allow_shazam).await {
+        match probe_recognize(http, &pcm, allow_shazam).await {
             Ok(Some(found)) => hit = Some(found),
             Ok(None) => {}
             Err(error) => last_error = Some(error),
@@ -370,7 +376,7 @@ async fn finish_recognition(
         // 完整片段仍未命中且片段足够长时，用尾部 6 秒（官方 6 秒黄金窗口）复测网易云
         if hit.is_none() && pcm.len() > SAMPLE_RATE * 7 {
             let tail = &pcm[pcm.len() - SAMPLE_RATE * 6..];
-            if let Ok(Some(found)) = probe_recognize(client, tail, false).await {
+            if let Ok(Some(found)) = probe_recognize(http, tail, false).await {
                 hit = Some(found);
             }
         }
@@ -400,12 +406,12 @@ async fn finish_recognition(
 
 /// 网易云 AFP 为主引擎，未命中且允许时以 Shazam 兜底。
 async fn probe_recognize(
-    client: &reqwest::Client,
+    http: &crate::infrastructure::http::Http,
     samples: &[i16],
     allow_shazam: bool,
 ) -> Result<Option<EngineHit>, String> {
     let mut afp_error: Option<String> = None;
-    match afp::recognize_pcm_16k(client, samples).await {
+    match afp::recognize_pcm_16k(http, samples).await {
         Ok(Some(found)) => {
             return Ok(Some(EngineHit {
                 direct: found.song_id.and_then(netease_reference),
@@ -419,7 +425,7 @@ async fn probe_recognize(
         }
     }
     if allow_shazam && !shazam::is_rate_limited() {
-        match shazam::recognize_pcm_16k(client, samples).await {
+        match shazam::recognize_pcm_16k(http, samples).await {
             Ok(Some(meta)) => return Ok(Some(EngineHit { meta, direct: None })),
             Ok(None) => {}
             Err(error) => {

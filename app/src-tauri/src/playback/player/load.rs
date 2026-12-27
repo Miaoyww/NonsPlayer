@@ -1,7 +1,7 @@
 use super::*;
 
 impl Actor {
-    pub(super) fn adopt_prepared(
+    pub(super) async fn adopt_prepared(
         &mut self,
         next: Prepared,
         position_ms: u64,
@@ -31,7 +31,7 @@ impl Actor {
             .flatten();
         self.state.actual_quality = next.resolved.quality;
         self.state.playback_source = next.source;
-        self.refresh_local_playback();
+        self.refresh_local_playback().await;
         self.state.status = if self.desired_playing {
             PlaybackStatus::Playing
         } else {
@@ -44,11 +44,9 @@ impl Actor {
         self.play_instance_id = uuid::Uuid::new_v4().to_string();
         self.recorded_instance_id = None;
         if handoff {
-            self.audio_engine
-                .promote_at_end(&self.app, self.state.position_ms)?;
+            self.audio_engine.promote_at_end()?;
         } else {
-            self.audio_engine
-                .promote(&self.app, self.state.position_ms)?;
+            self.audio_engine.promote()?;
         }
         if self.desired_playing {
             self.record_playback_history();
@@ -61,15 +59,20 @@ impl Actor {
         Ok(())
     }
 
-    pub(super) fn load(&mut self, index: usize, playing: bool) -> AppResult<()> {
-        self.load_at(index, playing, 0)
+    pub(super) async fn load(&mut self, index: usize, playing: bool) -> AppResult<()> {
+        self.load_at(index, playing, 0).await
     }
 
-    pub(super) fn load_at(&mut self, index: usize, playing: bool, position: u64) -> AppResult<()> {
-        self.load_at_internal(index, playing, position, false)
+    pub(super) async fn load_at(
+        &mut self,
+        index: usize,
+        playing: bool,
+        position: u64,
+    ) -> AppResult<()> {
+        self.load_at_internal(index, playing, position, false).await
     }
 
-    pub(super) fn load_at_internal(
+    pub(super) async fn load_at_internal(
         &mut self,
         index: usize,
         playing: bool,
@@ -86,8 +89,7 @@ impl Actor {
             .cloned()
             .ok_or("歌曲不在播放队列中")?;
         self.cancel_jobs();
-
-        self.audio_engine.stop(&self.app)?;
+        self.audio_engine.stop()?;
 
         self.state.revision += 1;
         if !retrying {
@@ -104,19 +106,19 @@ impl Actor {
         self.state.actual_quality = None;
         self.state.playback_source = None;
         self.state.playback_mode = None;
-        self.refresh_local_playback();
+        self.refresh_local_playback().await;
         self.state.error = None;
         self.state.status = PlaybackStatus::Loading;
         self.desired_playing = playing;
         self.current_from_cache = false;
         self.current_cache_quality = None;
         self.buffering_since = None;
-        self.resolve(index, track, false);
+        self.resolve(index, track, false).await;
         self.publish();
         Ok(())
     }
 
-    pub(super) fn resolve(&mut self, index: usize, track: Track, next: bool) {
+    pub(super) async fn resolve(&mut self, index: usize, track: Track, next: bool) {
         let generation = self.generation.load(Ordering::Acquire);
         let music = self.music.clone();
         let song_cache = self.song_cache.clone();
@@ -126,7 +128,7 @@ impl Actor {
             selection.as_ref(),
             self.stream_overrides.contains(&track.key),
         ) {
-            self.download_mapping(&track)
+            self.download_mapping(&track).await
         } else {
             None
         };
@@ -147,31 +149,42 @@ impl Actor {
         };
         let attempt = if next { self.next_attempts } else { retry + 1 };
         let sender = self.sender.clone();
-        let quality = self
-            .store
-            .setting("quality")
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("playback.resolve.quality_setting", error);
-            })
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| "exhigh".into());
-        let downgrade = self
-            .store
-            .setting("allowDowngrade")
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn(
-                    "playback.resolve.downgrade_setting",
-                    error,
-                );
-            })
-            .ok()
-            .flatten()
-            .as_deref()
-            != Some("false");
+        let cancel = self.job_cancel.child_token();
+        let (quality, downgrade) = store_blocking(self.store.clone(), |store| {
+            let quality = store
+                .setting("quality")
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn(
+                        "playback.resolve.quality_setting",
+                        error,
+                    );
+                })
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "exhigh".into());
+            let downgrade = store
+                .setting("allowDowngrade")
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn(
+                        "playback.resolve.downgrade_setting",
+                        error,
+                    );
+                })
+                .ok()
+                .flatten()
+                .as_deref()
+                != Some("false");
+            Ok((quality, downgrade))
+        })
+        .await
+        .unwrap_or_else(|_| ("exhigh".into(), true));
+
         let task = tauri::async_runtime::spawn(async move {
             if retry > 1 {
                 tokio::time::sleep(Duration::from_millis(150 * u64::from(retry - 1))).await;
+            }
+            if cancel.is_cancelled() {
+                return;
             }
             let started = Instant::now();
             let source_id = crate::infrastructure::diagnostics::field(track.source_id());
@@ -187,21 +200,29 @@ impl Actor {
                     .and_then(|s| s.provider.as_deref())
                     .unwrap_or("automatic"),
             );
-            log::info!(target: "nons::playback", "operation=playback_resolve stage=start generation={generation} index={index} next={next} attempt={attempt} source={source_id} provider={provider} track_id={track_id} quality={} allow_downgrade={downgrade}", crate::infrastructure::diagnostics::field(&quality));
+            log::info!(
+                target: "nons::playback",
+                "operation=playback_resolve stage=start generation={generation} index={index} next={next} attempt={attempt} source={source_id} provider={provider} track_id={track_id} quality={} allow_downgrade={downgrade}",
+                crate::infrastructure::diagnostics::field(&quality)
+            );
             let key = track.key.clone();
             let progress_sender = sender.clone();
             let progress_key = key.clone();
             let notify = move |source| {
                 if !next {
-                    let _ = (progress_sender.try_send(Command::SourceAttempt {
-                        generation,
-                        index,
-                        key: progress_key.clone(),
-                        source,
-                    }))
-                    .inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn("progress_sender.try_send", error);
-                    });
+                    let _ = progress_sender
+                        .try_send(Command::SourceAttempt {
+                            generation,
+                            index,
+                            key: progress_key.clone(),
+                            source,
+                        })
+                        .inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "progress_sender.try_send",
+                                error,
+                            );
+                        });
                 }
             };
             let resolve = async {
@@ -209,7 +230,10 @@ impl Actor {
                     match crate::playback_resource::resolve(local_track).await {
                         Ok(resolved) => Ok((resolved, None, None)),
                         Err(error) => {
-                            log::warn!(target: "nons::playback", "operation=playback_resolve stage=local_failed generation={generation} index={index} next={next} source={source_id} track_id={track_id} reason={error}");
+                            log::warn!(
+                                target: "nons::playback",
+                                "operation=playback_resolve stage=local_failed generation={generation} index={index} next={next} source={source_id} track_id={track_id} reason={error}"
+                            );
                             music
                                 .resolve_selected_notifying(
                                     track, &quality, downgrade, generation, selection, &notify,
@@ -219,9 +243,15 @@ impl Actor {
                     }
                 } else {
                     if let Some(error) = local_error {
-                        log::warn!(target: "nons::playback", "operation=playback_resolve stage=local_unavailable generation={generation} index={index} next={next} source={source_id} track_id={track_id} reason={error}");
+                        log::warn!(
+                            target: "nons::playback",
+                            "operation=playback_resolve stage=local_unavailable generation={generation} index={index} next={next} source={source_id} track_id={track_id} reason={error}"
+                        );
                     }
-                    match song_cache.lookup(&track, &quality) {
+                    match song_cache
+                        .lookup_async(track.clone(), quality.clone())
+                        .await
+                    {
                         Ok(Some(path)) => {
                             let uri = url::Url::from_file_path(&path)
                                 .map_err(|_| "歌曲缓存路径无效".to_string())?;
@@ -244,7 +274,10 @@ impl Actor {
                                 .await
                         }
                         Err(error) => {
-                            log::warn!(target: "nons::playback", "operation=playback_resolve stage=cache_lookup generation={generation} index={index} next={next} track_id={track_id} reason={error}");
+                            log::warn!(
+                                target: "nons::playback",
+                                "operation=playback_resolve stage=cache_lookup generation={generation} index={index} next={next} track_id={track_id} reason={error}"
+                            );
                             music
                                 .resolve_selected_notifying(
                                     track, &quality, downgrade, generation, selection, &notify,
@@ -254,41 +287,51 @@ impl Actor {
                     }
                 }
             };
-            let result = tokio::time::timeout(PLAYBACK_RESOLVE_TIMEOUT, resolve)
-                .await
-                .unwrap_or_else(|_| {
-                    log::warn!(
-                        target: "nons::playback",
-                        "operation=playback_resolve stage=timeout generation={generation} index={index} next={next} attempt={attempt}"
-                    );
-                    Err("播放解析超时".into())
-                });
+            let result = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return,
+                res = tokio::time::timeout(PLAYBACK_RESOLVE_TIMEOUT, resolve) => {
+                    res.unwrap_or_else(|_| {
+                        log::warn!(
+                            target: "nons::playback",
+                            "operation=playback_resolve stage=timeout generation={generation} index={index} next={next} attempt={attempt}"
+                        );
+                        Err("播放解析超时".into())
+                    })
+                }
+            };
             match &result {
                 Ok(_) => {
-                    log::info!(target: "nons::playback", "operation=playback_resolve stage=complete generation={generation} index={index} next={next} attempt={attempt} elapsed_ms={} source={source_id} provider={provider} track_id={track_id} code=ok", started.elapsed().as_millis())
+                    log::info!(
+                        target: "nons::playback",
+                        "operation=playback_resolve stage=complete generation={generation} index={index} next={next} attempt={attempt} elapsed_ms={} source={source_id} provider={provider} track_id={track_id} code=ok",
+                        started.elapsed().as_millis()
+                    )
                 }
                 Err(error) => {
-                    log::warn!(target: "nons::playback", "operation=playback_resolve stage=failed generation={generation} index={index} next={next} attempt={attempt} elapsed_ms={} source={source_id} provider={provider} track_id={track_id} reason={error}", started.elapsed().as_millis())
+                    log::warn!(
+                        target: "nons::playback",
+                        "operation=playback_resolve stage=failed generation={generation} index={index} next={next} attempt={attempt} elapsed_ms={} source={source_id} provider={provider} track_id={track_id} reason={error}",
+                        started.elapsed().as_millis()
+                    )
                 }
             }
-            // Bounded channel delivery is performed off the audio thread.
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                let _ = (sender.send(Command::Resolved {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {}
+                res = sender.send(Command::Resolved {
                     generation,
                     index,
                     key,
                     quality,
                     result: Box::new(result),
                     next,
-                }))
-                .inspect_err(|error| {
-                    crate::infrastructure::diagnostics::warn("sender.send", error);
-                });
-            })
-            .await
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("playback.resolve.deliver.join", error);
-            });
+                }) => {
+                    if let Err(error) = res {
+                        crate::infrastructure::diagnostics::warn("sender.send", error);
+                    }
+                }
+            }
         });
         if next {
             self.next_job = Some(task);

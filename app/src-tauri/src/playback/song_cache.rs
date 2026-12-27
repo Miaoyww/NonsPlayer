@@ -1,9 +1,11 @@
 use crate::{
-    infrastructure::{http::Http, storage::Store},
+    infrastructure::{
+        http::Http,
+        storage::Store,
+        transfer::{self, DownloadOptions, PartFileGuard, TransferError},
+    },
     model::{AppResult, Track},
 };
-use futures_util::StreamExt;
-use reqwest::header;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,7 +16,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_util::sync::CancellationToken;
 
 const SETTING: &str = "songCacheOptions";
 const DEFAULT_MAX_MB: u64 = 4096;
@@ -23,6 +25,7 @@ const MAX_MAX_MB: u64 = 10 * 1024;
 const MAX_CONCURRENT: usize = 2;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(20);
+const EVICT_BATCH: usize = 64;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,17 +55,7 @@ pub struct SongCache {
 impl SongCache {
     pub fn new(store: Arc<Store>, root: PathBuf, http: Arc<Http>) -> AppResult<Self> {
         std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
-        if let Ok(entries) = std::fs::read_dir(&root) {
-            for entry in entries.flatten() {
-                if entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("part"))
-                {
-                    let _ = std::fs::remove_file(entry.path());
-                }
-            }
-        }
+        transfer::cleanup_part_files(&root, None);
         let options = store
             .setting(SETTING)?
             .and_then(|value| {
@@ -130,17 +123,7 @@ impl SongCache {
                 });
             }
         }
-        if let Ok(entries) = std::fs::read_dir(&self.root) {
-            for entry in entries.flatten() {
-                if entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("part"))
-                {
-                    let _ = std::fs::remove_file(entry.path());
-                }
-            }
-        }
+        transfer::cleanup_part_files(&self.root, None);
         Ok(())
     }
 
@@ -161,6 +144,18 @@ impl SongCache {
         Ok(Some(path))
     }
 
+    /// Async-safe lookup running SQLite and filesystem checks on a blocking worker.
+    pub async fn lookup_async(
+        self: &Arc<Self>,
+        track: Track,
+        quality: String,
+    ) -> AppResult<Option<PathBuf>> {
+        let this = Arc::clone(self);
+        tokio::task::spawn_blocking(move || this.lookup(&track, &quality))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
     pub fn remove(&self, track: &Track, quality: &str) -> AppResult<()> {
         let key = cache_key(&track.key, quality);
         if let Some((path, _)) = self.store.song_cache_lookup(&key)? {
@@ -177,17 +172,32 @@ impl SongCache {
         self.store.delete_song_cache(&key)
     }
 
+    /// Caches a resolved online resource keyed by its actual (possibly downgraded) quality.
     pub async fn cache_resource(
-        &self,
+        self: &Arc<Self>,
         track: &Track,
-        quality: &str,
+        requested_quality: &str,
         ticket: Arc<crate::music::manager::ResourceTicket>,
+        playback_generation: u64,
+        cancel: &CancellationToken,
     ) -> AppResult<Option<PathBuf>> {
-        if !self.enabled()? {
+        if !self.enabled()? || cancel.is_cancelled() {
             return Ok(None);
         }
-        let key = cache_key(&track.key, quality);
-        if let Some(path) = self.lookup(track, quality)? {
+        ticket
+            .check(playback_generation)
+            .map_err(|error| error.to_string())?;
+        let actual_quality = ticket.quality().trim();
+        let effective_quality = if actual_quality.is_empty() {
+            requested_quality
+        } else {
+            actual_quality
+        };
+        let key = cache_key(&track.key, effective_quality);
+        if let Some(path) = self
+            .lookup_async(track.clone(), effective_quality.to_owned())
+            .await?
+        {
             return Ok(Some(path));
         }
         {
@@ -196,120 +206,106 @@ impl SongCache {
                 return Ok(None);
             }
         }
-        let generation = self.generation.load(Ordering::Acquire);
-        let result = self.cache_resource_inner(&key, ticket, generation).await;
+        let cache_generation = self.generation.load(Ordering::Acquire);
+        let result = self
+            .cache_resource_inner(&key, ticket, playback_generation, cache_generation, cancel)
+            .await;
         self.inflight.lock().await.remove(&key);
         result
     }
 
     async fn cache_resource_inner(
-        &self,
+        self: &Arc<Self>,
         key: &str,
         ticket: Arc<crate::music::manager::ResourceTicket>,
-        generation: u64,
+        playback_generation: u64,
+        cache_generation: u64,
+        cancel: &CancellationToken,
     ) -> AppResult<Option<PathBuf>> {
-        let _permit = self
-            .slots
-            .acquire()
-            .await
-            .map_err(|_| "歌曲缓存任务已停止")?;
-        let limit = self.max_bytes()?;
-        let headers = ticket.headers();
-        let mut last_error = None;
-        for url in ticket.urls() {
-            match self.download(key, url, headers, limit).await {
-                Ok(Some((path, bytes))) => {
-                    if self.generation.load(Ordering::Acquire) != generation {
-                        let _ = tokio::fs::remove_file(&path).await;
-                        return Ok(None);
-                    }
-                    self.store
-                        .upsert_song_cache(key, &path.to_string_lossy(), bytes as i64)?;
-                    self.evict()?;
-                    return Ok(Some(path));
-                }
-                Ok(None) => {
-                    last_error = Some("下载内容不是有效音频".to_owned());
-                }
-                Err(error) => {
-                    last_error = Some(error);
-                }
-            }
-        }
-        Err(last_error.unwrap_or_else(|| "没有可缓存的音频地址".into()))
-    }
-
-    async fn download(
-        &self,
-        key: &str,
-        url: &str,
-        headers: &[(String, String)],
-        limit: u64,
-    ) -> AppResult<Option<(PathBuf, u64)>> {
-        let url = crate::infrastructure::http::checked_url(url)?;
-        let client = self.http.client_with_redirects(&url, true);
-        let mut request = client.get(url).header(header::ACCEPT_ENCODING, "identity");
-        for (name, value) in headers {
-            if let (Ok(name), Ok(value)) = (
-                reqwest::header::HeaderName::from_bytes(name.as_bytes()),
-                reqwest::header::HeaderValue::from_str(value),
-            ) {
-                request = request.header(name, value);
-            }
-        }
-        let response = tokio::time::timeout(DOWNLOAD_TIMEOUT, request.send())
-            .await
-            .map_err(|_| "歌曲缓存连接超时".to_owned())?
-            .map_err(|error| error.without_url().to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("歌曲缓存请求失败：HTTP {}", response.status()));
-        }
-        if response
-            .content_length()
-            .is_some_and(|length| length > limit)
-        {
-            return Err("歌曲缓存文件超过容量上限".into());
-        }
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned();
-        let extension = extension_for(response.url(), &content_type);
-        let partial = self.root.join(format!("{key}.part"));
-        let final_path = self.root.join(format!("{key}.{extension}"));
-        let mut file = tokio::fs::File::create(&partial)
-            .await
-            .map_err(|error| error.to_string())?;
-        let mut stream = response.bytes_stream();
-        let mut written = 0u64;
-        while let Some(chunk) = tokio::time::timeout(CHUNK_TIMEOUT, stream.next())
-            .await
-            .map_err(|_| "歌曲缓存读取超时".to_owned())?
-        {
-            let chunk = chunk.map_err(|error| error.without_url().to_string())?;
-            written = written.saturating_add(chunk.len() as u64);
-            if written > limit {
-                drop(file);
-                let _ = tokio::fs::remove_file(&partial).await;
-                return Err("歌曲缓存文件超过容量上限".into());
-            }
-            file.write_all(&chunk)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-        file.flush().await.map_err(|error| error.to_string())?;
-        drop(file);
-        if written == 0 || !looks_like_audio(&partial).await? {
-            let _ = tokio::fs::remove_file(&partial).await;
+        let _permit = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Ok(None),
+            permit = self.slots.acquire() => permit.map_err(|_| "歌曲缓存任务已停止")?,
+        };
+        if cancel.is_cancelled() || self.generation.load(Ordering::Acquire) != cache_generation {
             return Ok(None);
         }
-        let _ = tokio::fs::remove_file(&final_path).await;
-        tokio::fs::rename(&partial, &final_path)
+        ticket
+            .check(playback_generation)
+            .map_err(|error| error.to_string())?;
+
+        let limit = self.max_bytes()?;
+        let partial = self.root.join(format!("{key}.part"));
+        let _ = tokio::fs::remove_file(&partial).await;
+        let mut guard = PartFileGuard::new(partial.clone());
+        let urls = ticket.urls();
+        let headers = ticket.headers();
+        let check_ticket = ticket.clone();
+        let allow = move || {
+            !cancel.is_cancelled()
+                && self.generation.load(Ordering::Acquire) == cache_generation
+                && check_ticket.check(playback_generation).is_ok()
+        };
+        let options = DownloadOptions {
+            headers,
+            max_bytes: limit,
+            connect_timeout: DOWNLOAD_TIMEOUT,
+            chunk_timeout: CHUNK_TIMEOUT,
+            max_network_wait: Some(DOWNLOAD_TIMEOUT),
+            follow_redirects: true,
+            require_exact_length: false,
+            cancel: Some(cancel),
+            allow: Some(&allow),
+            log_target: "playback.song_cache.http",
+        };
+        let stats = match transfer::download_with_fallback(
+            &self.http,
+            &urls,
+            &partial,
+            &options,
+            |_, _| {},
+            |stats| looks_like_audio(&stats.head),
+        )
+        .await
+        {
+            Ok(stats) => stats,
+            Err(TransferError::Cancelled) => return Ok(None),
+            Err(error) => return Err(error.message()),
+        };
+        if cancel.is_cancelled()
+            || self.generation.load(Ordering::Acquire) != cache_generation
+            || ticket.check(playback_generation).is_err()
+        {
+            return Ok(None);
+        }
+        let extension = extension_for(&stats.final_url, &stats.content_type);
+        let final_path = self.root.join(format!("{key}.{extension}"));
+        transfer::atomic_commit(&partial, &final_path, true)
             .await
             .map_err(|error| error.to_string())?;
-        Ok(Some((final_path, written)))
+        guard.disarm();
+
+        let this = Arc::clone(self);
+        let key_owned = key.to_owned();
+        let path_for_db = final_path.clone();
+        let bytes = stats.bytes;
+        let committed = tokio::task::spawn_blocking(move || -> AppResult<bool> {
+            if this.generation.load(Ordering::Acquire) != cache_generation {
+                let _ = std::fs::remove_file(&path_for_db);
+                return Ok(false);
+            }
+            this.store.upsert_song_cache(
+                &key_owned,
+                &path_for_db.to_string_lossy(),
+                bytes as i64,
+            )?;
+            this.evict()?;
+            Ok(true)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+
+        Ok(committed.then_some(final_path))
     }
 
     fn enabled(&self) -> AppResult<bool> {
@@ -335,22 +331,32 @@ impl SongCache {
 
     fn evict(&self) -> AppResult<()> {
         let limit = self.max_bytes()? as i64;
+        self.evict_to(limit)
+    }
+
+    fn evict_to(&self, limit: i64) -> AppResult<()> {
         let (mut used, _) = self.store.song_cache_usage()?;
-        if used <= limit {
-            return Ok(());
-        }
-        for (key, path, bytes) in self.store.song_cache_lru(64)? {
-            if used <= limit {
+        while used > limit {
+            let batch = self.store.song_cache_lru(EVICT_BATCH)?;
+            if batch.is_empty() {
                 break;
             }
-            let path = PathBuf::from(path);
-            if path.starts_with(&self.root) {
-                let _ = std::fs::remove_file(&path).inspect_err(|error| {
-                    crate::infrastructure::diagnostics::warn("playback.song_cache.evict", error);
-                });
+            for (key, path, bytes) in batch {
+                if used <= limit {
+                    break;
+                }
+                let path = PathBuf::from(path);
+                if path.starts_with(&self.root) {
+                    let _ = std::fs::remove_file(&path).inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "playback.song_cache.evict",
+                            error,
+                        );
+                    });
+                }
+                self.store.delete_song_cache(&key)?;
+                used = used.saturating_sub(bytes);
             }
-            self.store.delete_song_cache(&key)?;
-            used = used.saturating_sub(bytes);
         }
         Ok(())
     }
@@ -405,14 +411,149 @@ fn extension_for(url: &url::Url, content_type: &str) -> &'static str {
     }
 }
 
-async fn looks_like_audio(path: &Path) -> AppResult<bool> {
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .map_err(|error| error.to_string())?;
-    let mut head = [0u8; 4];
-    let count = file
-        .read(&mut head)
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(count > 0 && ![b'<', b'{', b'['].contains(&head[0]))
+fn looks_like_audio(head: &[u8]) -> bool {
+    !head.is_empty() && ![b'<', b'{', b'['].contains(&head[0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music::manager::ResourceTicket;
+    use axum::{body::Body, response::Response, routing::get, Router};
+
+    fn test_track(id: &str) -> Track {
+        Track::from_music(nons_music_adapter_sdk::identity::MusicTrack {
+            title: format!("Track {id}"),
+            aliases: vec![],
+            artist: "Artist".into(),
+            artists: vec![],
+            album: "Album".into(),
+            album_reference: None,
+            duration_ms: 180_000,
+            cover: String::new().into(),
+            reference: nons_music_adapter_sdk::identity::EntityRef {
+                source: "netease".to_string().try_into().unwrap(),
+                kind: nons_music_adapter_sdk::identity::EntityKind::Track,
+                id: id.to_string().try_into().unwrap(),
+            },
+            associations: vec![],
+            lyric_identifiers: vec![],
+            unavailable_reason: None,
+        })
+        .unwrap()
+    }
+
+    fn make_cache(dir: &Path) -> Arc<SongCache> {
+        let store = Arc::new(Store::open(&dir.join("cache.sqlite3")).unwrap());
+        let http = Arc::new(Http::for_test(
+            crate::infrastructure::http::client_builder()
+                .build()
+                .unwrap(),
+        ));
+        Arc::new(SongCache::new(store, dir.join("songs"), http).unwrap())
+    }
+
+    #[test]
+    fn evict_loops_past_64_entries_until_usage_fits_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = make_cache(dir.path());
+        for i in 0..80 {
+            let path = cache.root.join(format!("item-{i}.flac"));
+            std::fs::write(&path, [0u8; 10]).unwrap();
+            cache
+                .store
+                .upsert_song_cache(&format!("k{i}"), &path.to_string_lossy(), 10)
+                .unwrap();
+        }
+        assert_eq!(cache.store.song_cache_usage().unwrap().0, 800);
+        cache.evict_to(100).unwrap();
+        let (used, entries) = cache.store.song_cache_usage().unwrap();
+        assert!(used <= 100, "used={used} entries={entries}");
+        assert_eq!(entries, 10);
+    }
+
+    #[tokio::test]
+    async fn cache_keys_by_actual_quality_and_checks_ticket() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().route(
+                    "/audio.flac",
+                    get(|| async {
+                        Response::builder()
+                            .header("content-type", "audio/flac")
+                            .body(Body::from("fLaC-audio-bytes"))
+                            .unwrap()
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = make_cache(dir.path());
+        let track = test_track("42");
+        let cancel = CancellationToken::new();
+
+        // Expired ticket is rejected before starting any HTTP request.
+        let expired = ResourceTicket::for_audio_test_expired(format!("http://{addr}/audio.flac"));
+        assert!(cache
+            .cache_resource(&track, "lossless", expired, 0, &cancel)
+            .await
+            .is_err());
+
+        // Test ticket reports actual_quality = "test"; cache must be keyed under "test".
+        let ticket = ResourceTicket::for_audio_test(format!("http://{addr}/audio.flac"), vec![]);
+        let cached = cache
+            .cache_resource(&track, "lossless", ticket, 0, &cancel)
+            .await
+            .unwrap()
+            .expect("should cache audio");
+        assert!(cached.is_file());
+        assert!(cache.lookup(&track, "lossless").unwrap().is_none());
+        assert_eq!(cache.lookup(&track, "test").unwrap(), Some(cached));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn cancellation_cleans_up_part_files() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().route(
+                    "/slow.flac",
+                    get(|| async { std::future::pending::<Vec<u8>>().await }),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = make_cache(dir.path());
+        let track = test_track("99");
+        let ticket = ResourceTicket::for_audio_test(format!("http://{addr}/slow.flac"), vec![]);
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            trigger.cancel();
+        });
+        let result = cache
+            .cache_resource(&track, "lossless", ticket, 0, &cancel)
+            .await;
+        assert!(matches!(result, Ok(None)));
+        let parts: Vec<_> = std::fs::read_dir(&cache.root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "part"))
+            .collect();
+        assert!(parts.is_empty(), "orphaned .part files found: {parts:?}");
+        server.abort();
+    }
 }

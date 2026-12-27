@@ -64,15 +64,24 @@ fn run_chain_inner(
         musicu: &musicu,
         lrc: &lrc,
     };
-    let client = crate::infrastructure::http::client_builder()
-        .build()
-        .unwrap();
+    let http = crate::infrastructure::http::Http::for_test(
+        crate::infrastructure::http::client_builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap(),
+    );
     let result = tauri::async_runtime::block_on(async {
         if let Some(candidates) = exact {
-            fetch_exact(&client, candidates, skip_qrc, &endpoints).await
+            fetch_exact(
+                &|url| http.client_with_redirects(url, false),
+                candidates,
+                skip_qrc,
+                &endpoints,
+            )
+            .await
         } else {
             fetch_candidate(
-                &client,
+                &|url| http.client_with_redirects(url, false),
                 &tests::candidate(),
                 skip_qrc,
                 &endpoints,
@@ -242,10 +251,14 @@ fn live_70047_rich_fallback_keeps_translation_in_both_modes() {
         duration: 214.0,
     };
     for skip_qrc in [false, true] {
-        let value = tauri::async_runtime::block_on(play_lyric::fetch(
-            &crate::infrastructure::http::client_builder()
+        let http = crate::infrastructure::http::Http::for_test(
+            crate::infrastructure::http::client_builder()
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap(),
+        );
+        let value = tauri::async_runtime::block_on(play_lyric::fetch(
+            &|url| http.client_with_redirects(url, false),
             &candidate,
             skip_qrc,
             LYRIC_ENDPOINTS.musicu,

@@ -4,7 +4,16 @@ use crate::{
     model::{AppResult, PlayerSnapshot},
     player::Command,
 };
-use std::sync::mpsc::SyncSender;
+#[cfg(windows)]
+use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(windows)]
+use std::path::Path;
+#[cfg(windows)]
+use std::sync::{Arc, Condvar, Mutex};
+use tokio::sync::mpsc::Sender;
+
+#[cfg(windows)]
+const MAX_RESOLVED_COVERS: usize = 128;
 
 #[derive(Clone)]
 pub(crate) struct MediaCover {
@@ -15,18 +24,152 @@ pub(crate) struct MediaCover {
 #[cfg(target_os = "linux")]
 mod linux;
 
+/// Bounded LRU map for resolved SMTC cover file paths.
 #[cfg(windows)]
-pub struct MediaControls {
-    requests: Option<SyncSender<SmtcRequest>>,
-    worker: Option<std::thread::JoinHandle<()>>,
-    cover: Option<MediaCover>,
-    resolved_covers: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
-    pending_covers: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+struct BoundedCoverMap {
+    limit: usize,
+    entries: HashMap<String, String>,
+    order: VecDeque<String>,
 }
 
 #[cfg(windows)]
-enum SmtcRequest {
-    Snapshot(SmtcSnapshot, SyncSender<AppResult<()>>),
+impl BoundedCoverMap {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit: limit.max(1),
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn get(&mut self, key: &str) -> Option<String> {
+        let value = self.entries.get(key)?.clone();
+        if !Path::new(&value).is_file() {
+            self.remove(key);
+            return None;
+        }
+        self.touch(key);
+        Some(value)
+    }
+
+    fn insert(&mut self, key: String, value: String) {
+        if self.entries.contains_key(&key) {
+            self.entries.insert(key.clone(), value);
+            self.touch(&key);
+            return;
+        }
+        while self.entries.len() >= self.limit {
+            if let Some(evicted) = self.order.pop_front() {
+                self.entries.remove(&evicted);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, value);
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.entries.remove(key);
+        self.order.retain(|existing| existing != key);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    fn touch(&mut self, key: &str) {
+        self.order.retain(|existing| existing != key);
+        self.order.push_back(key.to_owned());
+    }
+}
+
+#[cfg(windows)]
+#[derive(Default)]
+struct SmtcPendingState {
+    snapshot: Option<SmtcSnapshot>,
+    covers: VecDeque<(String, String)>,
+    stopped: bool,
+}
+
+#[cfg(windows)]
+#[derive(Default)]
+struct SmtcPending {
+    state: Mutex<SmtcPendingState>,
+    signal: Condvar,
+}
+
+#[cfg(windows)]
+impl SmtcPending {
+    fn publish_snapshot(&self, snapshot: SmtcSnapshot) {
+        match self.state.lock() {
+            Ok(mut state) => {
+                if state.stopped {
+                    return;
+                }
+                // Non-blocking overwrite slot: stale snapshots are superseded immediately.
+                state.snapshot = Some(snapshot);
+            }
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("smtc.pending.lock", error);
+                return;
+            }
+        }
+        self.signal.notify_one();
+    }
+
+    fn publish_cover(&self, key: String, cover: String) {
+        match self.state.lock() {
+            Ok(mut state) => {
+                if state.stopped {
+                    return;
+                }
+                if state.covers.len() >= 8 {
+                    state.covers.pop_front();
+                }
+                state.covers.push_back((key, cover));
+            }
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("smtc.pending.cover_lock", error);
+                return;
+            }
+        }
+        self.signal.notify_one();
+    }
+
+    fn stop(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.stopped = true;
+        }
+        self.signal.notify_all();
+    }
+
+    fn wait_next(&self) -> Option<SmtcWork> {
+        let Ok(mut state) = self.state.lock() else {
+            return None;
+        };
+        loop {
+            if let Some(snapshot) = state.snapshot.take() {
+                return Some(SmtcWork::Snapshot(snapshot));
+            }
+            if let Some((key, cover)) = state.covers.pop_front() {
+                return Some(SmtcWork::Cover { key, cover });
+            }
+            if state.stopped {
+                return None;
+            }
+            state = match self.signal.wait(state) {
+                Ok(next) => next,
+                Err(_) => return None,
+            };
+        }
+    }
+}
+
+#[cfg(windows)]
+enum SmtcWork {
+    Snapshot(SmtcSnapshot),
     Cover { key: String, cover: String },
 }
 
@@ -59,14 +202,24 @@ struct SmtcInner {
 }
 
 #[cfg(windows)]
+pub struct MediaControls {
+    pending: Arc<SmtcPending>,
+    last_error: Arc<Mutex<Option<String>>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    cover: Option<MediaCover>,
+    resolved_covers: Arc<Mutex<BoundedCoverMap>>,
+    pending_covers: Arc<Mutex<HashSet<String>>>,
+    cover_listener: Option<(tauri::AppHandle, tauri::EventId)>,
+}
+
+#[cfg(windows)]
 impl MediaControls {
-    pub fn new(
-        hwnd: isize,
-        sender: SyncSender<Command>,
-        cover: Option<MediaCover>,
-    ) -> AppResult<Self> {
+    pub fn new(hwnd: isize, sender: Sender<Command>, cover: Option<MediaCover>) -> AppResult<Self> {
         let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<AppResult<()>>(1);
-        let (req_tx, req_rx) = std::sync::mpsc::sync_channel::<SmtcRequest>(1);
+        let pending = Arc::new(SmtcPending::default());
+        let last_error = Arc::new(Mutex::new(None));
+        let worker_pending = Arc::clone(&pending);
+        let worker_error = Arc::clone(&last_error);
         let worker = std::thread::Builder::new()
             .name("nons-smtc".into())
             .spawn(move || {
@@ -89,12 +242,22 @@ impl MediaControls {
                         return;
                     }
                 };
-                while let Ok(request) = req_rx.recv() {
-                    match request {
-                        SmtcRequest::Snapshot(state, reply) => {
-                            let _ = reply.send(inner.update(&state));
-                        }
-                        SmtcRequest::Cover { key, cover } => {
+                while let Some(work) = worker_pending.wait_next() {
+                    match work {
+                        SmtcWork::Snapshot(state) => match inner.update(&state) {
+                            Ok(()) => {
+                                if let Ok(mut slot) = worker_error.lock() {
+                                    *slot = None;
+                                }
+                            }
+                            Err(error) => {
+                                crate::infrastructure::diagnostics::warn("smtc.update", &error);
+                                if let Ok(mut slot) = worker_error.lock() {
+                                    *slot = Some(error);
+                                }
+                            }
+                        },
+                        SmtcWork::Cover { key, cover } => {
                             if let Err(error) = inner.update_cover(&key, &cover) {
                                 crate::infrastructure::diagnostics::warn(
                                     "smtc.cover.update",
@@ -109,33 +272,60 @@ impl MediaControls {
             })
             .map_err(|error| format!("启动系统媒体控制线程失败：{error}"))?;
         match init_rx.recv() {
-            Ok(Ok(())) => Ok(Self {
-                requests: Some(req_tx),
-                worker: Some(worker),
-                cover,
-                resolved_covers: std::sync::Arc::new(std::sync::Mutex::new(
-                    std::collections::HashMap::new(),
-                )),
-                pending_covers: std::sync::Arc::new(std::sync::Mutex::new(
-                    std::collections::HashSet::new(),
-                )),
-            }),
+            Ok(Ok(())) => {
+                let resolved_covers =
+                    Arc::new(Mutex::new(BoundedCoverMap::new(MAX_RESOLVED_COVERS)));
+                let cover_listener = cover.as_ref().map(|media_cover| {
+                    use tauri::Listener;
+                    let resolved = Arc::clone(&resolved_covers);
+                    let app = media_cover.app.clone();
+                    let id = app.listen_any("runtime-cover-updated", move |event| {
+                        let url = serde_json::from_str::<serde_json::Value>(event.payload())
+                            .ok()
+                            .and_then(|value| {
+                                value.get("url").and_then(|u| u.as_str()).map(str::to_owned)
+                            });
+                        if let Ok(mut covers) = resolved.lock() {
+                            if let Some(url) = url {
+                                covers.remove(&url);
+                            } else {
+                                covers.clear();
+                            }
+                        }
+                    });
+                    (app, id)
+                });
+                Ok(Self {
+                    pending,
+                    last_error,
+                    worker: Some(worker),
+                    cover,
+                    resolved_covers,
+                    pending_covers: Arc::new(Mutex::new(HashSet::new())),
+                    cover_listener,
+                })
+            }
             Ok(Err(error)) => {
+                pending.stop();
                 let _ = worker.join();
                 Err(error)
             }
             Err(_) => {
+                pending.stop();
                 let _ = worker.join();
                 Err("系统媒体控制线程意外退出".into())
             }
         }
     }
 
+    #[allow(dead_code)]
+    pub fn clear_resolved_covers(&self) {
+        if let Ok(mut covers) = self.resolved_covers.lock() {
+            covers.clear();
+        }
+    }
+
     pub fn update(&mut self, state: &PlayerSnapshot) -> AppResult<()> {
-        let Some(requests) = self.requests.clone() else {
-            return Err("系统媒体控制已停止".into());
-        };
-        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
         let mut pending_fetch: Option<(String, String)> = None;
         let track = state.current().map(|track| {
             let mut cover = track
@@ -147,7 +337,7 @@ impl MediaControls {
                     .resolved_covers
                     .lock()
                     .ok()
-                    .and_then(|covers| covers.get(&cover).cloned());
+                    .and_then(|mut covers| covers.get(&cover));
                 if let Some(path) = cached {
                     cover = path;
                 } else {
@@ -179,17 +369,13 @@ impl MediaControls {
             duration_ms: state.duration_ms,
             position_ms: state.position_ms,
         };
-        requests
-            .send(SmtcRequest::Snapshot(snapshot, reply_tx))
-            .map_err(|_| "系统媒体控制线程已断开".to_string())?;
-        reply_rx
-            .recv()
-            .map_err(|_| "系统媒体控制线程未响应".to_string())??;
+        // Non-blocking publish matching Linux MPRIS overwrite-slot semantics.
+        self.pending.publish_snapshot(snapshot);
         if let Some((key, url)) = pending_fetch {
             if let Some(cover) = self.cover.clone() {
-                let requests = requests.clone();
-                let resolved = self.resolved_covers.clone();
-                let pending = self.pending_covers.clone();
+                let pending_slot = Arc::clone(&self.pending);
+                let resolved = Arc::clone(&self.resolved_covers);
+                let pending = Arc::clone(&self.pending_covers);
                 tauri::async_runtime::spawn(async move {
                     let result = cover.runtime.fetch(url.clone(), &cover.app).await;
                     if let Ok(path) = &result {
@@ -201,19 +387,16 @@ impl MediaControls {
                         pending.remove(&url);
                     }
                     if let Ok(path) = result {
-                        if requests
-                            .try_send(SmtcRequest::Cover { key, cover: path })
-                            .is_err()
-                        {
-                            crate::infrastructure::diagnostics::warn(
-                                "smtc.cover.send",
-                                "系统媒体控制线程已断开",
-                            );
-                        }
+                        pending_slot.publish_cover(key, path);
                     }
                 });
             } else if let Ok(mut pending) = self.pending_covers.lock() {
                 pending.remove(&url);
+            }
+        }
+        if let Ok(error) = self.last_error.lock() {
+            if let Some(message) = error.clone() {
+                return Err(message);
             }
         }
         Ok(())
@@ -223,7 +406,11 @@ impl MediaControls {
 #[cfg(windows)]
 impl Drop for MediaControls {
     fn drop(&mut self) {
-        self.requests.take();
+        if let Some((app, id)) = self.cover_listener.take() {
+            use tauri::Listener;
+            app.unlisten(id);
+        }
+        self.pending.stop();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -232,7 +419,7 @@ impl Drop for MediaControls {
 
 #[cfg(windows)]
 impl SmtcInner {
-    fn new(hwnd: isize, sender: SyncSender<Command>) -> AppResult<Self> {
+    fn new(hwnd: isize, sender: Sender<Command>) -> AppResult<Self> {
         use windows::{
             core::factory,
             Foundation::TypedEventHandler,
@@ -279,7 +466,7 @@ impl SmtcInner {
                         _ => None,
                     };
                     if let Some(command) = command {
-                        let _ = (button_sender.try_send(command)).inspect_err(|error| {
+                        let _ = button_sender.try_send(command).inspect_err(|error| {
                             crate::infrastructure::diagnostics::warn(
                                 "button_sender.try_send",
                                 error,
@@ -304,7 +491,7 @@ impl SmtcInner {
                         .Duration
                         .max(0) as u64
                         / 10_000;
-                    let _ = (sender.try_send(Command::Seek(ms))).inspect_err(|error| {
+                    let _ = sender.try_send(Command::Seek(ms)).inspect_err(|error| {
                         crate::infrastructure::diagnostics::warn("sender.try_send", error);
                     });
                 }
@@ -457,11 +644,37 @@ fn thumbnail(
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::{thumbnail, MediaControls};
+    use super::{thumbnail, BoundedCoverMap, MediaControls};
 
     #[test]
     fn missing_cover_is_valid_metadata() {
         assert!(thumbnail("").unwrap().is_none());
+    }
+
+    #[test]
+    fn bounded_cover_map_evicts_lru_and_drops_deleted_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"img").unwrap();
+            path
+        };
+        let p1 = make("1.png");
+        let p2 = make("2.png");
+        let p3 = make("3.png");
+        let mut map = BoundedCoverMap::new(2);
+        map.insert("a".into(), p1.to_string_lossy().into_owned());
+        map.insert("b".into(), p2.to_string_lossy().into_owned());
+        // Touch "a" so "b" becomes least recently used.
+        assert!(map.get("a").is_some());
+        map.insert("c".into(), p3.to_string_lossy().into_owned());
+        assert!(map.get("b").is_none());
+        assert!(map.get("a").is_some());
+        // Deleting the backing file invalidates the entry immediately.
+        std::fs::remove_file(&p1).unwrap();
+        assert!(map.get("a").is_none());
+        map.clear();
+        assert!(map.get("c").is_none());
     }
 
     #[test]
@@ -482,7 +695,7 @@ mod tests {
             CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
         };
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let (sender, _) = std::sync::mpsc::sync_channel(1);
+        let (sender, _) = tokio::sync::mpsc::channel(1);
         let result = MediaControls::new(0, sender, None);
         unsafe { CoUninitialize() };
         if let Err(error) = result {
@@ -497,16 +710,22 @@ mod tests {
 #[cfg(windows)]
 impl Drop for SmtcInner {
     fn drop(&mut self) {
-        let _ = (self.controls.RemoveButtonPressed(self.button_token)).inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("smtc.shutdown.unsubscribe_buttons", error);
-        });
-        let _ = (self
+        let _ = self
             .controls
-            .RemovePlaybackPositionChangeRequested(self.seek_token))
-        .inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("smtc.shutdown.unsubscribe_seek", error);
-        });
-        let _ = (self.controls.SetIsEnabled(false)).inspect_err(|error| {
+            .RemoveButtonPressed(self.button_token)
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn(
+                    "smtc.shutdown.unsubscribe_buttons",
+                    error,
+                );
+            });
+        let _ = self
+            .controls
+            .RemovePlaybackPositionChangeRequested(self.seek_token)
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("smtc.shutdown.unsubscribe_seek", error);
+            });
+        let _ = self.controls.SetIsEnabled(false).inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("smtc.shutdown.disable", error);
         });
     }
@@ -516,12 +735,14 @@ impl Drop for SmtcInner {
 pub struct MediaControls;
 #[cfg(all(not(windows), not(target_os = "android"), not(target_os = "linux")))]
 impl MediaControls {
-    pub fn new(_: isize, _: SyncSender<Command>, _: Option<MediaCover>) -> AppResult<Self> {
+    pub fn new(_: isize, _: Sender<Command>, _: Option<MediaCover>) -> AppResult<Self> {
         Ok(Self)
     }
     pub fn update(&mut self, _: &PlayerSnapshot) -> AppResult<()> {
         Ok(())
     }
+    #[allow(dead_code)]
+    pub fn clear_resolved_covers(&self) {}
 }
 
 #[cfg(target_os = "linux")]
@@ -531,14 +752,28 @@ pub use linux::MediaControls;
 pub struct MediaControls {
     last: Option<crate::platform::android::playback::Snapshot>,
     last_update: std::time::Instant,
+    _bridge: Option<std::thread::JoinHandle<()>>,
 }
 #[cfg(target_os = "android")]
 impl MediaControls {
-    pub fn new(_: isize, sender: SyncSender<Command>, _: Option<MediaCover>) -> AppResult<Self> {
-        crate::platform::android::playback::initialize(sender)?;
+    pub fn new(_: isize, sender: Sender<Command>, _: Option<MediaCover>) -> AppResult<Self> {
+        // Bridge Android's existing std::sync::mpsc::SyncSender contract into the async Actor channel.
+        let (sync_tx, sync_rx) = std::sync::mpsc::sync_channel::<Command>(64);
+        let bridge = std::thread::Builder::new()
+            .name("nons-android-media-bridge".into())
+            .spawn(move || {
+                while let Ok(command) = sync_rx.recv() {
+                    if sender.blocking_send(command).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| format!("启动 Android 媒体桥接线程失败：{error}"))?;
+        crate::platform::android::playback::initialize(sync_tx)?;
         Ok(Self {
             last: None,
             last_update: std::time::Instant::now(),
+            _bridge: Some(bridge),
         })
     }
     pub fn update(&mut self, state: &PlayerSnapshot) -> AppResult<()> {
@@ -578,6 +813,8 @@ impl MediaControls {
         }
         Ok(())
     }
+    #[allow(dead_code)]
+    pub fn clear_resolved_covers(&self) {}
 }
 #[cfg(target_os = "android")]
 impl Drop for MediaControls {

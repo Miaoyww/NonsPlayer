@@ -7,7 +7,8 @@
 
 #[cfg(windows)]
 mod platform {
-    use std::sync::mpsc::{self, SyncSender};
+    use std::sync::mpsc;
+    use tokio::sync::mpsc as async_mpsc;
 
     use windows::Win32::Foundation::{E_FAIL, PROPERTYKEY, RPC_E_CHANGED_MODE};
     use windows::Win32::Media::Audio::{
@@ -141,7 +142,7 @@ mod platform {
     }
 
     impl OutputDeviceMonitor {
-        pub(crate) fn start(commands: SyncSender<Command>) -> Self {
+        pub(crate) fn start(commands: async_mpsc::Sender<Command>) -> Self {
             let (signals, receiver) = mpsc::channel::<Signal>();
             let callback_signals = signals.clone();
             match std::thread::Builder::new()
@@ -190,7 +191,7 @@ mod platform {
     fn watch(
         signals: mpsc::Sender<Signal>,
         receiver: mpsc::Receiver<Signal>,
-        commands: SyncSender<Command>,
+        commands: async_mpsc::Sender<Command>,
     ) {
         let _com = ComScope::initialize();
         let enumerator = match create_enumerator() {
@@ -221,7 +222,7 @@ mod platform {
                 continue;
             }
             current = next;
-            if let Err(error) = commands.send(Command::DefaultDeviceChanged) {
+            if let Err(error) = commands.blocking_send(Command::DefaultDeviceChanged) {
                 crate::infrastructure::diagnostics::warn(
                     "playback.audio.device_monitor.enqueue",
                     error,
@@ -240,14 +241,14 @@ mod platform {
 
 #[cfg(not(windows))]
 mod platform {
-    use std::sync::mpsc::SyncSender;
+    use tokio::sync::mpsc as async_mpsc;
 
     use crate::playback::player::Command;
 
     pub(crate) struct OutputDeviceMonitor;
 
     impl OutputDeviceMonitor {
-        pub(crate) fn start(_commands: SyncSender<Command>) -> Self {
+        pub(crate) fn start(_commands: async_mpsc::Sender<Command>) -> Self {
             Self
         }
     }

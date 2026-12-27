@@ -1,9 +1,28 @@
 use crate::{
     application::Backend,
-    model::{self, AppResult},
+    infrastructure::storage::Store,
+    model::{self, AppResult, Track},
     player::Command,
 };
+use std::sync::Arc;
 use tauri::{Emitter, State};
+
+async fn load_tracks_batch(store: Arc<Store>, keys: Vec<String>) -> AppResult<Vec<Track>> {
+    tokio::task::spawn_blocking(move || -> AppResult<Vec<Track>> {
+        let map = store.tracks_by_keys(&keys).map_err(String::from)?;
+        let mut tracks = Vec::with_capacity(keys.len());
+        for key in &keys {
+            let track = map
+                .get(key)
+                .cloned()
+                .ok_or_else(|| "歌曲不存在或已被删除".to_owned())?;
+            tracks.push(track);
+        }
+        Ok(tracks)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
 
 #[tauri::command]
 pub(crate) async fn song_cache_status(
@@ -50,10 +69,13 @@ pub(crate) fn player_snapshot(
 }
 
 #[tauri::command]
-pub(crate) fn listening_statistics(
+pub(crate) async fn listening_statistics(
     backend: State<'_, Backend>,
 ) -> AppResult<crate::model::ListeningStatistics> {
-    backend.store.listening_statistics()
+    let store = backend.store.clone();
+    tokio::task::spawn_blocking(move || store.listening_statistics())
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -66,7 +88,7 @@ pub(crate) fn remove_queue_track(
 }
 
 #[tauri::command]
-pub(crate) fn play_queue(
+pub(crate) async fn play_queue(
     keys: Vec<String>,
     index: usize,
     backend: State<'_, Backend>,
@@ -74,27 +96,24 @@ pub(crate) fn play_queue(
     if keys.is_empty() || keys.len() > 10000 || index >= keys.len() {
         return Err("播放队列无效".into());
     }
-    let tracks = keys
-        .iter()
-        .map(|key| backend.store.track(key))
-        .collect::<AppResult<Vec<_>>>()?;
+    let tracks = load_tracks_batch(backend.store.clone(), keys).await?;
     backend.player.send(Command::Queue(tracks, index))
 }
 
 #[tauri::command]
-pub(crate) fn play_private_fm(keys: Vec<String>, backend: State<'_, Backend>) -> AppResult<()> {
+pub(crate) async fn play_private_fm(
+    keys: Vec<String>,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
     if keys.is_empty() || keys.len() > 1000 {
         return Err("播放队列无效".into());
     }
-    let tracks = keys
-        .iter()
-        .map(|key| backend.store.track(key))
-        .collect::<AppResult<Vec<_>>>()?;
+    let tracks = load_tracks_batch(backend.store.clone(), keys).await?;
     backend.player.send(Command::FmQueue(tracks))
 }
 
 #[tauri::command]
-pub(crate) fn append_private_fm(
+pub(crate) async fn append_private_fm(
     session: u64,
     queue_len: usize,
     keys: Vec<String>,
@@ -103,10 +122,7 @@ pub(crate) fn append_private_fm(
     if keys.is_empty() || keys.len() > 1000 {
         return Err("待添加的歌曲无效".into());
     }
-    let tracks = keys
-        .iter()
-        .map(|key| backend.store.track(key))
-        .collect::<AppResult<Vec<_>>>()?;
+    let tracks = load_tracks_batch(backend.store.clone(), keys).await?;
     backend.player.send(Command::AppendFm {
         session,
         queue_len,
@@ -115,7 +131,7 @@ pub(crate) fn append_private_fm(
 }
 
 #[tauri::command]
-pub(crate) fn append_queue(
+pub(crate) async fn append_queue(
     keys: Vec<String>,
     play: Option<bool>,
     backend: State<'_, Backend>,
@@ -123,10 +139,7 @@ pub(crate) fn append_queue(
     if keys.is_empty() || keys.len() > 10000 {
         return Err("待添加的歌曲无效".into());
     }
-    let tracks = keys
-        .iter()
-        .map(|key| backend.store.track(key))
-        .collect::<AppResult<Vec<_>>>()?;
+    let tracks = load_tracks_batch(backend.store.clone(), keys).await?;
     backend.player.send(if play.unwrap_or(false) {
         Command::PlayNextNow(tracks)
     } else {
@@ -181,19 +194,15 @@ pub(crate) async fn player_device(
     backend: State<'_, Backend>,
 ) -> AppResult<()> {
     let player = backend.player.clone();
-    tauri::async_runtime::spawn_blocking(move || player.set_device(device_id))
-        .await
-        .map_err(|e| e.to_string())?
+    player.set_device_async(device_id).await
 }
 
 #[tauri::command]
 pub(crate) async fn player_devices(
     backend: State<'_, Backend>,
-) -> AppResult<Vec<crate::playback::engine::OutputDevice>> {
+) -> AppResult<Vec<crate::playback::OutputDevice>> {
     let player = backend.player.clone();
-    tauri::async_runtime::spawn_blocking(move || player.output_devices())
-        .await
-        .map_err(|e| e.to_string())?
+    player.output_devices_async().await
 }
 
 #[tauri::command]
@@ -202,7 +211,5 @@ pub(crate) async fn set_playback_options(
     backend: State<'_, Backend>,
 ) -> AppResult<()> {
     let player = backend.player.clone();
-    tauri::async_runtime::spawn_blocking(move || player.set_options(options))
-        .await
-        .map_err(|e| e.to_string())?
+    player.set_options_async(options).await
 }

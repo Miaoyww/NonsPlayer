@@ -1,7 +1,7 @@
 use super::*;
 
 impl Actor {
-    pub(super) fn command(&mut self, command: Command) -> AppResult<()> {
+    pub(super) async fn command(&mut self, command: Command) -> TypedResult<()> {
         if let Command::Retry { revision, key } = &command {
             if retry_position(&self.state, *revision, key).is_none() {
                 return Ok(());
@@ -19,32 +19,31 @@ impl Actor {
         #[cfg(target_os = "android")]
         let command = match command {
             Command::Media { command, reply } => {
-                let result = self.command(*command);
-                let _ = (reply.send(result.clone().map(|_| {
-                    crate::platform::android::playback::Snapshot::from_player(&self.state)
-                })))
-                .inspect_err(|_| {
-                    crate::infrastructure::diagnostics::warn(
-                        "media.reply.send",
-                        "媒体会话响应接收端已关闭",
-                    );
-                });
-                return result;
+                let result = Box::pin(self.command(*command)).await.map_err(String::from);
+                let _ = reply
+                    .send(result.clone().map(|_| {
+                        crate::platform::android::playback::Snapshot::from_player(&self.state)
+                    }))
+                    .inspect_err(|_| {
+                        crate::infrastructure::diagnostics::warn(
+                            "media.reply.send",
+                            "媒体会话响应接收端已关闭",
+                        );
+                    });
+                return result.map_err(AppError::Playback);
             }
             command => command,
         };
         if let Command::External { command, reply } = command {
-            let result = self.command(*command);
+            let result = Box::pin(self.command(*command)).await;
             let validation_error = matches!(
                 &result,
-                Err(error)
-                    if error.contains("播放队列已变化")
-                        || error.contains("歌曲不在播放队列")
+                Err(AppError::QueueChanged(_) | AppError::TrackNotInQueue(_))
             );
             if let Err(error) = &result {
                 crate::infrastructure::diagnostics::warn("playback.external.command", error);
             }
-            let _ = (reply.send(result.clone())).inspect_err(|_| {
+            let _ = reply.send(result.clone()).inspect_err(|_| {
                 crate::infrastructure::diagnostics::warn(
                     "playback.external.reply",
                     "reply receiver dropped",
@@ -53,20 +52,23 @@ impl Actor {
             return if validation_error { Ok(()) } else { result };
         }
         if matches!(&command, Command::Toggle) {
-            return self.command(if self.desired_playing {
+            return Box::pin(self.command(if self.desired_playing {
                 Command::Pause
             } else {
                 Command::Resume
-            });
+            }))
+            .await;
         }
         match &command {
             Command::Queue(queue, index)
                 if queue.is_empty() || queue.len() > 10000 || *index >= queue.len() =>
             {
-                return Err("播放队列无效，最多支持 10000 首歌曲".into());
+                return Err(AppError::InvalidInput(
+                    "播放队列无效，最多支持 10000 首歌曲".into(),
+                ));
             }
             Command::Jump(index) if *index >= self.state.queue.len() => {
-                return Err("歌曲不在播放队列中".into());
+                return Err(AppError::TrackNotInQueue("歌曲不在播放队列中".into()));
             }
             Command::JumpTrack { queue_revision, .. }
             | Command::SetShuffle { queue_revision, .. }
@@ -74,15 +76,16 @@ impl Actor {
                 let current = self
                     .shared
                     .read()
-                    .map_err(|_| "播放队列版本不可用")?
-                    .queue_revision();
+                    .map_err(|_| AppError::Unavailable("播放队列版本不可用".into()))?
+                    .queue_version();
                 if *queue_revision != current {
-                    return Err("播放队列已变化，请重新同步".into());
+                    return Err(AppError::QueueChanged("播放队列已变化，请重新同步".into()));
                 }
             }
             Command::Next if self.state.following(true).is_none() => return Ok(()),
             _ => {}
         }
+        // In-place seek preserves the preloaded next track; all other queue/mode edits cancel it.
         if matches!(
             &command,
             Command::PlayNext(_)
@@ -94,23 +97,16 @@ impl Actor {
                 | Command::SetShuffleNow(_)
                 | Command::SetRepeat { .. }
                 | Command::SetRepeatNow(_)
-                | Command::Seek(_)
                 | Command::AppendFm { .. }
                 | Command::SelectSource { .. }
                 | Command::SetPlaybackMode { .. }
         ) {
-            if let Some(job) = self.next_job.take() {
-                job.abort();
-            }
-            self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
-            self.audio_engine.cancel_preload(&self.app)?;
-            self.next_attempt = None;
-            self.next_attempts = 0;
+            self.cancel_preload()?;
         }
-        self.command_now(command)
+        self.command_now(command).await
     }
 
-    pub(super) fn command_now(&mut self, command: Command) -> AppResult<()> {
+    pub(super) async fn command_now(&mut self, command: Command) -> TypedResult<()> {
         debug_assert!(!matches!(&command, Command::External { .. }));
         if matches!(
             &command,
@@ -128,14 +124,16 @@ impl Actor {
             Command::External { .. } => unreachable!("external commands are unwrapped first"),
             Command::Theme(theme) => {
                 if let Some(thumbar) = &mut self.thumbar {
-                    thumbar.set_theme(theme)?;
+                    thumbar.set_theme(theme).map_err(AppError::Internal)?;
                 }
             }
             Command::Retry { revision, key } => {
                 if let Some((index, position)) = retry_position(&self.state, revision, &key) {
                     let play_instance_id = self.play_instance_id.clone();
                     let recorded_instance_id = self.recorded_instance_id.clone();
-                    self.load_at(index, true, position)?;
+                    self.load_at(index, true, position)
+                        .await
+                        .map_err(AppError::Playback)?;
                     self.play_instance_id = play_instance_id;
                     self.recorded_instance_id = recorded_instance_id;
                 }
@@ -154,7 +152,7 @@ impl Actor {
                     .music
                     .adapters
                     .cache_identity(&entity.source)
-                    .map_err(|e| e.to_string())?
+                    .map_err(|e| AppError::Unavailable(e.to_string()))?
                     != scope
                 {
                     let _ = reply.send(Ok(false));
@@ -187,13 +185,13 @@ impl Actor {
                     .map(|track| track.key.clone())
                     .collect::<Vec<_>>();
                 if !initial.is_empty() {
-                    self.command_now(Command::Queue(initial, index))?;
+                    Box::pin(self.command_now(Command::Queue(initial, index))).await?;
                     if cached_ready {
                         let _ = reply.send(Ok(cached_more));
                         return Ok(());
                     }
                 } else {
-                    self.command_now(Command::Clear)?;
+                    Box::pin(self.command_now(Command::Clear)).await?;
                     self.state.status = PlaybackStatus::Loading;
                     self.desired_playing = true;
                     self.publish();
@@ -203,6 +201,7 @@ impl Actor {
                 let music = self.music.clone();
                 let store = self.store.clone();
                 let sender = self.sender.clone();
+                let cancel = self.cancel.clone();
                 self.collection_job = Some(tauri::async_runtime::spawn(async move {
                     let result = async {
                         let mut page = if first {
@@ -215,22 +214,19 @@ impl Actor {
                                 track.cover = fallback_cover.clone().into();
                             }
                         }
-                        // Metadata persistence must not block the audio actor.
                         let tracks = page.tracks.clone();
                         if entity.kind != crate::music::identity::EntityKind::Playlist
                             || music.collections.is_none()
                         {
-                            tauri::async_runtime::spawn_blocking(move || {
-                                store.save_tracks(&tracks)
-                            })
-                            .await
-                            .map_err(|error| error.to_string())??;
+                            store_blocking(store, move |store| store.save_tracks(&tracks)).await?;
                         }
                         Ok((page.tracks, page.more))
                     }
                     .await;
-                    let _ = tauri::async_runtime::spawn_blocking(move || {
-                        let _ = (sender.send(Command::CollectionReady {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {}
+                        res = sender.send(Command::CollectionReady {
                             serial,
                             scope,
                             prefix,
@@ -238,15 +234,12 @@ impl Actor {
                             fallback_cover,
                             result,
                             reply,
-                        }))
-                        .inspect_err(|error| {
-                            crate::infrastructure::diagnostics::warn("sender.send", error);
-                        });
-                    })
-                    .await
-                    .inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn("collection.deliver.join", error);
-                    });
+                        }) => {
+                            if let Err(error) = res {
+                                crate::infrastructure::diagnostics::warn("sender.send", error);
+                            }
+                        }
+                    }
                 }));
             }
             Command::CollectionReady {
@@ -259,7 +252,7 @@ impl Actor {
                 reply,
             } => {
                 let Some(key) = self.collection_request.take(serial) else {
-                    let _ = (reply.send(Ok(false))).inspect_err(|_| {
+                    let _ = reply.send(Ok(false)).inspect_err(|_| {
                         crate::infrastructure::diagnostics::warn(
                             "collection.reply",
                             "reply receiver dropped",
@@ -287,7 +280,7 @@ impl Actor {
                         self.state.status = PlaybackStatus::Stopped;
                         self.publish();
                     }
-                    let _ = (reply.send(Ok(false))).inspect_err(|_| {
+                    let _ = reply.send(Ok(false)).inspect_err(|_| {
                         crate::infrastructure::diagnostics::warn(
                             "collection.reply",
                             "reply receiver dropped",
@@ -300,46 +293,55 @@ impl Actor {
                         if let Some(track) =
                             tracks.get(collection_start_index(tracks.len(), self.state.shuffle))
                         {
-                            // Start the opening song now; a new actor-owned request hydrates
-                            // the full collection without restarting this song.
-                            return self.command_now(Command::Collection {
+                            return Box::pin(self.command_now(Command::Collection {
                                 entity,
                                 track: Some(Box::new(track.clone())),
                                 cached: None,
                                 scope: scope.clone(),
                                 fallback_cover,
                                 reply,
-                            });
+                            }))
+                            .await;
                         }
                     }
                 }
-                let result = result.and_then(|(tracks, more)| {
-                    if tracks.is_empty() {
-                        return Err("这个收藏还没有可播放的歌曲".into());
-                    }
-                    if let Some(key) = key {
-                        if entity.kind == crate::music::identity::EntityKind::Playlist
-                            && self.music.collections.is_some()
-                        {
-                            super::super::collection::hydrate_prefix(
-                                &mut self.state,
-                                &key,
-                                &prefix,
-                                tracks,
-                            )?;
+                let result = match result {
+                    Ok((tracks, more)) => {
+                        if tracks.is_empty() {
+                            Err("这个收藏还没有可播放的歌曲".into())
+                        } else if let Some(key) = key {
+                            let hydrate = if entity.kind
+                                == crate::music::identity::EntityKind::Playlist
+                                && self.music.collections.is_some()
+                            {
+                                super::super::collection::hydrate_prefix(
+                                    &mut self.state,
+                                    &key,
+                                    &prefix,
+                                    tracks,
+                                )
+                            } else {
+                                super::super::collection::hydrate(&mut self.state, &key, tracks)
+                            };
+                            match hydrate {
+                                Ok(()) => {
+                                    self.publish();
+                                    Ok(more)
+                                }
+                                Err(error) => Err(error),
+                            }
                         } else {
-                            super::super::collection::hydrate(&mut self.state, &key, tracks)?;
+                            let index = collection_start_index(tracks.len(), self.state.shuffle);
+                            match Box::pin(self.command_now(Command::Queue(tracks, index))).await {
+                                Ok(()) => Ok(more),
+                                Err(error) => Err(error.to_string()),
+                            }
                         }
-                        self.publish();
-                    } else {
-                        let index = collection_start_index(tracks.len(), self.state.shuffle);
-                        self.command_now(Command::Queue(tracks, index))?;
                     }
-                    Ok(more)
-                });
+                    Err(error) => Err(error),
+                };
                 if let Err(error) = &result {
                     crate::infrastructure::diagnostics::warn("collection.prepare", error);
-                    // A known song remains playable even if its collection cannot be expanded.
                     self.state.error = Some(format!("歌单准备失败：{error}"));
                     if self.state.current().is_none() {
                         self.state.status = PlaybackStatus::Error;
@@ -347,7 +349,7 @@ impl Actor {
                     }
                     self.publish();
                 }
-                let _ = (reply.send(result)).inspect_err(|_| {
+                let _ = reply.send(result).inspect_err(|_| {
                     crate::infrastructure::diagnostics::warn(
                         "collection.reply",
                         "reply receiver dropped",
@@ -356,7 +358,9 @@ impl Actor {
             }
             Command::Queue(queue, index) => {
                 if queue.is_empty() || queue.len() > 10000 || index >= queue.len() {
-                    return Err("播放队列无效，最多支持 10000 首歌曲".into());
+                    return Err(AppError::InvalidInput(
+                        "播放队列无效，最多支持 10000 首歌曲".into(),
+                    ));
                 }
                 self.state.private_fm_session = None;
                 self.selections.clear();
@@ -366,7 +370,7 @@ impl Actor {
                 self.state.deduplicate_queue();
                 let index = self.state.index.unwrap_or(0);
                 self.state.reset_shuffle_order(Some(index));
-                self.load(index, true)?;
+                self.load(index, true).await.map_err(AppError::Playback)?;
             }
             Command::RefreshTrack(track) => {
                 let queue = Arc::make_mut(&mut self.state.queue);
@@ -382,7 +386,7 @@ impl Actor {
                 }
             }
             Command::FmQueue(queue) => {
-                self.command_now(Command::Queue(queue, 0))?;
+                Box::pin(self.command_now(Command::Queue(queue, 0))).await?;
                 self.state.shuffle = false;
                 self.state.shuffle_order = Arc::default();
                 self.state.repeat_mode = crate::model::RepeatMode::Off;
@@ -398,7 +402,6 @@ impl Actor {
                     && self.state.duration_ms > 0
                     && self.state.position_ms >= self.state.duration_ms
                     && self.state.index == self.state.queue.len().checked_sub(1);
-                // Keep any prepared successor aligned with the trimmed queue.
                 let (trim, displaced) = {
                     let mut prepared = self
                         .prepared
@@ -409,21 +412,22 @@ impl Actor {
                                 error,
                             );
                         })
-                        .map_err(|_| "预加载状态不可用")?;
-                    let Some(trim) = self.state.append_private_fm(session, queue_len, tracks)?
+                        .map_err(|_| AppError::Unavailable("预加载状态不可用".into()))?;
+                    let Some(trim) = self
+                        .state
+                        .append_private_fm(session, queue_len, tracks)
+                        .map_err(AppError::InvalidInput)?
                     else {
                         return Ok(());
                     };
                     let mut displaced = false;
                     if trim > 0 {
-                        for slot in [&mut *prepared] {
-                            if let Some(next) = slot {
-                                if let Some(index) = next.index.checked_sub(trim) {
-                                    next.index = index;
-                                } else {
-                                    *slot = None;
-                                    displaced = true;
-                                }
+                        if let Some(next) = prepared.as_mut() {
+                            if let Some(index) = next.index.checked_sub(trim) {
+                                next.index = index;
+                            } else {
+                                *prepared = None;
+                                displaced = true;
                             }
                         }
                     }
@@ -438,18 +442,17 @@ impl Actor {
                         .collect();
                     self.selections
                         .retain(|key, _| retained.contains(key.as_str()));
-                    if let Some(job) = self.next_job.take() {
-                        job.abort();
-                    }
-                    self.next_attempt = None;
-                    self.next_attempts = 0;
                     if displaced || self.state.status == PlaybackStatus::Loading {
-                        self.load(self.state.index.unwrap_or(0), self.desired_playing)?;
+                        self.load(self.state.index.unwrap_or(0), self.desired_playing)
+                            .await
+                            .map_err(AppError::Playback)?;
                     }
                 }
                 if exhausted {
                     if let Some(index) = self.state.index {
-                        self.load(index + 1, true)?;
+                        self.load(index + 1, true)
+                            .await
+                            .map_err(AppError::Playback)?;
                     }
                 }
                 self.publish();
@@ -464,30 +467,34 @@ impl Actor {
                 {
                     return Ok(());
                 }
-                let position = self.state.insert_next(tracks)?;
+                let position = self
+                    .state
+                    .insert_next(tracks)
+                    .map_err(AppError::InvalidInput)?;
                 if play_now {
-                    self.load(position, true)?;
+                    self.load(position, true)
+                        .await
+                        .map_err(AppError::Playback)?;
                     return Ok(());
                 }
-                if let Some(job) = self.next_job.take() {
-                    job.abort();
-                }
-                self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
-                self.next_attempt = None;
-                self.next_attempts = 0;
                 self.publish();
             }
             Command::Remove(index, key) => {
-                let removed_current = self.state.remove_track(index, &key)?;
+                let removed_current = self
+                    .state
+                    .remove_track(index, &key)
+                    .map_err(AppError::QueueChanged)?;
                 self.selections.remove(&key);
                 self.stream_overrides.remove(&key);
                 let loading = self.state.status == PlaybackStatus::Loading;
                 self.cancel_jobs();
                 if self.state.queue.is_empty() {
-                    self.command(Command::Clear)?;
+                    Box::pin(self.command(Command::Clear)).await?;
                 } else if let Some(current) = self.state.index {
                     if removed_current || loading {
-                        self.load(current, self.desired_playing)?;
+                        self.load(current, self.desired_playing)
+                            .await
+                            .map_err(AppError::Playback)?;
                     } else {
                         self.publish();
                     }
@@ -500,76 +507,91 @@ impl Actor {
                 selection,
                 reply,
             } => {
-                let result = (|| {
-                    if revision != self.state.revision {
-                        return Err("播放歌曲已变化，请重新选择音源".into());
-                    }
-                    let index = self.state.index.ok_or("没有正在播放的歌曲")?;
-                    let current = self.state.current().ok_or("没有正在播放的歌曲")?;
+                let result = if revision != self.state.revision {
+                    Err("播放歌曲已变化，请重新选择音源".into())
+                } else if let (Some(index), Some(current)) =
+                    (self.state.index, self.state.current().cloned())
+                {
                     if matches!(current.source, crate::model::TrackSource::Local { .. }) {
-                        return Err("本地歌曲不切换在线音源".into());
-                    }
-                    let key = current.key.clone();
-                    if selection.streaming {
-                        self.stream_overrides.insert(key.clone());
+                        Err("本地歌曲不切换在线音源".into())
                     } else {
-                        self.stream_overrides.remove(&key);
+                        let key = current.key.clone();
+                        if selection.streaming {
+                            self.stream_overrides.insert(key.clone());
+                        } else {
+                            self.stream_overrides.remove(&key);
+                        }
+                        self.selections.insert(key, selection);
+                        self.load_at(
+                            index,
+                            self.desired_playing || self.state.status == PlaybackStatus::Error,
+                            self.state.position_ms,
+                        )
+                        .await
                     }
-                    self.selections.insert(key, selection);
-                    self.load_at(
-                        index,
-                        self.desired_playing || self.state.status == PlaybackStatus::Error,
-                        self.state.position_ms,
-                    )
-                })();
-                let _ = (reply.send(result.clone())).inspect_err(|_| {
+                } else {
+                    Err("没有正在播放的歌曲".into())
+                };
+                let _ = reply.send(result.clone()).inspect_err(|_| {
                     crate::infrastructure::diagnostics::warn(
                         "source.reply",
                         "reply receiver dropped",
                     );
                 });
-                result?;
+                result.map_err(AppError::Playback)?;
             }
             Command::SetPlaybackMode {
                 revision,
                 mode,
                 reply,
             } => {
-                let result = (|| {
-                    if revision != self.state.revision {
-                        return Err("播放歌曲已变化，请重新选择播放方式".into());
-                    }
-                    let index = self.state.index.ok_or("没有正在播放的歌曲")?;
-                    let current = self.state.current().ok_or("没有正在播放的歌曲")?;
+                let result = if revision != self.state.revision {
+                    Err("播放歌曲已变化，请重新选择播放方式".into())
+                } else if let (Some(index), Some(current)) =
+                    (self.state.index, self.state.current().cloned())
+                {
                     if matches!(current.source, TrackSource::Local { .. }) {
-                        return Err("本地音乐无需切换播放方式".into());
-                    }
-                    let key = current.key.clone();
-                    match mode {
-                        PlaybackMode::Local => {
-                            if self.local_playback(current).is_none() {
-                                return Err("当前歌曲没有可用的本地下载".into());
+                        Err("本地音乐无需切换播放方式".into())
+                    } else {
+                        let key = current.key.clone();
+                        let allowed = match mode {
+                            PlaybackMode::Local => {
+                                if self.local_playback(&current).await.is_none() {
+                                    Err("当前歌曲没有可用的本地下载".to_owned())
+                                } else {
+                                    self.stream_overrides.remove(&key);
+                                    self.selections.remove(&key);
+                                    Ok(())
+                                }
                             }
-                            self.stream_overrides.remove(&key);
-                            self.selections.remove(&key);
-                        }
-                        PlaybackMode::Stream => {
-                            self.stream_overrides.insert(key);
+                            PlaybackMode::Stream => {
+                                self.stream_overrides.insert(key);
+                                Ok(())
+                            }
+                        };
+                        match allowed {
+                            Ok(()) => {
+                                self.load_at(
+                                    index,
+                                    self.desired_playing
+                                        || self.state.status == PlaybackStatus::Error,
+                                    self.state.position_ms,
+                                )
+                                .await
+                            }
+                            Err(error) => Err(error),
                         }
                     }
-                    self.load_at(
-                        index,
-                        self.desired_playing || self.state.status == PlaybackStatus::Error,
-                        self.state.position_ms,
-                    )
-                })();
+                } else {
+                    Err("没有正在播放的歌曲".into())
+                };
                 let _ = reply.send(result.clone()).inspect_err(|_| {
                     crate::infrastructure::diagnostics::warn(
                         "playback.mode.reply",
                         "reply receiver dropped",
                     );
                 });
-                result?;
+                result.map_err(AppError::Playback)?;
             }
             Command::SourceAttempt {
                 generation,
@@ -585,66 +607,47 @@ impl Actor {
                     self.publish();
                 }
             }
-            Command::Jump(index) => self.load(index, true)?,
+            Command::Jump(index) => self.load(index, true).await.map_err(AppError::Playback)?,
             Command::JumpTrack { key, .. } => {
                 let index = self
                     .state
                     .queue
                     .iter()
                     .position(|track| track.key == key)
-                    .ok_or("歌曲不在播放队列中")?;
-                self.load(index, true)?;
+                    .ok_or_else(|| AppError::TrackNotInQueue("歌曲不在播放队列中".into()))?;
+                self.load(index, true).await.map_err(AppError::Playback)?;
             }
             Command::Repeat | Command::Shuffle => {
-                self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
                 if matches!(command, Command::Shuffle) {
                     self.state.toggle_shuffle(self.state.index);
                 } else {
                     self.state.cycle_repeat();
                 }
-                if let Some(job) = self.next_job.take() {
-                    job.abort();
-                }
-                self.next_attempt = None;
-                self.next_attempts = 0;
                 self.publish();
             }
             Command::SetShuffle { value, .. } | Command::SetShuffleNow(value) => {
-                self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
                 set_shuffle(&mut self.state, value);
-                if let Some(job) = self.next_job.take() {
-                    job.abort();
-                }
-                self.next_attempt = None;
-                self.next_attempts = 0;
                 self.publish();
             }
             Command::SetRepeat { mode, .. } | Command::SetRepeatNow(mode) => {
-                self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
                 set_repeat(&mut self.state, mode);
-                if let Some(job) = self.next_job.take() {
-                    job.abort();
-                }
-                self.next_attempt = None;
-                self.next_attempts = 0;
                 self.publish();
             }
             Command::Next => {
                 if let Some(index) = self.state.following(true) {
-                    self.load(index, true)?;
+                    self.load(index, true).await.map_err(AppError::Playback)?;
                 }
             }
             Command::Previous => {
                 if let Some(command) = previous_command(&self.state) {
-                    self.command_now(command)?;
+                    Box::pin(self.command_now(command)).await?;
                 }
             }
             Command::Pause => {
                 self.desired_playing = false;
-
                 self.audio_engine
-                    .intent(&self.app, false, self.state.volume, None)?;
-
+                    .intent(false, self.state.volume)
+                    .map_err(AppError::Playback)?;
                 self.state.status = PlaybackStatus::Paused;
                 self.publish();
             }
@@ -661,12 +664,14 @@ impl Actor {
                         } else {
                             self.state.position_ms
                         };
-                        self.load_at(self.state.index.unwrap_or(0), true, position)?;
+                        self.load_at(self.state.index.unwrap_or(0), true, position)
+                            .await
+                            .map_err(AppError::Playback)?;
                     } else {
                         self.desired_playing = true;
-
                         self.audio_engine
-                            .intent(&self.app, true, self.state.volume, None)?;
+                            .intent(true, self.state.volume)
+                            .map_err(AppError::Playback)?;
                         return Ok(());
                     }
                 }
@@ -675,9 +680,7 @@ impl Actor {
                 let clear = matches!(command, Command::Clear);
                 self.cancel_jobs();
                 self.desired_playing = false;
-
-                self.audio_engine.stop(&self.app)?;
-
+                self.audio_engine.stop().map_err(AppError::Playback)?;
                 if clear {
                     self.selections.clear();
                     self.stream_overrides.clear();
@@ -702,45 +705,53 @@ impl Actor {
             Command::Seek(ms) => self.seek(ms)?,
             Command::Volume(value) => {
                 if !value.is_finite() || !(0.0..=1.0).contains(&value) {
-                    return Err("音量必须介于 0 和 1".into());
+                    return Err(AppError::InvalidInput("音量必须介于 0 和 1".into()));
                 }
                 let value = if cfg!(target_os = "android") {
                     1.0
                 } else {
                     value
                 };
-
                 self.state.volume = value;
-
                 self.audio_engine
-                    .intent(&self.app, self.desired_playing, value, None)?;
-
+                    .intent(self.desired_playing, value)
+                    .map_err(AppError::Playback)?;
                 self.publish();
             }
             Command::Device(id, reply) => {
-                let result = self.select_device(id);
+                let result = self.select_device(id).await;
                 let _ = reply.send(result.clone());
-                result?;
+                result.map_err(AppError::Playback)?;
             }
             Command::OutputDevices(reply) => {
-                let result = super::super::engine::output_devices();
+                let result =
+                    tokio::task::spawn_blocking(super::super::native_audio::output_devices)
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|res| res);
                 if let Err(error) = &result {
                     crate::infrastructure::diagnostics::warn("playback.audio.devices", error);
                 }
-                let _ = (reply.send(result)).inspect_err(|_| {
+                let _ = reply.send(result).inspect_err(|_| {
                     crate::infrastructure::diagnostics::warn(
                         "playback.audio.devices_reply",
                         "音频设备列表接收端已关闭",
                     );
                 });
             }
-            Command::DefaultDeviceChanged => self.default_device_changed()?,
+            Command::DefaultDeviceChanged => self
+                .default_device_changed()
+                .await
+                .map_err(AppError::Playback)?,
             Command::Options(options, reply) => {
-                let result = self.apply_options(options);
-                let _ = (reply.send(result.clone())).inspect_err(|error| {
-                    crate::infrastructure::diagnostics::warn("reply.send", error);
+                let result = self.apply_options(options).await;
+                let _ = reply.send(result.clone()).inspect_err(|_| {
+                    crate::infrastructure::diagnostics::warn(
+                        "reply.send",
+                        "reply receiver dropped",
+                    );
                 });
-                result?;
+                result.map_err(AppError::Playback)?;
             }
             Command::Resolved {
                 generation,
@@ -771,14 +782,9 @@ impl Actor {
                         {
                             return Ok(());
                         }
-
-                        self.audio_engine.prepare(
-                            &self.app,
-                            resolved.clone(),
-                            resource.clone(),
-                            generation,
-                        )?;
-
+                        self.audio_engine
+                            .prepare(resolved.clone(), resource.clone(), generation)
+                            .map_err(AppError::Playback)?;
                         *self
                             .prepared
                             .lock()
@@ -788,13 +794,14 @@ impl Actor {
                                     error,
                                 );
                             })
-                            .map_err(|_| "预加载状态不可用")? = Some(Prepared {
-                            generation,
-                            index,
-                            resolved,
-                            resource,
-                            source,
-                        });
+                            .map_err(|_| AppError::Unavailable("预加载状态不可用".into()))? =
+                            Some(Prepared {
+                                generation,
+                                index,
+                                resolved,
+                                resource,
+                                source,
+                            });
                     }
                 } else {
                     self.current_job = None;
@@ -807,14 +814,19 @@ impl Actor {
                     match result {
                         Ok((resolved, resource, source)) => {
                             let cache_track = resolved.track.clone();
-                            let cache_quality = quality.clone();
+                            // Key song cache by the actual (possibly downgraded) quality returned by the provider.
+                            let effective_quality = resolved
+                                .quality
+                                .clone()
+                                .filter(|q| !q.trim().is_empty())
+                                .unwrap_or(quality);
                             let cache_ticket = resource.clone();
                             let cache_online =
                                 matches!(resolved.track.source, TrackSource::Online { .. });
                             self.current_from_cache =
                                 cache_online && resolved.uri.starts_with("file:");
                             self.current_cache_quality =
-                                self.current_from_cache.then(|| quality.clone());
+                                self.current_from_cache.then(|| effective_quality.clone());
                             self.state.playback_mode = Some(
                                 if matches!(resolved.track.source, TrackSource::Local { .. }) {
                                     PlaybackMode::Local
@@ -827,7 +839,6 @@ impl Actor {
                             self.publish();
 
                             if let Err(error) = self.audio_engine.load(
-                                &self.app,
                                 resolved,
                                 resource,
                                 generation,
@@ -835,14 +846,15 @@ impl Actor {
                                 self.desired_playing,
                                 self.state.volume,
                             ) {
-                                self.stop_with_output_error(error)?;
+                                self.stop_with_output_error(error)
+                                    .map_err(AppError::Playback)?;
                                 return Ok(());
                             }
                             if cache_online {
                                 if let Some(ticket) = cache_ticket {
                                     self.schedule_song_cache(
                                         cache_track,
-                                        cache_quality,
+                                        effective_quality,
                                         ticket,
                                         generation,
                                     );
@@ -865,17 +877,20 @@ impl Actor {
                                     crate::infrastructure::diagnostics::field(&key),
                                     crate::infrastructure::diagnostics::field(&error)
                                 );
-                                if let Err(error) = self.load_at_internal(
-                                    index,
-                                    self.desired_playing,
-                                    self.state.position_ms,
-                                    true,
-                                ) {
+                                if let Err(error) = self
+                                    .load_at_internal(
+                                        index,
+                                        self.desired_playing,
+                                        self.state.position_ms,
+                                        true,
+                                    )
+                                    .await
+                                {
                                     self.state.error = Some(error);
                                     self.publish();
                                 }
                             } else {
-                                self.skip_failed(error)?;
+                                self.skip_failed(error).await.map_err(AppError::Playback)?;
                             }
                         }
                     }
@@ -887,16 +902,18 @@ impl Actor {
         Ok(())
     }
 
-    pub(super) fn apply_options(&mut self, options: PlaybackOptions) -> AppResult<()> {
-        self.store.set_setting(
-            "playbackOptions",
-            &serde_json::to_string(&options).map_err(|e| e.to_string())?,
-        )?;
+    pub(super) async fn apply_options(&mut self, options: PlaybackOptions) -> AppResult<()> {
+        let encoded = serde_json::to_string(&options).map_err(|e| e.to_string())?;
+        store_blocking(self.store.clone(), move |store| {
+            store.set_setting("playbackOptions", &encoded)
+        })
+        .await?;
         self.state.playback_options = options;
-        if self.audio_engine.configure(&self.state)? {
-            self.reload_current_after_device_change()?;
+        let state_snapshot = self.state.clone();
+        let changed = self.audio_engine.configure(&state_snapshot)?;
+        if changed {
+            self.reload_current_after_device_change().await?;
         }
-        self.audio_engine.emit(&self.app)?;
         self.publish();
         Ok(())
     }

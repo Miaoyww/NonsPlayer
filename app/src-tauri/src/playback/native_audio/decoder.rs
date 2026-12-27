@@ -1,13 +1,72 @@
 use super::buffer::{Buffer, CHUNK_FRAMES};
+use super::Resource;
 use crate::model::{AppResult, ResolvedTrack};
-use crate::playback::engine::Resource;
 use ffmpeg_audio::{AudioReader, HttpAudioSource, ResampleOptions, Resampler, SeekMode};
 use std::{
     fs::File,
-    sync::{atomic::Ordering, Arc},
+    sync::{atomic::Ordering, mpsc, Arc, Mutex},
     thread::{self, JoinHandle},
     time::Duration,
 };
+
+/// Background thread that tears down stopped `Decoder` instances (`thread.join()`)
+/// so `stop()` / `load()` / `retire()` never stall the playback Actor.
+pub(super) struct DecoderReaper {
+    sender: Mutex<Option<mpsc::Sender<Decoder>>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl DecoderReaper {
+    pub fn start() -> Self {
+        let (sender, receiver) = mpsc::channel::<Decoder>();
+        let thread = thread::Builder::new()
+            .name("nons-decoder-reaper".into())
+            .spawn(move || {
+                while let Ok(decoder) = receiver.recv() {
+                    drop(decoder);
+                }
+            })
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("playback.reaper.spawn", error);
+            })
+            .ok();
+        Self {
+            sender: Mutex::new(Some(sender)),
+            thread: Mutex::new(thread),
+        }
+    }
+
+    /// Immediately signals the decoder to stop and hands its join off to the reaper thread.
+    pub fn reap(&self, decoder: Decoder) {
+        decoder.buffer.stop();
+        if let Ok(guard) = self.sender.lock() {
+            if let Some(sender) = guard.as_ref() {
+                if let Err(returned) = sender.send(decoder) {
+                    drop(returned.0);
+                }
+                return;
+            }
+        }
+        drop(decoder);
+    }
+
+    pub fn shutdown(&self) {
+        if let Ok(mut guard) = self.sender.lock() {
+            guard.take();
+        }
+        if let Ok(mut guard) = self.thread.lock() {
+            if let Some(thread) = guard.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+}
+
+impl Drop for DecoderReaper {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
 
 pub(super) struct Decoder {
     pub buffer: Arc<Buffer>,
@@ -19,6 +78,11 @@ struct DecodeStats {
     decoded_samples: u64,
     source_rate: u64,
     declared_end_ms: Option<u64>,
+}
+
+enum PushOutcome {
+    Written(u64),
+    Interrupted,
 }
 
 impl Decoder {
@@ -47,15 +111,21 @@ impl Decoder {
         let end_ms = cue.map(|cue| cue.end_ms);
         let duration_ms =
             crate::audio::track_duration(Some(&resolved.track), resolved.track.duration_ms);
-        let buffer = Buffer::new(rate, channels, duration_ms);
+        let buffer = Buffer::new(rate, channels, duration_ms, start_ms);
         let shared = buffer.clone();
         let thread = thread::Builder::new()
             .name("nons-ffmpeg".into())
             .spawn(move || {
                 let mut stats = DecodeStats::default();
-                if let Err(error) =
-                    decode(&resolved, &resource, generation, &shared, start_ms, end_ms, &mut stats)
-                {
+                if let Err(error) = decode(
+                    &resolved,
+                    &resource,
+                    generation,
+                    &shared,
+                    start_ms,
+                    end_ms,
+                    &mut stats,
+                ) {
                     if !shared.stop.load(Ordering::Acquire) {
                         let source =
                             crate::infrastructure::diagnostics::field(resolved.track.source_id());
@@ -68,7 +138,10 @@ impl Decoder {
                             crate::model::TrackSource::Local { .. } => "local".into(),
                         };
                         let retryable = resolved.decoded_audio.is_none()
-                            && matches!(resolved.track.source, crate::model::TrackSource::Online { .. })
+                            && matches!(
+                                resolved.track.source,
+                                crate::model::TrackSource::Online { .. }
+                            )
                             && is_retryable_playback_error(&error);
                         let decoded_ms = stats
                             .decoded_samples
@@ -99,6 +172,11 @@ impl Decoder {
             thread: Some(thread),
         })
     }
+
+    /// Requests an in-place seek without stopping or recreating the decoder thread.
+    pub(super) fn seek(&self, target_source_ms: u64) -> u64 {
+        self.buffer.request_seek(target_source_ms)
+    }
 }
 
 impl Drop for Decoder {
@@ -115,7 +193,7 @@ fn decode(
     resource: &Resource,
     generation: u64,
     shared: &Arc<Buffer>,
-    start_ms: u64,
+    initial_start_ms: u64,
     end_ms: Option<u64>,
     stats: &mut DecodeStats,
 ) -> AppResult<()> {
@@ -138,6 +216,7 @@ fn decode(
         AudioReader::new(open_http(resolved, resource, generation, shared)?)
     }
     .map_err(|error| format!("解析音频失败：{error}"))?;
+
     if end_ms.is_none() {
         if let Some(duration) = reader.duration() {
             shared.duration_ms.store(
@@ -146,11 +225,19 @@ fn decode(
             );
         }
     }
-    if start_ms > 0 {
+
+    let mut current_epoch = shared.seek_epoch.load(Ordering::Acquire);
+    let mut current_start_ms = if current_epoch > 0 {
+        shared.seek_target_ms.load(Ordering::Acquire)
+    } else {
+        initial_start_ms
+    };
+    if current_start_ms > 0 {
         reader
-            .seek(Duration::from_millis(start_ms), SeekMode::Accurate)
+            .seek(Duration::from_millis(current_start_ms), SeekMode::Accurate)
             .map_err(|error| format!("音频定位失败：{error}"))?;
     }
+
     let mut resampler = reader
         .build_resampler(
             ResampleOptions::new()
@@ -159,33 +246,97 @@ fn decode(
                 .format::<f32>(),
         )
         .map_err(|error| format!("构建音频重采样失败：{error}"))?;
+
     let declared_end_ms = reader
         .duration()
         .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64);
     let source_rate = u64::try_from(reader.source_info().sample_rate).unwrap_or(0);
     stats.declared_end_ms = declared_end_ms;
     stats.source_rate = source_rate;
-    let limit = end_ms
-        .map(|end| {
-            end.saturating_sub(start_ms)
-                .saturating_mul(u64::from(shared.rate))
-                / 1000
-                * shared.channels as u64
-        })
-        .unwrap_or(u64::MAX);
-    let mut written = 0;
-    while !shared.stop.load(Ordering::Acquire) && written < limit {
+    shared.applied_epoch.store(current_epoch, Ordering::Release);
+
+    let compute_limit = |start_ms: u64| -> u64 {
+        end_ms
+            .map(|end| {
+                end.saturating_sub(start_ms)
+                    .saturating_mul(u64::from(shared.rate))
+                    / 1000
+                    * shared.channels as u64
+            })
+            .unwrap_or(u64::MAX)
+    };
+    let mut limit = compute_limit(current_start_ms);
+    let mut written = 0u64;
+
+    loop {
+        if shared.stop.load(Ordering::Acquire) {
+            break;
+        }
+
+        // Handle any pending in-place seek without tearing down the reader or stream.
+        let requested_epoch = shared.seek_epoch.load(Ordering::Acquire);
+        if requested_epoch != current_epoch {
+            let target_ms = shared.seek_target_ms.load(Ordering::Acquire);
+            shared.drain_stale(requested_epoch);
+            reader
+                .seek(Duration::from_millis(target_ms), SeekMode::Accurate)
+                .map_err(|error| format!("音频定位失败：{error}"))?;
+            resampler
+                .flush()
+                .map_err(|error| format!("重置音频重采样失败：{error}"))?;
+            current_epoch = requested_epoch;
+            current_start_ms = target_ms;
+            stats.decoded_samples = 0;
+            written = 0;
+            limit = compute_limit(current_start_ms);
+            shared.applied_epoch.store(current_epoch, Ordering::Release);
+            shared.done.store(false, Ordering::Release);
+            continue;
+        }
+
+        if written >= limit {
+            shared.applied_epoch.store(current_epoch, Ordering::Release);
+            shared.done.store(true, Ordering::Release);
+            if !shared.wait_for_seek_or_stop(current_epoch) {
+                break;
+            }
+            continue;
+        }
+
         match reader.receive_frame() {
             Ok(Some(frame)) => {
                 stats.decoded_samples += frame.samples() as u64;
                 resampler
                     .process::<f32>(Some(&frame))
                     .map_err(|error| format!("音频重采样失败：{error}"))?;
-                written += push(shared, resampler.output_as::<f32>(), limit - written);
+                match push(
+                    shared,
+                    resampler.output_as::<f32>(),
+                    limit - written,
+                    current_epoch,
+                    current_start_ms,
+                ) {
+                    PushOutcome::Written(n) => written += n,
+                    PushOutcome::Interrupted => continue,
+                }
             }
             Ok(None) => {
-                drain(&mut resampler, shared, &mut written, limit)?;
-                break;
+                drain(
+                    &mut resampler,
+                    shared,
+                    &mut written,
+                    limit,
+                    current_epoch,
+                    current_start_ms,
+                )?;
+                if shared.seek_epoch.load(Ordering::Acquire) != current_epoch {
+                    continue;
+                }
+                shared.applied_epoch.store(current_epoch, Ordering::Release);
+                shared.done.store(true, Ordering::Release);
+                if !shared.wait_for_seek_or_stop(current_epoch) {
+                    break;
+                }
             }
             // Some formats leave non-audio tags at the end of the stream, which the
             // parser forwards as a junk frame. Once every declared sample is decoded,
@@ -193,13 +344,27 @@ fn decode(
             Err(_)
                 if reached_declared_end(
                     declared_end_ms,
-                    start_ms,
+                    current_start_ms,
                     source_rate,
                     stats.decoded_samples,
                 ) =>
             {
-                drain(&mut resampler, shared, &mut written, limit)?;
-                break;
+                drain(
+                    &mut resampler,
+                    shared,
+                    &mut written,
+                    limit,
+                    current_epoch,
+                    current_start_ms,
+                )?;
+                if shared.seek_epoch.load(Ordering::Acquire) != current_epoch {
+                    continue;
+                }
+                shared.applied_epoch.store(current_epoch, Ordering::Release);
+                shared.done.store(true, Ordering::Release);
+                if !shared.wait_for_seek_or_stop(current_epoch) {
+                    break;
+                }
             }
             Err(error) => return Err(format!("音频解码失败：{error}")),
         }
@@ -257,16 +422,25 @@ fn drain(
     shared: &Buffer,
     written: &mut u64,
     limit: u64,
+    epoch: u64,
+    base_ms: u64,
 ) -> AppResult<()> {
     loop {
+        if shared.stop.load(Ordering::Acquire) || shared.seek_epoch.load(Ordering::Acquire) != epoch
+        {
+            break;
+        }
         resampler
             .process::<f32>(None)
             .map_err(|error| format!("排空音频重采样失败：{error}"))?;
         let samples = resampler.output_as::<f32>();
-        if samples.is_empty() || shared.stop.load(Ordering::Acquire) || *written >= limit {
+        if samples.is_empty() || *written >= limit {
             break;
         }
-        *written += push(shared, samples, limit - *written);
+        match push(shared, samples, limit - *written, epoch, base_ms) {
+            PushOutcome::Written(n) => *written += n,
+            PushOutcome::Interrupted => break,
+        }
     }
     Ok(())
 }
@@ -285,35 +459,41 @@ pub(super) fn reached_declared_end(
     })
 }
 
-fn push(shared: &Buffer, samples: &[f32], limit: u64) -> u64 {
+fn push(shared: &Buffer, samples: &[f32], limit: u64, epoch: u64, base_ms: u64) -> PushOutcome {
     let count = samples.len().min(limit.min(usize::MAX as u64) as usize);
     let count = count / shared.channels * shared.channels;
-    let mut written = 0;
-    for samples in samples[..count].chunks(CHUNK_FRAMES * shared.channels) {
+    let mut written = 0u64;
+    for slice in samples[..count].chunks(CHUNK_FRAMES * shared.channels) {
         let mut chunk = loop {
-            if shared.stop.load(Ordering::Acquire) {
-                return written;
+            if shared.stop.load(Ordering::Acquire)
+                || shared.seek_epoch.load(Ordering::Acquire) != epoch
+            {
+                return PushOutcome::Interrupted;
             }
             if let Some(chunk) = shared.take_chunk() {
                 break chunk;
             }
             thread::sleep(Duration::from_millis(2));
         };
-        chunk.extend_from_slice(samples);
+        chunk.epoch = epoch;
+        chunk.base_ms = base_ms;
+        chunk.samples.extend_from_slice(slice);
         loop {
             match shared.samples.push(chunk) {
                 Ok(()) => break,
                 Err(returned) => chunk = returned,
             }
-            if shared.stop.load(Ordering::Acquire) {
+            if shared.stop.load(Ordering::Acquire)
+                || shared.seek_epoch.load(Ordering::Acquire) != epoch
+            {
                 shared.recycle(chunk);
-                return written;
+                return PushOutcome::Interrupted;
             }
             thread::sleep(Duration::from_millis(2));
         }
-        written += samples.len() as u64;
+        written += slice.len() as u64;
     }
-    written
+    PushOutcome::Written(written)
 }
 
 #[cfg(test)]

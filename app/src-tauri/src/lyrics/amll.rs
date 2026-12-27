@@ -66,18 +66,28 @@ impl Request {
             .collect()
     }
 
-    pub async fn lookup(&self, client: &reqwest::Client) -> Lookup {
-        self.lookup_addresses(client, self.addresses()).await
+    pub async fn lookup(&self, http: &crate::infrastructure::http::Http) -> Lookup {
+        self.lookup_addresses(http, self.addresses()).await
     }
 
-    async fn lookup_addresses(&self, client: &reqwest::Client, addresses: Vec<String>) -> Lookup {
+    async fn lookup_addresses(
+        &self,
+        http: &crate::infrastructure::http::Http,
+        addresses: Vec<String>,
+    ) -> Lookup {
         tokio::time::timeout(Duration::from_secs(1), async {
             // Unvisited IDs/endpoints cannot establish a complete negative result.
             let mut all_missing = !addresses.is_empty()
                 && self.endpoints.len() * self.identity.identifiers.len() == addresses.len();
             for address in addresses {
-                let Ok(mut response) = client
-                    .get(address)
+                let Ok(url) = url::Url::parse(&address) else {
+                    all_missing = false;
+                    continue;
+                };
+                let Ok(mut response) = http
+                    .client_with_redirects(&url, false)
+                    .get(url)
+                    .header(reqwest::header::USER_AGENT, "NonsPlayer/0.1")
                     .timeout(Duration::from_millis(500))
                     .send()
                     .await
@@ -281,9 +291,12 @@ mod tests {
             };
             let result = tauri::async_runtime::block_on(
                 request.lookup_addresses(
-                    &crate::infrastructure::http::client_builder()
-                        .build()
-                        .unwrap(),
+                    &crate::infrastructure::http::Http::for_test(
+                        crate::infrastructure::http::client_builder()
+                            .redirect(reqwest::redirect::Policy::none())
+                            .build()
+                            .unwrap(),
+                    ),
                     vec![address],
                 ),
             );

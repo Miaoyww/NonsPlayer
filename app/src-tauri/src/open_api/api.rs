@@ -51,10 +51,18 @@ pub trait Provider: Send + Sync {
     fn command(&self, command: PlayerCommand) -> ProviderFuture<'_, ()>;
 }
 
+/// Pre-serialized event frame carrying its sequence number so WebSocket clients
+/// filter stale events without re-parsing JSON.
+#[derive(Clone, Debug)]
+pub struct BroadcastEvent {
+    pub sequence: Option<u64>,
+    pub payload: Arc<str>,
+}
+
 #[derive(Clone)]
 pub struct Context {
     pub provider: Arc<dyn Provider>,
-    pub events: broadcast::Sender<String>,
+    pub events: broadcast::Sender<BroadcastEvent>,
     allowed_hosts: Arc<HashSet<String>>,
     permits: Arc<tokio::sync::Semaphore>,
     http_permits: Arc<tokio::sync::Semaphore>,
@@ -88,9 +96,20 @@ impl Context {
     }
 
     pub fn publish<T: Serialize>(&self, event_type: &str, value: &T) {
+        self.publish_inner(event_type, None, value);
+    }
+
+    pub fn publish_sequenced<T: Serialize>(&self, event_type: &str, sequence: u64, value: &T) {
+        self.publish_inner(event_type, Some(sequence), value);
+    }
+
+    fn publish_inner<T: Serialize>(&self, event_type: &str, sequence: Option<u64>, value: &T) {
         match event(event_type, value) {
             Ok(payload) => {
-                let _ = self.events.send(payload);
+                let _ = self.events.send(BroadcastEvent {
+                    sequence,
+                    payload: Arc::from(payload),
+                });
             }
             Err(error) => {
                 crate::infrastructure::diagnostics::warn("open_api.event.serialize", error);
@@ -450,15 +469,10 @@ impl Context {
     }
 }
 
-fn should_drop_stale_event(raw: &str, snapshot_sequence: u64) -> bool {
-    event_sequence(raw).is_some_and(|sequence| sequence <= snapshot_sequence)
-}
-
-fn event_sequence(value: &str) -> Option<u64> {
-    serde_json::from_str::<serde_json::Value>(value)
-        .ok()?
-        .get("sequence")?
-        .as_u64()
+fn should_drop_stale_event(event: &BroadcastEvent, snapshot_sequence: u64) -> bool {
+    event
+        .sequence
+        .is_some_and(|sequence| sequence <= snapshot_sequence)
 }
 
 async fn send_bounded(sender: &mut SplitSink<WebSocket, Message>, message: Message) -> bool {
@@ -530,7 +544,7 @@ async fn close(sender: &mut SplitSink<WebSocket, Message>, code: u16, reason: &'
 async fn socket_loop(
     socket: WebSocket,
     provider: Arc<dyn Provider>,
-    mut events: broadcast::Receiver<String>,
+    mut events: broadcast::Receiver<BroadcastEvent>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     if *shutdown.borrow() {
@@ -599,7 +613,7 @@ async fn socket_loop(
                         }
                         if !send_or_stop(
                             &mut sender,
-                            Message::Text(item.into()),
+                            Message::Text(item.payload.as_ref().to_owned().into()),
                             &mut shutdown,
                         )
                         .await
@@ -979,17 +993,30 @@ mod tests {
 
     #[test]
     fn stale_event_sequence_filter_is_deterministic() {
-        let stale = event(
-            "player.progress",
-            &serde_json::json!({"sequence": 1, "positionMs": 10}),
-        )
-        .unwrap();
-        let fresh = event(
-            "player.progress",
-            &serde_json::json!({"sequence": 2, "positionMs": 20}),
-        )
-        .unwrap();
-        let unsequenced = event("ready", &serde_json::json!({"ok": true})).unwrap();
+        let stale = BroadcastEvent {
+            sequence: Some(1),
+            payload: Arc::from(
+                event(
+                    "player.progress",
+                    &serde_json::json!({"sequence": 1, "positionMs": 10}),
+                )
+                .unwrap(),
+            ),
+        };
+        let fresh = BroadcastEvent {
+            sequence: Some(2),
+            payload: Arc::from(
+                event(
+                    "player.progress",
+                    &serde_json::json!({"sequence": 2, "positionMs": 20}),
+                )
+                .unwrap(),
+            ),
+        };
+        let unsequenced = BroadcastEvent {
+            sequence: None,
+            payload: Arc::from(event("ready", &serde_json::json!({"ok": true})).unwrap()),
+        };
 
         assert!(should_drop_stale_event(&stale, 1));
         assert!(should_drop_stale_event(&stale, 5));
@@ -1005,12 +1032,14 @@ mod tests {
         let (mut socket, _) = connect_async(format!("ws://{address}/v1/events"))
             .await
             .unwrap();
-        context.publish(
+        context.publish_sequenced(
             "player.progress",
+            0,
             &serde_json::json!({"sequence": 0, "positionMs": 1}),
         );
-        context.publish(
+        context.publish_sequenced(
             "player.progress",
+            2,
             &serde_json::json!({"sequence": 2, "positionMs": 2}),
         );
         for expected in ["ready", "player.queue", "player.state", "player.progress"] {

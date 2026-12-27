@@ -26,10 +26,10 @@ pub(super) fn apply_prepared_cue(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct PreparedWord {
-    pub(super) text: String,
-    pub(super) start_time: u64,
-    pub(super) end_time: u64,
+pub(crate) struct PreparedWord {
+    pub(crate) text: String,
+    pub(crate) start_time: u64,
+    pub(crate) end_time: u64,
 }
 
 impl From<amll_lyric::LyricWordOwned> for PreparedWord {
@@ -43,14 +43,14 @@ impl From<amll_lyric::LyricWordOwned> for PreparedWord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct PreparedLine {
-    pub(super) words: Vec<PreparedWord>,
-    pub(super) translated_lyric: String,
-    pub(super) roman_lyric: String,
-    pub(super) is_bg: bool,
-    pub(super) is_duet: bool,
-    pub(super) start_time: u64,
-    pub(super) end_time: u64,
+pub(crate) struct PreparedLine {
+    pub(crate) words: Vec<PreparedWord>,
+    pub(crate) translated_lyric: String,
+    pub(crate) roman_lyric: String,
+    pub(crate) is_bg: bool,
+    pub(crate) is_duet: bool,
+    pub(crate) start_time: u64,
+    pub(crate) end_time: u64,
 }
 
 impl From<LyricLineOwned> for PreparedLine {
@@ -192,24 +192,61 @@ pub(super) fn parse_lrc_timestamp(value: &str) -> Option<u64> {
         .checked_add(fraction)
 }
 
-pub(super) fn valid_ttml(content: &str) -> bool {
-    if content.contains("<!DOCTYPE") || !crate::lyrics::valid_ttml(content) {
+/// Validates the TTML XML envelope (size, no DOCTYPE, root `<tt>`, `<body>`,
+/// balanced nesting, and `MAX_XML_DEPTH`) in a single `quick_xml` pass.
+pub fn valid_ttml(content: &str) -> bool {
+    if content.len() > MAX_LYRIC_BYTES || content.contains("<!DOCTYPE") {
         return false;
     }
     let mut reader = Reader::from_str(content);
+    let mut root = false;
+    let mut body = false;
     let mut depth = 0usize;
+    let mut closed = false;
     loop {
         match reader.read_event() {
-            Ok(Event::Start(_)) => {
+            Ok(Event::Start(e)) => {
+                if closed {
+                    return false;
+                }
+                if !root {
+                    if e.local_name().as_ref() != b"tt" {
+                        return false;
+                    }
+                    root = true;
+                }
+                if e.local_name().as_ref() == b"body" {
+                    body = true;
+                }
                 depth += 1;
                 if depth > MAX_XML_DEPTH {
                     return false;
                 }
             }
-            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
-            Ok(Event::Eof) => return depth == 0,
-            Ok(_) => {}
-            Err(_) => return false,
+            Ok(Event::Empty(e)) => {
+                if closed || !root {
+                    return false;
+                }
+                if e.local_name().as_ref() == b"body" {
+                    body = true;
+                }
+            }
+            Ok(Event::End(_)) => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+                if depth == 0 {
+                    closed = true;
+                }
+            }
+            Ok(Event::DocType(_)) => return false,
+            Err(error) => {
+                diagnostics::warn("lyrics.validate_ttml", error);
+                return false;
+            }
+            Ok(Event::Eof) => return root && body && closed && depth == 0,
+            _ => {}
         }
     }
 }

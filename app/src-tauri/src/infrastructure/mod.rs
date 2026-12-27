@@ -8,5 +8,6 @@ pub(crate) mod error;
 pub(crate) mod http;
 pub(crate) mod other_cache;
 pub(crate) mod storage;
+pub(crate) mod transfer;
 pub(crate) mod wasm_runtime;
 pub(crate) mod websocket;

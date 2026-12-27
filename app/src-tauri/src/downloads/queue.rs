@@ -360,7 +360,7 @@ impl Downloads {
         task.state = DownloadState::Cancelled;
         task.error = None;
         if let Some(cancel) = state.cancels.get(&id) {
-            cancel.store(true, Ordering::Release);
+            cancel.cancel();
         }
         drop(state);
         self.persist()?;
@@ -488,7 +488,7 @@ impl Downloads {
             task.error = None;
             task.warning = None;
             task.completed_at = None;
-            state.cancels.insert(id, Arc::new(AtomicBool::new(false)));
+            state.cancels.insert(id, CancellationToken::new());
             id
         };
         self.changed();

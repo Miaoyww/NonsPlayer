@@ -160,32 +160,50 @@ fn skipped_notice_explains_the_reason_and_destination() {
 
 #[test]
 fn command_backpressure_and_initialization_failure_have_distinct_errors() {
-    let (sender, receiver) = mpsc::sync_channel(1);
+    let (sender, receiver) = mpsc::channel(1);
+    let (events, _) = broadcast::channel(4);
+    let (state_watch, _) = watch::channel(Arc::new(
+        Publication::new(PlayerSnapshot::default())
+            .bootstrap()
+            .state,
+    ));
+    let (progress_watch, _) = watch::channel(
+        Publication::new(PlayerSnapshot::default())
+            .bootstrap()
+            .progress,
+    );
     let directory = tempfile::tempdir().unwrap();
+    let done = CompletionFlag::new();
+    done.mark_done();
     let player = Player {
         sender,
         snapshot: Arc::new(RwLock::new(Publication::new(PlayerSnapshot::default()))),
-        thread: Mutex::new(None),
+        events,
+        state_watch,
+        progress_watch,
+        cancel: CancellationToken::new(),
+        done,
+        task: Mutex::new(None),
         device_monitor: Mutex::new(None),
         history: PlaybackHistory::start(Arc::new(
             Store::open(&directory.path().join("player.sqlite3")).unwrap(),
         )),
     };
-    player.send(Command::Pause).unwrap();
+    player.send_typed(Command::Pause).unwrap();
     assert_eq!(
-        player.send(Command::Pause).unwrap_err(),
-        "播放核心忙碌，请稍后重试"
+        player.send_typed(Command::Pause).unwrap_err(),
+        AppError::Busy("播放核心忙碌，请稍后重试".into())
     );
     drop(receiver);
     assert_eq!(
-        player.send(Command::Pause).unwrap_err(),
-        "播放核心不可用，请重启应用"
+        player.send_typed(Command::Pause).unwrap_err(),
+        AppError::Unavailable("播放核心不可用，请重启应用".into())
     );
     player.snapshot.write().unwrap().snapshot.error =
         Some("无法监视音频设备：Failed to start".into());
     assert_eq!(
-        player.send(Command::Pause).unwrap_err(),
-        "无法监视音频设备：Failed to start"
+        player.send_typed(Command::Pause).unwrap_err(),
+        AppError::Unavailable("无法监视音频设备：Failed to start".into())
     );
     player.shutdown();
 }

@@ -4,7 +4,6 @@ use crate::{
     model::{AppResult, PlayerSnapshot},
     player::Command,
 };
-use std::sync::mpsc::SyncSender;
 #[cfg(windows)]
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -12,6 +11,7 @@ use std::sync::{
 };
 #[cfg(windows)]
 use tauri::Manager;
+use tokio::sync::mpsc::Sender;
 
 #[cfg(windows)]
 const PREVIOUS: u32 = 1;
@@ -79,7 +79,7 @@ impl ThumbarControls {
     /// complete list is installed here and later changes go through `update`.
     pub fn new(
         window: &tauri::WebviewWindow,
-        sender: SyncSender<Command>,
+        sender: Sender<Command>,
         cover_runtime: crate::infrastructure::covers::CoverRuntime,
     ) -> AppResult<Self> {
         use tauri_plugin_thumbar::{Button, ButtonHandler, ThumbarExt};
@@ -323,7 +323,7 @@ pub struct ThumbarControls;
 impl ThumbarControls {
     pub fn new(
         _: &tauri::WebviewWindow,
-        _: SyncSender<Command>,
+        _: Sender<Command>,
         _: crate::infrastructure::covers::CoverRuntime,
     ) -> AppResult<Self> {
         Ok(Self)

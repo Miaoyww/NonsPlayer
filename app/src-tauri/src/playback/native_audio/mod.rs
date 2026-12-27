@@ -1,4 +1,9 @@
 //! FFmpeg decoding and shared-mode device output, controlled by the playback actor.
+//!
+//! - Control plane interacts via lock-free atomics and `ArrayQueue` commands/telemetry.
+//! - Decode plane performs in-place `AudioReader::seek` + `Resampler::flush` without tearing
+//!   down the CPAL output stream or dropping the preloaded next track.
+//! - Decoder teardown (`thread.join()`) is offloaded to a dedicated `DecoderReaper` thread.
 
 mod buffer;
 mod decoder;
@@ -10,30 +15,81 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     FromSample, Sample, SampleFormat, SizedSample,
 };
-use decoder::Decoder;
-use mixer::{Mixer, Voice};
+use crossbeam_queue::ArrayQueue;
+use decoder::{Decoder, DecoderReaper};
+use mixer::{Mixer, RtCommand, RtState, Voice};
 use std::{
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
-    },
+    sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
 
-use super::control::{Control, Feedback, FeedbackKind};
-use super::{control::NextSource, engine::Resource};
 pub(crate) use default_device::OutputDeviceMonitor;
 #[cfg(windows)]
 pub(crate) use default_device::{default_output_device_id, ComScope};
 
+pub(crate) type Resource = Option<Arc<crate::music::manager::ResourceTicket>>;
+
 const CROSSFADE_MS: u32 = 3000;
+const OUTPUT_STALL_TIMEOUT: Duration = Duration::from_millis(1200);
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OutputDevice {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FeedbackKind {
+    Playing,
+    Paused,
+    Buffering,
+    Progress,
+    Ended,
+    Error,
+    Transition,
+    TransitionEnd,
+    HandoffReady,
+    PreloadError,
+    DeviceDefault,
+    OutputStalled,
+    DeviceError,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Feedback {
+    pub kind: FeedbackKind,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub error: Option<String>,
+    pub retryable: bool,
+    pub next_voice_id: Option<u64>,
+}
+
+/// Transfers ownership of `Mixer` exclusively into the CPAL callback and hands it back
+/// lock-free when the stream is dropped (for seamless device recovery).
+struct StreamMixerGuard {
+    mixer: Option<Mixer>,
+    return_slot: Arc<ArrayQueue<Mixer>>,
+}
+
+impl Drop for StreamMixerGuard {
+    fn drop(&mut self) {
+        if let Some(mixer) = self.mixer.take() {
+            let _ = self.return_slot.push(mixer);
+        }
+    }
+}
 
 struct Session {
     stream: Option<cpal::Stream>,
-    mixer: Arc<Mutex<Mixer>>,
-    decoders: Vec<Decoder>,
-    output_failed: Arc<AtomicBool>,
-    latency_ms: Arc<AtomicU64>,
+    rt: Arc<RtState>,
+    mixer_return: Arc<ArrayQueue<Mixer>>,
+    /// Kept only when no CPAL stream is currently attached (e.g. unit tests or recovery).
+    detached_mixer: Option<Mixer>,
+    decoders: Vec<(u64, Decoder)>,
+    rate: u32,
+    channels: usize,
     drained_at: Option<Instant>,
     #[cfg(target_os = "android")]
     running: bool,
@@ -67,122 +123,188 @@ impl Session {
     }
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        for decoder in &self.decoders {
+impl Session {
+    fn take_mixer(&mut self) -> Option<Mixer> {
+        self.stream.take();
+        self.detached_mixer
+            .take()
+            .or_else(|| self.mixer_return.pop())
+    }
+
+    fn drain_retired(&mut self, reaper: &DecoderReaper) {
+        for voice in self.rt.drain_retired() {
+            voice.buffer.stop();
+            drop(voice);
+        }
+        let mut i = 0;
+        while i < self.decoders.len() {
+            if self.decoders[i].1.buffer.stop.load(Ordering::Acquire) {
+                let (_, decoder) = self.decoders.swap_remove(i);
+                reaper.reap(decoder);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn buffer_for(&self, voice_id: u64) -> Option<Arc<buffer::Buffer>> {
+        self.decoders
+            .iter()
+            .find(|(id, _)| *id == voice_id)
+            .map(|(_, decoder)| Arc::clone(&decoder.buffer))
+    }
+
+    fn decoder_for(&self, voice_id: u64) -> Option<&Decoder> {
+        self.decoders
+            .iter()
+            .find(|(id, _)| *id == voice_id)
+            .map(|(_, decoder)| decoder)
+    }
+
+    fn teardown_with(mut self, reaper: &DecoderReaper) {
+        for (_, decoder) in &self.decoders {
             decoder.buffer.stop();
         }
         self.stream.take();
-        self.decoders.clear();
+        self.detached_mixer.take();
+        while self.mixer_return.pop().is_some() {}
+        for voice in self.rt.drain_retired() {
+            voice.buffer.stop();
+            drop(voice);
+        }
+        for (_, decoder) in self.decoders.drain(..) {
+            reaper.reap(decoder);
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        for (_, decoder) in &self.decoders {
+            decoder.buffer.stop();
+        }
+        self.stream.take();
+        self.detached_mixer.take();
+        while self.mixer_return.pop().is_some() {}
+        for voice in self.rt.drain_retired() {
+            voice.buffer.stop();
+            drop(voice);
+        }
     }
 }
 
 pub(crate) struct AudioEngine {
-    control: Control,
     session: Option<Session>,
-    current: Option<(ResolvedTrack, Resource, u64)>,
-    prepared: Option<(ResolvedTrack, Resource, u64)>,
-    sequence: u64,
-    last_sequence: u64,
+    reaper: DecoderReaper,
+    device_id: Option<String>,
+    fades: bool,
+    crossfade_ms: u32,
+    playing: bool,
+    volume: f64,
+    current_voice_id: Option<u64>,
+    current_cue_start_ms: u64,
+    next_voice_id: Option<u64>,
+    next_cue_start_ms: u64,
+    voice_id_seq: u64,
     last_status: Option<FeedbackKind>,
     last_progress: Instant,
     last_consumed: u64,
     last_consumed_at: Instant,
     recovering_device: bool,
+    #[cfg(test)]
+    stream_opens: u64,
 }
-
-const OUTPUT_STALL_TIMEOUT: Duration = Duration::from_millis(1200);
 
 impl AudioEngine {
     pub fn new() -> AppResult<Self> {
         Ok(Self {
-            control: Control::default(),
             session: None,
-            current: None,
-            prepared: None,
-            sequence: 0,
-            last_sequence: 0,
+            reaper: DecoderReaper::start(),
+            device_id: None,
+            fades: false,
+            crossfade_ms: 0,
+            playing: false,
+            volume: 0.8,
+            current_voice_id: None,
+            current_cue_start_ms: 0,
+            next_voice_id: None,
+            next_cue_start_ms: 0,
+            voice_id_seq: 1,
             last_status: None,
             last_progress: Instant::now(),
             last_consumed: 0,
             last_consumed_at: Instant::now(),
             recovering_device: false,
+            #[cfg(test)]
+            stream_opens: 0,
         })
     }
 
-    pub fn control(&self) -> Control {
-        self.control.clone()
+    fn alloc_voice_id(&mut self) -> u64 {
+        let id = self.voice_id_seq;
+        self.voice_id_seq = self.voice_id_seq.wrapping_add(1).max(1);
+        id
+    }
+
+    pub fn has_source(&self) -> bool {
+        self.current_voice_id.is_some()
+    }
+
+    pub fn next_voice_id(&self) -> Option<u64> {
+        self.next_voice_id
     }
 
     pub fn configure(&mut self, state: &PlayerSnapshot) -> AppResult<bool> {
-        let previous = self.control.device_id.clone();
+        let previous = self.device_id.clone();
         let changed = previous != state.device_id
             || self
                 .session
                 .as_ref()
-                .is_some_and(|session| session.output_failed.load(Ordering::Acquire));
+                .is_some_and(|session| session.rt.output_failed.load(Ordering::Acquire));
         if changed {
             // Validate saved endpoint IDs even when nothing is playing.
             let _ = select_device_and_config(state.device_id.as_deref())?;
-            self.control.device_id = state.device_id.clone();
+            self.device_id = state.device_id.clone();
         }
-        self.control.fades = state.playback_options.fades;
-        self.control.crossfade_ms = if state.playback_options.crossfade {
+        self.fades = state.playback_options.fades;
+        self.crossfade_ms = if state.playback_options.crossfade {
             CROSSFADE_MS
         } else {
             0
         };
         if let Some(session) = &self.session {
-            session
-                .mixer
-                .lock()
-                .unwrap()
-                .configure(self.control.fades, self.control.crossfade_ms);
+            session.rt.set_options(self.fades, self.crossfade_ms);
         }
         Ok(changed)
     }
 
-    pub fn emit(&mut self, _app: &tauri::AppHandle) -> AppResult<()> {
-        Ok(())
-    }
-
-    pub fn cancel_preload(&mut self, _app: &tauri::AppHandle) -> AppResult<()> {
-        self.cancel_prepared()
-    }
-
-    fn cancel_prepared(&mut self) -> AppResult<()> {
+    pub fn cancel_preload(&mut self) -> AppResult<()> {
+        let expected = self.next_voice_id.take();
         if let Some(session) = &mut self.session {
-            let mut mixer = session.mixer.lock().unwrap();
-            if let Some(next) = mixer.next.take() {
-                next.buffer.stop();
-            }
-            // A queue edit may arrive after the callback switched voices, before actor promotion.
-            if self.control.next.is_some() && mixer.transition_started {
-                if let Some(outgoing) = mixer.outgoing.take() {
-                    let cancelled = std::mem::replace(&mut mixer.current, outgoing);
-                    cancelled.buffer.stop();
+            if let Some(expected_id) = expected {
+                let _ = session
+                    .rt
+                    .push_command(RtCommand::CancelNext { expected_id });
+                if let Some(mixer) = session.detached_mixer.as_mut() {
+                    mixer.apply_pending();
+                    mixer.publish_telemetry();
                 }
-                mixer.transition_started = false;
-                mixer.transition_finished = false;
+                if let Some(buffer) = session.buffer_for(expected_id) {
+                    buffer.stop();
+                }
             }
-            drop(mixer);
-            session
-                .decoders
-                .retain(|decoder| !decoder.buffer.stop.load(Ordering::Acquire));
+            session.drain_retired(&self.reaper);
         }
-        self.prepared = None;
-        self.control.next = None;
         Ok(())
     }
 
     pub fn prepare(
         &mut self,
-        app: &tauri::AppHandle,
         resolved: ResolvedTrack,
         resource: Resource,
         generation: u64,
-    ) -> AppResult<()> {
-        self.cancel_preload(app)?;
+    ) -> AppResult<u64> {
+        self.cancel_preload()?;
         if !self.ready_to_prepare() {
             return Err("音频过渡尚未完成".into());
         }
@@ -191,73 +313,70 @@ impl AudioEngine {
                 .check(generation)
                 .map_err(|error| error.to_string())?;
         }
+        let voice_id = self.alloc_voice_id();
         let session = self.session.as_mut().ok_or("当前音频尚未启动")?;
-        let token = uuid::Uuid::new_v4().to_string();
-        let (rate, channels) = {
-            let mixer = session.mixer.lock().unwrap();
-            (mixer.current.buffer.rate, mixer.current.buffer.channels)
-        };
         let decoder = Decoder::spawn_with_resource(
             resolved.clone(),
-            rate,
-            channels,
+            session.rate,
+            session.channels,
             0,
-            resource.clone(),
+            resource,
             generation,
         )?;
         let start_ms = resolved.track.cue().map_or(0, |cue| cue.start_ms);
-        session.mixer.lock().unwrap().next = Some(Voice::new(
-            decoder.buffer.clone(),
-            start_ms,
-            start_ms,
-            token.clone(),
-        ));
-        self.control.next = Some(NextSource {
-            source: token,
-            start_ms,
-            end_ms: resolved.track.cue().map(|cue| cue.end_ms),
-        });
-        session.decoders.push(decoder);
-        self.prepared = Some((resolved, resource, generation));
-        Ok(())
+        let voice = Voice::new(voice_id, decoder.buffer.clone(), start_ms, start_ms);
+        if session.rt.push_command(RtCommand::SetNext(voice)).is_err() {
+            self.reaper.reap(decoder);
+            return Err("音频过渡队列已满".into());
+        }
+        if let Some(mixer) = session.detached_mixer.as_mut() {
+            mixer.apply_pending();
+            mixer.publish_telemetry();
+        }
+        session.decoders.push((voice_id, decoder));
+        self.next_voice_id = Some(voice_id);
+        self.next_cue_start_ms = start_ms;
+        Ok(voice_id)
     }
 
-    pub fn promote(&mut self, _app: &tauri::AppHandle, position_ms: u64) -> AppResult<()> {
-        let prepared = self.prepared.take().ok_or("下一首音频尚未准备")?;
-        let next = self.control.next.take().ok_or("下一首音频尚未准备")?;
-        self.current = Some(prepared);
-        self.control.source = Some(next.source);
-        self.control.start_ms = next.start_ms;
-        self.control.end_ms = next.end_ms;
-        self.control.position_ms = position_ms;
-        self.last_status = None;
-        if let Some(session) = &mut self.session {
-            session.drained_at = None;
-        }
+    pub fn promote(&mut self) -> AppResult<()> {
+        let next_id = self.next_voice_id.take().ok_or("下一首音频尚未准备")?;
+        self.current_voice_id = Some(next_id);
+        self.current_cue_start_ms = self.next_cue_start_ms;
         self.last_status = None;
         self.last_consumed = 0;
         self.last_consumed_at = Instant::now();
+        if let Some(session) = &mut self.session {
+            session.drained_at = None;
+        }
         Ok(())
     }
 
-    pub fn promote_at_end(&mut self, _app: &tauri::AppHandle, position_ms: u64) -> AppResult<()> {
-        let prepared = self.prepared.take().ok_or("下一首音频尚未准备")?;
-        let next = self.control.next.take().ok_or("下一首音频尚未准备")?;
+    pub fn promote_at_end(&mut self) -> AppResult<()> {
+        let next_id = self.next_voice_id.take().ok_or("下一首音频尚未准备")?;
         {
             let session = self.session.as_mut().ok_or("当前音频尚未启动")?;
-            let mut mixer = session.mixer.lock().unwrap();
-            let token = mixer.promote_at_end().ok_or("下一首音频尚未准备好交接")?;
-            if token != next.source {
-                return Err("预加载音频状态已变化".into());
+            if let Some(mixer) = session.detached_mixer.as_mut() {
+                let promoted = mixer
+                    .promote_at_end(Some(next_id))
+                    .ok_or("下一首音频尚未准备好交接")?;
+                if promoted != next_id {
+                    return Err("预加载音频状态已变化".into());
+                }
+                mixer.publish_telemetry();
+            } else {
+                session
+                    .rt
+                    .push_command(RtCommand::PromoteAtEnd {
+                        expected_id: next_id,
+                    })
+                    .map_err(|_| "音频交接队列已满")?;
             }
             session.drained_at = None;
+            session.drain_retired(&self.reaper);
         }
-        self.current = Some(prepared);
-        self.control.source = Some(next.source);
-        self.control.start_ms = next.start_ms;
-        self.control.end_ms = next.end_ms;
-        self.control.position_ms = position_ms;
-        self.last_sequence = 0;
+        self.current_voice_id = Some(next_id);
+        self.current_cue_start_ms = self.next_cue_start_ms;
         self.last_status = None;
         self.last_progress = Instant::now();
         self.last_consumed = 0;
@@ -267,66 +386,66 @@ impl AudioEngine {
 
     pub fn retire(&mut self) -> AppResult<()> {
         if let Some(session) = &mut self.session {
-            let mut mixer = session.mixer.lock().unwrap();
-            if let Some(outgoing) = mixer.outgoing.take() {
-                outgoing.buffer.stop();
+            let _ = session.rt.push_command(RtCommand::RetireOutgoing);
+            if let Some(mixer) = session.detached_mixer.as_mut() {
+                mixer.apply_pending();
+                mixer.publish_telemetry();
             }
-            mixer.transition_started = false;
-            mixer.transition_finished = false;
-            drop(mixer);
-            session
-                .decoders
-                .retain(|decoder| !decoder.buffer.stop.load(Ordering::Acquire));
+            session.drain_retired(&self.reaper);
         }
         Ok(())
     }
 
     pub fn ready_to_prepare(&mut self) -> bool {
-        self.control.next.is_none()
+        self.next_voice_id.is_none()
             && self.session.as_ref().is_some_and(|session| {
-                let mixer = session.mixer.lock().unwrap();
-                mixer.outgoing.is_none() && mixer.next.is_none()
+                !session.rt.has_outgoing.load(Ordering::Acquire)
+                    && session.rt.next_id.load(Ordering::Acquire) == 0
             })
     }
 
-    pub fn stop(&mut self, _app: &tauri::AppHandle) -> AppResult<()> {
-        self.control.serial = self.control.serial.wrapping_add(1);
-        self.session.take();
-        self.prepared = None;
-        self.current = None;
-        self.control.source = None;
-        self.control.next = None;
-        self.control.playing = false;
+    pub fn stop(&mut self) -> AppResult<()> {
+        if let Some(session) = self.session.take() {
+            session.teardown_with(&self.reaper);
+        }
+        self.current_voice_id = None;
+        self.current_cue_start_ms = 0;
+        self.next_voice_id = None;
+        self.next_cue_start_ms = 0;
+        self.playing = false;
+        self.last_status = None;
         self.last_consumed = 0;
         self.last_consumed_at = Instant::now();
         Ok(())
     }
 
-    pub fn recover_output(&mut self, _app: &tauri::AppHandle) -> AppResult<()> {
-        let (device, supported) = select_device_and_config(self.control.device_id.as_deref())?;
+    pub fn recover_output(&mut self) -> AppResult<()> {
+        let (device, supported) = select_device_and_config(self.device_id.as_deref())?;
         #[cfg(target_os = "android")]
-        let playing = self.control.playing;
+        let playing = self.playing;
         let session = self.session.as_mut().ok_or("当前音频尚未启动")?;
-        let (rate, channels) = {
-            let mixer = session.mixer.lock().unwrap();
-            (mixer.current.buffer.rate, mixer.current.buffer.channels)
-        };
-        if supported.sample_rate() != rate || supported.channels() as usize != channels {
+        if supported.sample_rate() != session.rate
+            || supported.channels() as usize != session.channels
+        {
             return Err("音频设备格式已变化".into());
         }
-        session.stream.take();
-        session.output_failed.store(false, Ordering::Release);
+        let mixer = session.take_mixer().ok_or("音频混音状态不可用")?;
+        session.rt.output_failed.store(false, Ordering::Release);
         let stream = build_stream(
             &device,
             &supported,
-            session.mixer.clone(),
-            session.output_failed.clone(),
-            session.latency_ms.clone(),
+            mixer,
+            session.mixer_return.clone(),
+            session.rt.clone(),
         )?;
         stream
             .play()
             .map_err(|error| format!("恢复音频输出失败：{error}"))?;
         session.stream = Some(stream);
+        #[cfg(test)]
+        {
+            self.stream_opens += 1;
+        }
         #[cfg(target_os = "android")]
         if !playing {
             session.set_running(false);
@@ -340,7 +459,6 @@ impl AudioEngine {
     #[allow(clippy::too_many_arguments)]
     pub fn load(
         &mut self,
-        _app: &tauri::AppHandle,
         resolved: ResolvedTrack,
         resource: Resource,
         generation: u64,
@@ -357,23 +475,39 @@ impl AudioEngine {
         self.load_internal(resolved, resource, generation, position_ms, playing, volume)
     }
 
-    pub fn intent(
-        &mut self,
-        _app: &tauri::AppHandle,
-        playing: bool,
-        volume: f64,
-        seek: Option<u64>,
-    ) -> AppResult<()> {
-        if let Some(position) = seek {
-            if let Some((resolved, resource, generation)) = self.current.clone() {
-                return self
-                    .load_internal(resolved, resource, generation, position, playing, volume);
-            }
+    /// Performs an in-place seek on the active decoder WITHOUT tearing down the CPAL
+    /// stream, reconnecting HTTP, or dropping the preloaded next track.
+    pub fn seek(&mut self, position_ms: u64) -> AppResult<()> {
+        let current_id = self.current_voice_id.ok_or("当前音频尚未启动")?;
+        let target_ms = self.current_cue_start_ms.saturating_add(position_ms);
+        let session = self.session.as_mut().ok_or("当前音频尚未启动")?;
+        let decoder = session.decoder_for(current_id).ok_or("当前解码器不可用")?;
+        decoder.seek(target_ms);
+        let _ = session.rt.push_command(RtCommand::NotifySeek { target_ms });
+        session
+            .rt
+            .current_position_ms
+            .store(target_ms, Ordering::Release);
+        session.rt.current_finished.store(false, Ordering::Release);
+        if let Some(mixer) = session.detached_mixer.as_mut() {
+            mixer.apply_pending();
+            mixer.publish_telemetry();
         }
-        self.control.playing = playing;
-        self.control.volume = volume;
+        session.drained_at = None;
+        self.last_consumed = 0;
+        self.last_consumed_at = Instant::now();
+        Ok(())
+    }
+
+    pub fn intent(&mut self, playing: bool, volume: f64) -> AppResult<()> {
+        self.playing = playing;
+        self.volume = volume;
         if let Some(session) = &mut self.session {
-            session.mixer.lock().unwrap().intent(playing, volume as f32);
+            session.rt.set_intent(playing, volume as f32);
+            if let Some(mixer) = session.detached_mixer.as_mut() {
+                mixer.apply_pending();
+                mixer.publish_telemetry();
+            }
             session.drained_at = None;
             #[cfg(target_os = "android")]
             session.set_running(playing);
@@ -381,31 +515,38 @@ impl AudioEngine {
         Ok(())
     }
 
-    pub fn accepts(&mut self, feedback: &Feedback) -> bool {
-        if feedback.serial != self.control.serial || feedback.sequence <= self.last_sequence {
-            return false;
-        }
-        self.last_sequence = feedback.sequence;
-        true
-    }
-
     pub fn poll(&mut self) -> Option<Feedback> {
         let session = self.session.as_mut()?;
-        let mixer = session.mixer.lock().unwrap();
-        let position_ms = mixer.current.position_ms();
-        let duration_ms = mixer
-            .current
-            .cue_start_ms
-            .saturating_add(mixer.current.duration_ms());
-        let consumed = mixer.current.buffer.consumed.load(Ordering::Acquire);
+        session.drain_retired(&self.reaper);
+        let rt = &session.rt;
+        let position_ms = rt.current_position_ms.load(Ordering::Acquire);
+        let duration_ms = self
+            .current_cue_start_ms
+            .saturating_add(rt.current_duration_ms.load(Ordering::Acquire));
+        let consumed = rt.current_consumed.load(Ordering::Acquire);
         if consumed != self.last_consumed {
             self.last_consumed = consumed;
             self.last_consumed_at = Instant::now();
         }
-        let mut next_source = None;
+
+        let current_id = rt.current_id.load(Ordering::Acquire);
+        let next_id = rt.next_id.load(Ordering::Acquire);
+        let next_ready = rt.next_ready.load(Ordering::Acquire);
+        let next_failed = rt.next_failed.load(Ordering::Acquire);
+        let has_outgoing = rt.has_outgoing.load(Ordering::Acquire);
+        let transition_started = rt.transition_started.load(Ordering::Acquire);
+        let transition_finished = rt.transition_finished.load(Ordering::Acquire);
+        let current_finished = rt.current_finished.load(Ordering::Acquire);
+        let current_buffering = rt.current_buffering.load(Ordering::Acquire);
+        let current_has_samples = rt.current_has_samples.load(Ordering::Acquire);
+        let current_failed = rt.current_failed.load(Ordering::Acquire);
+        let playing = rt.playing.load(Ordering::Acquire);
+
+        let mut next_voice_id = None;
         let mut error = None;
         let mut retryable = false;
-        let kind = if session.output_failed.load(Ordering::Acquire) {
+
+        let kind = if rt.output_failed.load(Ordering::Acquire) {
             if self.recovering_device {
                 error = Some("系统默认音频设备不可用".into());
                 FeedbackKind::DeviceError
@@ -413,55 +554,40 @@ impl AudioEngine {
                 self.recovering_device = true;
                 FeedbackKind::DeviceDefault
             }
-        } else if mixer.transition_started && self.control.next.is_some() {
-            next_source = Some(mixer.current.token.clone());
+        } else if transition_started && self.next_voice_id.is_some() {
+            next_voice_id = Some(current_id);
             FeedbackKind::Transition
-        } else if mixer.transition_finished {
+        } else if transition_finished {
             FeedbackKind::TransitionEnd
-        } else if mixer
-            .next
-            .as_ref()
-            .is_some_and(|voice| voice.buffer.failed.load(Ordering::Acquire))
-        {
-            let next = mixer.next.as_ref().unwrap();
-            retryable = next.buffer.failure_retryable.load(Ordering::Acquire);
-            next_source = Some(next.token.clone());
+        } else if next_failed && next_id != 0 {
+            retryable = rt.next_failed_retryable.load(Ordering::Acquire);
+            next_voice_id = Some(next_id);
             FeedbackKind::PreloadError
-        } else if mixer.current.buffer.failed.load(Ordering::Acquire) {
-            error = mixer.current.buffer.error.lock().unwrap().clone();
-            retryable = mixer
-                .current
-                .buffer
-                .failure_retryable
-                .load(Ordering::Acquire);
+        } else if current_failed {
+            error = session
+                .buffer_for(current_id)
+                .and_then(|buffer| buffer.error.lock().ok().and_then(|slot| slot.clone()));
+            retryable = rt.current_failed_retryable.load(Ordering::Acquire);
             FeedbackKind::Error
-        } else if mixer.playing
-            && !mixer.buffering
-            && !mixer.current.buffer.samples.is_empty()
+        } else if playing
+            && !current_buffering
+            && current_has_samples
             && self.last_consumed_at.elapsed() >= OUTPUT_STALL_TIMEOUT
         {
             FeedbackKind::OutputStalled
-        } else if mixer.playing
-            && mixer.current.finished()
-            && mixer.outgoing.is_none()
-            && mixer.next.as_ref().is_some_and(Voice::ready)
-        {
-            let next = mixer.next.as_ref().unwrap();
-            next_source = Some(next.token.clone());
+        } else if playing && current_finished && !has_outgoing && next_ready && next_id != 0 {
+            next_voice_id = Some(next_id);
             FeedbackKind::HandoffReady
-        } else if mixer.playing && mixer.current.finished() && mixer.outgoing.is_none() {
+        } else if playing && current_finished && !has_outgoing {
             let drained_at = session.drained_at.get_or_insert_with(Instant::now);
-            if drained_at.elapsed()
-                < Duration::from_millis(session.latency_ms.load(Ordering::Relaxed))
-            {
+            if drained_at.elapsed() < Duration::from_millis(rt.latency_ms.load(Ordering::Relaxed)) {
                 return None;
             }
             FeedbackKind::Ended
         } else {
-            let status = if !mixer.playing {
+            let status = if !playing {
                 FeedbackKind::Paused
-            } else if mixer.buffering || mixer.current.buffer.consumed.load(Ordering::Acquire) == 0
-            {
+            } else if current_buffering || consumed == 0 {
                 FeedbackKind::Buffering
             } else {
                 FeedbackKind::Playing
@@ -477,16 +603,13 @@ impl AudioEngine {
                 status
             }
         };
-        self.sequence = self.sequence.wrapping_add(1);
         Some(Feedback {
-            serial: self.control.serial,
-            sequence: self.sequence,
             kind,
             position_ms,
             duration_ms,
             error,
             retryable,
-            next_source,
+            next_voice_id,
         })
     }
 
@@ -499,74 +622,79 @@ impl AudioEngine {
         playing: bool,
         volume: f64,
     ) -> AppResult<()> {
-        let (device, supported) = select_device_and_config(self.control.device_id.as_deref())?;
-        self.session.take();
-        self.prepared = None;
-        let token = uuid::Uuid::new_v4().to_string();
+        let (device, supported) = select_device_and_config(self.device_id.as_deref())?;
+        if let Some(session) = self.session.take() {
+            session.teardown_with(&self.reaper);
+        }
+        self.next_voice_id = None;
+        self.next_cue_start_ms = 0;
+
+        let voice_id = self.alloc_voice_id();
         let cue_start_ms = resolved.track.cue().map_or(0, |cue| cue.start_ms);
+        let rate = supported.sample_rate();
+        let channels = supported.channels() as usize;
         let decoder = Decoder::spawn_with_resource(
-            resolved.clone(),
-            supported.sample_rate(),
-            supported.channels() as usize,
+            resolved,
+            rate,
+            channels,
             position_ms,
-            resource.clone(),
+            resource,
             generation,
         )?;
-        let mixer = Arc::new(Mutex::new(Mixer::new(
+        let mixer = Mixer::new(
             Voice::new(
+                voice_id,
                 decoder.buffer.clone(),
                 cue_start_ms.saturating_add(position_ms),
                 cue_start_ms,
-                token.clone(),
             ),
             playing,
             volume as f32,
-            self.control.fades,
-            self.control.crossfade_ms,
-        )));
-        let output_failed = Arc::new(AtomicBool::new(false));
-        let latency_ms = Arc::new(AtomicU64::new(100));
-        let stream = build_stream(
-            &device,
-            &supported,
-            mixer.clone(),
-            output_failed.clone(),
-            latency_ms.clone(),
-        )?;
+            self.fades,
+            self.crossfade_ms,
+        );
+        let rt = mixer.rt.clone();
+        let mixer_return = Arc::new(ArrayQueue::new(1));
+        let stream = build_stream(&device, &supported, mixer, mixer_return.clone(), rt.clone())?;
         stream
             .play()
             .map_err(|error| format!("启动音频输出失败：{error}"))?;
         self.session = Some(Session {
             stream: Some(stream),
-            mixer,
-            decoders: vec![decoder],
-            output_failed,
-            latency_ms,
+            rt,
+            mixer_return,
+            detached_mixer: None,
+            decoders: vec![(voice_id, decoder)],
+            rate,
+            channels,
             drained_at: None,
             #[cfg(target_os = "android")]
             running: true,
         });
+        #[cfg(test)]
+        {
+            self.stream_opens += 1;
+        }
         #[cfg(target_os = "android")]
         if !playing {
             if let Some(session) = &mut self.session {
                 session.set_running(false);
             }
         }
-        self.control.serial = self.control.serial.wrapping_add(1);
-        self.last_sequence = 0;
+        self.current_voice_id = Some(voice_id);
+        self.current_cue_start_ms = cue_start_ms;
+        self.playing = playing;
+        self.volume = volume;
         self.last_status = None;
-        self.control.source = Some(token);
-        self.control.next = None;
-        self.control.position_ms = position_ms;
-        self.control.start_ms = cue_start_ms;
-        self.control.end_ms = resolved.track.cue().map(|cue| cue.end_ms);
-        self.control.playing = playing;
-        self.control.volume = volume;
-        self.current = Some((resolved, resource, generation));
         self.last_consumed = 0;
         self.last_consumed_at = Instant::now();
         self.recovering_device = false;
         Ok(())
+    }
+
+    pub fn shutdown(&mut self) {
+        let _ = self.stop();
+        self.reaper.shutdown();
     }
 }
 
@@ -652,12 +780,12 @@ fn select_device(selected: Option<&str>) -> AppResult<cpal::Device> {
 }
 
 #[cfg(not(target_os = "android"))]
-pub(crate) fn output_devices() -> AppResult<Vec<super::engine::OutputDevice>> {
+pub(crate) fn output_devices() -> AppResult<Vec<OutputDevice>> {
     Ok(cpal::default_host()
         .output_devices()
         .map_err(|error| format!("枚举音频设备失败：{error}"))?
         .filter_map(|device| {
-            Some(super::engine::OutputDevice {
+            Some(OutputDevice {
                 id: device.id().ok()?.to_string(),
                 name: device.description().ok()?.name().to_owned(),
             })
@@ -665,17 +793,22 @@ pub(crate) fn output_devices() -> AppResult<Vec<super::engine::OutputDevice>> {
         .collect())
 }
 
+#[cfg(target_os = "android")]
+pub(crate) fn output_devices() -> AppResult<Vec<OutputDevice>> {
+    Ok(Vec::new())
+}
+
 fn build_stream(
     device: &cpal::Device,
     supported: &cpal::SupportedStreamConfig,
-    mixer: Arc<Mutex<Mixer>>,
-    failed: Arc<AtomicBool>,
-    latency: Arc<AtomicU64>,
+    mixer: Mixer,
+    return_slot: Arc<ArrayQueue<Mixer>>,
+    rt: Arc<RtState>,
 ) -> AppResult<cpal::Stream> {
     let config = supported.config();
     macro_rules! build {
         ($sample:ty) => {
-            build_typed::<$sample>(device, config, mixer, failed, latency)
+            build_typed::<$sample>(device, config, mixer, return_slot, rt)
         };
     }
     match supported.sample_format() {
@@ -697,23 +830,28 @@ fn build_stream(
 fn build_typed<T: SizedSample + Sample + FromSample<f32>>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    mixer: Arc<Mutex<Mixer>>,
-    failed: Arc<AtomicBool>,
-    latency: Arc<AtomicU64>,
+    mixer: Mixer,
+    return_slot: Arc<ArrayQueue<Mixer>>,
+    rt: Arc<RtState>,
 ) -> AppResult<cpal::Stream> {
     let rate = config.sample_rate;
     let channels = config.channels as usize;
+    let error_rt = rt.clone();
+    let mut guard = StreamMixerGuard {
+        mixer: Some(mixer),
+        return_slot,
+    };
     device
         .build_output_stream(
             config,
             move |data: &mut [T], info| {
                 let timestamp = info.timestamp();
                 let delay = timestamp.playback.duration_since(timestamp.callback);
-                latency.store(
+                rt.latency_ms.store(
                     output_drain_ms(delay, data.len(), rate, channels),
                     Ordering::Relaxed,
                 );
-                if let Ok(mut mixer) = mixer.try_lock() {
+                if let Some(mixer) = guard.mixer.as_mut() {
                     mixer.render(data);
                 } else {
                     data.fill(T::EQUILIBRIUM);
@@ -730,7 +868,7 @@ fn build_typed<T: SizedSample + Sample + FromSample<f32>>(
                         | cpal::ErrorKind::RealtimeDenied
                         | cpal::ErrorKind::DeviceChanged
                 ) {
-                    failed.store(true, Ordering::Release);
+                    error_rt.output_failed.store(true, Ordering::Release);
                 }
             },
             None,
@@ -739,7 +877,9 @@ fn build_typed<T: SizedSample + Sample + FromSample<f32>>(
 }
 
 fn output_drain_ms(delay: Duration, samples: usize, rate: u32, channels: usize) -> u64 {
-    // The playback timestamp refers to the first frame in this callback, not its end.
+    if channels == 0 || rate == 0 {
+        return 0;
+    }
     let frames = samples / channels;
     let block_ms = (frames as u64 * 1000).div_ceil(u64::from(rate));
     (delay.as_millis().min(u64::MAX as u128) as u64).saturating_add(block_ms)

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 use tauri::{Emitter, State};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Candidate {
     pub source: Source,
@@ -22,7 +22,7 @@ pub struct Candidate {
     pub duration_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Source {
     Qq,
@@ -39,13 +39,13 @@ impl Source {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalTtml {
     pub path: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Correction {
     #[serde(default)]
@@ -150,20 +150,28 @@ impl LyricService {
             "manual:v1:{}:{skip_qrc}",
             serde_json::to_string(candidate).map_err(|e| e.to_string())?
         );
+        let global_gen = self.cache.global_generation();
         if refresh {
             self.cache.refresh_lyrics(&[&key])?;
         }
         if let Some(cached) = self.cache.get(&key)?.filter(|v| v.fresh) {
             return Ok(cached.value);
         }
-        let generation = self.cache.generation();
+        let local_gen = self.cache.generation();
         let _permit = self
             .correction_requests
             .try_acquire()
             .map_err(|_| "歌词查询繁忙，请稍后重试")?;
         let value = tokio::time::timeout(Duration::from_secs(6), async {
             match candidate.source {
-                Source::Qq => qq_lyrics::fetch_manual(&self.client, candidate, skip_qrc).await,
+                Source::Qq => {
+                    qq_lyrics::fetch_manual_with(
+                        &|url| self.http.client_with_redirects(url, false),
+                        candidate,
+                        skip_qrc,
+                    )
+                    .await
+                }
                 Source::Netease => {
                     self.netease
                         .lyrics(candidate.id.ok_or("缺少网易云歌曲 ID")?)
@@ -183,12 +191,16 @@ impl LyricService {
             }
         }
         // A failure is never cached as absence. Explicit selections never fall back to another recording.
-        self.cache.cache_result(
+        self.cache.cache_result_checked(
             &key,
             value.as_ref(),
             value.is_none().then_some(86400),
-            generation,
+            local_gen,
+            global_gen,
         )?;
+        if self.cache.is_key_stale(&key, local_gen, global_gen) {
+            return Ok(None);
+        }
         Ok(value)
     }
 
@@ -222,7 +234,13 @@ pub async fn lyric_candidates(
         .map_err(|_| "歌词查询繁忙，请稍后重试")?;
     tokio::time::timeout(Duration::from_secs(6), async {
         match source {
-            Source::Qq => qq_lyrics::search_manual(&backend.lyrics.client, query.trim()).await,
+            Source::Qq => {
+                qq_lyrics::search_manual_with(
+                    &|url| backend.lyrics.http.client_with_redirects(url, false),
+                    query.trim(),
+                )
+                .await
+            }
             Source::Netease => Ok(backend
                 .lyrics
                 .netease

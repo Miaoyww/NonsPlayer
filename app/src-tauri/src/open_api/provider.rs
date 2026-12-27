@@ -3,6 +3,7 @@ use super::{
     dto::{public_track_id, CoverAsset, LyricsAsset, PlayerCommand},
 };
 use crate::{
+    infrastructure::error::AppError,
     model::Track,
     playback::player::{Command, Player},
 };
@@ -34,18 +35,17 @@ impl BackendProvider {
         }
     }
 
-    fn map_command_error(error: String) -> ApiError {
+    fn map_command_error(error: AppError) -> ApiError {
         crate::infrastructure::diagnostics::warn("open_api.command", &error);
-        if error.contains("已变化") {
-            ApiError::conflict("播放队列已变化，请重新同步")
-        } else if error.contains("不在播放队列") {
-            ApiError::not_found("曲目不在播放队列中")
-        } else if error.contains("忙碌") {
-            ApiError::busy()
-        } else if error.contains("不可用") {
-            ApiError::unavailable()
-        } else {
-            ApiError::invalid("播放命令无法执行")
+        match error {
+            AppError::QueueChanged(_) => ApiError::conflict("播放队列已变化，请重新同步"),
+            AppError::TrackNotInQueue(_) | AppError::NotFound(_) => {
+                ApiError::not_found("曲目不在播放队列中")
+            }
+            AppError::Busy(_) => ApiError::busy(),
+            AppError::Unavailable(_) => ApiError::unavailable(),
+            AppError::InvalidInput(_) => ApiError::invalid("播放命令无法执行"),
+            _ => ApiError::invalid("播放命令无法执行"),
         }
     }
 
@@ -63,6 +63,17 @@ impl BackendProvider {
                 .into(),
         }
     }
+}
+
+fn is_remote_or_handle_cover(source: &str) -> bool {
+    nons_music_adapter_sdk::cover::is_host_cover_url(source)
+        || crate::music::cover_handles::is_cover_handle(source)
+        || matches!(
+            url::Url::parse(source)
+                .map(|url| url.scheme().to_owned())
+                .as_deref(),
+            Ok("http" | "https")
+        )
 }
 
 fn find_track<'a>(
@@ -104,12 +115,7 @@ impl Provider for BackendProvider {
             if source.is_empty() {
                 return Ok(None);
             }
-            let bytes = if matches!(
-                url::Url::parse(source)
-                    .map(|url| url.scheme().to_owned())
-                    .as_deref(),
-                Ok("http" | "https")
-            ) {
+            let bytes = if is_remote_or_handle_cover(source) {
                 let runtime = crate::infrastructure::covers::CoverRuntime::new(
                     self.adapters.clone(),
                     self.cover_client.clone(),
@@ -236,8 +242,46 @@ impl CommandProvider {
             }
         };
         self.player
-            .send_external(command)
+            .send_external_typed(command)
             .await
             .map_err(BackendProvider::map_command_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+
+    #[test]
+    fn recognizes_nons_cover_handles_and_remote_urls() {
+        assert!(is_remote_or_handle_cover("nons-cover://v1/abc"));
+        assert!(is_remote_or_handle_cover("https://example.com/a.jpg"));
+        assert!(is_remote_or_handle_cover("http://example.com/a.jpg"));
+        assert!(!is_remote_or_handle_cover("C:/cache/covers/a.png"));
+        assert!(!is_remote_or_handle_cover("/tmp/a.png"));
+    }
+
+    #[test]
+    fn maps_typed_app_errors_without_substring_matching() {
+        let conflict = BackendProvider::map_command_error(AppError::QueueChanged("x".into()));
+        assert_eq!(conflict.status, StatusCode::CONFLICT);
+        assert_eq!(conflict.code, "stale_queue");
+
+        let missing = BackendProvider::map_command_error(AppError::TrackNotInQueue("x".into()));
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+        assert_eq!(missing.code, "not_found");
+
+        let busy = BackendProvider::map_command_error(AppError::Busy("x".into()));
+        assert_eq!(busy.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(busy.code, "busy");
+
+        let unavailable = BackendProvider::map_command_error(AppError::Unavailable("x".into()));
+        assert_eq!(unavailable.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(unavailable.code, "unavailable");
+
+        let invalid = BackendProvider::map_command_error(AppError::InvalidInput("x".into()));
+        assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+        assert_eq!(invalid.code, "invalid_request");
     }
 }
