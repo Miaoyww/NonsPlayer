@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { nativeCall } from '@/lib/player'
 import { isAndroid } from '@/lib/platform'
+import { getSetting, setSetting, subscribeSettings } from '@/lib/settings-store'
 import { useSyncExternalStore } from 'react'
 
 const storageKey = 'nons-lyrics-background-speed'
@@ -18,6 +19,7 @@ const desktopLyricsDoubleLineStorageKey = 'nons-desktop-lyrics-double-line'
 const desktopLyricsTranslationStorageKey = 'nons-desktop-lyrics-translation'
 const desktopLyricsPronunciationStorageKey = 'nons-desktop-lyrics-pronunciation'
 const desktopLyricsSungColorStorageKey = 'nons-desktop-lyrics-sung-color'
+
 export const defaultBackgroundSpeed = 0.5
 export const backgroundRendererValues = [
   'blur',
@@ -42,15 +44,9 @@ const listeners = new Set<() => void>()
 const runsInNativeOffset = typeof window !== 'undefined' && isTauri() && !isAndroid()
 
 function readNumber(key: string, fallback: number, valid: (value: number) => boolean) {
-  try {
-    const stored = localStorage.getItem(key)
-    const value = stored === null ? NaN : Number(stored)
-    return valid(value) ? value : fallback
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    return fallback
-  }
+  const stored = getSetting(key)
+  const value = stored === null ? NaN : Number(stored)
+  return valid(value) ? value : fallback
 }
 
 function readChoice<T extends string>(
@@ -58,36 +54,18 @@ function readChoice<T extends string>(
   fallback: T,
   valid: (value: string) => value is T
 ) {
-  try {
-    const stored = localStorage.getItem(key)
-    return stored !== null && valid(stored) ? stored : fallback
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    return fallback
-  }
+  const stored = getSetting(key)
+  return stored !== null && valid(stored) ? stored : fallback
 }
 
 function readBoolean(key: string, fallback: boolean) {
-  try {
-    const stored = localStorage.getItem(key)
-    return stored === 'true' || stored === 'false' ? stored === 'true' : fallback
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    return fallback
-  }
+  const stored = getSetting(key)
+  return stored === 'true' || stored === 'false' ? stored === 'true' : fallback
 }
 
 function readColor(key: string, fallback: string) {
-  try {
-    const stored = localStorage.getItem(key)
-    return stored && colorPattern.test(stored) ? stored.toLowerCase() : fallback
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    return fallback
-  }
+  const stored = getSetting(key)
+  return stored && colorPattern.test(stored) ? stored.toLowerCase() : fallback
 }
 
 function isBackgroundRenderer(value: string): value is BackgroundRendererKind {
@@ -144,18 +122,13 @@ let desktopLyricsSungColor = readColor(
   desktopLyricsSungColorStorageKey,
   defaultDesktopLyricsSungColor
 )
+
 function validLyricsOffset(value: number) {
   return Number.isInteger(value) && value >= -60000 && value <= 60000
 }
 
 function saveOffsetToStorage(value: number) {
-  try {
-    localStorage.setItem(offsetStorageKey, String(value))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(offsetStorageKey, String(value))
 }
 
 function applyLyricsOffset(value: number, updateTarget = true) {
@@ -196,8 +169,7 @@ async function initializeNativeLyricsOffset() {
 
 if (runsInNativeOffset) void initializeNativeLyricsOffset()
 
-// Settings are stored per origin, so another window's change arrives as a storage event.
-function reloadFromStorage() {
+function reloadFromStore() {
   const nextBackgroundSpeed = readNumber(
     storageKey,
     defaultBackgroundSpeed,
@@ -216,7 +188,7 @@ function reloadFromStorage() {
         defaultLyricsOffsetMs,
         (value) => Number.isInteger(value) && value >= -60000 && value <= 60000
       )
-  const nextAutoBlur = readBoolean(blurStorageKey, true)
+  const nextAutoBlur = readBoolean(blurStorageKey, !isAndroid())
   const nextFontWeight = readNumber(
     weightStorageKey,
     defaultLyricsFontWeight,
@@ -279,26 +251,7 @@ function reloadFromStorage() {
   listeners.forEach((notify) => notify())
 }
 
-if (typeof window !== 'undefined') {
-  const keys = new Set([
-    storageKey,
-    rendererStorageKey,
-    staticStorageKey,
-    offsetStorageKey,
-    blurStorageKey,
-    weightStorageKey,
-    scaleStorageKey,
-    desktopLyricsFontScaleStorageKey,
-    desktopLyricsFontWeightStorageKey,
-    desktopLyricsDoubleLineStorageKey,
-    desktopLyricsTranslationStorageKey,
-    desktopLyricsPronunciationStorageKey,
-    desktopLyricsSungColorStorageKey
-  ])
-  window.addEventListener('storage', (event) => {
-    if (event.key === null || keys.has(event.key)) reloadFromStorage()
-  })
-}
+subscribeSettings(reloadFromStore)
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
@@ -310,39 +263,21 @@ function subscribe(listener: () => void) {
 function setBackgroundSpeed(value: number) {
   if (!Number.isFinite(value)) return
   backgroundSpeed = Math.max(0, Math.min(4, value))
-  try {
-    localStorage.setItem(storageKey, String(backgroundSpeed))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(storageKey, String(backgroundSpeed))
   listeners.forEach((notify) => notify())
 }
 
 function setBackgroundRenderer(value: BackgroundRendererKind) {
   if (!isBackgroundRenderer(value) || value === backgroundRenderer) return
   backgroundRenderer = value
-  try {
-    localStorage.setItem(rendererStorageKey, value)
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(rendererStorageKey, value)
   listeners.forEach((notify) => notify())
 }
 
 function setStaticBackground(value: boolean) {
   if (value === staticBackground) return
   staticBackground = value
-  try {
-    localStorage.setItem(staticStorageKey, String(value))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(staticStorageKey, String(value))
   listeners.forEach((notify) => notify())
 }
 
@@ -387,13 +322,7 @@ function setLyricsOffsetMs(value: number) {
 function setAutoBlur(value: boolean) {
   if (value === autoBlur) return
   autoBlur = value
-  try {
-    localStorage.setItem(blurStorageKey, String(value))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(blurStorageKey, String(value))
   listeners.forEach((notify) => notify())
 }
 
@@ -406,13 +335,7 @@ function setFontWeight(value: number) {
   )
     return
   fontWeight = value
-  try {
-    localStorage.setItem(weightStorageKey, String(value))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(weightStorageKey, String(value))
   listeners.forEach((notify) => notify())
 }
 
@@ -422,13 +345,7 @@ function setFontScale(value: number) {
     Math.round(Math.max(minLyricsFontScale, Math.min(maxLyricsFontScale, value)) * 100) / 100
   if (clamped === fontScale) return
   fontScale = clamped
-  try {
-    localStorage.setItem(scaleStorageKey, String(clamped))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(scaleStorageKey, String(clamped))
   listeners.forEach((notify) => notify())
 }
 
@@ -438,13 +355,7 @@ function setDesktopLyricsFontScale(value: number) {
     Math.round(Math.max(minLyricsFontScale, Math.min(maxLyricsFontScale, value)) * 100) / 100
   if (clamped === desktopLyricsFontScale) return
   desktopLyricsFontScale = clamped
-  try {
-    localStorage.setItem(desktopLyricsFontScaleStorageKey, String(clamped))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(desktopLyricsFontScaleStorageKey, String(clamped))
   listeners.forEach((notify) => notify())
 }
 
@@ -457,52 +368,28 @@ function setDesktopLyricsFontWeight(value: number) {
   )
     return
   desktopLyricsFontWeight = value
-  try {
-    localStorage.setItem(desktopLyricsFontWeightStorageKey, String(value))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(desktopLyricsFontWeightStorageKey, String(value))
   listeners.forEach((notify) => notify())
 }
 
 function setShowDesktopLyricsDoubleLine(value: boolean) {
   if (value === showDesktopLyricsDoubleLine) return
   showDesktopLyricsDoubleLine = value
-  try {
-    localStorage.setItem(desktopLyricsDoubleLineStorageKey, String(value))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(desktopLyricsDoubleLineStorageKey, String(value))
   listeners.forEach((notify) => notify())
 }
 
 function setShowDesktopLyricsTranslation(value: boolean) {
   if (value === showDesktopLyricsTranslation) return
   showDesktopLyricsTranslation = value
-  try {
-    localStorage.setItem(desktopLyricsTranslationStorageKey, String(value))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(desktopLyricsTranslationStorageKey, String(value))
   listeners.forEach((notify) => notify())
 }
 
 function setShowDesktopLyricsPronunciation(value: boolean) {
   if (value === showDesktopLyricsPronunciation) return
   showDesktopLyricsPronunciation = value
-  try {
-    localStorage.setItem(desktopLyricsPronunciationStorageKey, String(value))
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(desktopLyricsPronunciationStorageKey, String(value))
   listeners.forEach((notify) => notify())
 }
 
@@ -510,13 +397,7 @@ function setDesktopLyricsSungColor(value: string) {
   const normalized = value.trim().toLowerCase()
   if (!colorPattern.test(normalized) || normalized === desktopLyricsSungColor) return
   desktopLyricsSungColor = normalized
-  try {
-    localStorage.setItem(desktopLyricsSungColorStorageKey, normalized)
-  } catch (cause) {
-    reportCaughtError('app/src/features/lyrics/use-lyrics-settings.ts', cause)
-
-    /* Changes still work for this session. */
-  }
+  void setSetting(desktopLyricsSungColorStorageKey, normalized)
   listeners.forEach((notify) => notify())
 }
 

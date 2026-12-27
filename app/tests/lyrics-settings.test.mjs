@@ -55,6 +55,21 @@ function load(storage = {}, { tauri = false, android = false, readOffset, writeO
               return () => nativeListeners.delete(event)
             }
           }
+        if (name === '@/lib/settings-store')
+          return {
+            getSetting: (key) => values.get(key) ?? null,
+            setSetting: async (key, value) => {
+              if (value === null) values.delete(key)
+              else values.set(key, value)
+              for (const fn of windowListeners.get('settings') ?? []) fn()
+            },
+            subscribeSettings: (fn) => {
+              const listeners = windowListeners.get('settings') ?? new Set()
+              listeners.add(fn)
+              windowListeners.set('settings', listeners)
+              return () => listeners.delete(fn)
+            }
+          }
         if (name === '@/lib/platform') return { isAndroid: () => android }
         if (name === '@/lib/player')
           return {

@@ -12,10 +12,23 @@ function session(saved, storageFailure = false) {
   const values = new Map(saved === undefined ? [] : [['nons-font-settings', saved]])
   const styles = new Map()
   const exports = {}
+  const subs = new Set()
+  const settingsStore = {
+    getSetting: (key) => values.get(key) ?? null,
+    setSetting: async (key, value) => {
+      values.set(key, value)
+      subs.forEach((fn) => fn())
+    },
+    subscribeSetting: (_key, fn) => {
+      subs.add(fn)
+      return () => subs.delete(fn)
+    }
+  }
   runInNewContext(
     ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     {
       exports,
+      require: (name) => (name === '@/lib/settings-store' ? settingsStore : undefined),
       document: {
         documentElement: { style: { setProperty: (key, value) => styles.set(key, value) } }
       },

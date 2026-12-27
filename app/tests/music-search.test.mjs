@@ -79,6 +79,18 @@ function harness(saved = '[]', storageUnavailable = false, pageMode = false) {
     '@/features/workspace/music-navigation': {
       useMusicNavigation: () => ({ page, navigate: (...args) => navigations.push(args) })
     },
+    '@/lib/settings-store': {
+      getSetting: (k) => globalThis.localStorage?.getItem?.(k) ?? null,
+      setSetting: async (k, v) => {
+        if (v === null) globalThis.localStorage?.removeItem?.(k)
+        else globalThis.localStorage?.setItem?.(k, v)
+      },
+      removeSetting: async (k) => {
+        globalThis.localStorage?.removeItem?.(k)
+      },
+      subscribeSetting: () => () => {},
+      subscribeSettings: () => () => {}
+    },
     '@/lib/player': {
       nativeCall: (command, args) =>
         new Promise((resolve, reject) => requests.push({ command, args, resolve, reject }))

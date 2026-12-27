@@ -28,27 +28,33 @@ function session(saved, android = false) {
         setItem: (key, value) => values.set(key, value)
       },
       require: (name) =>
-        name === '@/features/playback/shortcuts/shortcut-keys'
-          ? keys
-          : name === '@tauri-apps/api/core'
-            ? { isTauri: () => true }
-            : name === '@/lib/platform'
-              ? { isAndroid: () => android }
-              : name === '@/lib/player'
-                ? { errorText: String, nativeCall: async () => {} }
-                : {
-                    async register(key, fn) {
-                      if (key === 'Ctrl+Alt+N') throw Error('occupied')
-                      if (registered.has(key)) throw Error('duplicate')
-                      registered.set(key, fn)
-                    },
-                    async unregister(keys) {
-                      for (const key of keys) registered.delete(key)
-                    },
-                    async unregisterAll() {
-                      registered.clear()
+        name === '@/lib/settings-store'
+          ? {
+              getSetting: (key) => values.get(key) ?? null,
+              setSetting: async (key, value) => values.set(key, value),
+              subscribeSetting: () => () => {}
+            }
+          : name === '@/features/playback/shortcuts/shortcut-keys'
+            ? keys
+            : name === '@tauri-apps/api/core'
+              ? { isTauri: () => true }
+              : name === '@/lib/platform'
+                ? { isAndroid: () => android }
+                : name === '@/lib/player'
+                  ? { errorText: String, nativeCall: async () => {} }
+                  : {
+                      async register(key, fn) {
+                        if (key === 'Ctrl+Alt+N') throw Error('occupied')
+                        if (registered.has(key)) throw Error('duplicate')
+                        registered.set(key, fn)
+                      },
+                      async unregister(keys) {
+                        for (const key of keys) registered.delete(key)
+                      },
+                      async unregisterAll() {
+                        registered.clear()
+                      }
                     }
-                  }
     }
   )
   return { ...exports, registered, values, document: dom.window.document, window: dom.window }

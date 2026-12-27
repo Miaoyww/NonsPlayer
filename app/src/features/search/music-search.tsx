@@ -1,4 +1,5 @@
 import { reportCaughtError } from '@/lib/diagnostics'
+import { getSetting, removeSetting, setSetting } from '@/lib/settings-store'
 import { useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { Combobox as Primitive } from '@base-ui/react/combobox'
@@ -12,8 +13,10 @@ import { musicClient } from '@/features/music/client'
 
 const historyKey = 'nons-search-history'
 function readHistory(limit = 10): string[] {
+  const raw = getSetting(historyKey)
+  if (!raw) return []
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
+    const saved: unknown = JSON.parse(raw)
     if (!Array.isArray(saved)) return []
     return [
       ...new Set(
@@ -27,7 +30,6 @@ function readHistory(limit = 10): string[] {
     ].slice(0, limit)
   } catch (cause) {
     reportCaughtError('app/src/features/search/music-search.tsx', cause)
-
     return []
   }
 }
@@ -87,13 +89,7 @@ export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
       historyLimit
     )
     setHistory(next)
-    try {
-      localStorage.setItem(historyKey, JSON.stringify(next))
-    } catch (cause) {
-      reportCaughtError('app/src/features/search/music-search.tsx', cause)
-
-      /* History remains available for this session if storage is unavailable. */
-    }
+    void setSetting(historyKey, JSON.stringify(next))
     setKeyword(value)
     setOpen(false)
     input.current?.blur()
@@ -165,13 +161,7 @@ export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
                 disabled={!history.length}
                 onClick={() => {
                   setHistory([])
-                  try {
-                    localStorage.removeItem(historyKey)
-                  } catch (cause) {
-                    reportCaughtError('app/src/features/search/music-search.tsx', cause)
-
-                    /* Storage is optional. */
-                  }
+                  void removeSetting(historyKey)
                 }}
               >
                 <Trash2 className="size-4" aria-hidden="true" />

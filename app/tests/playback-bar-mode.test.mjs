@@ -19,12 +19,21 @@ function session(saved, unavailable = false, android = false) {
       require: (name) =>
         name === '@/lib/platform'
           ? { isAndroid: () => android }
-          : {
-              useSyncExternalStore: (subscribe, get) => {
-                subscribe(() => notifications.push(get()))
-                return get()
+          : name === '@/lib/settings-store'
+            ? {
+                getSetting: (key) => values.get(key) ?? null,
+                setSetting: async (key, value) => {
+                  values.set(key, value)
+                  notifications.push(value)
+                },
+                subscribeSetting: () => () => {}
               }
-            },
+            : {
+                useSyncExternalStore: (subscribe, get) => {
+                  subscribe(() => notifications.push(get()))
+                  return get()
+                }
+              },
       localStorage: {
         getItem: (key) => {
           if (unavailable) throw Error('unavailable')

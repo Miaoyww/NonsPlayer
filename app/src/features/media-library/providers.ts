@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { reportCaughtError } from '@/lib/diagnostics'
+import { getSetting, setSetting } from '@/lib/settings-store'
 import { useAccountAdapters, type AccountAdapter } from '@/features/account/use-account-adapters'
 import type { AccountRecord, SourceDescriptor } from '@/features/music/types'
 
@@ -34,20 +34,11 @@ export const LOCAL_MEDIA_LIBRARY_PROVIDER: LocalMediaLibraryProvider = {
 const selectionKey = 'nons-media-library-provider-v1'
 
 function readSelection() {
-  try {
-    return globalThis.localStorage?.getItem(selectionKey) || 'local'
-  } catch (cause) {
-    reportCaughtError('media-library.provider.read', cause, { level: 'warn' })
-    return 'local'
-  }
+  return getSetting(selectionKey) || 'local'
 }
 
 function writeSelection(key: string) {
-  try {
-    globalThis.localStorage?.setItem(selectionKey, key)
-  } catch (cause) {
-    reportCaughtError('media-library.provider.write', cause, { level: 'warn' })
-  }
+  void setSetting(selectionKey, key)
 }
 
 export function providerIdentity(provider: MediaLibraryProvider) {

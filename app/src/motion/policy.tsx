@@ -1,5 +1,5 @@
-import { reportCaughtError } from '@/lib/diagnostics'
 import { MotionConfig, useReducedMotion } from 'motion/react'
+import { getSetting, setSetting, subscribeSetting } from '@/lib/settings-store'
 import {
   createContext,
   useCallback,
@@ -19,23 +19,14 @@ import {
 } from './tokens'
 
 function readStoredMotionMode(): MotionMode {
-  if (typeof window === 'undefined') return 'full'
-  try {
-    const raw = window.localStorage.getItem(MOTION_MODE_STORAGE_KEY)
-    if (raw === 'full' || raw === 'low' || raw === 'off') return raw
-  } catch (error) {
-    reportCaughtError('motion.policy.read_storage', error)
-  }
+  const raw = getSetting(MOTION_MODE_STORAGE_KEY)
+  if (raw === 'full' || raw === 'low' || raw === 'off') return raw
   return 'full'
 }
 
 export function setMotionMode(mode: MotionMode) {
+  void setSetting(MOTION_MODE_STORAGE_KEY, mode)
   if (typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(MOTION_MODE_STORAGE_KEY, mode)
-  } catch (error) {
-    reportCaughtError('motion.policy.write_storage', error)
-  }
   applyMotionTokensToRoot(mode)
   window.dispatchEvent(new CustomEvent<MotionMode>(MOTION_MODE_EVENT, { detail: mode }))
 }
@@ -43,7 +34,7 @@ export function setMotionMode(mode: MotionMode) {
 export interface MotionPolicyValue {
   /** Effective tier after combining user preference with system reduced-motion. */
   mode: MotionMode
-  /** Raw user-selected tier persisted in localStorage. */
+  /** Raw user-selected tier persisted in SettingsStore. */
   storedMode: MotionMode
   /** Resolved timing & spring matrix for the active tier. */
   tokens: MotionTimingMatrix
@@ -81,14 +72,13 @@ export function MotionPolicyProvider({ children }: { children: ReactNode }) {
       if (next === 'full' || next === 'low' || next === 'off') setStoredMode(next)
       else setStoredMode(readStoredMotionMode())
     }
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === MOTION_MODE_STORAGE_KEY) setStoredMode(readStoredMotionMode())
-    }
+    const stopSetting = subscribeSetting(MOTION_MODE_STORAGE_KEY, () => {
+      setStoredMode(readStoredMotionMode())
+    })
     window.addEventListener(MOTION_MODE_EVENT, onChange)
-    window.addEventListener('storage', onStorage)
     return () => {
       window.removeEventListener(MOTION_MODE_EVENT, onChange)
-      window.removeEventListener('storage', onStorage)
+      stopSetting()
     }
   }, [])
 

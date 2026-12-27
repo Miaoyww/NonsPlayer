@@ -1,43 +1,40 @@
 import { reportCaughtError } from '@/lib/diagnostics'
+import { getSetting, setSetting, subscribeSetting, THEME_MIRROR_KEY } from '@/lib/settings-store'
 import { useEffect, useSyncExternalStore } from 'react'
 
 export type Theme = 'light' | 'dark' | 'system'
-const storageKey = 'nons-theme'
-const listeners = new Set<() => void>()
-let theme: Theme = 'system'
-try {
-  const saved = localStorage.getItem(storageKey)
-  if (saved === 'light' || saved === 'dark') theme = saved
-} catch (cause) {
-  reportCaughtError('app/src/features/settings/appearance/use-theme.ts', cause)
 
-  /* Storage is optional. */
+function parseTheme(raw: string | null): Theme {
+  if (raw === 'light' || raw === 'dark' || raw === 'system') return raw
+  return 'system'
 }
-const subscribe = (listener: () => void) => {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
-}
-function setTheme(value: Theme) {
-  theme = value
+
+function readInitialMirror(): Theme {
   try {
-    localStorage.setItem(storageKey, value)
+    return parseTheme(globalThis.localStorage?.getItem(THEME_MIRROR_KEY) ?? null)
   } catch (cause) {
     reportCaughtError('app/src/features/settings/appearance/use-theme.ts', cause)
-
-    /* Storage is optional. */
+    return 'system'
   }
-  listeners.forEach((notify) => notify())
+}
+
+const subscribe = (listener: () => void) => subscribeSetting(THEME_MIRROR_KEY, listener)
+const getSnapshot = () => {
+  const stored = getSetting(THEME_MIRROR_KEY)
+  return stored !== null ? parseTheme(stored) : readInitialMirror()
+}
+
+function setTheme(value: Theme) {
+  void setSetting(THEME_MIRROR_KEY, value)
 }
 
 export function useTheme() {
-  const value = useSyncExternalStore(subscribe, () => theme)
+  const value = useSyncExternalStore(subscribe, getSnapshot)
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const apply = () => {
-      const dark = theme === 'dark' || (theme === 'system' && media.matches)
+      const dark = value === 'dark' || (value === 'system' && media.matches)
       document.documentElement.classList.toggle('dark', dark)
       document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
     }

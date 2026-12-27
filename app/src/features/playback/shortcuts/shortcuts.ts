@@ -1,4 +1,5 @@
 import { reportCaughtError } from '@/lib/diagnostics'
+import { getSetting, setSetting, subscribeSetting } from '@/lib/settings-store'
 import { normalizeShortcut } from '@/features/playback/shortcuts/shortcut-keys'
 import { isTauri } from '@tauri-apps/api/core'
 import { register, unregister, unregisterAll } from '@tauri-apps/plugin-global-shortcut'
@@ -21,27 +22,37 @@ const empty = (): ShortcutSettings => ({
   bindings: { toggle: '', previous: '', next: '', like: '', volumeUp: '', volumeDown: '' }
 })
 let settings = empty()
-try {
-  const saved = JSON.parse(localStorage.getItem(key) ?? 'null')
-  if (saved && typeof saved === 'object') {
-    settings.enabled = saved.enabled === true
-    for (const [action] of shortcutActions) {
-      const value = saved.bindings?.[action]
-      if (typeof value === 'string' && value.length <= 100)
-        settings.bindings[action] = normalizeShortcut(value) ?? ''
+function readStoredShortcuts(): ShortcutSettings {
+  const next = empty()
+  const raw = getSetting(key)
+  if (!raw) return next
+  try {
+    const saved = JSON.parse(raw)
+    if (saved && typeof saved === 'object') {
+      next.enabled = saved.enabled === true
+      for (const [action] of shortcutActions) {
+        const value = saved.bindings?.[action]
+        if (typeof value === 'string' && value.length <= 100)
+          next.bindings[action] = normalizeShortcut(value) ?? ''
+      }
     }
+  } catch (cause) {
+    reportCaughtError('app/src/features/playback/shortcuts/shortcuts.ts', cause)
+    /* Corrupt storage uses unbound defaults. */
   }
-} catch (cause) {
-  reportCaughtError('app/src/features/playback/shortcuts/shortcuts.ts', cause)
-
-  /* Corrupt storage uses unbound defaults. */
+  return next
 }
+settings = readStoredShortcuts()
 let status = { settings, busy: false, error: undefined as string | undefined }
 const listeners = new Set<() => void>()
 const notify = () => {
   status = { ...status, settings }
   listeners.forEach((fn) => fn())
 }
+subscribeSetting(key, () => {
+  settings = readStoredShortcuts()
+  notify()
+})
 export const getShortcutStatus = () => status
 export const subscribeShortcuts = (fn: () => void) => {
   listeners.add(fn)
@@ -133,7 +144,7 @@ export async function saveShortcuts(next: ShortcutSettings, persist = true) {
     await clear()
     await install(cleaned)
     await syncSleepBindings(cleaned)
-    if (persist) localStorage.setItem(key, JSON.stringify(cleaned))
+    if (persist) void setSetting(key, JSON.stringify(cleaned))
     settings = cleaned
     return true
   } catch (cause) {
