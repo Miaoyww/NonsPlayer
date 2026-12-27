@@ -99,7 +99,10 @@ pub(crate) async fn clear_other_cache(
     plugins: State<'_, std::sync::Arc<crate::plugins::PluginManager>>,
 ) -> AppResult<()> {
     match kind {
-        Kind::Covers => backend.online_covers.clear().await?,
+        Kind::Covers => {
+            backend.online_covers.clear().await?;
+            backend.music.adapters.clear_cover_handles();
+        }
         Kind::Collections => {
             if let Some(collections) = &backend.music.collections {
                 collections

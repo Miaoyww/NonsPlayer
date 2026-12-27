@@ -88,6 +88,16 @@ fn safe_directory(path: &Path) -> AppResult<()> {
     Ok(())
 }
 
+fn safe_dir_leaf(path: &Path) -> AppResult<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if linked(&metadata) || !metadata.is_dir() => {
+            Err("在线封面缓存目录包含链接或无效目录".into())
+        }
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn safe_file(path: &Path) -> AppResult<Option<fs::Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if linked(&metadata) || !metadata.is_file() => {
@@ -188,11 +198,13 @@ impl DiskCache {
     }
 
     fn lock(&self) -> AppResult<MutexGuard<'_, State>> {
-        let state = self.state.lock().map_err(|_| "在线封面缓存锁不可用")?;
+        self.state.lock().map_err(|_| "在线封面缓存锁不可用".into())
+    }
+
+    fn validate_directories(&self) -> AppResult<()> {
         safe_directory(&self.root)?;
         safe_directory(&self.images)?;
-        Self::check_index(&self.root)?;
-        Ok(state)
+        Self::check_index(&self.root)
     }
 
     pub(crate) fn generation(&self) -> AppResult<u64> {
@@ -216,7 +228,9 @@ impl DiskCache {
         })
     }
 
-    fn read_asset(&self, asset: &Asset) -> AppResult<Vec<u8>> {
+    /// O(1) stat check used on cache lookup hits: verifies ordinary file and byte length
+    /// without reading file contents or computing SHA-256 under the cache lock.
+    fn stat_asset(&self, asset: &Asset) -> AppResult<()> {
         if !owned_filename(&asset.filename)
             || !asset.filename.ends_with(extension(&asset.mime)?)
             || asset.path != self.images.join(&asset.filename)
@@ -228,6 +242,11 @@ impl DiskCache {
         if metadata.len() != asset.bytes {
             return Err("在线封面缓存内容已损坏".into());
         }
+        Ok(())
+    }
+
+    fn read_asset(&self, asset: &Asset) -> AppResult<Vec<u8>> {
+        self.stat_asset(asset)?;
         let file = fs::File::open(&asset.path).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         file.take(asset.bytes + 1)
@@ -243,11 +262,13 @@ impl DiskCache {
 
     pub(crate) fn read(&self, asset: &Asset) -> AppResult<Vec<u8>> {
         let _state = self.lock()?;
+        safe_dir_leaf(&self.images)?;
         self.read_asset(asset)
     }
 
     pub(crate) fn lookup(&self, url: &str) -> AppResult<Lookup> {
         let mut state = self.lock()?;
+        safe_dir_leaf(&self.images)?;
         let key = digest(url.as_bytes());
         let row = state
             .db
@@ -269,7 +290,7 @@ impl DiskCache {
         if let Some((filename, bytes, mime, fetched)) = row {
             let candidate = self.asset(filename.clone(), bytes, mime, fetched);
             if let Ok(candidate) = candidate {
-                if self.read_asset(&candidate).is_ok() {
+                if self.stat_asset(&candidate).is_ok() {
                     state.access = state
                         .access
                         .checked_add(1)
@@ -306,6 +327,7 @@ impl DiskCache {
         generation: u64,
     ) -> AppResult<Asset> {
         let mut state = self.lock()?;
+        safe_dir_leaf(&self.images)?;
         if state.generation != generation {
             return Err("封面缓存已清理，请重试".into());
         }
@@ -461,6 +483,7 @@ impl DiskCache {
 
     pub(crate) fn clear(&self) -> AppResult<()> {
         let mut state = self.lock()?;
+        self.validate_directories()?;
         state.generation = state.generation.wrapping_add(1);
         state.access = 0;
         state
@@ -472,6 +495,7 @@ impl DiskCache {
 
     pub(crate) fn invalidate(&self, url: &str) -> AppResult<()> {
         let mut state = self.lock()?;
+        safe_dir_leaf(&self.images)?;
         state.generation = state.generation.wrapping_add(1);
         let key = digest(url.as_bytes());
         let filename: Option<String> = state
@@ -495,6 +519,7 @@ impl DiskCache {
 
     pub(crate) fn status(&self) -> AppResult<super::other_cache::Usage> {
         let mut state = self.lock()?;
+        self.validate_directories()?;
         self.reconcile(&mut state)?;
         Self::payload_usage(&state.db)
     }

@@ -124,14 +124,10 @@ fn capacity_evicts_least_recently_read_content_and_rejects_oversized_writes() {
 }
 
 #[test]
-fn missing_truncated_and_equal_length_corruption_become_cache_misses() {
+fn missing_and_truncated_miss_on_lookup_while_read_catches_equal_length_corruption() {
     let root = tempfile::tempdir().unwrap();
     let cache = DiskCache::open(root.path().join("cache"), 100).unwrap();
-    for replacement in [
-        None,
-        Some(b"short".as_slice()),
-        Some(b"modified".as_slice()),
-    ] {
+    for replacement in [None, Some(b"short".as_slice())] {
         let asset = put(&cache, A, b"original");
         match replacement {
             Some(bytes) => fs::write(&asset.path, bytes).unwrap(),
@@ -140,6 +136,14 @@ fn missing_truncated_and_equal_length_corruption_become_cache_misses() {
         assert!(cache.lookup(A).unwrap().asset.is_none());
         assert_eq!(cache.status().unwrap().used_bytes, 0);
     }
+    // Equal-length corruption passes O(1) lookup stat check, and is caught by SHA-256 on read().
+    let asset = put(&cache, A, b"original");
+    fs::write(&asset.path, b"modified").unwrap();
+    let hit = cache.lookup(A).unwrap().asset.unwrap();
+    assert!(cache.read(&hit).is_err());
+    // Re-publishing verifies full SHA-256 and overwrites the corrupted payload.
+    let repaired = put(&cache, A, b"original");
+    assert_eq!(cache.read(&repaired).unwrap(), b"original");
 }
 
 #[test]

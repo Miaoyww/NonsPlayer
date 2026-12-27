@@ -36,17 +36,20 @@ pub(crate) fn enable_backtraces() {
 
 fn format_record(record: &log::Record<'_>) -> String {
     use std::fmt::Write;
-    let legacy = record.level() <= log::Level::Warn
+    let legacy_error = record.level() == log::Level::Error
         && record.target() != "nons::trace"
         && record.target() != "nons::webview";
     let raw = bounded_format(
         *record.args(),
-        if legacy { 16 * 1024 } else { MAX_RECORD_BYTES },
+        if legacy_error {
+            16 * 1024
+        } else {
+            MAX_RECORD_BYTES
+        },
     );
     let mut output = raw.lines().map(redact).collect::<Vec<_>>().join("\n");
-    // Legacy log callers have no captured error object. Keep their physical reporting
-    // stack explicitly separate from an anyhow error's creation stack.
-    if legacy {
+    // Only error-level legacy log callers capture a physical reporting stack.
+    if legacy_error {
         let stack = std::backtrace::Backtrace::force_capture();
         let stack = bounded_format(format_args!("{stack}"), 32 * 1024);
         let _ = write!(output, "\nbacktrace_kind=observation\n{stack}");
@@ -86,10 +89,11 @@ fn bounded_message(args: std::fmt::Arguments<'_>) -> String {
 
 /// Record a recovered or translated failure before its original cause is lost.
 /// Display avoids serializing error internals such as credential bytes.
+/// Routine warnings skip expensive OS backtrace and span-trace capture.
 #[track_caller]
 pub(crate) fn warn(operation: &str, error: impl std::fmt::Display) {
     let error = anyhow::Error::msg(bounded_message(format_args!("{error}")));
-    report(operation, &error, true);
+    report_warn_parts(operation, error.as_ref());
 }
 
 /// A bounded scalar that cannot introduce fields or consume the rest of a record.
@@ -104,13 +108,31 @@ pub(crate) fn field(value: &str) -> String {
 
 #[track_caller]
 pub(crate) fn warn_error(operation: &str, error: &(dyn std::error::Error + 'static)) {
-    let stack = std::backtrace::Backtrace::force_capture();
-    report_parts(operation, error, &stack, "observation");
+    report_warn_parts(operation, error);
 }
 
 #[track_caller]
 pub(crate) fn report_error(operation: &str, error: &anyhow::Error) {
     report(operation, error, false);
+}
+
+#[track_caller]
+fn report_warn_parts(operation: &str, error: &(dyn std::error::Error + 'static)) {
+    let at = std::panic::Location::caller();
+    let stage = operation.rsplit('.').next().unwrap_or(operation);
+    let reason = bounded_message(format_args!("{error}"));
+    let root = anyhow::Chain::new(error).last().unwrap_or(error);
+    let root = bounded_message(format_args!("{root}"));
+    let mut causes = String::new();
+    for cause in anyhow::Chain::new(error).skip(1).take(32) {
+        let line = format!("caused_by={}\n", bounded_message(format_args!("{cause}")));
+        if causes.len() + line.len() > 8192 {
+            causes.push_str("[causes truncated; see root_cause]\n");
+            break;
+        }
+        causes.push_str(&line);
+    }
+    ::tracing::warn!(target: "nons::recovery", operation=%operation, stage=%stage, at=%format_args!("{}:{}", at.file(), at.line()), reason=%format_args!("\n{reason}\n"), root_cause=%format_args!("\n{root}\n"), causes=%format_args!("\n{causes}"));
 }
 
 #[track_caller]
@@ -611,12 +633,18 @@ mod tests {
     }
 
     #[test]
-    fn legacy_warn_and_error_records_capture_the_reporting_stack() {
+    fn legacy_error_records_capture_stack_while_warnings_skip_backtrace() {
         test_log::start();
+        log::warn!(target: "nons::test", "routine warning");
         log::error!(target: "nons::test", "legacy failure");
-        let output = test_log::take().join("\n");
-        assert!(output.contains("backtrace_kind=observation"), "{output}");
-        assert!(output.contains("diagnostics.rs:"), "{output}");
+        let records = test_log::take();
+        assert!(!records[0].contains("backtrace_kind="), "{}", records[0]);
+        assert!(
+            records[1].contains("backtrace_kind=observation"),
+            "{}",
+            records[1]
+        );
+        assert!(records[1].contains("diagnostics.rs:"), "{}", records[1]);
     }
 
     #[test]
@@ -668,10 +696,14 @@ mod tests {
             assert!(records[0].contains("operation=credentials.read"));
             assert!(records[0].contains("credential store denied access"));
             assert!(records[0].contains("diagnostics.rs:"));
+            assert!(!records[0].contains("backtrace_kind="), "{}", records[0]);
+            assert!(!records[0].contains("span_trace="), "{}", records[0]);
             assert!(records[1].contains("invalid utf-8"));
             assert!(!records[1].contains("255"));
             assert!(records[2].contains("caused_by=connection refused"));
             assert!(!records[2].contains("SECRET"));
+            assert!(!records[2].contains("backtrace_kind="), "{}", records[2]);
+            assert!(!records[2].contains("span_trace="), "{}", records[2]);
         }
     }
 

@@ -9,6 +9,12 @@ pub(crate) enum Action {
     Save,
 }
 
+fn is_remote_cover(url: &str) -> bool {
+    url.starts_with("https://")
+        || url.starts_with("http://")
+        || crate::music::cover_handles::is_cover_handle(url)
+}
+
 #[tauri::command]
 pub(crate) async fn cover_export(
     url: String,
@@ -26,7 +32,7 @@ pub(crate) async fn cover_export(
         let _permit = EXPORT
             .try_acquire()
             .map_err(|_| "正在处理封面，请稍后重试")?;
-        let bytes = if url.starts_with("https://") || url.starts_with("http://") {
+        let bytes = if is_remote_cover(&url) {
             // Same bounded cache, access checks and invalidation as runtime_cover.
             crate::infrastructure::covers::read(url, &backend, &app).await?
         } else {
@@ -167,6 +173,16 @@ mod tests {
             let decoded = decode(encoded.get_ref()).unwrap();
             assert_eq!((decoded.width(), decoded.height()), (width, height));
         }
+    }
+
+    #[test]
+    fn remote_cover_detection_includes_host_cover_handles() {
+        assert!(is_remote_cover("https://example.com/a.jpg"));
+        assert!(is_remote_cover("http://example.com/a.jpg"));
+        assert!(is_remote_cover(
+            "nons-cover://cover/original/0123456789abcdef0123456789abcdef"
+        ));
+        assert!(!is_remote_cover(r"C:\covers\local.jpg"));
     }
 
     #[test]
