@@ -1,6 +1,8 @@
 use super::history::PlaybackHistory;
-use super::publication::{PlayerBootstrap, Publication};
+use super::native_audio::{AudioEngine, OutputDevice};
+use super::publication::{PlayerBootstrap, PlayerEvent, PlayerProgress, PlayerState, Publication};
 use super::thumbar::ThumbarControls;
+use crate::infrastructure::error::{AppError, TypedResult};
 use crate::model::RepeatMode;
 use crate::{
     media::{MediaControls, MediaCover},
@@ -14,12 +16,13 @@ use crate::{
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{self, Receiver, SyncSender},
-        Arc, Mutex, RwLock,
+        Arc, Condvar, Mutex, RwLock,
     },
     time::{Duration, Instant},
 };
 use tauri::{Emitter, Manager};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 
 mod cache;
 mod command;
@@ -29,6 +32,9 @@ mod feedback;
 mod load;
 mod publish;
 mod run;
+
+const COMMAND_CAPACITY: usize = 64;
+const EVENT_BROADCAST_CAPACITY: usize = 64;
 
 pub enum Command {
     SourceAttempt {
@@ -40,18 +46,17 @@ pub enum Command {
     SelectSource {
         revision: u64,
         selection: crate::music::service::PlaybackSelection,
-        reply: tokio::sync::oneshot::Sender<AppResult<()>>,
+        reply: oneshot::Sender<AppResult<()>>,
     },
     SetPlaybackMode {
         revision: u64,
         mode: PlaybackMode,
-        reply: tokio::sync::oneshot::Sender<AppResult<()>>,
+        reply: oneshot::Sender<AppResult<()>>,
     },
     #[cfg(target_os = "android")]
     Media {
         command: Box<Command>,
-        reply:
-            tokio::sync::oneshot::Sender<AppResult<crate::platform::android::playback::Snapshot>>,
+        reply: oneshot::Sender<AppResult<crate::platform::android::playback::Snapshot>>,
     },
     Collection {
         entity: crate::music::identity::EntityRef,
@@ -59,7 +64,7 @@ pub enum Command {
         cached: Option<crate::music::collections::CachedCollection>,
         scope: String,
         fallback_cover: String,
-        reply: tokio::sync::oneshot::Sender<AppResult<bool>>,
+        reply: oneshot::Sender<AppResult<bool>>,
     },
     CollectionReady {
         serial: u64,
@@ -68,7 +73,7 @@ pub enum Command {
         entity: crate::music::identity::EntityRef,
         fallback_cover: String,
         result: AppResult<(Vec<Track>, bool)>,
-        reply: tokio::sync::oneshot::Sender<AppResult<bool>>,
+        reply: oneshot::Sender<AppResult<bool>>,
     },
     Queue(Vec<Track>, usize),
     RefreshTrack(Track),
@@ -99,7 +104,7 @@ pub enum Command {
     SetRepeatNow(RepeatMode),
     External {
         command: Box<Command>,
-        reply: tokio::sync::oneshot::Sender<AppResult<()>>,
+        reply: oneshot::Sender<TypedResult<()>>,
     },
     Retry {
         revision: u64,
@@ -118,11 +123,11 @@ pub enum Command {
     Seek(u64),
     Volume(f64),
     Theme(tauri::Theme),
-    Device(Option<String>, mpsc::Sender<AppResult<()>>),
-    OutputDevices(mpsc::Sender<AppResult<Vec<super::engine::OutputDevice>>>),
+    Device(Option<String>, oneshot::Sender<AppResult<()>>),
+    OutputDevices(oneshot::Sender<AppResult<Vec<OutputDevice>>>),
     #[cfg_attr(not(windows), allow(dead_code))]
     DefaultDeviceChanged,
-    Options(PlaybackOptions, mpsc::Sender<AppResult<()>>),
+    Options(PlaybackOptions, oneshot::Sender<AppResult<()>>),
     Resolved {
         generation: u64,
         index: usize,
@@ -171,8 +176,6 @@ fn skipped_notice(title: &str, error: &str) -> String {
 
 fn previous_command(state: &PlayerSnapshot) -> Option<Command> {
     state.current()?;
-    // Manual navigation always selects a queue entry, regardless of position.
-    // Jump goes through load(), invalidating pending preload work.
     state.previous().map(Command::Jump)
 }
 
@@ -253,7 +256,6 @@ fn prefers_local(
 }
 
 fn restore_player(mut state: PlayerSnapshot) -> PlayerSnapshot {
-    // Android volume and output routing are controlled by the system, including for older saved sessions.
     if cfg!(target_os = "android") {
         state.volume = 1.0;
         state.device_id = None;
@@ -301,10 +303,70 @@ fn stored_options(store: &Store, fallback: PlaybackOptions) -> AppResult<Playbac
     })
 }
 
+async fn store_blocking<T, F>(store: Arc<Store>, f: F) -> AppResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&Store) -> AppResult<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || f(&store))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+struct CompletionFlag {
+    done: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl CompletionFlag {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            done: Mutex::new(false),
+            cv: Condvar::new(),
+        })
+    }
+
+    fn mark_done(&self) {
+        if let Ok(mut done) = self.done.lock() {
+            *done = true;
+            self.cv.notify_all();
+        }
+    }
+
+    fn wait_timeout(&self, timeout: Duration) {
+        let Ok(mut done) = self.done.lock() else {
+            return;
+        };
+        let deadline = Instant::now() + timeout;
+        while !*done {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            done = match self.cv.wait_timeout(done, remaining) {
+                Ok((next, result)) => {
+                    if result.timed_out() {
+                        break;
+                    }
+                    next
+                }
+                Err(_) => break,
+            };
+        }
+    }
+}
+
 pub struct Player {
-    sender: SyncSender<Command>,
+    sender: mpsc::Sender<Command>,
     snapshot: Arc<RwLock<Publication>>,
-    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    events: broadcast::Sender<PlayerEvent>,
+    #[allow(dead_code)]
+    state_watch: watch::Sender<Arc<PlayerState>>,
+    #[allow(dead_code)]
+    progress_watch: watch::Sender<PlayerProgress>,
+    cancel: CancellationToken,
+    done: Arc<CompletionFlag>,
+    task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     device_monitor: Mutex<Option<super::native_audio::OutputDeviceMonitor>>,
     history: Arc<PlaybackHistory>,
 }
@@ -354,105 +416,147 @@ impl Player {
                     .ok()
             })
             .flatten();
-        let snapshot = Arc::new(RwLock::new(Publication::new(restored)));
-        let shared = Arc::clone(&snapshot);
+        let publication = Publication::new(restored);
+        let initial_bootstrap = publication.bootstrap();
+        let snapshot = Arc::new(RwLock::new(publication));
+        let (events, _) = broadcast::channel(EVENT_BROADCAST_CAPACITY);
+        let (state_watch, _) = watch::channel(Arc::new(initial_bootstrap.state));
+        let (progress_watch, _) = watch::channel(initial_bootstrap.progress);
+        let cancel = CancellationToken::new();
+        let done = CompletionFlag::new();
+
         let history = PlaybackHistory::start(Arc::clone(&store));
-        let actor_history = Arc::clone(&history);
-        let (sender, receiver) = mpsc::sync_channel(64);
-        let actor_sender = sender.clone();
+        let (sender, receiver) = mpsc::channel(COMMAND_CAPACITY);
         let device_monitor = super::native_audio::OutputDeviceMonitor::start(sender.clone());
         let media_cover_runtime = cover_runtime.clone();
         let thumbar = app
             .get_webview_window("main")
             .ok_or_else(|| "主窗口不可用".to_string())
             .and_then(|window| ThumbarControls::new(&window, sender.clone(), cover_runtime));
-        let thread = std::thread::Builder::new()
-            .name("nons-audio".into())
-            .spawn(move || {
+
+        let shared = Arc::clone(&snapshot);
+        let actor_sender = sender.clone();
+        let actor_history = Arc::clone(&history);
+        let actor_events = events.clone();
+        let actor_state_watch = state_watch.clone();
+        let actor_progress_watch = progress_watch.clone();
+        let actor_cancel = cancel.clone();
+        let actor_done = Arc::clone(&done);
+
+        let task = tauri::async_runtime::spawn(async move {
+            let init_app = app.clone();
+            let init_store = store.clone();
+            let init_shared = shared.clone();
+            let init_sender = actor_sender.clone();
+            let init_result = tokio::task::spawn_blocking(move || {
                 #[cfg(windows)]
                 let _com = super::native_audio::ComScope::initialize();
-                let result = Actor::new(
-                    app.clone(),
-                    store,
+                Actor::new(
+                    init_app,
+                    init_store,
                     music,
                     song_cache,
                     actor_history,
-                    shared.clone(),
-                    actor_sender,
+                    init_shared,
+                    init_sender,
+                    actor_events,
+                    actor_state_watch,
+                    actor_progress_watch,
+                    actor_cancel.clone(),
                     hwnd,
                     thumbar,
                     media_cover_runtime,
-                );
-                match result {
-                    Ok(mut actor) => actor.run(receiver),
-                    Err(error) => {
-                        if let Ok(mut state) = (shared.write()).inspect_err(|error| {
-                            crate::infrastructure::diagnostics::warn(
-                                "playback.start.failure_state_lock",
-                                error,
-                            );
-                        }) {
-                            let mut failed = state.snapshot.clone();
-                            failed.status = PlaybackStatus::Error;
-                            failed.error = Some(error);
-                            let (event, _, progress) = state.update(&failed);
-                            let _ = (app.emit("player-state", event)).inspect_err(|error| {
-                                crate::infrastructure::diagnostics::warn("app.emit", error);
-                            });
-                            if let Some(progress) = progress {
-                                let _ =
-                                    (app.emit("player-progress", progress)).inspect_err(|error| {
-                                        crate::infrastructure::diagnostics::warn("app.emit", error);
-                                    });
-                            }
-                        }
-                    }
-                }
+                )
             })
-            .map_err(|e| e.to_string())?;
+            .await;
+
+            match init_result {
+                Ok(Ok(actor)) => {
+                    actor.run(receiver).await;
+                }
+                Ok(Err(error)) => {
+                    publish_init_error(&app, &shared, error);
+                }
+                Err(error) => {
+                    publish_init_error(&app, &shared, error.to_string());
+                }
+            }
+            actor_done.mark_done();
+        });
+
         Ok(Self {
             sender,
             snapshot,
-            thread: Mutex::new(Some(thread)),
+            events,
+            state_watch,
+            progress_watch,
+            cancel,
+            done,
+            task: Mutex::new(Some(task)),
             device_monitor: Mutex::new(Some(device_monitor)),
             history,
         })
     }
 
     pub fn send(&self, command: Command) -> AppResult<()> {
+        self.send_typed(command).map_err(String::from)
+    }
+
+    pub fn send_typed(&self, command: Command) -> TypedResult<()> {
         self.sender.try_send(command).map_err(|error| match error {
-            mpsc::TrySendError::Full(_) => "播放核心忙碌，请稍后重试".into(),
-            mpsc::TrySendError::Disconnected(_) => self
-                .snapshot
-                .read()
-                .inspect_err(|error| {
-                    crate::infrastructure::diagnostics::warn(
-                        "playback.send.failure_state_read",
-                        error,
-                    );
-                })
-                .ok()
-                .and_then(|state| state.snapshot.error.clone())
-                .unwrap_or_else(|| "播放核心不可用，请重启应用".into()),
+            mpsc::error::TrySendError::Full(_) => AppError::Busy("播放核心忙碌，请稍后重试".into()),
+            mpsc::error::TrySendError::Closed(_) => {
+                let message = self
+                    .snapshot
+                    .read()
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "playback.send.failure_state_read",
+                            error,
+                        );
+                    })
+                    .ok()
+                    .and_then(|state| state.snapshot.error.clone())
+                    .unwrap_or_else(|| "播放核心不可用，请重启应用".into());
+                AppError::Unavailable(message)
+            }
         })
     }
 
-    pub async fn send_external(&self, command: Command) -> AppResult<()> {
-        let (reply, receiver) = tokio::sync::oneshot::channel();
-        self.send(Command::External {
+    pub async fn send_external_typed(&self, command: Command) -> TypedResult<()> {
+        let (reply, receiver) = oneshot::channel();
+        self.send_typed(Command::External {
             command: Box::new(command),
             reply,
         })?;
         tokio::time::timeout(Duration::from_secs(5), receiver)
             .await
-            .map_err(|_| "播放核心命令处理超时".to_string())?
-            .map_err(|_| "播放核心未返回命令结果".to_string())?
+            .map_err(|_| AppError::Busy("播放核心命令处理超时".into()))?
+            .map_err(|_| AppError::Unavailable("播放核心未返回命令结果".into()))?
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn subscribe_events(&self) -> broadcast::Receiver<PlayerEvent> {
+        self.events.subscribe()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn subscribe_state(&self) -> watch::Receiver<Arc<PlayerState>> {
+        self.state_watch.subscribe()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn subscribe_progress(&self) -> watch::Receiver<PlayerProgress> {
+        self.progress_watch.subscribe()
     }
 
     pub fn theme_changed(&self, theme: tauri::Theme) {
-        let _ = (self.sender.try_send(Command::Theme(theme))).inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("playback.theme.enqueue", error);
-        });
+        let _ = self
+            .sender
+            .try_send(Command::Theme(theme))
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("playback.theme.enqueue", error);
+            });
     }
 
     pub fn snapshot(&self) -> AppResult<PlayerSnapshot> {
@@ -475,34 +579,37 @@ impl Player {
             .map_err(|_| "播放状态不可用".into())
     }
 
-    pub fn set_device(&self, id: Option<String>) -> AppResult<()> {
-        let (sender, receiver) = mpsc::channel();
+    pub async fn set_device_async(&self, id: Option<String>) -> AppResult<()> {
+        let (sender, receiver) = oneshot::channel();
         self.send(Command::Device(id, sender))?;
-        receiver
-            .recv_timeout(Duration::from_secs(5))
+        tokio::time::timeout(Duration::from_secs(5), receiver)
+            .await
             .map_err(|_| "切换音频设备超时".to_string())?
+            .map_err(|_| "切换音频设备失败".to_string())?
     }
 
-    pub fn set_options(&self, options: PlaybackOptions) -> AppResult<()> {
-        let (sender, receiver) = mpsc::channel();
+    pub async fn set_options_async(&self, options: PlaybackOptions) -> AppResult<()> {
+        let (sender, receiver) = oneshot::channel();
         self.send(Command::Options(options, sender))?;
-        receiver
-            .recv_timeout(Duration::from_secs(3))
+        tokio::time::timeout(Duration::from_secs(3), receiver)
+            .await
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("playback.options.reply_timeout", error);
             })
             .map_err(|_| "保存播放设置超时".to_string())?
+            .map_err(|_| "保存播放设置失败".to_string())?
     }
 
-    pub fn output_devices(&self) -> AppResult<Vec<super::engine::OutputDevice>> {
-        let (sender, receiver) = mpsc::channel();
+    pub async fn output_devices_async(&self) -> AppResult<Vec<OutputDevice>> {
+        let (sender, receiver) = oneshot::channel();
         self.send(Command::OutputDevices(sender))?;
-        receiver
-            .recv_timeout(Duration::from_secs(5))
+        tokio::time::timeout(Duration::from_secs(5), receiver)
+            .await
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("playback.devices.reply_timeout", error);
             })
             .map_err(|_| "读取音频设备超时".to_string())?
+            .map_err(|_| "读取音频设备失败".to_string())?
     }
 
     pub fn autoplay_on_startup(&self) -> AppResult<()> {
@@ -523,7 +630,7 @@ impl Player {
     }
 
     pub fn shutdown(&self) {
-        if let Ok(mut monitor) = (self.device_monitor.lock()).inspect_err(|error| {
+        if let Ok(mut monitor) = self.device_monitor.lock().inspect_err(|error| {
             crate::infrastructure::diagnostics::warn(
                 "playback.shutdown.device_monitor_lock",
                 error,
@@ -531,29 +638,41 @@ impl Player {
         }) {
             monitor.take();
         }
-        let _ = (self.sender.send(Command::Shutdown)).inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("playback.shutdown.enqueue", error);
-        });
-        if let Ok(mut thread) = (self.thread.lock()).inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("playback.shutdown.thread_lock", error);
+        self.cancel.cancel();
+        let _ = self.sender.try_send(Command::Shutdown);
+        self.done.wait_timeout(Duration::from_secs(3));
+        if let Ok(mut task) = self.task.lock().inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("playback.shutdown.task_lock", error);
         }) {
-            if let Some(thread) = thread.take() {
-                let _ = (thread.join()).inspect_err(|error| {
-                    let reason = error
-                        .downcast_ref::<String>()
-                        .map(String::as_str)
-                        .or_else(|| error.downcast_ref::<&str>().copied())
-                        .unwrap_or("audio worker panicked with a non-text payload");
-                    crate::infrastructure::diagnostics::warn("audio.join", reason);
-                });
+            if let Some(task) = task.take() {
+                task.abort();
             }
         }
         self.history.shutdown();
     }
 }
 
+fn publish_init_error(app: &tauri::AppHandle, shared: &Arc<RwLock<Publication>>, error: String) {
+    if let Ok(mut state) = shared.write().inspect_err(|error| {
+        crate::infrastructure::diagnostics::warn("playback.start.failure_state_lock", error);
+    }) {
+        let mut failed = state.snapshot.clone();
+        failed.status = PlaybackStatus::Error;
+        failed.error = Some(error);
+        let (event, _, progress) = state.update(&failed);
+        let _ = app.emit("player-state", event).inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("app.emit", error);
+        });
+        if let Some(progress) = progress {
+            let _ = app.emit("player-progress", progress).inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("app.emit", error);
+            });
+        }
+    }
+}
+
 struct Actor {
-    audio_engine: super::engine::AudioEngine,
+    audio_engine: AudioEngine,
     selections: std::collections::BTreeMap<String, crate::music::service::PlaybackSelection>,
     stream_overrides: std::collections::BTreeSet<String>,
     app: tauri::AppHandle,
@@ -562,7 +681,12 @@ struct Actor {
     music: Arc<MusicService>,
     song_cache: Arc<crate::playback::song_cache::SongCache>,
     shared: Arc<RwLock<Publication>>,
-    sender: SyncSender<Command>,
+    sender: mpsc::Sender<Command>,
+    events: broadcast::Sender<PlayerEvent>,
+    state_watch: watch::Sender<Arc<PlayerState>>,
+    progress_watch: watch::Sender<PlayerProgress>,
+    cancel: CancellationToken,
+    job_cancel: CancellationToken,
     state: PlayerSnapshot,
     media: Option<MediaControls>,
     thumbar: Option<ThumbarControls>,
@@ -583,20 +707,20 @@ struct Actor {
     next_attempt: Option<Instant>,
     next_attempts: u8,
     buffering_since: Option<Instant>,
-    last_tick: Instant,
-    last_save: Instant,
     listen_last: Instant,
     listen_pending_ms: u64,
     play_instance_id: String,
     recorded_instance_id: Option<String>,
 }
+
 impl Actor {
-    fn download_mapping(&self, track: &Track) -> Option<DownloadedLocal> {
+    async fn download_mapping(&self, track: &Track) -> Option<DownloadedLocal> {
         if matches!(track.source, TrackSource::Local { .. }) {
             return None;
         }
-        self.store
-            .download_local(&track.key)
+        let key = track.key.clone();
+        store_blocking(self.store.clone(), move |store| store.download_local(&key))
+            .await
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("playback.local_download", error);
             })
@@ -604,16 +728,17 @@ impl Actor {
             .flatten()
     }
 
-    fn local_playback(&self, track: &Track) -> Option<DownloadedLocal> {
+    async fn local_playback(&self, track: &Track) -> Option<DownloadedLocal> {
         self.download_mapping(track)
+            .await
             .filter(|local| std::path::Path::new(&local.path).is_file())
     }
 
-    fn refresh_local_playback(&mut self) {
-        let local = self
-            .state
-            .current()
-            .and_then(|track| self.local_playback(track));
+    async fn refresh_local_playback(&mut self) {
+        let local = match self.state.current().cloned() {
+            Some(track) => self.local_playback(&track).await,
+            None => None,
+        };
         self.state.local_playback_available = local.is_some();
         self.state.local_playback_quality = local.and_then(|local| local.quality);
     }

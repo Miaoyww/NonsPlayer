@@ -9,7 +9,11 @@ impl Actor {
         song_cache: Arc<crate::playback::song_cache::SongCache>,
         history: Arc<PlaybackHistory>,
         shared: Arc<RwLock<Publication>>,
-        sender: SyncSender<Command>,
+        sender: mpsc::Sender<Command>,
+        events: broadcast::Sender<PlayerEvent>,
+        state_watch: watch::Sender<Arc<PlayerState>>,
+        progress_watch: watch::Sender<PlayerProgress>,
+        cancel: CancellationToken,
         hwnd: isize,
         thumbar: AppResult<ThumbarControls>,
         media_cover_runtime: crate::infrastructure::covers::CoverRuntime,
@@ -52,13 +56,14 @@ impl Actor {
         };
         let prepared = Arc::new(Mutex::new(None::<Prepared>));
         let generation = Arc::new(AtomicU64::new(0));
-        let mut audio_engine = super::super::engine::create(sender.clone())?;
+        let mut audio_engine = AudioEngine::new()?;
         if let Err(error) = audio_engine.configure(&state) {
             crate::infrastructure::diagnostics::warn("playback.restore.device", error);
             state.device_id = None;
             store.set_setting("webAudioDevice", "null")?;
             audio_engine.configure(&state)?;
         }
+        let job_cancel = cancel.child_token();
         Ok(Self {
             audio_engine,
             selections: Default::default(),
@@ -70,6 +75,11 @@ impl Actor {
             song_cache,
             shared,
             sender,
+            events,
+            state_watch,
+            progress_watch,
+            cancel,
+            job_cancel,
             state,
             media,
             thumbar,
@@ -90,8 +100,6 @@ impl Actor {
             next_attempt: None,
             next_attempts: 0,
             buffering_since: None,
-            last_tick: Instant::now(),
-            last_save: Instant::now(),
             listen_last: Instant::now(),
             listen_pending_ms: 0,
             play_instance_id: uuid::Uuid::new_v4().to_string(),
@@ -99,40 +107,64 @@ impl Actor {
         })
     }
 
-    pub(super) fn run(&mut self, receiver: Receiver<Command>) {
+    pub(super) async fn run(mut self, mut receiver: mpsc::Receiver<Command>) {
         self.publish();
+        let now = tokio::time::Instant::now();
+        let mut poll_interval =
+            tokio::time::interval_at(now + Duration::from_millis(20), Duration::from_millis(20));
+        poll_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut tick_interval =
+            tokio::time::interval_at(now + Duration::from_millis(250), Duration::from_millis(250));
+        tick_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut save_interval =
+            tokio::time::interval_at(now + Duration::from_secs(5), Duration::from_secs(5));
+        save_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
         loop {
-            match receiver.recv_timeout(Duration::from_millis(20)) {
-                Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Ok(command) => {
-                    if let Err(error) = self.command(command) {
-                        self.state.error = Some(error);
+            tokio::select! {
+                _ = self.cancel.cancelled() => break,
+                command = receiver.recv() => {
+                    match command {
+                        Some(Command::Shutdown) | None => break,
+                        Some(command) => {
+                            if let Err(error) = self.command(command).await {
+                                self.state.error = Some(error.to_string());
+                                self.publish();
+                            }
+                        }
+                    }
+                }
+                _ = poll_interval.tick() => {
+                    if let Some(feedback) = self.audio_engine.poll() {
+                        if let Err(error) = self.engine_feedback(feedback).await {
+                            self.state.error = Some(error);
+                            self.publish();
+                        }
+                    }
+                }
+                _ = tick_interval.tick() => {
+                    self.tick().await;
+                }
+                _ = save_interval.tick() => {
+                    let snapshot = self.state.clone();
+                    if let Err(error) = store_blocking(self.store.clone(), move |store| {
+                        store.save_player(&snapshot)
+                    }).await {
+                        self.state.error = Some(format!("播放记录保存失败：{error}"));
                         self.publish();
                     }
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-            if let Some(feedback) = self.audio_engine.poll() {
-                if let Err(error) = self.engine_feedback(feedback) {
-                    self.state.error = Some(error);
-                    self.publish();
-                }
-            }
-            if self.last_tick.elapsed() >= Duration::from_millis(250) {
-                self.tick();
-                self.last_tick = Instant::now();
-            }
-            if self.last_save.elapsed() >= Duration::from_secs(5) {
-                if let Err(e) = self.store.save_player(&self.state) {
-                    self.state.error = Some(format!("播放记录保存失败：{e}"));
-                    self.publish();
-                }
-                self.last_save = Instant::now();
             }
         }
         self.flush_listening();
         self.cancel_jobs();
-        let _ = (self.store.save_player(&self.state)).inspect_err(|error| {
+        self.audio_engine.shutdown();
+        let snapshot = self.state.clone();
+        let _ = store_blocking(self.store.clone(), move |store| {
+            store.save_player(&snapshot)
+        })
+        .await
+        .inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("playback.persist.snapshot", error);
         });
     }

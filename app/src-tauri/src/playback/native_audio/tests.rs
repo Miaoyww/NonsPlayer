@@ -94,7 +94,7 @@ fn decode_all(resolved: ResolvedTrack, rate: u32, channels: usize, position: u64
     loop {
         let done = decoder.buffer.done.load(Ordering::Acquire);
         if let Some(chunk) = decoder.buffer.samples.pop() {
-            samples.extend_from_slice(&chunk);
+            samples.extend_from_slice(&chunk.samples);
             decoder.buffer.recycle(chunk);
         } else if done {
             break;
@@ -109,6 +109,27 @@ fn decode_all(resolved: ResolvedTrack, rate: u32, channels: usize, position: u64
         decoder.buffer.error.lock().unwrap()
     );
     samples
+}
+
+fn voice(
+    id: u64,
+    rate: u32,
+    channels: usize,
+    duration_ms: u64,
+    start_ms: u64,
+    value: f32,
+    frames: usize,
+) -> Voice {
+    let buffer = buffer::Buffer::new(rate, channels, duration_ms, start_ms);
+    for slice in vec![value; frames * channels].chunks(buffer::CHUNK_FRAMES * channels) {
+        let mut chunk = buffer.take_chunk().unwrap();
+        chunk.epoch = 0;
+        chunk.base_ms = start_ms;
+        chunk.samples.extend_from_slice(slice);
+        buffer.samples.push(chunk).unwrap();
+    }
+    buffer.done.store(true, Ordering::Release);
+    Voice::new(id, buffer, start_ms, start_ms)
 }
 
 #[test]
@@ -135,24 +156,6 @@ fn decoder_failure_is_preserved_for_playback_feedback() {
         .is_some_and(|error| error.contains("解析音频失败")));
 }
 
-fn voice(
-    rate: u32,
-    channels: usize,
-    duration_ms: u64,
-    start_ms: u64,
-    value: f32,
-    frames: usize,
-) -> Voice {
-    let buffer = buffer::Buffer::new(rate, channels, duration_ms);
-    for chunk in vec![value; frames * channels].chunks(buffer::CHUNK_FRAMES * channels) {
-        let mut samples = buffer.take_chunk().unwrap();
-        samples.extend_from_slice(chunk);
-        buffer.samples.push(samples).unwrap();
-    }
-    buffer.done.store(true, Ordering::Release);
-    Voice::new(buffer, start_ms, start_ms, value.to_string())
-}
-
 #[test]
 fn ffmpeg_preserves_short_tail_and_accurately_seeks_inside_a_frame() {
     let file = wave(48000, 2, 10_007);
@@ -160,6 +163,91 @@ fn ffmpeg_preserves_short_tail_and_accurately_seeks_inside_a_frame() {
     assert_eq!(all.len(), 20_014);
     let seeked = decode_all(resolved(file), 48000, 2, 73);
     assert_eq!(seeked, all[73 * 48 * 2..]);
+}
+
+#[test]
+fn in_place_seek_reuses_decoder_stream_and_preserves_preload() {
+    let file = wave(48000, 2, 48_000);
+    let decoder = Decoder::spawn(resolved(file.clone()), 48000, 2, 0).unwrap();
+    let next_decoder = Decoder::spawn(resolved(file), 48000, 2, 0).unwrap();
+    let current_buffer = decoder.buffer.clone();
+    let next_buffer = next_decoder.buffer.clone();
+    let mut mixer = Mixer::new(
+        Voice::new(1, current_buffer.clone(), 0, 0),
+        true,
+        1.0,
+        false,
+        0,
+    );
+    let rt = mixer.rt.clone();
+    mixer.next = Some(Voice::new(2, next_buffer.clone(), 0, 0));
+    mixer.publish_telemetry();
+
+    let mut engine = AudioEngine::new().unwrap();
+    engine.current_voice_id = Some(1);
+    engine.next_voice_id = Some(2);
+    engine.stream_opens = 1;
+    engine.session = Some(Session {
+        stream: None,
+        rt,
+        mixer_return: Arc::new(ArrayQueue::new(1)),
+        detached_mixer: Some(mixer),
+        decoders: vec![(1, decoder), (2, next_decoder)],
+        rate: 48000,
+        channels: 2,
+        drained_at: None,
+    });
+
+    // Wait for initial EOF so we also prove seeking backward from EOF wakes the same decoder.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !current_buffer.done.load(Ordering::Acquire) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(current_buffer.done.load(Ordering::Acquire));
+
+    engine.seek(250).unwrap();
+    // Stream must NOT be recreated and preload must remain intact.
+    assert_eq!(engine.stream_opens, 1);
+    assert_eq!(engine.next_voice_id, Some(2));
+    assert!(!next_buffer.stop.load(Ordering::Acquire));
+
+    let session = engine.session.as_mut().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut first_seeked = None;
+    while Instant::now() < deadline {
+        let mut out = [0.0f32; 2];
+        session.detached_mixer.as_mut().unwrap().render(&mut out);
+        if session
+            .detached_mixer
+            .as_ref()
+            .unwrap()
+            .current
+            .position_ms()
+            >= 250
+            && out[0] != 0.0
+        {
+            first_seeked = Some(out[0]);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let expected = (250i16 * 48).wrapping_mul(7) as f32 / 32768.0;
+    let actual = first_seeked.expect("in-place seek never produced PCM at target");
+    assert!(
+        (actual - expected).abs() < 0.0005,
+        "actual={actual} expected={expected}"
+    );
+    assert!(Arc::ptr_eq(
+        &session
+            .detached_mixer
+            .as_ref()
+            .unwrap()
+            .next
+            .as_ref()
+            .unwrap()
+            .buffer,
+        &next_buffer
+    ));
 }
 
 #[test]
@@ -202,7 +290,7 @@ fn stalled_decoder_has_bounded_memory_and_stop_releases_full_buffer() {
 
 #[test]
 fn silence_during_underrun_does_not_advance_the_media_clock() {
-    let current = voice(1000, 2, 1000, 700, 0.5, 10);
+    let current = voice(1, 1000, 2, 1000, 700, 0.5, 10);
     let mut mixer = Mixer::new(current, true, 1.0, false, 0);
     let mut output = [0.0f32; 40];
     mixer.render(&mut output);
@@ -214,17 +302,17 @@ fn silence_during_underrun_does_not_advance_the_media_clock() {
 
 #[test]
 fn pause_fade_reverses_from_current_gain_and_freezes_when_paused() {
-    let mut mixer = Mixer::new(voice(1000, 2, 1000, 0, 0.8, 500), true, 1.0, false, 0);
-    mixer.configure(true, 0);
-    mixer.intent(false, 1.0);
+    let mut mixer = Mixer::new(voice(1, 1000, 2, 1000, 0, 0.8, 500), true, 1.0, false, 0);
+    mixer.rt.set_options(true, 0);
+    mixer.rt.set_intent(false, 1.0);
     let mut down = [0.0f32; 100];
     mixer.render(&mut down);
     assert!((down[98] - 0.6).abs() < 0.001);
-    mixer.intent(true, 1.0);
+    mixer.rt.set_intent(true, 1.0);
     let mut up = [0.0f32; 100];
     mixer.render(&mut up);
     assert!(up[0] >= down[98] && up[0] < 0.61);
-    mixer.intent(false, 1.0);
+    mixer.rt.set_intent(false, 1.0);
     mixer.render(&mut [0.0f32; 400]);
     let position = mixer.current.position_ms();
     let mut silence = [1.0f32; 100];
@@ -235,8 +323,8 @@ fn pause_fade_reverses_from_current_gain_and_freezes_when_paused() {
 
 #[test]
 fn crossfade_uses_one_output_clock_and_preserves_channel_frames() {
-    let mut mixer = Mixer::new(voice(1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 40);
-    mixer.next = Some(voice(1000, 2, 100, 0, 0.2, 100));
+    let mut mixer = Mixer::new(voice(1, 1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 40);
+    mixer.next = Some(voice(2, 1000, 2, 100, 0, 0.2, 100));
     let mut output = [0.0f32; 200];
     mixer.render(&mut output);
     assert!(mixer.transition_started && mixer.transition_finished);
@@ -252,22 +340,24 @@ fn crossfade_uses_one_output_clock_and_preserves_channel_frames() {
 
 #[test]
 fn crossfade_freezes_during_pause_and_does_not_jump_gain_on_starvation() {
-    let mut mixer = Mixer::new(voice(1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 40);
-    let next = voice(1000, 2, 100, 0, 0.2, 10);
+    let mut mixer = Mixer::new(voice(1, 1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 40);
+    let next = voice(2, 1000, 2, 100, 0, 0.2, 10);
     next.buffer.done.store(false, Ordering::Release);
     let buffer = next.buffer.clone();
     mixer.next = Some(next);
     mixer.render(&mut [0.0f32; 140]);
     assert_eq!(mixer.current.position_ms(), 10);
-    mixer.intent(false, 1.0);
+    mixer.rt.set_intent(false, 1.0);
     mixer.render(&mut [0.0f32; 100]);
     assert_eq!(mixer.current.position_ms(), 10);
-    mixer.intent(true, 1.0);
+    mixer.rt.set_intent(true, 1.0);
     mixer.render(&mut [0.0f32; 20]);
     assert_eq!(mixer.outgoing.as_ref().unwrap().position_ms(), 70);
-    let mut samples = buffer.take_chunk().unwrap();
-    samples.extend_from_slice(&[0.2; 20]);
-    buffer.samples.push(samples).unwrap();
+    let mut chunk = buffer.take_chunk().unwrap();
+    chunk.epoch = 0;
+    chunk.base_ms = 0;
+    chunk.samples.extend_from_slice(&[0.2; 20]);
+    buffer.samples.push(chunk).unwrap();
     let mut output = [0.0f32; 20];
     mixer.render(&mut output);
     assert!((output[0] - 0.635).abs() < 0.001);
@@ -276,8 +366,8 @@ fn crossfade_freezes_during_pause_and_does_not_jump_gain_on_starvation() {
 
 #[test]
 fn short_incoming_limits_overlap_and_early_eof_releases_the_transition() {
-    let mut mixer = Mixer::new(voice(1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 80);
-    mixer.next = Some(voice(1000, 2, 20, 0, 0.2, 20));
+    let mut mixer = Mixer::new(voice(1, 1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 80);
+    mixer.next = Some(voice(2, 1000, 2, 20, 0, 0.2, 20));
     mixer.render(&mut [0.0f32; 158]);
     assert!(!mixer.transition_started);
     mixer.render(&mut [0.0f32; 42]);
@@ -285,9 +375,8 @@ fn short_incoming_limits_overlap_and_early_eof_releases_the_transition() {
     assert_eq!(mixer.outgoing.as_ref().unwrap().position_ms(), 100);
     assert_eq!(mixer.current.position_ms(), 20);
 
-    let mut mixer = Mixer::new(voice(1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 80);
-    // The declared duration may exceed the actual decoded audio.
-    mixer.next = Some(voice(1000, 2, 100, 0, 0.2, 20));
+    let mut mixer = Mixer::new(voice(1, 1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 80);
+    mixer.next = Some(voice(2, 1000, 2, 100, 0, 0.2, 20));
     let mut output = [0.0f32; 200];
     mixer.render(&mut output);
     assert!(mixer.transition_finished);
@@ -300,18 +389,20 @@ fn short_incoming_limits_overlap_and_early_eof_releases_the_transition() {
 
 #[test]
 fn play_fade_waits_for_pcm_but_pause_can_finish_during_buffering() {
-    let current = voice(1000, 2, 1000, 0, 0.8, 0);
+    let current = voice(1, 1000, 2, 1000, 0, 0.8, 0);
     current.buffer.done.store(false, Ordering::Release);
     let buffer = current.buffer.clone();
     let mut mixer = Mixer::new(current, true, 1.0, true, 0);
     mixer.render(&mut [0.0f32; 800]);
     let mut chunk = buffer.take_chunk().unwrap();
-    chunk.extend_from_slice(&[0.8; 20]);
+    chunk.epoch = 0;
+    chunk.base_ms = 0;
+    chunk.samples.extend_from_slice(&[0.8; 20]);
     buffer.samples.push(chunk).unwrap();
     let mut output = [0.0f32; 20];
     mixer.render(&mut output);
     assert!((output[0] - 0.004).abs() < 0.0001);
-    mixer.intent(false, 1.0);
+    mixer.rt.set_intent(false, 1.0);
     mixer.render(&mut [0.0f32; 400]);
     assert_eq!(mixer.current.position_ms(), 10);
     buffer.done.store(true, Ordering::Release);
@@ -319,21 +410,31 @@ fn play_fade_waits_for_pcm_but_pause_can_finish_during_buffering() {
 
 #[test]
 fn cancelling_preload_preserves_a_promoted_transition_and_its_gain() {
-    let mut mixer = Mixer::new(voice(1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 40);
-    mixer.next = Some(voice(1000, 2, 100, 0, 0.2, 100));
+    let mut mixer = Mixer::new(voice(1, 1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 40);
+    mixer.next = Some(voice(2, 1000, 2, 100, 0, 0.2, 100));
     mixer.render(&mut [0.0f32; 140]);
+    let rt = mixer.rt.clone();
     let mut engine = AudioEngine::new().unwrap();
+    engine.current_voice_id = Some(2);
+    engine.next_voice_id = None;
     engine.session = Some(Session {
         stream: None,
-        mixer: Arc::new(Mutex::new(mixer)),
+        rt,
+        mixer_return: Arc::new(ArrayQueue::new(1)),
+        detached_mixer: Some(mixer),
         decoders: vec![],
-        output_failed: Arc::new(AtomicBool::new(false)),
-        latency_ms: Arc::new(AtomicU64::new(0)),
+        rate: 1000,
+        channels: 2,
         drained_at: None,
     });
-    // The actor has already promoted the incoming voice, so control.next is empty.
-    engine.cancel_prepared().unwrap();
-    let mut mixer = engine.session.as_ref().unwrap().mixer.lock().unwrap();
+    engine.cancel_preload().unwrap();
+    let mixer = engine
+        .session
+        .as_mut()
+        .unwrap()
+        .detached_mixer
+        .as_mut()
+        .unwrap();
     assert!(mixer.outgoing.is_some());
     let mut output = [0.0f32; 2];
     mixer.render(&mut output);
@@ -342,22 +443,24 @@ fn cancelling_preload_preserves_a_promoted_transition_and_its_gain() {
 
 #[test]
 fn output_failure_is_distinct_from_decode_failure_and_early_eof_waits_for_outgoing() {
-    let mut mixer = Mixer::new(voice(1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 80);
-    mixer.next = Some(voice(1000, 2, 100, 0, 0.2, 10));
+    let mut mixer = Mixer::new(voice(1, 1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 80);
+    mixer.next = Some(voice(2, 1000, 2, 100, 0, 0.2, 10));
     mixer.render(&mut [0.0f32; 80]);
     assert!(mixer.current.finished() && !mixer.transition_finished);
-    let failed = Arc::new(AtomicBool::new(false));
+    let rt = mixer.rt.clone();
     let mut engine = AudioEngine::new().unwrap();
     engine.session = Some(Session {
         stream: None,
-        mixer: Arc::new(Mutex::new(mixer)),
+        rt: rt.clone(),
+        mixer_return: Arc::new(ArrayQueue::new(1)),
+        detached_mixer: Some(mixer),
         decoders: vec![],
-        output_failed: failed.clone(),
-        latency_ms: Arc::new(AtomicU64::new(0)),
+        rate: 1000,
+        channels: 2,
         drained_at: None,
     });
     assert_ne!(engine.poll().unwrap().kind, FeedbackKind::Ended);
-    failed.store(true, Ordering::Release);
+    rt.output_failed.store(true, Ordering::Release);
     assert_eq!(engine.poll().unwrap().kind, FeedbackKind::DeviceDefault);
     assert_eq!(engine.poll().unwrap().kind, FeedbackKind::DeviceError);
     assert_eq!(
@@ -368,7 +471,7 @@ fn output_failure_is_distinct_from_decode_failure_and_early_eof_waits_for_outgoi
 }
 
 #[test]
-fn preload_reuses_decoded_pcm_and_poll_promotes_before_reporting_the_next_clock() {
+fn preload_reuses_decoded_pcm_and_poll_reports_transition_with_next_clock() {
     let mut engine = AudioEngine::new().unwrap();
     let first = Decoder::spawn(resolved(wave(48000, 2, 9600)), 48000, 2, 0).unwrap();
     let second = Decoder::spawn(resolved(wave(48000, 2, 9600)), 48000, 2, 0).unwrap();
@@ -384,31 +487,31 @@ fn preload_reuses_decoded_pcm_and_poll_promotes_before_reporting_the_next_clock(
     );
     let next = second.buffer.clone();
     let mut mixer = Mixer::new(
-        Voice::new(first.buffer.clone(), 0, 0, "first".into()),
+        Voice::new(1, first.buffer.clone(), 0, 0),
         true,
         1.0,
         false,
         100,
     );
-    mixer.next = Some(Voice::new(next.clone(), 2000, 2000, "next".into()));
+    mixer.next = Some(Voice::new(2, next.clone(), 2000, 2000));
     mixer.render(&mut vec![0.0f32; 150 * 48 * 2]);
     assert!(mixer.transition_started && !mixer.transition_finished);
+    let rt = mixer.rt.clone();
+    engine.current_voice_id = Some(1);
+    engine.next_voice_id = Some(2);
     engine.session = Some(Session {
         stream: None,
-        mixer: Arc::new(Mutex::new(mixer)),
-        decoders: vec![first, second],
-        output_failed: Arc::new(AtomicBool::new(false)),
-        latency_ms: Arc::new(AtomicU64::new(0)),
+        rt,
+        mixer_return: Arc::new(ArrayQueue::new(1)),
+        detached_mixer: Some(mixer),
+        decoders: vec![(1, first), (2, second)],
+        rate: 48000,
+        channels: 2,
         drained_at: None,
     });
-    engine.control.next = Some(NextSource {
-        source: "next".into(),
-        start_ms: 2000,
-        end_ms: Some(2200),
-    });
     let feedback = engine.poll().unwrap();
-    assert!(feedback.kind == FeedbackKind::Transition);
-    assert_eq!(feedback.next_source.as_deref(), Some("next"));
+    assert_eq!(feedback.kind, FeedbackKind::Transition);
+    assert_eq!(feedback.next_voice_id, Some(2));
     assert_eq!(feedback.position_ms, 2050);
     assert_eq!(
         crate::audio::track_position(
@@ -433,47 +536,13 @@ fn preload_reuses_decoded_pcm_and_poll_promotes_before_reporting_the_next_clock(
             .session
             .as_ref()
             .unwrap()
-            .mixer
-            .lock()
+            .detached_mixer
+            .as_ref()
             .unwrap()
             .current
             .buffer,
         &next
     ));
-}
-
-#[test]
-#[ignore = "requires an available physical audio output"]
-fn physical_output_consumes_ffmpeg_pcm_and_reports_eof_after_device_drain() {
-    let mut engine = AudioEngine::new().unwrap();
-    assert!(!output_devices().unwrap().is_empty());
-    engine
-        .load_internal(resolved(wave(48000, 2, 14_400)), None, 0, 0, true, 0.0)
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut progressed = false;
-    let mut ended = false;
-    while Instant::now() < deadline {
-        if let Some(feedback) = engine.poll() {
-            assert!(feedback.error.is_none(), "{:?}", feedback.error);
-            assert!(feedback.kind != FeedbackKind::DeviceDefault);
-            progressed |= feedback.position_ms > 0;
-            if feedback.kind == FeedbackKind::Ended {
-                ended = true;
-                break;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(progressed && ended, "physical output never drained");
-    let old_serial = engine.control.serial;
-    engine
-        .load_internal(resolved(wave(48000, 2, 14_400)), None, 0, 100, false, 0.0)
-        .unwrap();
-    let feedback = engine.poll().unwrap();
-    assert!(feedback.kind == FeedbackKind::Paused);
-    assert_eq!(feedback.position_ms, 100);
-    assert!(feedback.serial > old_serial);
 }
 
 #[tokio::test]
@@ -485,9 +554,9 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
     };
     let file = wave(48000, 2, 24_000);
     let bytes = Arc::new(std::fs::read(file.path()).unwrap());
-    let requests = Arc::new(AtomicU64::new(0));
+    let requests = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let observed = requests.clone();
-    let bounded = Arc::new(AtomicU64::new(0));
+    let bounded = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let bounded_requests = bounded.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -508,7 +577,6 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
                         std::future::pending::<()>().await;
                     }
                     let range = request.headers().get("range").unwrap().to_str().unwrap();
-                    // Model a source that serves open-ended reads but ignores bounded ranges.
                     let Some(start) = range.strip_prefix("bytes=").unwrap().strip_suffix('-')
                     else {
                         bounded_requests.fetch_add(1, Ordering::Relaxed);
@@ -549,7 +617,7 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
             decoder.buffer.error.lock().unwrap()
         );
         let count: usize = std::iter::from_fn(|| decoder.buffer.samples.pop())
-            .map(|chunk| chunk.len())
+            .map(|chunk| chunk.samples.len())
             .sum();
         assert_eq!(count, (500 - 137) * 48 * 2);
         decoder.buffer.clone()

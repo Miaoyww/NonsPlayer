@@ -1,60 +1,49 @@
 use super::*;
 
 impl Actor {
-    pub(super) fn engine_feedback(
+    pub(super) async fn engine_feedback(
         &mut self,
-        feedback: super::super::engine::Feedback,
+        feedback: super::super::native_audio::Feedback,
     ) -> AppResult<()> {
-        use super::super::engine::FeedbackKind;
-        if !self.audio_engine.accepts(&feedback) {
-            return Ok(());
-        }
-        if feedback.kind == FeedbackKind::Stopped {
-            return Ok(());
-        }
-        if self.audio_engine.control().source.is_none() || self.current_job.is_some() {
+        use super::super::native_audio::FeedbackKind;
+        if !self.audio_engine.has_source() || self.current_job.is_some() {
             return Ok(());
         }
         if feedback.kind == FeedbackKind::DeviceDefault {
             self.state.position_ms =
                 crate::audio::track_position(self.state.current(), feedback.position_ms);
-            let result = self.select_device(None);
-            if let Err(error) = result {
-                return self.stop_with_output_error(error);
+            let result = self.select_device(None).await;
+            if let Err(error) = &result {
+                return self.stop_with_output_error(error.clone());
             }
             return result;
         }
         if feedback.kind == FeedbackKind::OutputStalled {
-            {
+            log::warn!(
+                target: "nons::playback",
+                "operation=playback_output_recover stage=stalled position_ms={}",
+                self.state.position_ms
+            );
+            if let Err(error) = self.audio_engine.recover_output() {
                 log::warn!(
                     target: "nons::playback",
-                    "operation=playback_output_recover stage=stalled position_ms={}",
-                    self.state.position_ms
+                    "operation=playback_output_recover stage=reinit_failed reason={}",
+                    crate::infrastructure::diagnostics::field(&error)
                 );
-                if let Err(error) = self.audio_engine.recover_output(&self.app) {
-                    log::warn!(
-                        target: "nons::playback",
-                        "operation=playback_output_recover stage=reinit_failed reason={}",
-                        crate::infrastructure::diagnostics::field(&error)
-                    );
-                    if let Some(index) = self.state.index {
-                        if let Err(error) = self.load_at_internal(
-                            index,
-                            self.desired_playing,
-                            self.state.position_ms,
-                            true,
-                        ) {
-                            self.state.error = Some(error);
-                            self.publish();
-                        }
+                if let Some(index) = self.state.index {
+                    if let Err(error) = self
+                        .load_at_internal(index, self.desired_playing, self.state.position_ms, true)
+                        .await
+                    {
+                        self.state.error = Some(error);
+                        self.publish();
                     }
                 }
             }
             return Ok(());
         }
         if feedback.kind == FeedbackKind::Transition {
-            let control = self.audio_engine.control();
-            if control.next.as_ref().map(|n| n.source.as_str()) != feedback.next_source.as_deref() {
+            if self.audio_engine.next_voice_id() != feedback.next_voice_id {
                 return Ok(());
             }
             let next = self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
@@ -64,15 +53,15 @@ impl Actor {
                         .as_ref()
                         .is_none_or(|r| r.check(p.generation).is_ok())
             }) {
-                self.adopt_prepared(next, feedback.position_ms, feedback.duration_ms, false)?;
+                self.adopt_prepared(next, feedback.position_ms, feedback.duration_ms, false)
+                    .await?;
             } else {
-                self.audio_engine.cancel_preload(&self.app)?;
+                self.audio_engine.cancel_preload()?;
             }
             return Ok(());
         }
         if feedback.kind == FeedbackKind::HandoffReady {
-            let control = self.audio_engine.control();
-            if control.next.as_ref().map(|n| n.source.as_str()) != feedback.next_source.as_deref() {
+            if self.audio_engine.next_voice_id() != feedback.next_voice_id {
                 return Ok(());
             }
             let next = self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
@@ -83,9 +72,9 @@ impl Actor {
                         .is_none_or(|r| r.check(p.generation).is_ok())
             }) {
                 let duration = next.resolved.track.duration_ms;
-                self.adopt_prepared(next, 0, duration, true)?;
+                self.adopt_prepared(next, 0, duration, true).await?;
             } else {
-                self.audio_engine.cancel_preload(&self.app)?;
+                self.audio_engine.cancel_preload()?;
             }
             return Ok(());
         }
@@ -94,16 +83,9 @@ impl Actor {
             return Ok(());
         }
         if feedback.kind == FeedbackKind::PreloadError {
-            if self
-                .audio_engine
-                .control()
-                .next
-                .as_ref()
-                .map(|n| n.source.as_str())
-                == feedback.next_source.as_deref()
-            {
+            if self.audio_engine.next_voice_id() == feedback.next_voice_id {
                 self.prepared.lock().map_err(|_| "预加载状态不可用")?.take();
-                self.audio_engine.cancel_preload(&self.app)?;
+                self.audio_engine.cancel_preload()?;
             }
             return Ok(());
         }
@@ -128,13 +110,13 @@ impl Actor {
                 self.buffering_since = None;
                 if self.desired_playing {
                     if let Some(index) = self.state.following(false) {
-                        return self.load(index, true);
+                        return self.load(index, true).await;
                     }
                 }
                 self.desired_playing = false;
                 self.state.status = PlaybackStatus::Stopped;
                 self.state.position_ms = self.state.duration_ms;
-                self.audio_engine.stop(&self.app)?;
+                self.audio_engine.stop()?;
                 self.publish();
                 return Ok(());
             }
@@ -147,14 +129,15 @@ impl Actor {
                             .current_cache_quality
                             .take()
                             .unwrap_or_else(|| "default".into());
-                        let _ = self.song_cache.remove(&track, &quality).inspect_err(|error| {
-                            log::warn!(
-                                target: "nons::playback",
-                                "operation=playback_song_cache stage=invalidate_failed key={} reason={}",
-                                crate::infrastructure::diagnostics::field(&track.key),
-                                crate::infrastructure::diagnostics::field(&error.to_string())
-                            );
-                        });
+                        let cache = self.song_cache.clone();
+                        let _ = tokio::task::spawn_blocking(move || cache.remove(&track, &quality))
+                            .await
+                            .inspect_err(|error| {
+                                log::warn!(
+                                    target: "nons::playback",
+                                    "operation=playback_song_cache stage=invalidate_failed reason={error}"
+                                );
+                            });
                     }
                 }
                 let error = feedback
@@ -187,7 +170,7 @@ impl Actor {
                             crate::infrastructure::diagnostics::field(&error),
                         );
                         self.resource_retry = Some((track.key, attempt));
-                        return self.load_at_internal(index, playing, position, true);
+                        return self.load_at_internal(index, playing, position, true).await;
                     }
                 }
                 if feedback.retryable
@@ -211,11 +194,16 @@ impl Actor {
                         crate::infrastructure::diagnostics::field(&error),
                     );
                 }
-                let local = self.state.current().cloned().filter(|track| {
-                    self.state.playback_mode == Some(PlaybackMode::Local)
-                        && matches!(&track.source, TrackSource::Online { .. })
-                        && self.local_playback(track).is_some()
-                });
+                let local = match self.state.current().cloned() {
+                    Some(track)
+                        if self.state.playback_mode == Some(PlaybackMode::Local)
+                            && matches!(&track.source, TrackSource::Online { .. })
+                            && self.local_playback(&track).await.is_some() =>
+                    {
+                        Some(track)
+                    }
+                    _ => None,
+                };
                 if let (Some(track), Some(index)) = (local, self.state.index) {
                     log::info!(
                         target: "nons::playback",
@@ -225,10 +213,12 @@ impl Actor {
                         crate::infrastructure::diagnostics::field(&error),
                     );
                     self.stream_overrides.insert(track.key.clone());
-                    return self.load_at(index, self.desired_playing, self.state.position_ms);
+                    return self
+                        .load_at(index, self.desired_playing, self.state.position_ms)
+                        .await;
                 }
-                self.audio_engine.stop(&self.app)?;
-                self.skip_failed(error)?;
+                self.audio_engine.stop()?;
+                self.skip_failed(error).await?;
                 return Ok(());
             }
             FeedbackKind::DeviceError => {
@@ -272,7 +262,6 @@ impl Actor {
         let elapsed = now.saturating_duration_since(self.listen_last);
         self.listen_last = now;
         if self.desired_playing && self.state.status == PlaybackStatus::Playing {
-            // A suspended process reports a long gap; count at most the tick interval.
             self.listen_pending_ms += elapsed.min(Duration::from_secs(1)).as_millis() as u64;
             if self.listen_pending_ms >= 10_000 {
                 self.flush_listening();
@@ -291,7 +280,7 @@ impl Actor {
         self.listen_pending_ms -= seconds as u64 * 1000;
     }
 
-    pub(super) fn recover_stalled_buffering(&mut self) {
+    pub(super) async fn recover_stalled_buffering(&mut self) {
         if !self.desired_playing
             || self.state.status != PlaybackStatus::Buffering
             || self.current_job.is_some()
@@ -325,7 +314,7 @@ impl Actor {
                 crate::infrastructure::diagnostics::field(&track.key),
                 self.state.position_ms
             );
-            if let Err(error) = self.skip_failed("播放缓冲超时".into()) {
+            if let Err(error) = self.skip_failed("播放缓冲超时".into()).await {
                 self.state.error = Some(error);
                 self.publish();
             }
@@ -342,18 +331,19 @@ impl Actor {
             crate::infrastructure::diagnostics::field(&track.key),
             self.state.position_ms
         );
-        if let Err(error) =
-            self.load_at_internal(index, self.desired_playing, self.state.position_ms, true)
+        if let Err(error) = self
+            .load_at_internal(index, self.desired_playing, self.state.position_ms, true)
+            .await
         {
             self.state.error = Some(error);
             self.publish();
         }
     }
 
-    pub(super) fn tick(&mut self) {
+    pub(super) async fn tick(&mut self) {
         self.accumulate_listening();
-        self.recover_stalled_buffering();
-        self.schedule_next_cache();
+        self.recover_stalled_buffering().await;
+        self.schedule_next_cache().await;
         if self.desired_playing
             && self.state.status == PlaybackStatus::Playing
             && !self.collection_request.is_pending()
@@ -374,12 +364,16 @@ impl Actor {
             if let Some(index) = self.state.following(false) {
                 self.next_attempt = Some(Instant::now());
                 self.next_attempts += 1;
-                self.resolve(index, self.state.queue[index].clone(), true);
+                self.resolve(index, self.state.queue[index].clone(), true)
+                    .await;
             }
         }
         self.update_media();
         if let Ok(mut shared) = self.shared.write() {
-            let _ = self.app.emit("player-progress", shared.tick(&self.state));
+            let progress = shared.tick(&self.state);
+            let _ = self.progress_watch.send(progress.clone());
+            let _ = self.events.send(PlayerEvent::Progress(progress.clone()));
+            let _ = self.app.emit("player-progress", progress);
         }
     }
 }

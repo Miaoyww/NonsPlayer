@@ -10,12 +10,20 @@ impl Actor {
     ) {
         let cache = self.song_cache.clone();
         let current_generation = self.generation.clone();
+        let cancel = self.job_cancel.child_token();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(20)).await;
-            if current_generation.load(Ordering::Acquire) != generation {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return,
+                _ = tokio::time::sleep(Duration::from_secs(20)) => {}
+            }
+            if current_generation.load(Ordering::Acquire) != generation || cancel.is_cancelled() {
                 return;
             }
-            match cache.cache_resource(&track, &quality, ticket).await {
+            match cache
+                .cache_resource(&track, &quality, ticket, generation, &cancel)
+                .await
+            {
                 Ok(Some(path)) => log::info!(
                     target: "nons::playback",
                     "operation=playback_song_cache stage=complete key={} path={}",
@@ -33,9 +41,27 @@ impl Actor {
         });
     }
 
+    pub(super) fn cancel_preload(&mut self) -> TypedResult<()> {
+        if let Some(job) = self.next_job.take() {
+            job.abort();
+        }
+        self.prepared
+            .lock()
+            .map_err(|_| AppError::Unavailable("预加载状态不可用".into()))?
+            .take();
+        self.audio_engine
+            .cancel_preload()
+            .map_err(AppError::Playback)?;
+        self.next_attempt = None;
+        self.next_attempts = 0;
+        Ok(())
+    }
+
     pub(super) fn cancel_jobs(&mut self) {
         self.cancel_collection();
         self.generation.fetch_add(1, Ordering::AcqRel);
+        self.job_cancel.cancel();
+        self.job_cancel = self.cancel.child_token();
         if let Some(job) = self.current_job.take() {
             job.abort();
         }
@@ -46,7 +72,7 @@ impl Actor {
             job.abort();
         }
         self.next_cache_key = None;
-        if let Ok(mut slot) = (self.prepared.lock()).inspect_err(|error| {
+        if let Ok(mut slot) = self.prepared.lock().inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("playback.cancel.prepared_lock", error);
         }) {
             *slot = None;
@@ -62,7 +88,7 @@ impl Actor {
         }
     }
 
-    pub(super) fn schedule_next_cache(&mut self) {
+    pub(super) async fn schedule_next_cache(&mut self) {
         if self.next_cache_running.load(Ordering::Acquire) {
             return;
         }
@@ -84,45 +110,69 @@ impl Actor {
             return;
         }
         let generation = self.generation.load(Ordering::Acquire);
-        let quality = self
-            .store
-            .setting("quality")
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| "exhigh".into());
-        let downgrade = self
-            .store
-            .setting("allowDowngrade")
-            .ok()
-            .flatten()
-            .as_deref()
-            != Some("false");
+        let (quality, downgrade) = store_blocking(self.store.clone(), |store| {
+            let quality = store
+                .setting("quality")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "exhigh".into());
+            let downgrade =
+                store.setting("allowDowngrade").ok().flatten().as_deref() != Some("false");
+            Ok((quality, downgrade))
+        })
+        .await
+        .unwrap_or_else(|_| ("exhigh".into(), true));
+
         let selection = self.selections.get(&track.key).cloned();
         let music = self.music.clone();
         let cache = self.song_cache.clone();
         let current_generation = self.generation.clone();
         let key = track.key.clone();
         let running = self.next_cache_running.clone();
+        let cancel = self.job_cancel.child_token();
         running.store(true, Ordering::Release);
         self.next_cache_key = Some(key.clone());
         self.next_cache_job = Some(tauri::async_runtime::spawn(async move {
             let _guard = CacheTaskGuard(running);
+            // Check SongCache before making any online resolve request.
+            if let Ok(Some(_)) = cache.lookup_async(track.clone(), quality.clone()).await {
+                return;
+            }
+            if cancel.is_cancelled() || current_generation.load(Ordering::Acquire) != generation {
+                return;
+            }
             let notify = |_: crate::music::manager::PlaybackSource| {};
-            let resolve = music
-                .resolve_selected_notifying(
-                    track, &quality, downgrade, generation, selection, &notify,
-                )
-                .await;
-            let result = tokio::time::timeout(PLAYBACK_RESOLVE_TIMEOUT, async { resolve })
-                .await
-                .unwrap_or_else(|_| Err("下一首缓存解析超时".into()));
-            if current_generation.load(Ordering::Acquire) != generation {
+            // Wrap the future directly inside tokio::time::timeout (not after awaiting!).
+            let result = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return,
+                res = tokio::time::timeout(
+                    PLAYBACK_RESOLVE_TIMEOUT,
+                    music.resolve_selected_notifying(
+                        track, &quality, downgrade, generation, selection, &notify,
+                    ),
+                ) => {
+                    res.unwrap_or_else(|_| Err("下一首缓存解析超时".into()))
+                }
+            };
+            if cancel.is_cancelled() || current_generation.load(Ordering::Acquire) != generation {
                 return;
             }
             match result {
                 Ok((resolved, Some(ticket), _)) => {
+                    let effective_quality = resolved
+                        .quality
+                        .as_deref()
+                        .filter(|q| !q.trim().is_empty())
+                        .unwrap_or(&quality);
                     if let Err(error) = cache
-                        .cache_resource(&resolved.track, &quality, ticket)
+                        .cache_resource(
+                            &resolved.track,
+                            effective_quality,
+                            ticket,
+                            generation,
+                            &cancel,
+                        )
                         .await
                     {
                         log::warn!(

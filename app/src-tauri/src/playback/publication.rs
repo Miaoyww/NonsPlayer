@@ -1,11 +1,15 @@
 //! Versioned transport snapshots. Queue storage is shared until an edit uses Arc::make_mut.
+//!
+//! Internally the publication tracks two clear monotonic counters: `event_seq` (wire: `sequence`)
+//! and `queue_version` (wire: `queueRevision`). Track identity changes use `play_instance_id`
+//! alongside the wire `revision` field.
 use crate::model::{
     PlaybackMode, PlaybackOptions, PlaybackStatus, PlayerSnapshot, Progress, RepeatMode, Track,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerState {
     pub sequence: u64,
@@ -29,7 +33,7 @@ pub struct PlayerState {
     pub media_error: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerQueue {
     pub sequence: u64,
@@ -52,10 +56,18 @@ pub struct PlayerBootstrap {
     pub progress: PlayerProgress,
 }
 
+/// Typed internal event stream consumed directly by subscribers such as Desktop Open API.
+#[derive(Clone)]
+pub(crate) enum PlayerEvent {
+    State(Arc<PlayerState>),
+    Queue(Arc<PlayerQueue>),
+    Progress(PlayerProgress),
+}
+
 pub(super) struct Publication {
     pub snapshot: PlayerSnapshot,
-    sequence: u64,
-    queue_revision: u64,
+    event_seq: u64,
+    queue_version: u64,
     progress: PlayerProgress,
 }
 
@@ -72,8 +84,8 @@ impl Publication {
         };
         Self {
             snapshot,
-            sequence: 0,
-            queue_revision: 0,
+            event_seq: 0,
+            queue_version: 0,
             progress,
         }
     }
@@ -82,8 +94,8 @@ impl Publication {
         let s = &self.snapshot;
         PlayerBootstrap {
             state: PlayerState {
-                sequence: self.sequence,
-                queue_revision: self.queue_revision,
+                sequence: self.event_seq,
+                queue_revision: self.queue_version,
                 revision: s.revision,
                 playback_options: s.playback_options,
                 private_fm_session: s.private_fm_session,
@@ -102,8 +114,8 @@ impl Publication {
                 media_error: s.media_error.clone(),
             },
             queue: PlayerQueue {
-                sequence: self.sequence,
-                queue_revision: self.queue_revision,
+                sequence: self.event_seq,
+                queue_revision: self.queue_version,
                 queue: Arc::clone(&s.queue),
                 shuffle_order: Arc::clone(&s.shuffle_order),
             },
@@ -111,26 +123,25 @@ impl Publication {
         }
     }
 
-    pub fn queue_revision(&self) -> u64 {
-        self.queue_revision
+    pub fn queue_version(&self) -> u64 {
+        self.queue_version
     }
 
     pub fn update(
         &mut self,
         state: &PlayerSnapshot,
     ) -> (PlayerState, Option<PlayerQueue>, Option<PlayerProgress>) {
-        self.sequence += 1;
+        self.event_seq += 1;
         let queue_changed = !Arc::ptr_eq(&self.snapshot.queue, &state.queue)
             || !Arc::ptr_eq(&self.snapshot.shuffle_order, &state.shuffle_order);
         if queue_changed {
-            self.queue_revision += 1;
+            self.queue_version += 1;
         }
         let p = &self.progress.value;
         let timeline_changed = p.revision != state.revision
             || p.position_ms != state.position_ms
             || p.duration_ms != state.duration_ms
             || p.status != state.status;
-        // Cloning these snapshots retains queue allocations; only small fields are copied.
         self.snapshot = state.clone();
         if timeline_changed {
             self.sample(state);
@@ -145,7 +156,7 @@ impl Publication {
 
     fn sample(&mut self, state: &PlayerSnapshot) {
         self.progress = PlayerProgress {
-            sequence: self.sequence,
+            sequence: self.event_seq,
             value: Progress {
                 revision: state.revision,
                 position_ms: state.position_ms,
@@ -156,7 +167,7 @@ impl Publication {
     }
 
     pub fn tick(&mut self, state: &PlayerSnapshot) -> PlayerProgress {
-        self.sequence += 1;
+        self.event_seq += 1;
         self.snapshot.position_ms = state.position_ms;
         self.snapshot.duration_ms = state.duration_ms;
         self.sample(state);

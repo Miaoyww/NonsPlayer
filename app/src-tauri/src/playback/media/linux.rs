@@ -11,13 +11,15 @@ use sha2::{Digest, Sha256};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{SyncSender, TrySendError},
         Arc, Mutex,
     },
     thread::JoinHandle,
     time::Duration,
 };
-use tokio::sync::Notify;
+use tokio::sync::{
+    mpsc::{error::TrySendError, Sender},
+    Notify,
+};
 
 const BUS_NAME_SUFFIX: &str = "Nons";
 const IDENTITY: &str = "Nons";
@@ -34,7 +36,7 @@ pub struct MediaControls {
 impl MediaControls {
     pub fn new(
         _: isize,
-        sender: SyncSender<Command>,
+        sender: Sender<Command>,
         cover: Option<super::MediaCover>,
     ) -> AppResult<Self> {
         let pending = Arc::new(Pending::default());
@@ -98,6 +100,8 @@ impl MediaControls {
         }
         Ok(())
     }
+    #[allow(dead_code)]
+    pub fn clear_resolved_covers(&self) {}
 }
 
 impl Drop for MediaControls {
@@ -279,8 +283,8 @@ fn run(
     pending: Arc<Pending>,
     shared: Arc<Shared>,
     stopped: Arc<AtomicBool>,
-    sender: SyncSender<Command>,
-    ready: SyncSender<AppResult<()>>,
+    sender: Sender<Command>,
+    ready: std::sync::mpsc::SyncSender<AppResult<()>>,
     cover: Option<MediaCover>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -334,7 +338,7 @@ fn run(
     }));
 }
 
-async fn build_player(sender: SyncSender<Command>, shared: Arc<Shared>) -> AppResult<Player> {
+async fn build_player(sender: Sender<Command>, shared: Arc<Shared>) -> AppResult<Player> {
     let player = Player::builder(BUS_NAME_SUFFIX)
         .identity(IDENTITY)
         .desktop_entry(DESKTOP_ENTRY)
@@ -490,13 +494,13 @@ async fn apply(
     Ok(())
 }
 
-fn send(sender: &SyncSender<Command>, command: Command) {
+fn send(sender: &Sender<Command>, command: Command) {
     match sender.try_send(command) {
         Ok(()) => {}
         Err(TrySendError::Full(_)) => {
             crate::infrastructure::diagnostics::warn("mpris.command", "播放命令队列已满");
         }
-        Err(TrySendError::Disconnected(_)) => {
+        Err(TrySendError::Closed(_)) => {
             crate::infrastructure::diagnostics::warn("mpris.command", "播放命令队列已关闭");
         }
     }

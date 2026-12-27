@@ -1,9 +1,9 @@
 use super::*;
 
 impl Actor {
-    pub(super) fn seek(&mut self, ms: u64) -> AppResult<()> {
+    pub(super) fn seek(&mut self, ms: u64) -> TypedResult<()> {
         if self.state.current().is_none() || self.state.duration_ms == 0 {
-            return Err("当前歌曲尚不可定位".into());
+            return Err(AppError::InvalidInput("当前歌曲尚不可定位".into()));
         }
         let ms = ms.min(self.state.duration_ms);
         self.state.position_ms = ms;
@@ -11,13 +11,10 @@ impl Actor {
             self.state.status,
             PlaybackStatus::Stopped | PlaybackStatus::Error
         ) && self.current_job.is_none()
+            && self.audio_engine.has_source()
         {
-            self.audio_engine.intent(
-                &self.app,
-                self.desired_playing,
-                self.state.volume,
-                Some(ms),
-            )?;
+            // In-place seek keeps the CPAL stream, HTTP connection, and preloaded next track intact.
+            self.audio_engine.seek(ms).map_err(AppError::Playback)?;
         }
         self.publish();
         Ok(())
@@ -25,22 +22,38 @@ impl Actor {
 
     pub(super) fn publish(&mut self) {
         self.update_media();
-        if let Ok(mut shared) = (self.shared.write()).inspect_err(|error| {
+        if let Ok(mut shared) = self.shared.write().inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("playback.publish.state_lock", error);
         }) {
             let (state, queue, progress) = shared.update(&self.state);
             if let Some(queue) = queue {
-                let _ = (self.app.emit("player-queue", queue)).inspect_err(|error| {
-                    crate::infrastructure::diagnostics::warn("playback.queue.emit", error);
-                });
+                let queue_arc = Arc::new(queue);
+                let _ = self.events.send(PlayerEvent::Queue(queue_arc.clone()));
+                let _ = self
+                    .app
+                    .emit("player-queue", queue_arc.as_ref())
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn("playback.queue.emit", error);
+                    });
             }
-            let _ = (self.app.emit("player-state", state)).inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("playback.state.emit", error);
-            });
-            if let Some(progress) = progress {
-                let _ = (self.app.emit("player-progress", progress)).inspect_err(|error| {
-                    crate::infrastructure::diagnostics::warn("playback.progress.emit", error);
+            let state_arc = Arc::new(state);
+            let _ = self.state_watch.send(state_arc.clone());
+            let _ = self.events.send(PlayerEvent::State(state_arc.clone()));
+            let _ = self
+                .app
+                .emit("player-state", state_arc.as_ref())
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn("playback.state.emit", error);
                 });
+            if let Some(progress) = progress {
+                let _ = self.progress_watch.send(progress.clone());
+                let _ = self.events.send(PlayerEvent::Progress(progress.clone()));
+                let _ = self
+                    .app
+                    .emit("player-progress", progress)
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn("playback.progress.emit", error);
+                    });
             }
         }
     }
