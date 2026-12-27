@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-27
+
+![NonsPlayer v1.16.1 歌单缓存与播放稳定性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.16.1/docs/release-assets/header.png)
+
+NonsPlayer 1.16.1 歌单缓存与播放稳定性修复。本次 Release 提供 **Windows、Linux、macOS、Android** 构建附件：Windows 提供 x64 与 ARM64 的 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 x64 与 ARM64 的 AppImage 与 deb，macOS 提供 ARM64 与 x64 DMG，Android 提供 ARM64 APK。
+
 ### 问题修复
 
 - 修复读取歌单缓存时因存储宿主生成的 `nons-cover://` 封面句柄并按适配器契约校验、导致网易云等歌单无法显示歌曲并提示“音乐来源返回了无效数据”的问题；歌曲与歌单缓存现统一保留原始封面引用并在返回界面、播放队列及聚合歌单时按当前会话生成 `nons-cover://` 句柄，避免跨会话/重启后旧句柄失效。
