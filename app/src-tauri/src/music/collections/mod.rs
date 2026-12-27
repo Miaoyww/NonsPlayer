@@ -40,12 +40,38 @@ struct Snapshot {
     cursor: Option<String>,
     updated: i64,
 }
-#[derive(Default)]
+const MAX_TRACKED_STATES: usize = 256;
+const STATE_IDLE_TTL_SECONDS: i64 = 10 * 60;
+const EXTERNAL_STATE_FALLBACK: Duration = Duration::from_millis(150);
+
 struct KeyState {
     gate: tokio::sync::Mutex<()>,
     epoch: AtomicU64,
+    epoch_watch: tokio::sync::watch::Sender<u64>,
     background: AtomicBool,
     attempted: AtomicU64,
+    last_used: AtomicU64,
+}
+impl KeyState {
+    fn new(epoch: u64) -> Self {
+        Self {
+            gate: tokio::sync::Mutex::new(()),
+            epoch: AtomicU64::new(epoch),
+            epoch_watch: tokio::sync::watch::channel(epoch).0,
+            background: AtomicBool::new(false),
+            attempted: AtomicU64::new(0),
+            last_used: AtomicU64::new(crate::storage::now_seconds().max(0) as u64),
+        }
+    }
+    fn notify_epoch(&self, next: u64) {
+        self.epoch_watch.send_replace(next);
+    }
+    fn touch(&self) {
+        self.last_used.store(
+            crate::storage::now_seconds().max(0) as u64,
+            Ordering::Relaxed,
+        );
+    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,32 +129,15 @@ impl Collections {
             .into_iter()
             .map(|track| Track::from_music(track).map(|track| track.key))
             .collect::<MusicResult<Vec<_>>>()?;
-        let result = self
-            .database(move |db| {
-                if keys.is_empty() {
-                    return Ok(vec![]);
-                }
-                let sql = format!(
-                    "SELECT key,value FROM tracks WHERE key IN ({})",
-                    vec!["?"; keys.len()].join(",")
-                );
-                let mut query = db.prepare(&sql).map_err(store::failure)?;
-                let rows = query
-                    .query_map(rusqlite::params_from_iter(keys.iter()), |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                    })
-                    .map_err(store::failure)?;
-                let values = rows
-                    .collect::<Result<HashMap<_, _>, _>>()
-                    .map_err(store::failure)?;
-                keys.iter()
-                    .map(|key| {
-                        serde_json::from_str(values.get(key).ok_or(ErrorCode::NotFound)?)
-                            .map_err(store::failure)
-                    })
-                    .collect()
-            })
-            .await?;
+        let store = self.store.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            let values = store.tracks_by_keys(&keys).map_err(store::failure)?;
+            keys.iter()
+                .map(|key| values.get(key).cloned().ok_or(ErrorCode::NotFound.into()))
+                .collect::<MusicResult<Vec<_>>>()
+        })
+        .await
+        .map_err(store::failure)??;
         if self.adapters.cache_identity(source)? != scope {
             return Err(ErrorCode::StaleContext.into());
         }
@@ -165,21 +174,27 @@ impl Collections {
     }
     fn state(&self, key: &Key) -> MusicResult<Arc<KeyState>> {
         let mut states = self.states.lock().map_err(store::failure)?;
-        if !states.contains_key(&key.identity) && states.len() >= 256 {
+        let now = crate::storage::now_seconds().max(0) as u64;
+        if states.len() >= MAX_TRACKED_STATES / 2 {
+            states.retain(|existing_key, state| {
+                existing_key == &key.identity
+                    || Arc::strong_count(state) > 1
+                    || now.saturating_sub(state.last_used.load(Ordering::Relaxed))
+                        < STATE_IDLE_TTL_SECONDS as u64
+            });
+        }
+        if !states.contains_key(&key.identity) && states.len() >= MAX_TRACKED_STATES {
             states.retain(|_, state| Arc::strong_count(state) > 1);
-            if states.len() >= 256 {
+            if states.len() >= MAX_TRACKED_STATES {
                 return Err(ErrorCode::RateLimited.into());
             }
         }
-        Ok(states
+        let state = states
             .entry(key.identity.clone())
-            .or_insert_with(|| {
-                Arc::new(KeyState {
-                    epoch: AtomicU64::new(self.epochs.fetch_add(1, Ordering::AcqRel)),
-                    ..Default::default()
-                })
-            })
-            .clone())
+            .or_insert_with(|| Arc::new(KeyState::new(self.epochs.fetch_add(1, Ordering::AcqRel))))
+            .clone();
+        state.touch();
+        Ok(state)
     }
     fn check(&self, key: &Key, scope: &str, state: &KeyState, epoch: u64) -> MusicResult<()> {
         if state.epoch.load(Ordering::Acquire) != epoch
@@ -343,12 +358,13 @@ impl Collections {
                 let (key, _) = self.context(entity)?;
                 let state = self.state(&key)?;
                 let next = self.epochs.fetch_add(1, Ordering::AcqRel);
-                let _ = state.epoch.compare_exchange(
-                    cursor.epoch,
-                    next,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                );
+                if state
+                    .epoch
+                    .compare_exchange(cursor.epoch, next, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    state.notify_epoch(next);
+                }
                 self.invalidate_snapshot(cursor.snapshot).await?;
                 return Err(ErrorCode::StaleContext.into());
             }
@@ -375,6 +391,7 @@ impl Collections {
         let epoch = if refresh {
             let next = self.epochs.fetch_add(1, Ordering::AcqRel);
             state.epoch.fetch_max(next, Ordering::AcqRel);
+            state.notify_epoch(next);
             next
         } else {
             state.epoch.load(Ordering::Acquire)
@@ -388,15 +405,25 @@ impl Collections {
             refresh,
             diagnostic,
         ));
-        let mut checks = tokio::time::interval_at(
-            tokio::time::Instant::now() + Duration::from_millis(10),
-            Duration::from_millis(10),
+        let mut epoch_watch = state.epoch_watch.subscribe();
+        let mut adapter_watch = self.adapters.subscribe_state(&key.entity.source);
+        let mut fallback = tokio::time::interval_at(
+            tokio::time::Instant::now() + EXTERNAL_STATE_FALLBACK,
+            EXTERNAL_STATE_FALLBACK,
         );
         loop {
             tokio::select! {
                 biased;
-                _=checks.tick()=>self.check(&key,&scope,&state,epoch).inspect_err(|_| diagnostic.stage("context_check", "collection_context_changed"))?,
-                result=&mut work=> { self.check(&key,&scope,&state,epoch).inspect_err(|_| diagnostic.stage("context_check", "collection_context_changed"))?; return result; }
+                _ = epoch_watch.changed() => self.check(&key, &scope, &state, epoch).inspect_err(|_| diagnostic.stage("context_check", "collection_context_changed"))?,
+                _ = async {
+                    if let Some(rx) = adapter_watch.as_mut() {
+                        let _ = rx.changed().await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => self.check(&key, &scope, &state, epoch).inspect_err(|_| diagnostic.stage("context_check", "collection_context_changed"))?,
+                _ = fallback.tick() => self.check(&key, &scope, &state, epoch).inspect_err(|_| diagnostic.stage("context_check", "collection_context_changed"))?,
+                result = &mut work => { self.check(&key, &scope, &state, epoch).inspect_err(|_| diagnostic.stage("context_check", "collection_context_changed"))?; return result; }
             }
         }
     }

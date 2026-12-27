@@ -9,6 +9,8 @@ use std::{
 use uuid::Uuid;
 
 const SCHEME: &str = "nons-cover";
+const MAX_MEMORY_HANDLES: usize = 4_096;
+const EVICT_BATCH: usize = 1_024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HostCoverHandle {
@@ -29,11 +31,62 @@ pub(crate) struct CoverHandleRegistry {
     state: Mutex<RegistryState>,
 }
 
+struct CachedHandle {
+    handle: HostCoverHandle,
+    lookup: String,
+    last_access: u64,
+}
+
 #[derive(Default)]
 struct RegistryState {
     store: Option<Arc<Store>>,
-    by_token: BTreeMap<String, HostCoverHandle>,
+    by_token: BTreeMap<String, CachedHandle>,
     by_lookup: BTreeMap<String, String>,
+    access_seq: u64,
+}
+
+impl RegistryState {
+    fn touch(&mut self, token: &str) -> Option<HostCoverHandle> {
+        self.access_seq = self.access_seq.wrapping_add(1);
+        let seq = self.access_seq;
+        let entry = self.by_token.get_mut(token)?;
+        entry.last_access = seq;
+        Some(entry.handle.clone())
+    }
+
+    fn insert(&mut self, token: String, lookup: String, handle: HostCoverHandle) {
+        if !self.by_token.contains_key(&token) && self.by_token.len() >= MAX_MEMORY_HANDLES {
+            let mut order: Vec<(u64, String)> = self
+                .by_token
+                .iter()
+                .map(|(k, v)| (v.last_access, k.clone()))
+                .collect();
+            let evict_count = EVICT_BATCH.min(order.len());
+            if evict_count > 0 {
+                order.select_nth_unstable_by_key(evict_count - 1, |(seq, _)| *seq);
+                for (_, old_token) in order.into_iter().take(evict_count) {
+                    if let Some(old) = self.by_token.remove(&old_token) {
+                        self.by_lookup.remove(&old.lookup);
+                    }
+                }
+            }
+        }
+        self.access_seq = self.access_seq.wrapping_add(1);
+        let seq = self.access_seq;
+        if let Some(previous) = self.by_token.insert(
+            token.clone(),
+            CachedHandle {
+                handle,
+                lookup: lookup.clone(),
+                last_access: seq,
+            },
+        ) {
+            if previous.lookup != lookup {
+                self.by_lookup.remove(&previous.lookup);
+            }
+        }
+        self.by_lookup.insert(lookup, token);
+    }
 }
 
 fn size_slug(size: CoverSize) -> &'static str {
@@ -141,6 +194,15 @@ impl CoverHandleRegistry {
         }
     }
 
+    pub(crate) fn clear_memory(&self) {
+        if let Ok(mut state) = self.state.lock().inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("music.cover_handle_clear_lock", error);
+        }) {
+            state.by_token.clear();
+            state.by_lookup.clear();
+        }
+    }
+
     fn token_for(
         &self,
         source: &SourceId,
@@ -158,14 +220,14 @@ impl CoverHandleRegistry {
             })
             .ok()?;
         if let Some(token) = state.by_lookup.get(&lookup).cloned() {
+            let _ = state.touch(&token);
             return Some(token);
         }
         if let Some(store) = state.store.clone() {
             match store.cover_handle_by_lookup(&lookup) {
                 Ok(Some((token, saved))) if saved.lookup_key == lookup && valid_token(&token) => {
                     if let Some(handle) = handle_from_record(saved) {
-                        state.by_token.insert(token.clone(), handle);
-                        state.by_lookup.insert(lookup, token.clone());
+                        state.insert(token.clone(), lookup, handle);
                         return Some(token);
                     }
                     crate::infrastructure::diagnostics::warn(
@@ -186,8 +248,7 @@ impl CoverHandleRegistry {
             session_generation,
             reference: reference.to_owned(),
         };
-        state.by_token.insert(token.clone(), handle);
-        state.by_lookup.insert(lookup, token.clone());
+        state.insert(token.clone(), lookup, handle);
         if let Some(store) = &state.store {
             if let Err(error) = store.store_cover_handle(&token, &record) {
                 crate::infrastructure::diagnostics::warn("music.cover_handle_save", error);
@@ -231,7 +292,7 @@ impl CoverHandleRegistry {
                 crate::infrastructure::diagnostics::warn("music.cover_handle_lock", error);
             })
             .ok()?;
-        if let Some(handle) = state.by_token.get(&path.token).cloned() {
+        if let Some(handle) = state.touch(&path.token) {
             return Some(handle);
         }
         let store = state.store.clone()?;
@@ -245,8 +306,7 @@ impl CoverHandleRegistry {
                     );
                     None
                 })?;
-                state.by_token.insert(path.token.clone(), handle.clone());
-                state.by_lookup.insert(lookup, path.token.clone());
+                state.insert(path.token.clone(), lookup, handle.clone());
                 Some(handle)
             }
             Ok(_) => None,
@@ -348,5 +408,27 @@ mod tests {
                 .url(CoverSize::Normal),
             url
         );
+    }
+
+    #[test]
+    fn memory_registry_evicts_oldest_entries_and_clears_on_request() {
+        let registry = CoverHandleRegistry::default();
+        for i in 0..(MAX_MEMORY_HANDLES + 64) {
+            let _ = registry.rewrite_cover(
+                CoverImage::reference(format!("ref-{i}")),
+                &source(),
+                None,
+                1,
+            );
+        }
+        {
+            let state = registry.state.lock().unwrap();
+            assert!(state.by_token.len() <= MAX_MEMORY_HANDLES);
+            assert_eq!(state.by_token.len(), state.by_lookup.len());
+        }
+        registry.clear_memory();
+        let state = registry.state.lock().unwrap();
+        assert!(state.by_token.is_empty());
+        assert!(state.by_lookup.is_empty());
     }
 }

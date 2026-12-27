@@ -12,7 +12,7 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{watch, Semaphore, SemaphorePermit};
 mod business;
 mod covers;
 mod media;
@@ -34,10 +34,15 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(u64::MAX)
 }
 type SessionProvider = Arc<dyn Fn() -> SessionContext + Send + Sync>;
+/// Fallback check interval only for un-notified external SDK `Cancellation`
+/// atomics and closure-backed `SessionProvider` mutations.
+const EXTERNAL_STATE_FALLBACK: Duration = Duration::from_millis(150);
+
 struct Entry {
     adapter: Arc<dyn MusicAdapter>,
     session: SessionProvider,
     generation: Arc<AtomicU64>,
+    state_changed: watch::Sender<u64>,
     accounts: Semaphore,
     reads: Semaphore,
     login_challenges: Mutex<BTreeMap<String, (SessionContext, u64, Instant)>>,
@@ -46,6 +51,10 @@ struct Entry {
     revision: AtomicU64,
 }
 impl Entry {
+    fn notify_change(&self) {
+        self.state_changed
+            .send_modify(|value| *value = value.wrapping_add(1));
+    }
     fn check(&self, context: &RequestContext) -> MusicResult<()> {
         if self.generation.load(Ordering::Acquire).is_multiple_of(2) {
             return Err(ErrorCode::SourceUnavailable.into());
@@ -59,14 +68,16 @@ impl Entry {
         operation: &'static str,
     ) -> MusicResult<SemaphorePermit<'a>> {
         self.check(context)?;
-        let mut checks = tokio::time::interval_at(
-            tokio::time::Instant::now() + Duration::from_millis(10),
-            Duration::from_millis(10),
+        let mut changed = self.state_changed.subscribe();
+        let mut fallback = tokio::time::interval_at(
+            tokio::time::Instant::now() + EXTERNAL_STATE_FALLBACK,
+            EXTERNAL_STATE_FALLBACK,
         );
         loop {
             tokio::select! {
                 biased;
-                _ = checks.tick() => self.check(context)?,
+                _ = changed.changed() => self.check(context)?,
+                _ = fallback.tick() => self.check(context)?,
                 permit = gate.acquire() => {
                     let permit = permit.inspect_err(|error| {
                         crate::infrastructure::diagnostics::warn(operation, error);
@@ -303,6 +314,19 @@ impl AdapterManager {
             cancellation: Cancellation::default(),
         }
     }
+    pub(crate) fn clear_cover_handles(&self) {
+        self.cover_handles.clear_memory();
+    }
+    pub fn notify_session_change(&self, source: &SourceId) {
+        if let Ok(entry) = self.entry(source) {
+            entry.notify_change();
+        }
+    }
+    pub(crate) fn subscribe_state(&self, source: &SourceId) -> Option<watch::Receiver<u64>> {
+        self.entry(source)
+            .ok()
+            .map(|entry| entry.state_changed.subscribe())
+    }
     async fn run<T>(
         &self,
         entry: &Entry,
@@ -311,14 +335,16 @@ impl AdapterManager {
     ) -> MusicResult<T> {
         entry.check(context)?;
         tokio::pin!(future);
-        let mut checks = tokio::time::interval_at(
-            tokio::time::Instant::now() + Duration::from_millis(10),
-            Duration::from_millis(10),
+        let mut changed = entry.state_changed.subscribe();
+        let mut fallback = tokio::time::interval_at(
+            tokio::time::Instant::now() + EXTERNAL_STATE_FALLBACK,
+            EXTERNAL_STATE_FALLBACK,
         );
         loop {
             tokio::select! {
                 biased;
-                _ = checks.tick() => entry.check(context)?,
+                _ = changed.changed() => entry.check(context)?,
+                _ = fallback.tick() => entry.check(context)?,
                 result = &mut future => {
                     entry.check(context)?;
                     entry.observe_auth(context, &result);

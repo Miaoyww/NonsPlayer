@@ -245,6 +245,7 @@ impl AdapterManager {
                 adapter,
                 session,
                 generation: Arc::new(AtomicU64::new(1)),
+                state_changed: watch::channel(0).0,
                 accounts: Semaphore::new(1),
                 reads: Semaphore::new(4),
                 login_challenges: Default::default(),
@@ -295,6 +296,7 @@ impl AdapterManager {
             adapter,
             session,
             generation: Arc::new(AtomicU64::new(1)),
+            state_changed: watch::channel(0).0,
             accounts: Semaphore::new(1),
             reads: Semaphore::new(4),
             login_challenges: Default::default(),
@@ -302,10 +304,14 @@ impl AdapterManager {
             account_expired: Default::default(),
             revision: AtomicU64::new(0),
         });
-        self.entries
+        if let Some(previous) = self
+            .entries
             .lock()
             .map_err(|_| ErrorCode::Internal)?
-            .insert(source.clone(), entry);
+            .insert(source.clone(), entry)
+        {
+            previous.notify_change();
+        }
         self.providers
             .lock()
             .map_err(|_| ErrorCode::Internal)?
@@ -323,14 +329,20 @@ impl AdapterManager {
             .entries
             .lock()
             .map_err(|_| ErrorCode::Internal)?
-            .remove(source)
-            .is_some();
+            .remove(source);
         let removed_provider = self
             .providers
             .lock()
             .map_err(|_| ErrorCode::Internal)?
-            .remove(source)
-            .is_some();
+            .remove(source);
+        let had_entry = removed_entry.is_some();
+        let had_provider = removed_provider.is_some();
+        if let Some(entry) = removed_entry {
+            entry.notify_change();
+        }
+        if let Some(provider) = removed_provider {
+            provider.notify_change();
+        }
         self.loading
             .lock()
             .map_err(|_| ErrorCode::Internal)?
@@ -339,7 +351,7 @@ impl AdapterManager {
             .lock()
             .map_err(|_| ErrorCode::Internal)?
             .remove(source);
-        if removed_entry || removed_provider {
+        if had_entry || had_provider {
             Ok(())
         } else {
             Err(ErrorCode::NotFound.into())
@@ -353,6 +365,7 @@ impl AdapterManager {
                 (current.is_multiple_of(2) == enabled).then_some(current + 1)
             })
             .ok();
+        entry.notify_change();
         if !enabled {
             entry.adapter.revoke();
             entry
@@ -373,6 +386,7 @@ impl AdapterManager {
     pub fn reload(&self, source: &SourceId) -> MusicResult<()> {
         let entry = self.entry(source)?;
         entry.generation.fetch_add(2, Ordering::AcqRel);
+        entry.notify_change();
         entry.adapter.revoke();
         entry
             .login_challenges

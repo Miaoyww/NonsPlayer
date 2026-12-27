@@ -9,9 +9,14 @@ mod tests;
 pub(super) struct ProviderEntry {
     pub adapter: Arc<dyn ResourceProvider>,
     pub generation: Arc<AtomicU64>,
+    state_changed: watch::Sender<u64>,
     catalog: Option<Arc<Entry>>,
 }
 impl ProviderEntry {
+    pub(super) fn notify_change(&self) {
+        self.state_changed
+            .send_modify(|value| *value = value.wrapping_add(1));
+    }
     fn session(&self) -> SessionContext {
         if let Some(catalog) = &self.catalog {
             return (catalog.session)();
@@ -120,6 +125,7 @@ impl AdapterManager {
                 },
             }),
             generation: entry.generation.clone(),
+            state_changed: entry.state_changed.clone(),
             catalog: Some(entry.clone()),
         })
     }
@@ -216,6 +222,7 @@ impl AdapterManager {
             Arc::new(ProviderEntry {
                 adapter,
                 generation: Arc::new(AtomicU64::new(if enabled { 1 } else { 2 })),
+                state_changed: watch::channel(0).0,
                 catalog: None,
             }),
         );
@@ -237,14 +244,17 @@ impl AdapterManager {
             drop(providers);
             return self.register_resource_provider_with_enabled(adapter, enabled);
         }
-        providers.insert(
+        if let Some(previous) = providers.insert(
             id.clone(),
             Arc::new(ProviderEntry {
                 adapter,
                 generation: Arc::new(AtomicU64::new(if enabled { 1 } else { 2 })),
+                state_changed: watch::channel(0).0,
                 catalog: None,
             }),
-        );
+        ) {
+            previous.notify_change();
+        }
         self.provider_loading
             .lock()
             .map_err(|_| ErrorCode::Internal)?
@@ -256,13 +266,16 @@ impl AdapterManager {
             .providers
             .lock()
             .map_err(|_| ErrorCode::Internal)?
-            .remove(id)
-            .is_some();
+            .remove(id);
+        let had_removed = removed.is_some();
+        if let Some(entry) = removed {
+            entry.notify_change();
+        }
         self.provider_loading
             .lock()
             .map_err(|_| ErrorCode::Internal)?
             .remove(id);
-        if removed {
+        if had_removed {
             Ok(())
         } else {
             Err(ErrorCode::NotFound.into())
@@ -310,6 +323,7 @@ impl AdapterManager {
                 (current.is_multiple_of(2) == enabled).then_some(current + 1)
             })
             .ok();
+        entry.notify_change();
         if !enabled {
             entry.adapter.revoke();
         }
@@ -343,9 +357,11 @@ impl AdapterManager {
         future: impl Future<Output = MusicResult<T>>,
     ) -> MusicResult<T> {
         tokio::pin!(future);
-        let mut checks = tokio::time::interval_at(
-            tokio::time::Instant::now() + Duration::from_millis(10),
-            Duration::from_millis(10),
+        let mut provider_changed = entry.state_changed.subscribe();
+        let mut origin_changed = origin.map(|(owner, _)| owner.state_changed.subscribe());
+        let mut fallback = tokio::time::interval_at(
+            tokio::time::Instant::now() + EXTERNAL_STATE_FALLBACK,
+            EXTERNAL_STATE_FALLBACK,
         );
         loop {
             entry.check(context)?;
@@ -354,7 +370,15 @@ impl AdapterManager {
             }
             tokio::select! {
                 biased;
-                _ = checks.tick() => {},
+                _ = provider_changed.changed() => {},
+                _ = async {
+                    if let Some(rx) = origin_changed.as_mut() {
+                        let _ = rx.changed().await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => {},
+                _ = fallback.tick() => {},
                 result = &mut future => {
                     entry.check(context)?;
                     if let Some((owner, scope)) = origin { owner.check(scope)?; }

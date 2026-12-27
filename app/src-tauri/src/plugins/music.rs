@@ -1,22 +1,22 @@
 use crate::model::AppResult;
+use moka::future::Cache;
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-type CacheStamp = String;
-type CacheEntry = (CacheStamp, u64, Instant, crate::music::identity::MusicTrack);
+type CacheKey = (u64, String, crate::music::identity::EntityRef);
 
 pub struct SongService {
     generation: AtomicU64,
     pub(super) music: Arc<crate::music::service::MusicService>,
-    cache: tokio::sync::Mutex<HashMap<crate::music::identity::EntityRef, CacheEntry>>,
+    cache: Cache<CacheKey, crate::music::identity::MusicTrack>,
 }
+
 impl SongService {
     pub(super) async fn account_credentials(&self, args: &Value) -> AppResult<Value> {
         use crate::music::{account::AccountAccess, adapter::RequestContext, identity::SourceId};
@@ -90,53 +90,48 @@ impl SongService {
             json!({"data":base64::engine::general_purpose::STANDARD.encode(data),"offset":offset,"total":bytes.len(),"generation":stamp.0.generation,"scope":scope}),
         )
     }
+
     pub fn new(music: Arc<crate::music::service::MusicService>) -> Self {
         Self {
             music,
             generation: AtomicU64::new(0),
-            cache: Default::default(),
+            cache: Cache::builder()
+                .max_capacity(128)
+                .time_to_live(Duration::from_secs(600))
+                .build(),
         }
     }
+
     pub fn invalidate(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
+        self.cache.invalidate_all();
     }
+
     pub async fn read_track(
         &self,
         reference: &crate::music::identity::EntityRef,
     ) -> AppResult<crate::music::identity::MusicTrack> {
-        // A bounded serial fetch also coalesces duplicate concurrent requests.
         let stamp = self
             .music
             .adapters
             .cache_identity(&reference.source)
             .map_err(|e| e.to_string())?;
         let generation = self.generation.load(Ordering::SeqCst);
-        let mut cache = self.cache.lock().await;
-        cache.retain(|_, (_, entry_generation, time, _)| {
-            *entry_generation == generation && time.elapsed() < Duration::from_secs(600)
-        });
-        // Cache entries belong to the account generation in which they were fetched.
-        if generation != self.generation.load(Ordering::SeqCst)
-            || stamp
-                != self
-                    .music
-                    .adapters
-                    .cache_identity(&reference.source)
-                    .map_err(|e| e.to_string())?
-        {
-            return Err("账号状态已变化".into());
-        }
-        if let Some((entry_stamp, _, _, track)) = cache.get(reference) {
-            if *entry_stamp == stamp {
-                return Ok(track.clone());
-            }
-        }
+        let key = (generation, stamp.clone(), reference.clone());
+        let music = self.music.clone();
+        let req_ref = reference.clone();
         let track = self
-            .music
-            .adapters
-            .read_track(reference)
+            .cache
+            .try_get_with(key.clone(), async move {
+                music
+                    .adapters
+                    .read_track(&req_ref)
+                    .await
+                    .map_err(|e| e.to_string())
+            })
             .await
             .map_err(|e| e.to_string())?;
+        // Ensure account/generation didn't change while the fetch was in flight.
         if generation != self.generation.load(Ordering::SeqCst)
             || stamp
                 != self
@@ -145,38 +140,27 @@ impl SongService {
                     .cache_identity(&reference.source)
                     .map_err(|e| e.to_string())?
         {
-            cache.clear();
+            self.cache.invalidate(&key).await;
             return Err("账号状态已变化".into());
         }
-        while cache.len() >= 128 {
-            if let Some(key) = cache
-                .iter()
-                .min_by_key(|(_, (_, _, time, _))| *time)
-                .map(|(key, _)| key.clone())
-            {
-                cache.remove(&key);
-            }
-        }
-        cache.insert(
-            reference.clone(),
-            (stamp, generation, Instant::now(), track.clone()),
-        );
         Ok(track)
     }
+
     pub async fn clear(&self) {
         self.invalidate();
-        self.cache.lock().await.clear();
+        self.cache.run_pending_tasks().await;
     }
+
     pub async fn cache_status(&self) -> AppResult<crate::infrastructure::other_cache::Usage> {
         let generation = self.generation.load(Ordering::SeqCst);
-        let cache = self.cache.lock().await;
         let mut usage = crate::infrastructure::other_cache::Usage::default();
-        for (reference, (stamp, entry_generation, time, track)) in cache.iter() {
-            if *entry_generation != generation || time.elapsed() >= Duration::from_secs(600) {
+        for (key, track) in self.cache.iter() {
+            let (entry_generation, stamp, reference) = &*key;
+            if *entry_generation != generation {
                 continue;
             }
             usage.entries += 1;
-            usage.used_bytes += serde_json::to_vec(&(reference, stamp, track))
+            usage.used_bytes += serde_json::to_vec(&(reference, stamp, &track))
                 .map_err(|error| error.to_string())?
                 .len() as u64;
         }
