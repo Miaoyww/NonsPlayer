@@ -310,7 +310,7 @@ fn form_encode(value: &str) -> String {
 
 /// 将 16kHz 单声道 PCM 指纹提交到网易云识曲接口。
 pub(crate) async fn recognize_pcm_16k(
-    client: &reqwest::Client,
+    http: &crate::infrastructure::http::Http,
     samples_16k: &[i16],
 ) -> Result<Option<AfpHit>, String> {
     let (fingerprint, bucket_sec, peak_count) = build_fingerprint(samples_16k)?;
@@ -321,9 +321,10 @@ pub(crate) async fn recognize_pcm_16k(
         bucket_sec,
         form_encode(&fingerprint),
     );
-
-    let response = client
-        .post(MATCH_URL)
+    let url = crate::infrastructure::http::checked_url(MATCH_URL)?;
+    let response = http
+        .client(&url)
+        .post(url)
         .header("Accept", "*/*")
         .header("Accept-Language", "zh-CN,zh-TW;q=0.9,zh;q=0.8")
         .header("Cache-Control", "no-cache")

@@ -270,7 +270,7 @@ pub(crate) fn is_rate_limited() -> bool {
 
 /// 将 16kHz 单声道 PCM 发送至 Shazam 发现接口（带全局限流保护）。
 pub(crate) async fn recognize_pcm_16k(
-    client: &reqwest::Client,
+    http: &crate::infrastructure::http::Http,
     samples_16k: &[i16],
 ) -> Result<Option<RecognizedMetadata>, String> {
     let now_secs = unix_now_secs();
@@ -297,8 +297,10 @@ pub(crate) async fn recognize_pcm_16k(
         "geolocation": {},
     });
 
-    let response = client
-        .post(&url)
+    let parsed = crate::infrastructure::http::checked_url(&url)?;
+    let response = http
+        .client(&parsed)
+        .post(parsed)
         .header("Content-Type", "application/json")
         .header("Content-Language", "zh-CN")
         .header(
