@@ -83,7 +83,7 @@ impl MusicService {
         &self,
         entity: &super::identity::EntityRef,
     ) -> AppResult<CollectionQueue> {
-        let mut queue = self.collection_tracks_raw(entity, 1000).await?;
+        let mut queue = self.collection_tracks_raw(entity, 1000, false).await?;
         for track in &mut queue.tracks {
             self.adapters.rewrite_track_cover(track);
         }
@@ -93,13 +93,19 @@ impl MusicService {
         &self,
         entity: &super::identity::EntityRef,
     ) -> AppResult<CollectionQueue> {
-        self.collection_tracks_raw(entity, 1000).await
+        self.collection_tracks_raw(entity, 1000, false).await
+    }
+    pub(crate) async fn collection_queue_refresh_raw(
+        &self,
+        entity: &super::identity::EntityRef,
+    ) -> AppResult<CollectionQueue> {
+        self.collection_tracks_raw(entity, 1000, true).await
     }
     pub(crate) async fn collection_first_raw(
         &self,
         entity: &super::identity::EntityRef,
     ) -> AppResult<CollectionQueue> {
-        self.collection_tracks_raw(entity, 1).await
+        self.collection_tracks_raw(entity, 1, false).await
     }
 
     /// Returns one membership flag per requested track. Reads pages until every requested
@@ -209,6 +215,7 @@ impl MusicService {
         &self,
         entity: &super::identity::EntityRef,
         limit: usize,
+        refresh: bool,
     ) -> AppResult<CollectionQueue> {
         use super::{
             adapter::PageRequest,
@@ -218,7 +225,7 @@ impl MusicService {
         if entity.kind == EntityKind::Track {
             return Err("曲目不能作为收藏展开".into());
         }
-        if entity.kind == EntityKind::Playlist {
+        if !refresh && entity.kind == EntityKind::Playlist {
             if let Some(collections) = &self.collections {
                 if let Some(cached) = collections
                     .cached_raw(entity)
@@ -263,7 +270,9 @@ impl MusicService {
                 (Some(collections), BusinessRequest::Tracks { entity, page })
                     if entity.kind == EntityKind::Playlist =>
                 {
-                    collections.query_raw(entity, page, false).await
+                    collections
+                        .query_raw(entity, page, refresh && cursor.is_none())
+                        .await
                 }
                 _ => self.adapters.business_raw(&entity.source, &request).await,
             }

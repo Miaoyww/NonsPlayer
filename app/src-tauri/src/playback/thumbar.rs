@@ -194,7 +194,10 @@ impl ThumbarControls {
                 Err(error) => {
                     crate::infrastructure::diagnostics::warn(
                         "thumbar.cover.fetch",
-                        format!("{key}: {error}"),
+                        format!(
+                            "{error} track_key={}",
+                            crate::infrastructure::diagnostics::field(&key)
+                        ),
                     );
                     apply_cover(&window, &cover_lock, &cover_generation, generation, None);
                     return;

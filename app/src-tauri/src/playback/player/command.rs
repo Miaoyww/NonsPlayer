@@ -158,6 +158,7 @@ impl Actor {
                     let _ = reply.send(Ok(false));
                     return Ok(());
                 }
+                let cached_present = cached.is_some();
                 let known = track.as_ref().map(|track| track.key.clone());
                 let (mut initial, ready, cached_more) = cached
                     .map(|cached| (cached.tracks, cached.ready, cached.more))
@@ -168,9 +169,10 @@ impl Actor {
                 {
                     initial.clear();
                 }
+                let has_cached_prefix = !initial.is_empty();
                 let random_start = track.is_none() && self.state.shuffle;
-                let cached_ready = ready && !initial.is_empty();
-                if initial.is_empty() {
+                let cached_ready = ready && has_cached_prefix;
+                if !has_cached_prefix {
                     if let Some(track) = track {
                         initial.push(*track);
                     }
@@ -180,10 +182,15 @@ impl Actor {
                     .and_then(|key| initial.iter().position(|track| &track.key == key))
                     .unwrap_or_else(|| collection_start_index(initial.len(), random_start));
                 let key = initial.get(index).map(|track| track.key.clone());
-                let prefix = initial
-                    .iter()
-                    .map(|track| track.key.clone())
-                    .collect::<Vec<_>>();
+                let prefix = if has_cached_prefix {
+                    initial
+                        .iter()
+                        .map(|track| track.key.clone())
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                let refresh = cached_present && !has_cached_prefix && key.is_some();
                 if !initial.is_empty() {
                     Box::pin(self.command_now(Command::Queue(initial, index))).await?;
                     if cached_ready {
@@ -206,6 +213,8 @@ impl Actor {
                     let result = async {
                         let mut page = if first {
                             music.collection_first_raw(&entity).await?
+                        } else if refresh {
+                            music.collection_queue_refresh_raw(&entity).await?
                         } else {
                             music.collection_queue_raw(&entity).await?
                         };

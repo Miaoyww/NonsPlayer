@@ -1236,3 +1236,31 @@ async fn playlist_storage_keeps_raw_cover_references_and_rewrites_on_egress() {
     assert_ne!(third_url, second_url);
     assert!(h.music.adapters.cover_access(&third_url).is_ok());
 }
+
+#[tokio::test]
+async fn collection_queue_refresh_bypasses_stale_cached_snapshot() {
+    let h = harness(10);
+    let initial = h.music.collection_queue_raw(&entity()).await.unwrap();
+    assert_eq!(initial.tracks.len(), 10);
+    assert_eq!(initial.tracks[0].title, "Song 0");
+
+    h.fixture.changed.store(true, Ordering::Release);
+    h.fixture.calls.lock().unwrap().clear();
+    let cached = h.music.collection_queue_raw(&entity()).await.unwrap();
+    assert!(h.fixture.calls.lock().unwrap().is_empty());
+    assert_eq!(
+        cached.tracks[0].key, initial.tracks[0].key,
+        "non-refresh call keeps reusing cached snapshot"
+    );
+
+    let refreshed = h
+        .music
+        .collection_queue_refresh_raw(&entity())
+        .await
+        .unwrap();
+    assert_eq!(*h.fixture.calls.lock().unwrap(), vec![0]);
+    assert_ne!(
+        refreshed.tracks[0].key, initial.tracks[0].key,
+        "refresh call must bypass stale snapshot"
+    );
+}

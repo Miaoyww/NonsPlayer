@@ -43,6 +43,8 @@ struct Snapshot {
 const MAX_TRACKED_STATES: usize = 256;
 const STATE_IDLE_TTL_SECONDS: i64 = 10 * 60;
 const EXTERNAL_STATE_FALLBACK: Duration = Duration::from_millis(150);
+const BACKGROUND_TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
+const BACKGROUND_PAGE_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct KeyState {
     gate: tokio::sync::Mutex<()>,
@@ -311,7 +313,7 @@ impl Collections {
                 "collection_complete",
             );
             let epoch = state.epoch.load(Ordering::Acquire);
-            let result = tokio::time::timeout(Duration::from_secs(120), async {
+            let result = tokio::time::timeout(BACKGROUND_TOTAL_TIMEOUT, async {
                 loop {
                     diagnostic.stage("snapshot_gate", "waiting_for_snapshot_writer");
                     let gate = state.gate.lock().await;
@@ -323,16 +325,20 @@ impl Collections {
                     if this.stale(&snapshot) || snapshot.complete {
                         return Ok(());
                     }
-                    this.fetch(
-                        &key,
-                        &scope,
-                        &state,
-                        epoch,
-                        Some(snapshot),
-                        true,
-                        &diagnostic,
+                    tokio::time::timeout(
+                        BACKGROUND_PAGE_TIMEOUT,
+                        this.fetch(
+                            &key,
+                            &scope,
+                            &state,
+                            epoch,
+                            Some(snapshot),
+                            true,
+                            &diagnostic,
+                        ),
                     )
-                    .await?;
+                    .await
+                    .unwrap_or_else(|_| Err(ErrorCode::DeadlineExceeded.into()))?;
                     drop(gate);
                     tokio::task::yield_now().await;
                 }
@@ -807,13 +813,46 @@ impl Collections {
         target: usize,
         diagnostic: &diagnostics::Query<'_>,
     ) -> MusicResult<Snapshot> {
-        let mut snapshot = self
-            .fetch(key, scope, state, epoch, None, false, diagnostic)
-            .await?;
+        self.refresh_locked_with_page_timeout(key, scope, state, epoch, target, None, diagnostic)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn refresh_locked_with_page_timeout(
+        &self,
+        key: &Key,
+        scope: &str,
+        state: &Arc<KeyState>,
+        epoch: u64,
+        target: usize,
+        page_timeout: Option<Duration>,
+        diagnostic: &diagnostics::Query<'_>,
+    ) -> MusicResult<Snapshot> {
+        let mut snapshot = match page_timeout {
+            Some(limit) => tokio::time::timeout(
+                limit,
+                self.fetch(key, scope, state, epoch, None, false, diagnostic),
+            )
+            .await
+            .unwrap_or_else(|_| Err(ErrorCode::DeadlineExceeded.into()))?,
+            None => {
+                self.fetch(key, scope, state, epoch, None, false, diagnostic)
+                    .await?
+            }
+        };
         while snapshot.loaded < target && !snapshot.complete {
-            snapshot = self
-                .fetch(key, scope, state, epoch, Some(snapshot), false, diagnostic)
-                .await?;
+            snapshot = match page_timeout {
+                Some(limit) => tokio::time::timeout(
+                    limit,
+                    self.fetch(key, scope, state, epoch, Some(snapshot), false, diagnostic),
+                )
+                .await
+                .unwrap_or_else(|_| Err(ErrorCode::DeadlineExceeded.into()))?,
+                None => {
+                    self.fetch(key, scope, state, epoch, Some(snapshot), false, diagnostic)
+                        .await?
+                }
+            };
         }
         diagnostic.stage("snapshot_promote", "snapshot_publish_failed");
         self.promote(
@@ -850,7 +889,7 @@ impl Collections {
                 "collection_refresh",
             );
             let epoch = state.epoch.load(Ordering::Acquire);
-            let result = tokio::time::timeout(Duration::from_secs(12), async {
+            let result = tokio::time::timeout(BACKGROUND_TOTAL_TIMEOUT, async {
                 diagnostic.stage("snapshot_gate", "waiting_for_snapshot_writer");
                 let _gate = state.gate.lock().await;
                 diagnostic.stage("context_check", "collection_context_changed");
@@ -862,9 +901,17 @@ impl Collections {
                         return Ok(());
                     }
                 }
-                this.refresh_locked(&key, &scope, &state, epoch, target, &diagnostic)
-                    .await
-                    .map(|_| ())
+                this.refresh_locked_with_page_timeout(
+                    &key,
+                    &scope,
+                    &state,
+                    epoch,
+                    target,
+                    Some(BACKGROUND_PAGE_TIMEOUT),
+                    &diagnostic,
+                )
+                .await
+                .map(|_| ())
             })
             .await;
             let result = result.unwrap_or_else(|_| Err(ErrorCode::DeadlineExceeded.into()));

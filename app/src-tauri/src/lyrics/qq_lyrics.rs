@@ -645,6 +645,7 @@ fn candidates(value: Value) -> Result<Vec<Candidate>> {
         .or_else(|| body["song"]["list"].as_array())
         .context("QQ 搜索响应无效 stage=item_song")?;
     let mut result = Vec::new();
+    let mut skipped_oversized = 0usize;
     for track in list.iter().take(20) {
         for entry in
             std::iter::once(track).chain(track["grp"].as_array().into_iter().flatten().take(20))
@@ -660,7 +661,8 @@ fn candidates(value: Value) -> Result<Vec<Candidate>> {
                             .any(|a| a["name"].as_str().is_some_and(|s| s.len() > 1024))
                 })
             {
-                anyhow::bail!("QQ 搜索元数据过长");
+                skipped_oversized += 1;
+                continue;
             }
             if let Some(mid) = entry["mid"]
                 .as_str()
@@ -681,6 +683,12 @@ fn candidates(value: Value) -> Result<Vec<Candidate>> {
                 });
             }
         }
+    }
+    if skipped_oversized > 0 {
+        crate::infrastructure::diagnostics::warn(
+            "lyrics.qq.search.skipped",
+            format!("oversized_metadata count={skipped_oversized}"),
+        );
     }
     Ok(result)
 }
@@ -1048,6 +1056,60 @@ mod tests {
         assert_eq!(result[0].artists, ["周杰伦"]);
         assert_eq!(result[0].album, "叶惠美");
         assert_eq!(result[0].duration, 269.0);
+    }
+    #[test]
+    fn search_skips_oversized_candidate_without_discarding_valid_entries() {
+        let oversized_singers: Vec<_> = (0..33).map(|i| json!({"name": format!("S{i}")})).collect();
+        let result = candidates(json!({
+            "code": 0,
+            "request": {
+                "code": 0,
+                "data": {
+                    "body": {
+                        "item_song": [
+                            {
+                                "id": 1,
+                                "mid": "oversized",
+                                "title": "x".repeat(1025),
+                                "interval": 200,
+                                "singer": [{"name": "A"}],
+                                "album": {"title": "B"},
+                                "grp": [
+                                    {
+                                        "id": 2,
+                                        "mid": "valid-group",
+                                        "title": "晴天",
+                                        "interval": 269,
+                                        "singer": [{"name": "周杰伦"}],
+                                        "album": {"title": "叶惠美"}
+                                    }
+                                ]
+                            },
+                            {
+                                "id": 3,
+                                "mid": "too-many-singers",
+                                "title": "合唱",
+                                "interval": 210,
+                                "singer": oversized_singers,
+                                "album": {"title": "C"}
+                            },
+                            {
+                                "id": 4,
+                                "mid": "valid",
+                                "title": "七里香",
+                                "interval": 299,
+                                "singer": [{"name": "周杰伦"}],
+                                "album": {"title": "七里香"}
+                            }
+                        ]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].mid, "valid-group");
+        assert_eq!(result[1].mid, "valid");
     }
     #[test]
     fn mobile_search_payload_targets_the_qq_search_service() {

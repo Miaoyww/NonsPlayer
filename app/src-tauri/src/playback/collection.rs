@@ -123,6 +123,30 @@ mod tests {
     }
 
     #[test]
+    fn empty_prefix_hydrates_single_track_placeholder_at_its_real_position() {
+        let mut state = PlayerSnapshot {
+            queue: vec![track("B")].into(),
+            index: Some(0),
+            revision: 3,
+            position_ms: 1500,
+            status: PlaybackStatus::Playing,
+            ..Default::default()
+        };
+        hydrate_prefix(
+            &mut state,
+            "B",
+            &[],
+            vec![track("A"), track("B"), track("C")],
+        )
+        .unwrap();
+        assert_eq!(state.queue.len(), 3);
+        assert_eq!(state.index, Some(1));
+        assert_eq!(state.revision, 3);
+        assert_eq!(state.position_ms, 1500);
+        assert_eq!(state.status, PlaybackStatus::Playing);
+    }
+
+    #[test]
     fn new_selection_and_cancellation_reject_late_collection_results() {
         let mut request = CollectionRequest::default();
         let a = request.begin(Some("A".into()));

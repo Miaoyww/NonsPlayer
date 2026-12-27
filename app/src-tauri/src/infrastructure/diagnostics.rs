@@ -760,6 +760,10 @@ mod tests {
             redact("数据库查询失败: no such column: source"),
             "数据库查询失败: no such column: source"
         );
+        let key_field = field(r#"["netease","track","2752600526"]"#);
+        let thumbar = redact(&format!("封面来源状态已变化 track_key={key_field}"));
+        assert!(thumbar.contains("封面来源状态已变化"));
+        assert!(!thumbar.contains("2752600526"));
         let error = serde_json::from_str::<bool>("\"SECRET\"").unwrap_err();
         let reason = bounded_message(format_args!("reason={error}"));
         assert!(!reason.contains("SECRET"));
