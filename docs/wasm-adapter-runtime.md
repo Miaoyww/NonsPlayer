@@ -17,7 +17,7 @@
 
 ## Rust 密码组件
 
-`packages/wasm-crypto` 用 RustCrypto 实现通用密码原语，作为适配器的内部依赖，构建时通过 WIT 组合。不增加宿主密码方法或任何平台专用签名操作，JS 协议代码仍负责调用顺序、认证字段与平台规则。算法、输入限制和构建方式见 [密码模块说明](../packages/wasm-crypto/README.md)。
+- Rust 适配器的密码运算直接使用成熟的 RustCrypto crate，仓库不再提供独立的 JS/WASM 密码组合模块。
 
 组合后的 Component 对宿主继续提供现有 initialize/shutdown/call，内部密码接口不再是外部导入。语言运行时及所有子模块共享同一 Store 与执行路径，不再计入任何配额。安全随机数、HTTP、计时器与 WebSocket 仍需要分别验证并按受控通用能力提供，密码模块不代表这些能力已经完成。
 
