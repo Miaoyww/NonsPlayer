@@ -1,4 +1,5 @@
 use crate::{library, model::AppResult, storage::Store};
+#[cfg(not(target_os = "android"))]
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::{
@@ -25,7 +26,10 @@ struct Status {
 }
 pub struct LocalFolders {
     status: Mutex<Status>,
+    #[cfg(not(target_os = "android"))]
     watcher: Mutex<Option<RecommendedWatcher>>,
+    #[cfg(target_os = "android")]
+    watcher: Mutex<Option<()>>,
     scans: Mutex<()>,
     signal: mpsc::SyncSender<()>,
     store: Arc<Store>,
@@ -113,6 +117,7 @@ impl LocalFolders {
                     );
                 })
                 .map_err(|_| "目录状态锁不可用")?;
+            #[cfg(not(target_os = "android"))]
             for path in status.paths.clone() {
                 if super::source::is_document(&path) {
                     continue;
@@ -124,6 +129,8 @@ impl LocalFolders {
                     }
                 }
             }
+            #[cfg(target_os = "android")]
+            let _ = &mut watcher;
         }
         let weak = Arc::downgrade(&service);
         std::thread::Builder::new()
@@ -241,6 +248,7 @@ impl LocalFolders {
         if status.paths.len() >= 32 {
             return Err("最多管理 32 个音乐文件夹".into());
         }
+        #[cfg(not(target_os = "android"))]
         if let Some(watcher) = watcher
             .as_mut()
             .filter(|_| !super::source::is_document(&path))
@@ -255,6 +263,7 @@ impl LocalFolders {
             "musicFolders",
             &serde_json::to_string(&next).map_err(|e| e.to_string())?,
         ) {
+            #[cfg(not(target_os = "android"))]
             if let Some(watcher) = watcher
                 .as_mut()
                 .filter(|_| !super::source::is_document(&path))
@@ -341,6 +350,7 @@ impl LocalFolders {
                 crate::infrastructure::diagnostics::warn("local.folders.revoke", error);
             }
         }
+        #[cfg(not(target_os = "android"))]
         if let Some(watcher) = watcher
             .as_mut()
             .filter(|_| !super::source::is_document(&path))

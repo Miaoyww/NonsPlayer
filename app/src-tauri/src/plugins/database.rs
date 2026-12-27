@@ -1,7 +1,9 @@
 use crate::model::AppResult;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
-use std::{path::Path, sync::Mutex};
+#[cfg(not(target_os = "android"))]
+use std::path::Path;
+use std::sync::Mutex;
 
 pub struct Database(Mutex<Connection>);
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -10,13 +12,26 @@ pub(super) struct AuthorizationState {
     pub scope: Option<String>,
 }
 impl Database {
-    pub fn open(path: &Path) -> AppResult<Self> {
-        let db = Connection::open(path).map_err(|e| e.to_string())?;
-        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS plugins (id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS storage (plugin TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(plugin,key)); CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").map_err(|e| e.to_string())?;
+    fn initialize(db: Connection) -> AppResult<Self> {
+        db.busy_timeout(std::time::Duration::from_secs(2))
+            .map_err(|e| e.to_string())?;
+        db.execute_batch("PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS plugins (id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS storage (plugin TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(plugin,key)); CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").map_err(|e| e.to_string())?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS configuration (plugin TEXT PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS directory_grants (plugin TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, writable INTEGER NOT NULL, PRIMARY KEY(plugin,id));").map_err(|e| e.to_string())?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS plugin_authorizations (plugin TEXT PRIMARY KEY, scope TEXT NOT NULL);").map_err(|e| e.to_string())?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS plugin_secret_keys (plugin TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY(plugin,key));").map_err(|e| e.to_string())?;
         Ok(Self(Mutex::new(db)))
+    }
+    #[cfg(not(target_os = "android"))]
+    pub fn open(path: &Path) -> AppResult<Self> {
+        let db = Connection::open(path).map_err(|e| e.to_string())?;
+        db.execute_batch("PRAGMA journal_mode=WAL;")
+            .map_err(|e| e.to_string())?;
+        Self::initialize(db)
+    }
+    #[cfg(target_os = "android")]
+    pub fn open_memory() -> AppResult<Self> {
+        let db = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        Self::initialize(db)
     }
     fn lock(&self) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
         self.0

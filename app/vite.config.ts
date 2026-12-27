@@ -131,7 +131,8 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       input: {
         main: resolve(root, 'index.html'),
-        desktopLyrics: resolve(root, 'desktop-lyrics.html')
+        desktopLyrics: resolve(root, 'desktop-lyrics.html'),
+        pluginWindow: resolve(root, 'plugin-window.html')
       }
     }
   },

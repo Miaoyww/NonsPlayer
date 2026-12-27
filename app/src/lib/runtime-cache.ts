@@ -342,7 +342,8 @@ export function invalidateCollectionCache(entity: { source: string; kind: string
     )
   }
   requestCache.invalidateMatching(
-    (key) => {
+    (key, meta) => {
+      if (meta?.command === 'music_query') return same(meta.entity)
       try {
         if (key.startsWith('music_query:'))
           return same(JSON.parse(key.slice('music_query:'.length)).request?.entity)
@@ -468,7 +469,38 @@ const sameEntity = (value: unknown, target: MusicCacheEntity | undefined) => {
 
 export function invalidateMusicWriteCache(change: MusicWriteCacheChange) {
   requestCache.invalidateMatching(
-    (key) => {
+    (key, meta) => {
+      if (meta?.command === 'music_query' && meta.source && meta.operation) {
+        if (meta.source !== change.source) return false
+        const operation = meta.operation
+        if (change.operation === 'setFavorite')
+          return [
+            'favorites',
+            'favoritesPage',
+            'favoritesTracks',
+            'librarySummary',
+            'libraryCollections'
+          ].includes(operation)
+        if (change.operation === 'playlistTrack') {
+          if (operation === 'tracks' || operation === 'detail')
+            return sameEntity(meta.entity, change.playlist)
+          return [
+            'favorites',
+            'favoritesPage',
+            'favoritesTracks',
+            'librarySummary',
+            'libraryCollections'
+          ].includes(operation)
+        }
+        if (change.operation === 'updatePlaylist' || change.operation === 'deletePlaylist')
+          return (
+            ((operation === 'tracks' || operation === 'detail') &&
+              sameEntity(meta.entity, change.playlist)) ||
+            ['librarySummary', 'libraryCollections'].includes(operation)
+          )
+        if (change.operation === 'createPlaylist')
+          return ['librarySummary', 'libraryCollections'].includes(operation)
+      }
       try {
         if (key.startsWith('music_query:')) {
           const args = JSON.parse(key.slice('music_query:'.length)) as {

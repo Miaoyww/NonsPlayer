@@ -221,7 +221,7 @@ impl Windows {
             let mut builder = tauri::WebviewWindowBuilder::new(
                 &context.app,
                 &native_label,
-                tauri::WebviewUrl::App(format!("index.html?{query}").into()),
+                tauri::WebviewUrl::App(format!("plugin-window.html?{query}").into()),
             )
             .title(options.title.as_deref().unwrap_or(&context.id))
             .inner_size(
@@ -240,7 +240,7 @@ impl Windows {
                     .as_ref()
                     .is_some_and(|origin| *origin == url.origin().ascii_serialization());
                 local
-                    && matches!(url.path(), "/" | "/index.html")
+                    && matches!(url.path(), "/" | "/index.html" | "/plugin-window.html")
                     && url.query() == Some(allowed_query.as_str())
             })
             .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);

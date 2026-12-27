@@ -149,9 +149,13 @@ impl PluginManager {
         bundled_directory: Option<PathBuf>,
     ) -> AppResult<Arc<Self>> {
         let root = data.join("plugins");
+        #[cfg(not(target_os = "android"))]
         std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        let (clipboard_sender, mut receiver) = tokio::sync::watch::channel(None);
+        let (clipboard_sender, receiver) = tokio::sync::watch::channel(None);
+        #[cfg(not(target_os = "android"))]
         let database = Arc::new(Database::open(&data.join("plugins.sqlite3"))?);
+        #[cfg(target_os = "android")]
+        let database = Arc::new(Database::open_memory()?);
         let configurations = Arc::new(configuration::Configurations::new(database.clone()));
         let files = Arc::new(files::Files::new(
             data.join("plugin-data"),
@@ -178,127 +182,140 @@ impl PluginManager {
             clipboard_sender,
             lifecycle: tokio::sync::watch::channel(()).0,
         });
-        // Bundled fixtures are available only to debug builds.
-        if let Some(bundled) = bundled_directory {
-            if bundled.is_dir() {
-                for path in bundled_plugin_directories(&bundled)? {
-                    let manifest = match Manifest::read(&path) {
-                        Ok(manifest) => manifest,
-                        Err(error) => {
+        // Functional plugins are desktop-only (ADR 0011): keep Android empty with no disk DB or idle tasks.
+        #[cfg(target_os = "android")]
+        {
+            let _ = (bundled_directory, receiver);
+            Ok(manager)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let mut receiver = receiver;
+            // Bundled fixtures are available only to debug builds.
+            if let Some(bundled) = bundled_directory {
+                if bundled.is_dir() {
+                    for path in bundled_plugin_directories(&bundled)? {
+                        let manifest = match Manifest::read(&path) {
+                            Ok(manifest) => manifest,
+                            Err(error) => {
+                                crate::infrastructure::diagnostics::warn(
+                                    "plugins.bundled_manifest",
+                                    error,
+                                );
+                                continue;
+                            }
+                        };
+                        if let Err(error) = refresh_bundled(&manager.root, &path, &manifest.id) {
                             crate::infrastructure::diagnostics::warn(
-                                "plugins.bundled_manifest",
+                                "plugins.bundled_refresh",
                                 error,
                             );
-                            continue;
                         }
-                    };
-                    if let Err(error) = refresh_bundled(&manager.root, &path, &manifest.id) {
-                        crate::infrastructure::diagnostics::warn("plugins.bundled_refresh", error);
                     }
                 }
             }
-        }
-        manager.discover()?;
-        let weak = Arc::downgrade(&manager);
-        let mut changes = manager.configurations.changes.subscribe();
-        tauri::async_runtime::spawn(async move {
-            loop {
-                let ids = match changes.recv().await {
-                    Ok(id) => vec![id],
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        let Some(manager) = weak.upgrade() else {
-                            break;
-                        };
-                        manager
-                            .list()
-                            .inspect_err(|error| {
-                                crate::infrastructure::diagnostics::warn(
-                                    "plugins.configuration_reload",
-                                    error,
-                                )
-                            })
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(|p| p.manifest.configuration.is_some())
-                            .map(|p| p.manifest.id)
-                            .collect()
+            manager.discover()?;
+            let weak = Arc::downgrade(&manager);
+            let mut changes = manager.configurations.changes.subscribe();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let ids = match changes.recv().await {
+                        Ok(id) => vec![id],
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            let Some(manager) = weak.upgrade() else {
+                                break;
+                            };
+                            manager
+                                .list()
+                                .inspect_err(|error| {
+                                    crate::infrastructure::diagnostics::warn(
+                                        "plugins.configuration_reload",
+                                        error,
+                                    )
+                                })
+                                .unwrap_or_default()
+                                .into_iter()
+                                .filter(|p| p.manifest.configuration.is_some())
+                                .map(|p| p.manifest.id)
+                                .collect()
+                        }
+                        Err(_) => break,
+                    };
+                    let Some(manager) = weak.upgrade() else {
+                        break;
+                    };
+                    if manager.stopped.load(Ordering::SeqCst) {
+                        break;
                     }
-                    Err(_) => break,
-                };
-                let Some(manager) = weak.upgrade() else {
-                    break;
-                };
-                if manager.stopped.load(Ordering::SeqCst) {
-                    break;
-                }
-                for id in ids {
-                    let _ = (manager
-                        .app
-                        .emit("plugin-config-changed", serde_json::json!({"pluginId":id})))
-                    .inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn(
-                            "plugins.clipboard.emit_changed",
-                            error,
-                        );
-                    });
-                    let target = manager
-                        .lock()
+                    for id in ids {
+                        let _ = (manager
+                            .app
+                            .emit("plugin-config-changed", serde_json::json!({"pluginId":id})))
                         .inspect_err(|error| {
                             crate::infrastructure::diagnostics::warn(
-                                "plugins.config_changed.lookup_runtime",
+                                "plugins.config_changed.emit",
                                 error,
                             );
-                        })
-                        .ok()
-                        .and_then(|r| {
-                            r.get(&id)
-                                .filter(|r| r.descriptor.loaded && r.runtime.is_some())
-                                .map(|r| r.descriptor.generation)
                         });
-                    if let Some(generation) = target {
-                        if let Ok(snapshot) =
-                            (manager.configurations.snapshot(&id)).inspect_err(|error| {
+                        let target = manager
+                            .lock()
+                            .inspect_err(|error| {
                                 crate::infrastructure::diagnostics::warn(
-                                    "plugins.config_changed.read_snapshot",
+                                    "plugins.config_changed.lookup_runtime",
                                     error,
                                 );
                             })
-                        {
-                            if let Ok(args) = (serde_json::to_string(
+                            .ok()
+                            .and_then(|r| {
+                                r.get(&id)
+                                    .filter(|r| r.descriptor.loaded && r.runtime.is_some())
+                                    .map(|r| r.descriptor.generation)
+                            });
+                        if let Some(generation) = target {
+                            if let Ok(snapshot) = (manager.configurations.snapshot(&id))
+                                .inspect_err(|error| {
+                                    crate::infrastructure::diagnostics::warn(
+                                        "plugins.config_changed.read_snapshot",
+                                        error,
+                                    );
+                                })
+                            {
+                                if let Ok(args) = (serde_json::to_string(
                                 &serde_json::json!({"revision":snapshot.revision,"pendingReload":snapshot.pending_reload}),
                             )).inspect_err(|error| { crate::infrastructure::diagnostics::warn("plugins.config_changed.serialize_event", error); }) {
                                 let _ = (manager
                                     .invoke(&id, generation, "event:config-changed", &args)
                                     .await).inspect_err(|error| { crate::infrastructure::diagnostics::warn("plugins.config_changed.invoke", error); });
                             }
+                            }
                         }
                     }
                 }
-            }
-        });
-        let weak = Arc::downgrade(&manager);
-        tauri::async_runtime::spawn(async move {
-            while receiver.changed().await.is_ok() {
-                let change = receiver.borrow_and_update().clone();
-                let Some(manager) = weak.upgrade() else {
-                    break;
-                };
-                if manager.stopped.load(Ordering::SeqCst) {
-                    break;
+            });
+            let weak = Arc::downgrade(&manager);
+            tauri::async_runtime::spawn(async move {
+                while receiver.changed().await.is_ok() {
+                    let change = receiver.borrow_and_update().clone();
+                    let Some(manager) = weak.upgrade() else {
+                        break;
+                    };
+                    if manager.stopped.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if let Some(change) = change {
+                        // Release consumed plaintext without discarding a newer change.
+                        manager.clipboard_sender.send_if_modified(|pending| {
+                            if pending.as_ref() == Some(&change) {
+                                *pending = None;
+                            }
+                            false
+                        });
+                        manager.deliver_clipboard(&change).await;
+                    }
                 }
-                if let Some(change) = change {
-                    // Release consumed plaintext without discarding a newer change.
-                    manager.clipboard_sender.send_if_modified(|pending| {
-                        if pending.as_ref() == Some(&change) {
-                            *pending = None;
-                        }
-                        false
-                    });
-                    manager.deliver_clipboard(&change).await;
-                }
-            }
-        });
-        Ok(manager)
+            });
+            Ok(manager)
+        }
     }
     fn lock(&self) -> AppResult<std::sync::MutexGuard<'_, BTreeMap<String, Record>>> {
         self.records
