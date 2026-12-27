@@ -37,18 +37,25 @@ const base = {
   '@/lib/platform': { isAndroid: () => false }
 }
 function flatten(node) {
-  return Array.isArray(node)
-    ? node.flatMap(flatten)
-    : node && typeof node === 'object'
-      ? [node, ...flatten(node.props?.children)]
-      : []
+  if (Array.isArray(node)) return node.flatMap(flatten)
+  if (node && typeof node === 'object') {
+    if (typeof node.type === 'function') return [node, ...flatten(node.type(node.props))]
+    return [node, ...flatten(node.props?.children)]
+  }
+  return []
 }
 test('unresolved startup source renders the actual library shell instead of the source selection empty page', () => {
   const modules = {
     '@/features/music/source-capabilities': sourceCapabilities,
     ...base,
     '@/features/workspace/music-navigation': {
-      useMusicNavigation: () => ({ page: { view: 'library', query: '' } })
+      useMusicNavigation: () => ({ page: { view: 'library', query: '' }, navigate() {} }),
+      useNavigationActions: () => ({
+        navigate() {},
+        navigateRoute() {},
+        back: () => false,
+        forward() {}
+      })
     },
     './use-primary-music-page': { usePrimaryMusicPage: () => true },
     './use-android-back': { useAndroidBack() {} },
@@ -123,8 +130,29 @@ test('unresolved startup source renders the actual library shell instead of the 
     '@/features/playback/bar/playback-bar': {},
     '@/features/playback/bar/persistent-playback-bar': {},
     '@/features/queue/queue-page': {},
-    '@/features/tools/tools-page': {}
+    '@/features/tools/tools-page': {},
+    '@/features/aggregate/aggregate-page': {
+      __esModule: true,
+      default: 'AggregatePage',
+      AggregateSection: 'AggregateSection'
+    },
+    '@tauri-apps/api/event': {},
+    '@tauri-apps/plugin-dialog': {},
+    '@/lib/runtime-cache': { invalidateNativeCache() {} }
   }
+  modules['./use-playback-notices'] = load(
+    '../src/features/workspace/use-playback-notices.ts',
+    modules
+  )
+  modules['./use-local-library-sync'] = load(
+    '../src/features/workspace/use-local-library-sync.ts',
+    modules
+  )
+  modules['./use-import-music'] = load('../src/features/workspace/use-import-music.ts', modules)
+  modules['./workspace-route-view'] = load(
+    '../src/features/workspace/workspace-route-view.tsx',
+    modules
+  )
   const { MusicWorkspace } = load('../src/features/workspace/music-workspace.tsx', modules)
   const tree = MusicWorkspace({
     nowPlaying: false,
@@ -134,4 +162,77 @@ test('unresolved startup source renders the actual library shell instead of the 
   })
   assert.ok(flatten(tree).some((node) => node.type === 'LibraryPageSkeleton'))
   assert.equal(JSON.stringify(tree).includes('正在读取音乐来源'), false)
+})
+
+test('mobile TabRootSlot shares WorkspaceRouteView and renders mediaLibrary redirect buttons', () => {
+  const navigated = []
+  const routeModules = {
+    ...base,
+    '@/lib/platform': { isAndroid: () => true },
+    react: { ...react, memo: (fn) => fn },
+    '@/features/music/source-capabilities': sourceCapabilities,
+    '@/features/workspace/music-navigation': {
+      useMusicNavigation: () => ({ page: { view: 'library', query: '' } }),
+      useNavigationActions: () => ({
+        navigate: (...args) => navigated.push(args),
+        navigateRoute() {},
+        back: () => false,
+        forward() {}
+      })
+    },
+    '@/features/music/use-music-sources': {
+      useMusicSources: () => ({
+        preferences: { current: 'subsonic' },
+        statuses: [
+          {
+            enabled: true,
+            descriptor: {
+              source: 'subsonic',
+              name: 'Subsonic',
+              capabilities: ['mediaLibrary']
+            }
+          }
+        ],
+        loading: false,
+        revision: 1,
+        error: ''
+      })
+    },
+    '@/features/music/source-label': { sourceLabel: () => 'Subsonic' },
+    '@/components/music/loading': {
+      LibraryPageSkeleton: 'LibraryPageSkeleton',
+      MusicPageSkeleton: 'MusicPageSkeleton'
+    },
+    '@/components/music/action-button': { ActionButton: 'ActionButton' },
+    '@/components/music/music-page': { MusicPage: 'MusicPage' },
+    '@/features/aggregate/aggregate-page': {
+      __esModule: true,
+      default: 'AggregatePage',
+      AggregateSection: 'AggregateSection'
+    },
+    '@/features/queue/queue-page': {},
+    '@/features/tools/tools-page': {},
+    '@/plugins/host': {}
+  }
+  routeModules['@/features/workspace/workspace-route-view'] = load(
+    '../src/features/workspace/workspace-route-view.tsx',
+    routeModules
+  )
+  const { TabRootSlot } = load('../src/features/mobile/tab-root-slot.tsx', routeModules)
+  const tree = TabRootSlot({
+    v: 'library',
+    onError() {},
+    onNotice() {},
+    refresh: 0,
+    importing: false,
+    onImport() {}
+  })
+  const buttons = flatten(tree).filter((node) => node.type === 'ActionButton')
+  assert.deepEqual(
+    buttons.map((button) => button.props.children),
+    ['打开媒体库', '选择音乐来源']
+  )
+  buttons[0].props.onClick()
+  buttons[1].props.onClick()
+  assert.deepEqual(navigated, [['local'], ['accounts']])
 })

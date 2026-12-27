@@ -1,34 +1,21 @@
-import AggregatePage, { AggregateSection } from '@/features/aggregate/aggregate-page'
 import { reportCaughtError } from '@/lib/diagnostics'
-import { supportsMusicPage } from '@/features/music/source-capabilities'
 import { ListFindProvider } from '@/components/music/list-find'
-import { MusicPageSkeleton, LibraryPageSkeleton } from '@/components/music/loading'
 import { usePlaybackShortcuts } from '@/features/playback/shortcuts/use-playback-shortcuts'
 import { CollectionActionsProvider } from '@/features/library/collection/collection-actions'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
-import { open } from '@tauri-apps/plugin-dialog'
 import { ErrorNotice } from '@/components/error-notice'
-import { invalidateNativeCache } from '@/lib/runtime-cache'
 import { FullscreenPlayer } from '@/features/lyrics/fullscreen-player'
 import { restoreDesktopLyrics } from '@/features/desktop-lyrics/state'
-import { connectPlayer, errorText, nativeCall, usePlayer } from '@/lib/player'
-import { ActionButton } from '@/components/music/action-button'
-import { MusicPage } from '@/components/music/music-page'
+import { connectPlayer, errorText, usePlayer } from '@/lib/player'
 import { PlaybackBar } from '@/features/playback/bar/playback-bar'
 import { PersistentPlaybackBar } from '@/features/playback/bar/persistent-playback-bar'
 import { usePlaybackBarMode } from '@/features/playback/bar/use-playback-bar-mode'
-import type { PlaybackNoticeMessage } from '@/features/playback/bar/playback-notice'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import { SongActionsProvider } from '@/components/music/song-actions'
-import { QueuePage } from '@/features/queue/queue-page'
-import { ToolsPage } from '@/features/tools/tools-page'
-import { PluginPageHost } from '@/plugins/host'
 import { useInterfaceDensity } from '@/features/settings/appearance/use-interface-density'
 import { useMusicSources } from '@/features/music/use-music-sources'
-import { sourceLabel } from '@/features/music/source-label'
 import { useAndroidBack } from './use-android-back'
 import { isAndroid } from '@/lib/platform'
 import { usePrimaryMusicPage } from './use-primary-music-page'
@@ -53,29 +40,12 @@ import {
 } from '@/features/settings/shell/settings-sheet-state'
 import { mobileTabOrder, swipeTargets, useMobileTabs } from '@/features/mobile/mobile-tabs'
 import { useMobileBatchActive } from '@/features/mobile/mobile-batch-state'
+import { usePlaybackNotices } from './use-playback-notices'
+import { useLocalLibrarySync } from './use-local-library-sync'
+import { useImportMusic } from './use-import-music'
+import { WorkspaceRouteView } from './workspace-route-view'
 
 const PerformanceProbe = lazy(() => import('@/features/performance/performance-probe'))
-const MediaLibraryPage = lazy(() => import('@/features/media-library/media-library-page'))
-const LocalPlaylistPage = lazy(() => import('@/features/local/local-playlist-page'))
-const SearchPage = lazy(() => import('@/features/search/search-page'))
-const RecognitionPage = lazy(() => import('@/features/recognition/recognition-page'))
-const SettingsPage = lazy(() => import('@/features/settings/shell/settings-page'))
-const ArtistPage = lazy(() => import('@/features/library/artist/artist-page'))
-const ArtistChoicePage = lazy(() => import('@/features/library/artist/artist-choice-page'))
-const AlbumPage = lazy(() => import('@/features/library/album/album-page'))
-const Discovery = lazy(() => import('@/features/discovery/discovery'))
-const AccountLoginPage = lazy(() => import('@/features/account/account-login-page'))
-const MusicLibrary = lazy(() => import('@/features/library/music-library/music-library'))
-const MobileMusicLibrary = lazy(
-  () => import('@/features/library/music-library/mobile-music-library')
-)
-const EntityPage = lazy(() => import('@/features/music/entity-page'))
-const StreamingPlaylistPage = lazy(() => import('@/features/music/streaming-playlist-page'))
-interface ImportReport {
-  imported: number
-  skipped: number
-  errors: string[]
-}
 
 function WorkspacePageLayer({
   direction,
@@ -180,8 +150,6 @@ export function MusicWorkspace({
     onDismiss: closeListSearch
   })
   const sources = useMusicSources()
-  const currentSource = sources.preferences?.current
-  const currentStatus = sources.statuses.find((item) => item.descriptor.source === currentSource)
   const previousPage = useRef(page)
   useEffect(() => {
     if (previousPage.current !== page) {
@@ -195,18 +163,21 @@ export function MusicWorkspace({
     navigate('queue')
     onNowPlayingChange(false)
   }
-  const [importing, setImporting] = useState(false)
-  const [notice, setNotice] = useState<PlaybackNoticeMessage>()
-  const noticeSerial = useRef(0)
-  const showNotice = useCallback(
-    (message: string) => setNotice({ id: ++noticeSerial.current, message }),
-    []
-  )
-  useEffect(() => {
-    if (!notice) return
-    const timer = window.setTimeout(() => setNotice(undefined), 3000)
-    return () => window.clearTimeout(timer)
-  }, [notice])
+  const [operationError, setOperationError] = useState<{ id: number; message: string }>()
+  const onError = useCallback((cause: unknown) => {
+    setOperationError((previous) => ({ id: (previous?.id ?? 0) + 1, message: errorText(cause) }))
+  }, [])
+  const { notice, showNotice, clearNotice } = usePlaybackNotices(onError)
+  const { refresh, triggerRefresh } = useLocalLibrarySync(onError)
+  const { importing, importMusic } = useImportMusic({
+    viewRef,
+    navigate,
+    onError,
+    onNotice: showNotice,
+    clearNotice,
+    onRefresh: triggerRefresh
+  })
+
   const downloadOpenedFromOutside = useRef(false)
   const handleBack = useCallback(() => {
     const isExternalDownload =
@@ -246,34 +217,6 @@ export function MusicWorkspace({
     onNotice: showNotice
   })
   useEffect(() => {
-    if (!isTauri()) return
-    let disposed = false
-    let stop: (() => void) | undefined
-    void listen<string>('playback-notice', ({ payload }) => {
-      if (!disposed) showNotice(payload)
-    })
-      .then((fn) => {
-        if (disposed) fn()
-        else stop = fn
-      })
-      .catch((cause) => {
-        reportCaughtError('workspace.playbackNotice.listen', cause)
-        onError(cause)
-      })
-    return () => {
-      disposed = true
-      stop?.()
-    }
-  }, [showNotice])
-  useEffect(() => {
-    const receive = (event: Event) => {
-      const message = (event as CustomEvent<string>).detail
-      if (typeof message === 'string' && message) showNotice(message)
-    }
-    window.addEventListener('playback-notice', receive)
-    return () => window.removeEventListener('playback-notice', receive)
-  }, [showNotice])
-  useEffect(() => {
     const openDownloads = () => {
       downloadOpenedFromOutside.current = true
       navigate('settings', 'download-manager')
@@ -281,11 +224,6 @@ export function MusicWorkspace({
     window.addEventListener('nons-open-download-manager', openDownloads)
     return () => window.removeEventListener('nons-open-download-manager', openDownloads)
   }, [navigate])
-  const [refresh, setRefresh] = useState(0)
-  const [operationError, setOperationError] = useState<{ id: number; message: string }>()
-  const onError = useCallback((cause: unknown) => {
-    setOperationError((previous) => ({ id: (previous?.id ?? 0) + 1, message: errorText(cause) }))
-  }, [])
   usePlaybackShortcuts(onError)
   const wasPlayerVisible = useRef(playerVisible)
 
@@ -326,95 +264,6 @@ export function MusicWorkspace({
       reportCaughtError('app/src/features/workspace/music-workspace.tsx', cause)
     )
   }, [])
-
-  useEffect(() => {
-    if (!isTauri()) return
-    let disposed = false
-    let stop: (() => void) | undefined
-    void listen<{ scanning?: boolean; error?: string }>('local-library-updated', ({ payload }) => {
-      if (disposed) return
-      if (payload?.error) onError(payload.error)
-      if (!payload?.scanning) {
-        invalidateNativeCache(
-          [
-            'local_music',
-            'local_entities',
-            'local_entity_detail',
-            'local_entity_tracks',
-            'local_track_information',
-            'track_lyrics'
-          ],
-          'event',
-          'local-library-updated'
-        )
-        setRefresh((value) => value + 1)
-      }
-    })
-      .then((fn) => {
-        if (disposed) fn()
-        else stop = fn
-      })
-      .catch((cause) => {
-        reportCaughtError('workspace.localLibraryUpdated.listen', cause)
-        onError(cause)
-      })
-    return () => {
-      disposed = true
-      stop?.()
-    }
-  }, [onError])
-
-  const importMusic = useCallback(
-    async (directory: boolean) => {
-      setNotice(undefined)
-      try {
-        const selected = await open({
-          directory,
-          multiple: !directory,
-          title: directory ? '导入音乐目录' : '打开音乐文件',
-          filters: directory
-            ? undefined
-            : [
-                {
-                  name: '音频',
-                  extensions: [
-                    'mp3',
-                    'flac',
-                    'wav',
-                    'm4a',
-                    'aac',
-                    'ogg',
-                    'opus',
-                    'aiff',
-                    'ape',
-                    'wv',
-                    'ncm',
-                    'cue'
-                  ]
-                }
-              ]
-        })
-        if (!selected) return
-        setImporting(true)
-        const report = await nativeCall<ImportReport>('import_music', {
-          paths: Array.isArray(selected) ? selected : [selected]
-        })
-        showNotice(
-          `已导入 ${report.imported} 首音乐${report.skipped ? `，跳过 ${report.skipped} 个无法读取的文件` : ''}。`
-        )
-        if (report.errors.length) onError(report.errors.join('；'))
-        if (viewRef.current === 'local') setRefresh((value) => value + 1)
-        else navigate('local')
-      } catch (cause) {
-        reportCaughtError('app/src/features/workspace/music-workspace.tsx', cause)
-
-        onError(cause)
-      } finally {
-        setImporting(false)
-      }
-    },
-    [navigate, onError, showNotice]
-  )
 
   const { tabs: mobileTabs } = useMobileTabs()
   const mobileBatchActive = useMobileBatchActive()
@@ -646,263 +495,17 @@ export function MusicWorkspace({
                               这是界面预览。播放、搜索和导入功能需要在桌面应用中使用。
                             </p>
                           )}
-                          {view === 'local' || view === 'local-artist' || view === 'local-album' ? (
-                            <Suspense fallback={<MusicPageSkeleton view="local" />}>
-                              <MediaLibraryPage
-                                refresh={refresh}
-                                importing={importing}
-                                onImport={() => void importMusic(false)}
-                                onError={onError}
-                                onNotice={showNotice}
-                              />
-                            </Suspense>
-                          ) : view === 'local-playlist' && page.collection?.localId ? (
-                            <Suspense
-                              fallback={
-                                <MusicPageSkeleton view="collection" collection={page.collection} />
-                              }
-                            >
-                              <LocalPlaylistPage
-                                key={page.collection.localId}
-                                collection={page.collection}
-                                refresh={refresh}
-                                onError={onError}
-                                onNotice={showNotice}
-                              />
-                            </Suspense>
-                          ) : view === 'aggregate-playlist' && page.collection?.localId ? (
-                            <AggregatePage
-                              key={page.collection.localId}
-                              id={page.collection.localId}
-                              onError={onError}
-                              onNotice={showNotice}
-                            />
-                          ) : view === 'streaming-playlist' && page.collection?.reference ? (
-                            <Suspense
-                              fallback={
-                                <MusicPageSkeleton view="collection" collection={page.collection} />
-                              }
-                            >
-                              <StreamingPlaylistPage
-                                key={JSON.stringify(page.collection.reference)}
-                                collection={page.collection}
-                                onError={onError}
-                                onNotice={showNotice}
-                              />
-                            </Suspense>
-                          ) : view === 'artist-choice' && page.collection ? (
-                            <Suspense
-                              fallback={
-                                <MusicPageSkeleton view="collection" collection={page.collection} />
-                              }
-                            >
-                              <ArtistChoicePage collection={page.collection} />
-                            </Suspense>
-                          ) : page.collection?.reference &&
-                            ['artist', 'album', 'collection'].includes(view) ? (
-                            <Suspense
-                              fallback={
-                                <MusicPageSkeleton view="collection" collection={page.collection} />
-                              }
-                            >
-                              <EntityPage
-                                key={JSON.stringify(page.collection.reference)}
-                                collection={page.collection}
-                                onError={onError}
-                                onNotice={showNotice}
-                              />
-                            </Suspense>
-                          ) : (view === 'artist' || view === 'album') && page.collection ? (
-                            <Suspense
-                              fallback={
-                                <MusicPageSkeleton view="collection" collection={page.collection} />
-                              }
-                            >
-                              {view === 'artist' ? (
-                                <ArtistPage
-                                  key={page.collection.id}
-                                  collection={page.collection}
-                                  onError={onError}
-                                  onNotice={showNotice}
-                                />
-                              ) : (
-                                <AlbumPage
-                                  key={page.collection.id}
-                                  collection={page.collection}
-                                  onError={onError}
-                                  onNotice={showNotice}
-                                />
-                              )}
-                            </Suspense>
-                          ) : view === 'accounts' ? (
-                            <Suspense fallback={<MusicPageSkeleton view="accounts" />}>
-                              <AccountLoginPage />
-                            </Suspense>
-                          ) : view === 'tools' && !isAndroid() ? (
-                            <ToolsPage />
-                          ) : view === 'plugin' && !isAndroid() ? (
-                            <MusicPage>
-                              <PluginPageHost path={page.query} />
-                            </MusicPage>
-                          ) : view === 'queue' ? (
-                            <QueuePage key={queueVisit} onError={onError} />
-                          ) : view === 'settings' ? (
-                            <Suspense
-                              fallback={
-                                <MusicPage>
-                                  <p role="status">正在加载设置…</p>
-                                </MusicPage>
-                              }
-                            >
-                              <SettingsPage />
-                            </Suspense>
-                          ) : view === 'search' ? (
-                            <Suspense
-                              fallback={<MusicPageSkeleton view="search" title={page.query} />}
-                            >
-                              <SearchPage
-                                key={isAndroid() ? 'mobile-search' : page.query}
-                                onError={onError}
-                                onNotice={showNotice}
-                              />
-                            </Suspense>
-                          ) : view === 'recognize' ? (
-                            <Suspense
-                              fallback={
-                                <MusicPage>
-                                  <p role="status">正在加载…</p>
-                                </MusicPage>
-                              }
-                            >
-                              <RecognitionPage onError={onError} />
-                            </Suspense>
-                          ) : (view === 'discover' || view === 'library') &&
-                            isTauri() &&
-                            (!currentSource || !currentStatus?.enabled) ? (
-                            sources.loading && !sources.error ? (
-                              view === 'library' ? (
-                                <LibraryPageSkeleton />
-                              ) : (
-                                <MusicPageSkeleton view="discover" />
-                              )
-                            ) : (
-                              <MusicPage>
-                                {view === 'library' && <AggregateSection onError={onError} />}
-                                <p role="status" className="py-6 text-sm text-muted-foreground">
-                                  {currentSource
-                                    ? `${sourceLabel(
-                                        currentSource,
-                                        sources.statuses.map((value) => value.descriptor)
-                                      )}当前不可用，请选择其他来源或在设置中启用。`
-                                    : '正在读取音乐来源…'}
-                                </p>
-                                <ActionButton
-                                  variant="outline"
-                                  onClick={() => navigate('accounts')}
-                                >
-                                  选择音乐来源
-                                </ActionButton>
-                              </MusicPage>
-                            )
-                          ) : (view === 'discover' || view === 'library') &&
-                            !supportsMusicPage(currentStatus?.descriptor, view) ? (
-                            <MusicPage>
-                              <p role="status" className="py-6 text-sm text-muted-foreground">
-                                {view === 'library' &&
-                                currentStatus?.descriptor.capabilities.includes('mediaLibrary')
-                                  ? `${sourceLabel(
-                                      currentSource ?? '',
-                                      sources.statuses.map((value) => value.descriptor)
-                                    )} 已移至媒体库，请在那里浏览。`
-                                  : `此适配器未提供${view === 'library' ? '音乐库' : '发现'}页面，请选择其他账号。`}
-                              </p>
-                              {view === 'library' &&
-                                currentStatus?.descriptor.capabilities.includes('mediaLibrary') && (
-                                  <ActionButton
-                                    variant="outline"
-                                    className="mr-2"
-                                    onClick={() => navigate('local')}
-                                  >
-                                    打开媒体库
-                                  </ActionButton>
-                                )}
-                              <ActionButton variant="outline" onClick={() => navigate('accounts')}>
-                                选择音乐来源
-                              </ActionButton>
-                            </MusicPage>
-                          ) : view === 'discover' ? (
-                            <Suspense
-                              fallback={
-                                <MusicPageSkeleton
-                                  view="discover"
-                                  tracks={page.query === 'daily'}
-                                  title="每日推荐"
-                                />
-                              }
-                            >
-                              <Discovery
-                                source={currentSource}
-                                key={`${currentSource}:${sources.revision}`}
-                                onError={onError}
-                                onNotice={showNotice}
-                              />
-                            </Suspense>
-                          ) : view === 'library' || view === 'collection' ? (
-                            <Suspense
-                              fallback={
-                                view === 'library' ? (
-                                  <LibraryPageSkeleton />
-                                ) : (
-                                  <MusicPageSkeleton
-                                    view="collection"
-                                    collection={page.collection}
-                                  />
-                                )
-                              }
-                            >
-                              {isAndroid() ? (
-                                <MobileMusicLibrary
-                                  readOnly={
-                                    !currentStatus?.descriptor.capabilities.includes(
-                                      'playlistWrite'
-                                    )
-                                  }
-                                  key={
-                                    view === 'library'
-                                      ? `${currentSource}:${sources.revision}`
-                                      : undefined
-                                  }
-                                  onError={onError}
-                                  onNotice={showNotice}
-                                />
-                              ) : (
-                                <MusicLibrary
-                                  readOnly={
-                                    !currentStatus?.descriptor.capabilities.includes(
-                                      'playlistWrite'
-                                    )
-                                  }
-                                  key={
-                                    view === 'library'
-                                      ? `${currentSource}:${sources.revision}`
-                                      : undefined
-                                  }
-                                  onError={onError}
-                                  onNotice={showNotice}
-                                />
-                              )}
-                            </Suspense>
-                          ) : (
-                            <Suspense fallback={<MusicPageSkeleton view="local" />}>
-                              <MediaLibraryPage
-                                refresh={refresh}
-                                importing={importing}
-                                onImport={() => void importMusic(false)}
-                                onError={onError}
-                                onNotice={showNotice}
-                              />
-                            </Suspense>
-                          )}
+                          <WorkspaceRouteView
+                            view={view}
+                            query={page.query}
+                            collection={page.collection}
+                            refresh={refresh}
+                            importing={importing}
+                            queueVisit={queueVisit}
+                            onImport={() => void importMusic(false)}
+                            onError={onError}
+                            onNotice={showNotice}
+                          />
                         </PageErrorBoundary>
                       </WorkspacePageLayer>
                     )}

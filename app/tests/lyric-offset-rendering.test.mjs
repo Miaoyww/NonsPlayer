@@ -233,6 +233,9 @@ test('offset saves keep AMLL lines and its player intact while updating paused a
   modules['./lyric-offset-control'] = load(
     new URL('../src/features/lyrics/lyric-offset-control.tsx', import.meta.url)
   )
+  modules['./use-lyrics-playback'] = load(
+    new URL('../src/features/lyrics/use-lyrics-playback.ts', import.meta.url)
+  )
   const LyricsView = load(
     new URL('../src/features/lyrics/lyrics-view.tsx', import.meta.url)
   ).default

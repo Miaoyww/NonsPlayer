@@ -221,8 +221,24 @@ function harness(initialMode = 'collapsible', storage) {
     '@/features/tools/tools-page': { ToolsPage: 'ToolsPage' },
     '@/plugins/host': { PluginPageHost: 'PluginPageHost' },
     '@/features/workspace/music-navigation': {
-      useMusicNavigation: () => ({ page: { view: 'local', query: '' } })
+      useMusicNavigation: () => ({ page: { view: 'local', query: '' } }),
+      useNavigationActions: () => ({
+        navigate() {},
+        navigateRoute() {},
+        back: () => false,
+        forward() {}
+      })
     },
+    './use-playback-notices': {
+      usePlaybackNotices: () => ({ notice: undefined, showNotice() {}, clearNotice() {} })
+    },
+    './use-local-library-sync': {
+      useLocalLibrarySync: () => ({ refresh: 0, triggerRefresh() {} })
+    },
+    './use-import-music': {
+      useImportMusic: () => ({ importing: false, importMusic: async () => {} })
+    },
+    './workspace-route-view': { WorkspaceRouteView: 'WorkspaceRouteView' },
     '@/components/music/infinite-load': {},
     '@/lib/use-paged-list': { usePagedList: () => ({ items: [], more: false, busy: false }) },
     '@/features/playback/now-playing/music-options': { QualitySelect: 'QualitySelect' },

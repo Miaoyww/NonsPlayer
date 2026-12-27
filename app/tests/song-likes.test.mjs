@@ -45,6 +45,18 @@ function harness(snapshot = null, storage = new Map()) {
       return (slots[index] ??= { current: initial })
     },
     useCallback: (fn) => fn,
+    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+    useLayoutEffect(fn, deps) {
+      const index = cursor++,
+        old = slots[index]
+      if (!old || deps.some((value, i) => value !== old.deps[i])) {
+        old?.cleanup?.()
+        slots[index] = { deps }
+        effects.push(() => {
+          slots[index].cleanup = fn()
+        })
+      }
+    },
     useEffect(fn, deps) {
       const index = cursor++,
         old = slots[index]
@@ -157,9 +169,9 @@ function harness(snapshot = null, storage = new Map()) {
   function render() {
     cursor = 0
     const tree = exports.AccountProvider({ children: null })
-    const value = tree.type(tree.props).props.value.get('netease')
+    tree.type(tree.props)
     effects.splice(0).forEach((fn) => fn())
-    return value
+    return exports.useSourceAccount('netease')
   }
   return {
     requests,

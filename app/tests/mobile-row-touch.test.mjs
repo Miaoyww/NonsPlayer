@@ -125,6 +125,16 @@ async function harness(android) {
         getAccount: () => ({ profile: undefined, favoriteStatus: () => 'unknown' }),
         likesError: undefined,
         reloadLikes: () => {}
+      }),
+      useTrackFavorite: () => ({
+        signedIn: false,
+        status: 'unknown',
+        pending: false,
+        canToggle: false,
+        refreshing: false,
+        stale: true,
+        error: undefined,
+        toggle: async () => {}
       })
     },
     './track-column-sizing': {
@@ -160,6 +170,30 @@ async function harness(android) {
       Checkbox: () => null
     }
   }
+
+  const loadSubmodule = (path) => {
+    const out = {}
+    runInNewContext(
+      ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
+      }).outputText,
+      {
+        exports: out,
+        console,
+        require: (name) => modules[name],
+        setTimeout,
+        clearTimeout,
+        Date
+      }
+    )
+    return out
+  }
+  modules['./track-list/track-row'] = loadSubmodule(
+    '../src/components/music/track-list/track-row.tsx'
+  )
+  modules['./track-list/use-track-reorder'] = loadSubmodule(
+    '../src/components/music/track-list/use-track-reorder.ts'
+  )
 
   const exports = {}
   runInNewContext(compiled, {

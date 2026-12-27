@@ -1,23 +1,12 @@
-import { reportCaughtError } from '@/lib/diagnostics'
 import { errorNotices } from '@/features/playback/recovery/error-notices'
 import { useListFind } from './list-find'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Checkbox } from '@/components/ui/checkbox'
-import { favoriteId, favoriteNotificationMeta, onlineReference } from '@/features/music/references'
+import { onlineReference } from '@/features/music/references'
 import { Input } from '@/components/ui/input'
-import { TrackAlbum } from '@/components/music/music-links'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { scrollParent } from '@/components/music/infinite-load'
-import {
-  Ellipsis,
-  Heart,
-  ListPlus,
-  ListChecks,
-  Search,
-  ArrowUpDown,
-  ArrowUp,
-  ArrowDown
-} from 'lucide-react'
+import { ListChecks, Search, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react'
 import {
   memo,
   useCallback,
@@ -26,27 +15,29 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState
+  useState,
+  type ReactNode
 } from 'react'
 import { TrackSearchContext } from '@/components/music/track-search-context'
-import { errorText, formatTime, type Track } from '@/lib/player'
+import type { Track } from '@/lib/player'
 import { ActionButton } from '@/components/music/action-button'
-import { TrackCoverButton } from '@/components/music/track-cover-button'
-import { PlayingIndicator } from '@/components/music/playing-indicator'
 import { useAccount } from '@/features/account/account'
 import { useTrackColumnSizing } from './track-column-sizing'
-import { SongContextMenu, useSongActions } from '@/components/music/song-actions'
-import { MobileSongMenuSheet } from '@/components/music/mobile-song-sheet'
-import { TrackIdentity, TrackSourceLabel } from '@/components/music/track-identity'
-import type { ReactNode } from 'react'
+import { useSongActions } from '@/components/music/song-actions'
 import { useInterfaceDensity } from '@/features/settings/appearance/use-interface-density'
 import { isAndroid } from '@/lib/platform'
 import { isTauri } from '@tauri-apps/api/core'
 import { playTrackOnDoubleClick } from '@/features/playback/track/track-double-click'
+import { TrackRow, type TrackExtraColumn, type TrackSelection } from './track-list/track-row'
+import {
+  useTrackReorder,
+  type TrackListEntry,
+  type TrackReorderConfig
+} from './track-list/use-track-reorder'
 
 type SortKey = 'default' | 'title' | 'artist' | 'album' | 'duration'
 
-const EMPTY_EXTRA_COLUMNS: NonNullable<Props['extraColumns']> = []
+const EMPTY_EXTRA_COLUMNS: TrackExtraColumn[] = []
 
 function SortHeader({
   label,
@@ -104,26 +95,14 @@ interface Props {
   canRemoveFromSource?: (track: Track) => boolean
   removeLabel?: string
   removeFromSourceLabel?: string
-  extraColumns?: {
-    label: string
-    className?: string
-    render: (track: Track, index: number) => ReactNode
-  }[]
-  selection?: {
-    keys: ReadonlySet<string>
-    onToggle: (key: string, checked: boolean) => void
-    onToggleAll: (keys: string[], checked: boolean) => void
-    onVisibleChange?: (keys: string[]) => void
-  }
+  extraColumns?: TrackExtraColumn[]
+  selection?: TrackSelection
   batch?: {
     active: boolean
     disabled?: boolean
     onToggle: () => void
   }
-  reorder?: {
-    busy?: boolean
-    onReorder: (orderedKeys: string[]) => void | Promise<unknown>
-  }
+  reorder?: TrackReorderConfig
   sortable?: boolean
   searchable?: boolean
   hasMore?: boolean
@@ -134,314 +113,6 @@ interface Props {
   fitContainer?: boolean
   showHeader?: boolean
 }
-
-type AccountSnapshot = ReturnType<ReturnType<typeof useAccount>['getAccount']>
-
-interface TrackRowProps {
-  track: Track
-  index: number
-  rowIndex: number
-  rowKey: string
-  offset: number
-  mobile: boolean
-  cardMode: ReturnType<typeof useInterfaceDensity>[0]
-  busy: boolean
-  current: boolean
-  showLikes: boolean
-  showDuration: boolean
-  selection?: Props['selection']
-  account: AccountSnapshot
-  extraColumns: NonNullable<Props['extraColumns']>
-  renderSource?: Props['renderSource']
-  hasRemove: boolean
-  hasRemoveFromSource: boolean
-  removeLabel?: string
-  removeFromSourceLabel?: string
-  hasAppend: boolean
-  dragSource: boolean
-  dragEdge?: 'before' | 'after'
-  dragOffset?: number
-  measureRow?: (node: HTMLTableRowElement | null) => void
-  onPlayIndex: (playIndex: number) => void
-  onDoubleClickIndex: (playIndex: number) => void
-  onMenuOpenChange: (open: boolean) => void
-  onRemoveTrack?: (track: Track, index: number) => void | Promise<unknown>
-  onRemoveTrackFromSource?: (track: Track, index: number) => void | Promise<unknown>
-  onAppendTrack?: (track: Track) => void
-  isRowClickSuppressed: () => boolean
-}
-
-const TrackRow = memo(function TrackRow({
-  track,
-  index,
-  rowIndex,
-  offset,
-  mobile,
-  cardMode,
-  busy,
-  current,
-  showLikes,
-  showDuration,
-  selection,
-  account,
-  extraColumns,
-  renderSource,
-  hasRemove,
-  hasRemoveFromSource,
-  removeLabel,
-  removeFromSourceLabel,
-  hasAppend,
-  dragSource,
-  dragEdge,
-  dragOffset,
-  measureRow,
-  onPlayIndex,
-  onDoubleClickIndex,
-  onMenuOpenChange,
-  onRemoveTrack,
-  onRemoveTrackFromSource,
-  onAppendTrack,
-  isRowClickSuppressed
-}: TrackRowProps) {
-  const {
-    profile,
-    favoriteStatus,
-    likesRefreshing,
-    likesStale,
-    likesError,
-    pendingLikes,
-    toggleLike,
-    canToggleLike
-  } = account
-  const favorite = favoriteId(track, profile?.reference)
-  const favoriteState = favorite === undefined ? 'unknown' : favoriteStatus(favorite)
-  const coverSize = cardMode === 'compact' ? 36 : mobile || cardMode === 'mobile' ? 40 : 44
-  const handlePlay = useCallback(() => onPlayIndex(rowIndex), [onPlayIndex, rowIndex])
-  const handleRemove = useMemo(
-    () => (hasRemove && onRemoveTrack ? () => onRemoveTrack(track, index) : undefined),
-    [hasRemove, onRemoveTrack, track, index]
-  )
-  const handleRemoveFromSource = useMemo(
-    () =>
-      hasRemoveFromSource && onRemoveTrackFromSource
-        ? () => onRemoveTrackFromSource(track, index)
-        : undefined,
-    [hasRemoveFromSource, onRemoveTrackFromSource, track, index]
-  )
-  const handleDoubleClick = useCallback(
-    (event: React.MouseEvent<HTMLTableRowElement>) => {
-      if (mobile) return
-      const control = (event.target as HTMLElement).closest(
-        'button, a, input, select, textarea, [role="button"], [role="checkbox"]'
-      )
-      if (event.button !== 0 || (control && control !== event.currentTarget)) return
-      event.preventDefault()
-      onDoubleClickIndex(rowIndex)
-    },
-    [mobile, onDoubleClickIndex, rowIndex]
-  )
-  const handleClick = useCallback(
-    (event: React.MouseEvent<HTMLTableRowElement>) => {
-      if (
-        (event.target as HTMLElement).closest(
-          'button, a, input, [role="button"], [role="checkbox"], .track-menu-cell'
-        )
-      )
-        return
-      if (isRowClickSuppressed()) return
-      // On a finger a tap means "play this row from this list"; the
-      // double-click queue semantics stay desktop-only.
-      if (mobile) onPlayIndex(rowIndex)
-    },
-    [isRowClickSuppressed, mobile, onPlayIndex, rowIndex]
-  )
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLTableRowElement>) => {
-      if (event.target !== event.currentTarget) return
-      if (event.key === 'Enter') {
-        event.preventDefault()
-        onDoubleClickIndex(rowIndex)
-      }
-    },
-    [onDoubleClickIndex, rowIndex]
-  )
-  const handleToggleLike = useCallback(() => {
-    if (favorite !== undefined) {
-      void toggleLike(favorite, favoriteNotificationMeta(track)).catch((cause) => {
-        reportCaughtError('app/src/components/music/track-list.tsx:toggleLike', cause)
-        errorNotices.push(errorText(cause))
-      })
-    }
-  }, [favorite, toggleLike, track])
-
-  return (
-    <SongContextMenu
-      track={track}
-      onOpenChange={onMenuOpenChange}
-      onPlay={handlePlay}
-      busy={busy}
-      onRemove={handleRemove}
-      onRemoveFromSource={handleRemoveFromSource}
-      removeLabel={removeLabel}
-      removeFromSourceLabel={removeFromSourceLabel}
-      render={
-        <tr
-          ref={measureRow}
-          data-index={rowIndex}
-          onDoubleClick={handleDoubleClick}
-          onClick={handleClick}
-          onKeyDown={handleKeyDown}
-          className="track-row group"
-          data-current={current}
-          aria-current={current ? 'true' : undefined}
-          data-drag-source={dragSource ? 'true' : undefined}
-          data-drag-edge={dragEdge}
-          style={
-            dragSource && dragOffset !== undefined
-              ? { transform: `translate3d(0, ${dragOffset}px, 0)` }
-              : undefined
-          }
-        />
-      }
-    >
-      {(!mobile || selection) && (
-        <td className="text-center tabular-nums text-muted-foreground">
-          {selection ? (
-            <Checkbox
-              aria-label={`选择 ${track.title}`}
-              className="mx-auto"
-              disabled={busy}
-              checked={selection.keys.has(track.key)}
-              onClick={(event) => event.stopPropagation()}
-              onCheckedChange={(checked) => selection.onToggle(track.key, checked)}
-            />
-          ) : current ? (
-            <PlayingIndicator />
-          ) : (
-            offset + rowIndex + 1
-          )}
-        </td>
-      )}
-      <td className="track-identity-cell pr-4">
-        <TrackIdentity
-          track={track}
-          mode={cardMode}
-          cover={
-            <TrackCoverButton
-              track={track}
-              disabled={busy}
-              onClick={handlePlay}
-              className="track-cover"
-              playClassName="track-cover-play"
-              coverSize={coverSize}
-            />
-          }
-        />
-      </td>
-      {!mobile && (
-        <td className="pr-4 text-muted-foreground" title={track.album}>
-          <div className="track-album-text">
-            <TrackAlbum track={track} />
-          </div>
-        </td>
-      )}
-      {!mobile && (
-        <td className="pr-3">
-          {renderSource ? renderSource(track) : <TrackSourceLabel track={track} />}
-        </td>
-      )}
-      {showLikes && (
-        <td>
-          {favorite !== undefined && (
-            <ActionButton
-              variant="ghost"
-              size="icon-sm"
-              className="track-like"
-              data-liked={favoriteState === 'liked'}
-              aria-pressed={favoriteState === 'unknown' ? undefined : favoriteState === 'liked'}
-              aria-busy={pendingLikes.has(favorite) || likesRefreshing}
-              disabled={
-                busy ||
-                !profile ||
-                favoriteState === 'unknown' ||
-                pendingLikes.has(favorite) ||
-                canToggleLike === false
-              }
-              aria-label={
-                favoriteState === 'unknown'
-                  ? `收藏状态待确认 ${track.title}`
-                  : `${favoriteState === 'liked' ? '取消喜欢' : '喜欢'} ${track.title}`
-              }
-              title={
-                !profile
-                  ? '登录后收藏歌曲'
-                  : favoriteState === 'unknown' && likesRefreshing
-                    ? '正在读取收藏状态'
-                    : likesError
-                      ? `${favoriteState === 'unknown' ? '收藏状态待确认；' : ''}收藏状态读取失败：${likesError}；可在歌曲菜单重新读取。`
-                      : favoriteState === 'unknown'
-                        ? '收藏状态待确认，可在歌曲菜单重新读取。'
-                        : likesStale
-                          ? '收藏状态可能已过期，可在歌曲菜单重新读取。'
-                          : canToggleLike === false
-                            ? '收藏状态（此来源仅支持读取）'
-                            : '喜欢 / 取消喜欢'
-              }
-              onClick={handleToggleLike}
-            >
-              {favoriteState === 'unknown' ? (
-                <Ellipsis aria-hidden="true" />
-              ) : (
-                <Heart aria-hidden="true" />
-              )}
-            </ActionButton>
-          )}
-        </td>
-      )}
-      {showDuration && (
-        <td className="tabular-nums text-muted-foreground">
-          {track.durationMs > 0 ? formatTime(track.durationMs) : '—'}
-        </td>
-      )}
-      {extraColumns.map((column) => (
-        <td key={column.label} className="tabular-nums text-muted-foreground">
-          {column.render(track, index)}
-        </td>
-      ))}
-      {hasAppend && onAppendTrack && (
-        <td>
-          <ActionButton
-            variant="ghost"
-            size="icon-sm"
-            disabled={busy}
-            aria-label={`下一首播放 ${track.title}`}
-            title="下一首播放"
-            onClick={() => onAppendTrack(track)}
-          >
-            <ListPlus aria-hidden="true" />
-          </ActionButton>
-        </td>
-      )}
-      {mobile && (
-        <td
-          className="track-menu-cell"
-          onClick={(event) => event.stopPropagation()}
-          onDoubleClick={(event) => event.stopPropagation()}
-          onPointerDown={(event) => event.stopPropagation()}
-        >
-          <MobileSongMenuSheet
-            track={track}
-            busy={busy}
-            onRemove={handleRemove}
-            removeLabel={removeLabel}
-            onRemoveFromSource={handleRemoveFromSource}
-            removeFromSourceLabel={removeFromSourceLabel}
-          />
-        </td>
-      )}
-    </SongContextMenu>
-  )
-})
 
 export const TrackList = memo(function TrackList({
   tracks,
@@ -488,6 +159,7 @@ export const TrackList = memo(function TrackList({
   const [query, setQuery] = useState('')
   const externalQuery = useContext(TrackSearchContext)
   const searchQuery = externalQuery ?? query
+
   const sortCycle = (column: 'title' | 'album' | 'duration') => {
     const keys: SortKey[] = column === 'title' ? ['title', 'artist'] : [column]
     const states = [
@@ -517,7 +189,8 @@ export const TrackList = memo(function TrackList({
   const ariaSort = (active: boolean) =>
     active ? (descending ? ('descending' as const) : ('ascending' as const)) : undefined
   const titleActive = sort === 'title' || sort === 'artist'
-  const entries = useMemo(() => {
+
+  const entries = useMemo<TrackListEntry[]>(() => {
     const keyword = searchQuery.trim().toLocaleLowerCase()
     const occurrences = new Map<string, number>()
     const result = tracks
@@ -550,6 +223,7 @@ export const TrackList = memo(function TrackList({
     }
     return result
   }, [tracks, searchQuery, searchable, externalQuery, sortable, sort, descending, getRowKey])
+
   const visibleTracks = useMemo(() => entries.map(({ track }) => track), [entries])
   useEffect(() => {
     selection?.onVisibleChange?.(visibleTracks.map((track) => track.key))
@@ -597,10 +271,11 @@ export const TrackList = memo(function TrackList({
     [suppressRowClick]
   )
   const rowClickSuppressed = useCallback(() => Date.now() < suppressClickUntil.current, [])
-  const { getAccount, likesError, reloadLikes } = useAccount()
+  const { likesError, reloadLikes } = useAccount()
   useEffect(() => {
     if (likesError) errorNotices.push(likesError, [{ label: '重试收藏状态', run: reloadLikes }])
   }, [likesError, reloadLikes])
+
   const body = useRef<HTMLTableSectionElement>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
   const getItemKey = useCallback((index: number) => entries[index].rowKey, [entries])
@@ -649,6 +324,7 @@ export const TrackList = memo(function TrackList({
     observer.observe(element.closest('section') ?? element.closest('table')!)
     return () => observer.disconnect()
   }, [])
+
   const handledLocate = useRef<number | undefined>(undefined)
   useLayoutEffect(() => {
     if (locateRequest === undefined || handledLocate.current === locateRequest) return
@@ -662,6 +338,7 @@ export const TrackList = memo(function TrackList({
     handledLocate.current = locateRequest
     virtualizer.scrollToIndex(visibleIndex, { align: 'center' })
   }, [locateRequest, locateKey, currentIndex, entries, scrollMargin, virtualizer])
+
   useListFind(
     useMemo(
       () => ({
@@ -700,215 +377,22 @@ export const TrackList = memo(function TrackList({
       cancelAnimationFrame(frame)
     }
   }, [findTarget])
+
   const reorderEnabled = Boolean(
     reorder && selection && !reorder.busy && sort === 'default' && !searchQuery.trim()
   )
   const entriesRef = useRef(entries)
   entriesRef.current = entries
-  const [drag, setDrag] = useState<{
-    keys: string[]
-    beforeVirtual: number
-    afterVirtual: number
-    startY: number
-    pointerY: number
-  } | null>(null)
-  const dragCleanup = useRef<(() => void) | null>(null)
-  useEffect(
-    () => () => {
-      dragCleanup.current?.()
-    },
-    []
-  )
-  useEffect(() => {
-    if (reorderEnabled) return
-    dragCleanup.current?.()
-    setDrag(null)
-  }, [reorderEnabled])
-  const measureDrop = useCallback((pointerY: number, dragged: Set<string>) => {
-    const tbody = body.current
-    if (!tbody) return { insertIndex: 0, beforeVirtual: -1, afterVirtual: -1 }
-    const list = entriesRef.current
-    const remainingBefore = (virtualIndex: number) => {
-      let count = 0
-      for (let index = 0; index < virtualIndex && index < list.length; index++) {
-        const item = list[index]
-        if (item && !dragged.has(item.track.key)) count++
-      }
-      return count
-    }
-    let insertIndex: number | undefined
-    let beforeVirtual = -1
-    let lastVirtual = -1
-    for (const row of tbody.querySelectorAll<HTMLTableRowElement>('tr[data-index]')) {
-      const virtualIndex = Number(row.dataset.index)
-      const entry = list[virtualIndex]
-      if (!entry || dragged.has(entry.track.key)) continue
-      const rect = row.getBoundingClientRect()
-      if (insertIndex === undefined && pointerY < rect.top + rect.height / 2) {
-        insertIndex = remainingBefore(virtualIndex)
-        beforeVirtual = virtualIndex
-      }
-      lastVirtual = virtualIndex
-    }
-    const afterLast = lastVirtual < 0 ? 0 : remainingBefore(lastVirtual) + 1
-    if (insertIndex === undefined) insertIndex = afterLast
-    return {
-      insertIndex,
-      beforeVirtual,
-      afterVirtual: beforeVirtual < 0 ? lastVirtual : -1
-    }
-  }, [])
-  const applyReorder = useCallback(
-    (keys: string[], insertIndex: number) => {
-      if (!reorder) return
-      const dragged = new Set(keys)
-      const ordered = tracks.filter((track) => dragged.has(track.key)).map((track) => track.key)
-      const remaining = tracks.filter((track) => !dragged.has(track.key)).map((track) => track.key)
-      const at = Math.max(0, Math.min(insertIndex, remaining.length))
-      remaining.splice(at, 0, ...ordered)
-      if (remaining.every((key, index) => key === tracks[index]?.key)) return
-      void reorder.onReorder(remaining)
-    },
-    [reorder, tracks]
-  )
-  const beginDrag = useCallback(
-    (keys: string[], startY: number, pointerY: number, pointerId: number) => {
-      const dragged = new Set(keys)
-      let lastY = pointerY
-      let lastDrop = measureDrop(pointerY, dragged)
-      suppressRowClick()
-      setDrag({ keys, ...lastDrop, startY, pointerY })
-      const move = (event: PointerEvent) => {
-        if (event.pointerId !== pointerId) return
-        lastY = event.clientY
-        lastDrop = measureDrop(lastY, dragged)
-        setDrag((previous) =>
-          previous
-            ? {
-                ...previous,
-                pointerY: lastY,
-                beforeVirtual: lastDrop.beforeVirtual,
-                afterVirtual: lastDrop.afterVirtual
-              }
-            : previous
-        )
-      }
-      let frame = 0
-      const autoScroll = () => {
-        const container = body.current?.closest<HTMLElement>('.track-table-container')
-        const scroll = container ? scrollParent(container) : null
-        if (scroll) {
-          const rect = scroll.getBoundingClientRect()
-          let delta = 0
-          if (lastY < rect.top + 56) delta = -14
-          else if (lastY > rect.bottom - 56) delta = 14
-          if (delta) {
-            scroll.scrollTop += delta
-            lastDrop = measureDrop(lastY, dragged)
-            setDrag((previous) =>
-              previous
-                ? {
-                    ...previous,
-                    beforeVirtual: lastDrop.beforeVirtual,
-                    afterVirtual: lastDrop.afterVirtual
-                  }
-                : previous
-            )
-          }
-        }
-        frame = requestAnimationFrame(autoScroll)
-      }
-      frame = requestAnimationFrame(autoScroll)
-      const preventScroll = (event: TouchEvent) => {
-        if (event.cancelable) event.preventDefault()
-      }
-      const finish = (event: PointerEvent) => {
-        if (event.pointerId !== pointerId) return
-        cleanup()
-        suppressRowClick()
-        setDrag(null)
-        if (event.type === 'pointerup') applyReorder(keys, lastDrop.insertIndex)
-      }
-      const cleanup = () => {
-        window.removeEventListener('pointermove', move)
-        window.removeEventListener('pointerup', finish)
-        window.removeEventListener('pointercancel', finish)
-        window.removeEventListener('touchmove', preventScroll)
-        cancelAnimationFrame(frame)
-        dragCleanup.current = null
-      }
-      window.addEventListener('pointermove', move)
-      window.addEventListener('pointerup', finish)
-      window.addEventListener('pointercancel', finish)
-      window.addEventListener('touchmove', preventScroll, { passive: false })
-      dragCleanup.current = cleanup
-    },
-    [applyReorder, measureDrop, suppressRowClick]
-  )
-  const handleTablePointerDown = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      if (!reorderEnabled || dragCleanup.current) return
-      if (event.pointerType === 'mouse' && event.button !== 0) return
-      if (event.isPrimary === false) return
-      const target = event.target as HTMLElement
-      if (
-        target.closest(
-          'button, a, input, select, textarea, [role="button"], [role="checkbox"], [role="menuitem"]'
-        )
-      )
-        return
-      const row = target.closest<HTMLTableRowElement>('tr[data-index]')
-      if (!row) return
-      const virtualIndex = Number(row.dataset.index)
-      const entry = entriesRef.current[virtualIndex]
-      if (!entry || !selection) return
-      const keys = selection.keys.has(entry.track.key)
-        ? entriesRef.current
-            .filter((item) => selection.keys.has(item.track.key))
-            .map((item) => item.track.key)
-        : [entry.track.key]
-      if (!keys.length) return
-      const pointerType = event.pointerType
-      const pointerId = event.pointerId
-      const startX = event.clientX
-      const startY = event.clientY
-      let started = false
-      let timer: number | undefined
-      let listening = true
-      const cleanupPending = () => {
-        if (!listening) return
-        listening = false
-        if (timer !== undefined) window.clearTimeout(timer)
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-        window.removeEventListener('pointercancel', onUp)
-      }
-      const start = (clientY: number) => {
-        if (started) return
-        started = true
-        cleanupPending()
-        beginDrag(keys, startY, clientY, pointerId)
-      }
-      const onMove = (moveEvent: PointerEvent) => {
-        if (moveEvent.pointerId !== pointerId) return
-        const distance = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY)
-        if (pointerType === 'mouse') {
-          if (distance > 6) start(moveEvent.clientY)
-        } else if (distance > 10) {
-          cleanupPending()
-        }
-      }
-      const onUp = (upEvent: PointerEvent) => {
-        if (upEvent.pointerId !== pointerId) return
-        cleanupPending()
-      }
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onUp)
-      if (pointerType !== 'mouse') timer = window.setTimeout(() => start(startY), 420)
-    },
-    [beginDrag, reorderEnabled, selection]
-  )
+  const { drag, handleTablePointerDown } = useTrackReorder({
+    bodyRef: body,
+    entriesRef,
+    tracks,
+    reorder,
+    selection,
+    reorderEnabled,
+    suppressRowClick
+  })
+
   const showLikes =
     !mobile && (likesColumn ?? tracks.some((track) => onlineReference(track) !== null))
   const hasSelection = Boolean(selection)
@@ -950,6 +434,7 @@ export const TrackList = memo(function TrackList({
   const bottom = rows.length
     ? Math.max(0, virtualizer.getTotalSize() - (rows[rows.length - 1].end - scrollMargin))
     : 0
+
   return (
     <>
       {searchable && externalQuery === undefined && !mobile && (
@@ -1235,7 +720,6 @@ export const TrackList = memo(function TrackList({
                       ? ('after' as const)
                       : undefined
                   : undefined
-                const account = getAccount(onlineReference(track)?.source ?? '')
                 const current = isCurrentTrack
                   ? isCurrentTrack(track)
                   : currentIndex === undefined
@@ -1256,7 +740,6 @@ export const TrackList = memo(function TrackList({
                     showLikes={showLikes}
                     showDuration={showDuration}
                     selection={selection}
-                    account={account}
                     extraColumns={extraColumns}
                     renderSource={renderSource}
                     hasRemove={Boolean(onRemove && canRemove?.(track) !== false)}

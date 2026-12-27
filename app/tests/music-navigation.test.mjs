@@ -23,6 +23,23 @@ function harness(storage, replacement = () => undefined, standalone = false, and
         }
       ]
     },
+    useRef(initial) {
+      const index = cursor++
+      return (slots[index] ??= { current: initial })
+    },
+    useCallback(fn, deps) {
+      const index = cursor++,
+        old = slots[index]
+      if (!old || deps.some((value, i) => value !== old.deps[i])) slots[index] = { deps, fn }
+      return slots[index].fn
+    },
+    useMemo(factory, deps) {
+      const index = cursor++,
+        old = slots[index]
+      if (!old || deps.some((value, i) => value !== old.deps[i]))
+        slots[index] = { deps, value: factory() }
+      return slots[index].value
+    },
     useEffect(fn, deps) {
       const index = cursor++,
         old = slots[index]
@@ -58,7 +75,7 @@ function harness(storage, replacement = () => undefined, standalone = false, and
                 false,
                 'standalone windows do not require the aggregate library'
               )
-              return replacement
+              return currentReplacement
             },
             aggregateCollection: (p) => ({
               id: p.id,
@@ -76,15 +93,20 @@ function harness(storage, replacement = () => undefined, standalone = false, and
             ? { isAndroid: () => android }
             : { jsx, jsxs: jsx }
   })
+  let currentReplacement = replacement
   function render() {
     cursor = 0
     let node = (
       standalone ? exports.MusicNavigationStateProvider : exports.MusicNavigationProvider
     )({ children: null })
     while (typeof node.type === 'function') node = node.type(node.props)
-    const state = node.props.value
+    const actions = node.props.value
+    const state = node.props.children.props.value
     effects.splice(0).forEach((fn) => fn())
-    return state
+    return { ...state, ...actions, actions, state }
+  }
+  function setReplacement(next) {
+    currentReplacement = next
   }
   function mouse(type, button) {
     const event = new window.MouseEvent(type, { button, bubbles: true, cancelable: true })
@@ -98,7 +120,7 @@ function harness(storage, replacement = () => undefined, standalone = false, and
     unmount()
     dom.window.close()
   }
-  return { render, mouse, unmount, close }
+  return { render, mouse, unmount, close, setReplacement, exports }
 }
 
 test('standalone window navigation works without account or aggregate providers', () => {
@@ -275,5 +297,43 @@ test('android pages outside the tab bar return to the tab that opened them', () 
   assert.equal(app.render().page.view, 'discover')
   app.render().back()
   assert.equal(app.render().page.view, 'library')
+  app.close()
+})
+
+test('navigation actions stay referentially stable across route changes and aggregate updates', () => {
+  const app = harness(undefined, () => undefined)
+  const first = app.render()
+  first.navigate('discover', 'square')
+  const second = app.render()
+  assert.equal(second.actions, first.actions)
+  assert.equal(second.navigate, first.navigate)
+  assert.equal(second.navigateRoute, first.navigateRoute)
+  assert.equal(second.back, first.back)
+  assert.equal(second.forward, first.forward)
+  assert.notEqual(second.state, first.state)
+
+  app.setReplacement((item) =>
+    item.id === 'r1' ? { id: 'agg-1', name: 'Updated Aggregate' } : undefined
+  )
+  const third = app.render()
+  assert.equal(third.actions, first.actions, 'aggregate updates must not recreate actions')
+  third.navigateRoute({
+    view: 'collection',
+    query: '',
+    collection: {
+      id: 'r1',
+      kind: 'playlist',
+      name: 'Remote',
+      cover: '',
+      subtitle: '',
+      trackCount: 1,
+      reference: { source: 'qqmusic', kind: 'playlist', id: 'r1' }
+    }
+  })
+  const fourth = app.render()
+  assert.equal(fourth.actions, first.actions)
+  assert.equal(fourth.route.view, 'aggregate-playlist')
+  assert.equal(app.exports.isCollectionRoute(fourth.route), true)
+  assert.equal(app.exports.routeCollection(fourth.route).localId, 'agg-1')
   app.close()
 })

@@ -24,19 +24,24 @@ function session(development = false) {
 
 function desktopLyricsSession() {
   const { window } = new JSDOM('<div id="root"></div>')
+  let diagnosticsInstalled = 0
   const source = readFileSync(new URL('../src/desktop-lyrics/main.tsx', import.meta.url), 'utf8')
     .split('createRoot(')[0]
     .replace(/^import .*$/gm, '')
   runInNewContext(source, {
     window,
     document: window.document,
+    installDiagnostics() {
+      diagnosticsInstalled++
+    },
     initializeFontSettings() {}
   })
-  return window
+  return { window, diagnosticsInstalled }
 }
 
-test('desktop lyrics suppress the WebView context menu', () => {
-  const window = desktopLyricsSession()
+test('desktop lyrics install diagnostics and suppress the WebView context menu', () => {
+  const { window, diagnosticsInstalled } = desktopLyricsSession()
+  assert.equal(diagnosticsInstalled, 1)
   const event = new window.MouseEvent('contextmenu', {
     bubbles: true,
     cancelable: true

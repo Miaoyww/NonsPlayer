@@ -11,6 +11,26 @@ import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
 
+function seedLibraryImports(modules, placeholder) {
+  for (const file of [
+    '../src/features/library/music-library/music-library.tsx',
+    '../src/features/library/music-library/use-music-library-controller.ts',
+    '../src/features/library/music-library/music-library-parts.tsx'
+  ]) {
+    const text = readFileSync(new URL(file, import.meta.url), 'utf8')
+    const parsed = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+    for (const statement of parsed.statements) {
+      if (!ts.isImportDeclaration(statement)) continue
+      const bindings = statement.importClause?.namedBindings
+      if (bindings && ts.isNamedImports(bindings))
+        modules[statement.moduleSpecifier.text] = {
+          ...modules[statement.moduleSpecifier.text],
+          ...Object.fromEntries(bindings.elements.map((item) => [item.name.text, placeholder]))
+        }
+    }
+  }
+}
+
 test('favorite changes update one loaded playlist row without refetching or unmounting the list', async () => {
   const source = readFileSync(
     new URL('../src/features/library/music-library/music-library.tsx', import.meta.url),
@@ -21,21 +41,7 @@ test('favorite changes update one loaded playlist row without refetching or unmo
     '@/components/music/batch-toolbar': batchModule()
   }
   const placeholder = ({ children }) => React.createElement('div', {}, children)
-  const parsed = ts.createSourceFile(
-    'library.tsx',
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX
-  )
-  for (const statement of parsed.statements) {
-    if (!ts.isImportDeclaration(statement)) continue
-    const bindings = statement.importClause?.namedBindings
-    if (bindings && ts.isNamedImports(bindings))
-      modules[statement.moduleSpecifier.text] = Object.fromEntries(
-        bindings.elements.map((item) => [item.name.text, placeholder])
-      )
-  }
+  seedLibraryImports(modules, placeholder)
   modules['@/lib/runtime-cache'] = createRuntimeCache()
   modules['@/components/music/batch-toolbar'] = batchModule()
   const profile = { userId: '1', reference: { source: 'netease', id: '1' } }
@@ -147,6 +153,12 @@ test('favorite changes update one loaded playlist row without refetching or unmo
       }
     }
   }
+  modules['./use-music-library-controller'] = load(
+    '../src/features/library/music-library/use-music-library-controller.ts'
+  )
+  modules['./music-library-parts'] = load(
+    '../src/features/library/music-library/music-library-parts.tsx'
+  )
   const library = load(null, source)
   const dom = new JSDOM('<div id="root"></div>')
   const previous = {
@@ -229,21 +241,8 @@ test('playlist detail siblings have distinct keys and search state resets when s
     '@/components/music/batch-toolbar': batchModule()
   }
   const placeholder = ({ children }) => React.createElement('div', {}, children)
-  const parsed = ts.createSourceFile(
-    'music-library.tsx',
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX
-  )
-  for (const statement of parsed.statements) {
-    if (!ts.isImportDeclaration(statement)) continue
-    const bindings = statement.importClause?.namedBindings
-    if (bindings && ts.isNamedImports(bindings))
-      modules[statement.moduleSpecifier.text] = Object.fromEntries(
-        bindings.elements.map((item) => [item.name.text, placeholder])
-      )
-  }
+  seedLibraryImports(modules, placeholder)
+  modules['@/lib/runtime-cache'] = createRuntimeCache()
   modules['@/components/music/batch-toolbar'] = batchModule()
   let collection = { kind: 'playlist', id: 18282029444, name: 'First' }
   Object.assign(modules, {
@@ -287,16 +286,27 @@ test('playlist detail siblings have distinct keys and search state resets when s
       }
     }
   })
-  const exports = {}
-  runInNewContext(
-    ts.transpileModule(source, {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
-    }).outputText,
-    {
-      exports,
-      require: (name) => (name === '@/components/error-notice' ? errorNoticeModule : modules[name])
-    }
+  const loadFile = (path) => {
+    const out = {}
+    runInNewContext(
+      ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
+      }).outputText,
+      {
+        exports: out,
+        require: (name) =>
+          name === '@/components/error-notice' ? errorNoticeModule : modules[name]
+      }
+    )
+    return out
+  }
+  modules['./use-music-library-controller'] = loadFile(
+    '../src/features/library/music-library/use-music-library-controller.ts'
   )
+  modules['./music-library-parts'] = loadFile(
+    '../src/features/library/music-library/music-library-parts.tsx'
+  )
+  const exports = loadFile('../src/features/library/music-library/music-library.tsx')
   const dom = new JSDOM('<div id="root"></div>')
   const previous = {
     window: globalThis.window,
@@ -355,21 +365,7 @@ test('library home limits the featured preview to twelve without changing the fa
     '@/components/music/batch-toolbar': batchModule()
   }
   const placeholder = ({ children }) => React.createElement('div', {}, children)
-  const parsed = ts.createSourceFile(
-    'library.tsx',
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX
-  )
-  for (const statement of parsed.statements) {
-    if (!ts.isImportDeclaration(statement)) continue
-    const bindings = statement.importClause?.namedBindings
-    if (bindings && ts.isNamedImports(bindings))
-      modules[statement.moduleSpecifier.text] = Object.fromEntries(
-        bindings.elements.map((item) => [item.name.text, placeholder])
-      )
-  }
+  seedLibraryImports(modules, placeholder)
   modules['@/lib/runtime-cache'] = createRuntimeCache()
   modules['@/components/music/batch-toolbar'] = batchModule()
   const profile = { userId: 'qq-user', nickname: 'QQ', reference: { source: 'qqmusic' } }
@@ -444,16 +440,27 @@ test('library home limits the featured preview to twelve without changing the fa
         )
     }
   })
-  const exports = {}
-  runInNewContext(
-    ts.transpileModule(source, {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
-    }).outputText,
-    {
-      exports,
-      require: (name) => (name === '@/components/error-notice' ? errorNoticeModule : modules[name])
-    }
+  const loadFile = (path) => {
+    const out = {}
+    runInNewContext(
+      ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
+      }).outputText,
+      {
+        exports: out,
+        require: (name) =>
+          name === '@/components/error-notice' ? errorNoticeModule : modules[name]
+      }
+    )
+    return out
+  }
+  modules['./use-music-library-controller'] = loadFile(
+    '../src/features/library/music-library/use-music-library-controller.ts'
   )
+  modules['./music-library-parts'] = loadFile(
+    '../src/features/library/music-library/music-library-parts.tsx'
+  )
+  const exports = loadFile('../src/features/library/music-library/music-library.tsx')
   const dom = new JSDOM('<div id="root"></div>')
   const previous = {
     window: globalThis.window,

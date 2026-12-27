@@ -8,8 +8,37 @@ import { pluginResourceUrl } from './host'
 import { PluginScope, type Scope } from './scope'
 import type { PluginDescriptor } from './types'
 
+const READY_TIMEOUT_MS = 6000
+const MAX_SCOPE_EVENTS = 64
+
 export function isPluginWindow() {
   return new URLSearchParams(window.location.search).has('pluginWindow')
+}
+
+export function applyPluginWindowEvent(
+  scope: Scope,
+  expectedPluginId: string,
+  expectedGeneration: number,
+  payload: {
+    pluginId: string
+    generation: number
+    event: string
+    namespace: string
+    payload: unknown
+  }
+) {
+  if (
+    !scope.active ||
+    payload.pluginId !== expectedPluginId ||
+    payload.generation !== expectedGeneration ||
+    payload.namespace !== `plugin:${payload.pluginId}:${payload.event}`
+  )
+    return false
+  if (!scope.events.has(payload.event) && scope.events.size >= MAX_SCOPE_EVENTS)
+    scope.events.delete(scope.events.keys().next().value!)
+  scope.events.set(payload.event, payload.payload)
+  scope.listeners.forEach((listener) => listener())
+  return true
 }
 
 class WindowBoundary extends Component<{ children: ReactNode; scope: Scope }, { error?: string }> {
@@ -60,21 +89,62 @@ function WindowContent() {
       const windowId = query.get('window')
       if (!id || !windowId || !Number.isSafeInteger(generation) || generation <= 0)
         throw new Error('插件窗口参数无效')
-      let descriptor: PluginDescriptor | undefined
-      const deadline = performance.now() + 6000
-      // Backend initialize may open a window before its new generation is published.
-      while (!disposed && performance.now() < deadline) {
-        const plugins = await nativeCall<PluginDescriptor[]>('plugin_list')
-        const candidate = plugins.find((plugin) => plugin.manifest.id === id)
-        if (!candidate || !candidate.enabled || candidate.generation > generation)
-          throw new Error('插件已停用或重新加载')
-        if (candidate.generation === generation && candidate.loaded) {
-          descriptor = candidate
-          break
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100))
-      }
+
+      let onPluginsChanged: (() => void) | undefined
+      // Subscribe before the first plugin_list read so initialize transitions are never missed.
+      retain(
+        await listen('plugins-changed', () => {
+          onPluginsChanged?.()
+        })
+      )
       if (disposed) return
+
+      const descriptor = await new Promise<PluginDescriptor | undefined>((resolve, reject) => {
+        let settled = false
+        let checking = false
+        let recheck = false
+        const finish = (outcome: () => void) => {
+          if (settled) return
+          settled = true
+          window.clearTimeout(timer)
+          onPluginsChanged = undefined
+          outcome()
+        }
+        const timer = window.setTimeout(() => finish(() => resolve(undefined)), READY_TIMEOUT_MS)
+        retain(() => finish(() => resolve(undefined)))
+        const check = () => {
+          if (settled || disposed) return
+          if (checking) {
+            recheck = true
+            return
+          }
+          checking = true
+          void nativeCall<PluginDescriptor[]>('plugin_list')
+            .then((plugins) => {
+              if (settled || disposed) return
+              const candidate = plugins.find((plugin) => plugin.manifest.id === id)
+              if (!candidate || !candidate.enabled || candidate.generation > generation) {
+                finish(() => reject(new Error('插件已停用或重新加载')))
+                return
+              }
+              if (candidate.generation === generation && candidate.loaded) {
+                finish(() => resolve(candidate))
+              }
+            })
+            .catch((cause) => finish(() => reject(cause)))
+            .finally(() => {
+              checking = false
+              if (recheck && !settled && !disposed) {
+                recheck = false
+                check()
+              }
+            })
+        }
+        onPluginsChanged = check
+        check()
+      })
+      if (disposed) return
+
       const contribution = descriptor?.manifest.contributes.windows?.find(
         (entry) => entry.id === windowId
       )
@@ -88,40 +158,34 @@ function WindowContent() {
       scope = { descriptor, active: true, events: new Map(), listeners: new Set() }
       const current = scope
       retain(
-        await listen<{ pluginId: string; generation: number; event: string; payload: unknown }>(
-          'plugin-event',
-          ({ payload }) => {
-            if (
-              disposed ||
-              !current.active ||
-              payload.pluginId !== id ||
-              payload.generation !== generation
-            )
-              return
-            current.events.set(payload.event, payload.payload)
-            current.listeners.forEach((listener) => listener())
-          }
-        )
-      )
-      retain(
-        await listen('plugins-changed', () => {
-          void nativeCall<PluginDescriptor[]>('plugin_list')
-            .then((plugins) => {
-              if (disposed) return
-              if (
-                !plugins.some(
-                  (plugin) =>
-                    plugin.manifest.id === id && plugin.generation === generation && plugin.loaded
-                )
-              ) {
-                release()
-                setLoaded(undefined)
-                setError('插件已停用或重新加载')
-              }
-            })
-            .catch((cause) => reportCaughtError('plugins.window.refresh', cause))
+        await listen<{
+          pluginId: string
+          generation: number
+          event: string
+          namespace: string
+          payload: unknown
+        }>('plugin-event', ({ payload }) => {
+          if (disposed) return
+          applyPluginWindowEvent(current, id, generation, payload)
         })
       )
+      onPluginsChanged = () => {
+        void nativeCall<PluginDescriptor[]>('plugin_list')
+          .then((plugins) => {
+            if (disposed) return
+            if (
+              !plugins.some(
+                (plugin) =>
+                  plugin.manifest.id === id && plugin.generation === generation && plugin.loaded
+              )
+            ) {
+              release()
+              setLoaded(undefined)
+              setError('插件已停用或重新加载')
+            }
+          })
+          .catch((cause) => reportCaughtError('plugins.window.refresh', cause))
+      }
       if (descriptor.manifest.permissions.includes('player:read'))
         retain(await connectPlayer({ observerOnly: true }))
       const module: Record<string, unknown> = await import(
