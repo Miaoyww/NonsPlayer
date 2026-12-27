@@ -10,7 +10,7 @@ use dto::{Progress, Queue, State as PublicState};
 use provider::BackendProvider;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 use tauri::{Emitter, EventId, Listener, Manager as TauriManager, State as TauriState};
-use tokio::sync::{watch, Mutex as AsyncMutex};
+use tokio::sync::{broadcast, watch, Mutex as AsyncMutex};
 
 const ENABLED: &str = "openApiEnabled";
 const PORT: &str = "openApiPort";
@@ -79,6 +79,7 @@ struct Running {
 pub struct Manager {
     app: tauri::AppHandle,
     store: Arc<crate::storage::Store>,
+    player: Arc<crate::playback::player::Player>,
     provider: Arc<BackendProvider>,
     state: Mutex<LocalState>,
     running: Arc<AtomicBool>,
@@ -95,6 +96,7 @@ impl Manager {
         Self {
             app,
             store: backend.store.clone(),
+            player: backend.player.clone(),
             provider,
             state: Mutex::new(LocalState {
                 config,
@@ -210,13 +212,20 @@ impl Manager {
         let (shutdown, receiver) = watch::channel(false);
         let task_receiver = receiver.clone();
         let monitor_receiver = receiver.clone();
+        let player_receiver = receiver.clone();
         let context = Arc::new(Context::new(
             self.provider.clone(),
             allowed,
             api::EVENT_CAPACITY,
-            receiver.clone(),
+            receiver,
         ));
-        let listeners = attach_events(self.app.clone(), context.clone());
+        // Subscribe directly to Player's typed internal broadcast channel.
+        forward_player_events(
+            self.player.subscribe_events(),
+            context.clone(),
+            player_receiver,
+        );
+        let listeners = attach_lyric_events(self.app.clone(), context.clone());
         let router = api::router(context.clone());
         let app = self.app.clone();
         let running = self.running.clone();
@@ -345,30 +354,17 @@ fn read_bool(store: &crate::storage::Store, key: &str, fallback: bool) -> Result
 }
 
 fn persist(store: &crate::storage::Store, config: &Config) -> Result<(), String> {
-    let mut db = store
-        .write_conn()
-        .lock()
-        .map_err(|_| "配置锁不可用".to_string())?;
-    let transaction = db.transaction().map_err(|error| error.to_string())?;
-    transaction
-        .execute(
-            "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            rusqlite::params![ENABLED, if config.enabled { "true" } else { "false" }],
-        )
-        .map_err(|error| error.to_string())?;
-    transaction
-        .execute(
-            "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            rusqlite::params![PORT, config.port.to_string()],
-        )
-        .map_err(|error| error.to_string())?;
-    transaction
-        .execute(
-            "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            rusqlite::params![LAN, if config.lan { "true" } else { "false" }],
-        )
-        .map_err(|error| error.to_string())?;
-    transaction.commit().map_err(|error| {
+    let mut patch = BTreeMap::new();
+    patch.insert(
+        ENABLED.to_owned(),
+        Some(if config.enabled { "true" } else { "false" }.to_owned()),
+    );
+    patch.insert(PORT.to_owned(), Some(config.port.to_string()));
+    patch.insert(
+        LAN.to_owned(),
+        Some(if config.lan { "true" } else { "false" }.to_owned()),
+    );
+    store.settings_patch(&patch).map(|_| ()).map_err(|error| {
         crate::infrastructure::diagnostics::warn("open_api.config.persist", &error);
         error.to_string()
     })
@@ -432,38 +428,59 @@ fn emit_status_for(app: &tauri::AppHandle) {
     }
 }
 
-fn attach_events(app: tauri::AppHandle, context: Arc<Context>) -> Vec<EventId> {
+fn forward_player_events(
+    mut events: broadcast::Receiver<crate::playback::publication::PlayerEvent>,
+    context: Arc<Context>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    use crate::playback::publication::PlayerEvent;
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                }
+                item = events.recv() => {
+                    match item {
+                        Ok(PlayerEvent::State(value)) => {
+                            context.publish_sequenced(
+                                "player.state",
+                                value.sequence,
+                                &PublicState::from_public(&value),
+                            );
+                        }
+                        Ok(PlayerEvent::Queue(value)) => {
+                            context.publish_sequenced(
+                                "player.queue",
+                                value.sequence,
+                                &Queue::from_public(&value),
+                            );
+                        }
+                        Ok(PlayerEvent::Progress(value)) => {
+                            context.publish_sequenced(
+                                "player.progress",
+                                value.sequence,
+                                &Progress::from_public(&value),
+                            );
+                        }
+                        Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                            crate::infrastructure::diagnostics::warn(
+                                "open_api.player_events.lagged",
+                                format_args!("skipped={skipped}"),
+                            );
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn attach_lyric_events(app: tauri::AppHandle, context: Arc<Context>) -> Vec<EventId> {
     let mut ids = Vec::new();
-    let state_context = context.clone();
-    ids.push(app.listen_any("player-state", move |event| {
-        match serde_json::from_str::<crate::playback::publication::PlayerState>(event.payload()) {
-            Ok(value) => state_context.publish("player.state", &PublicState::from_public(&value)),
-            Err(error) => {
-                crate::infrastructure::diagnostics::warn("open_api.event.player_state", error)
-            }
-        }
-    }));
-    let queue_context = context.clone();
-    ids.push(app.listen_any("player-queue", move |event| {
-        match serde_json::from_str::<crate::playback::publication::PlayerQueue>(event.payload()) {
-            Ok(value) => queue_context.publish("player.queue", &Queue::from_public(&value)),
-            Err(error) => {
-                crate::infrastructure::diagnostics::warn("open_api.event.player_queue", error)
-            }
-        }
-    }));
-    let progress_context = context.clone();
-    ids.push(app.listen_any("player-progress", move |event| {
-        match serde_json::from_str::<crate::playback::publication::PlayerProgress>(event.payload())
-        {
-            Ok(value) => {
-                progress_context.publish("player.progress", &Progress::from_public(&value))
-            }
-            Err(error) => {
-                crate::infrastructure::diagnostics::warn("open_api.event.player_progress", error)
-            }
-        }
-    }));
     let lyric_context = context.clone();
     ids.push(app.listen_any("lyrics-updated", move |event| {
         match serde_json::from_str::<serde_json::Value>(event.payload()) {
