@@ -17,6 +17,19 @@ const WINDOW_SIZE_KEY: &str = "mainWindowSize";
 const WINDOW_SIZE_SAVE_INTERVAL: Duration = Duration::from_millis(300);
 const DEFAULT_WIDTH: f64 = 1200.0;
 const DEFAULT_HEIGHT: f64 = 720.0;
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../icons/tray.png");
+
+fn load_tray_icon() -> AppResult<tauri::image::Image<'static>> {
+    let decoded = image::load_from_memory_with_format(TRAY_ICON_PNG, image::ImageFormat::Png)
+        .map_err(|error| format!("tray.icon.decode: {error}"))?;
+    let rgba = decoded.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    Ok(tauri::image::Image::new_owned(
+        rgba.into_raw(),
+        width,
+        height,
+    ))
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 struct WindowSize {
@@ -352,8 +365,16 @@ pub(crate) fn setup(app: &tauri::App) -> tauri::Result<()> {
                 }
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+    match load_tray_icon() {
+        Ok(icon) => {
+            tray = tray.icon(icon);
+        }
+        Err(error) => {
+            crate::infrastructure::diagnostics::warn("tray.icon.load", &error);
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+        }
     }
     tray.build(app)?;
     Ok(())
@@ -545,5 +566,28 @@ mod tests {
                 maximized: true,
             })
         );
+    }
+
+    #[test]
+    fn tray_icon_decodes_with_full_bleed_rounded_white_background() {
+        let icon = load_tray_icon().expect("embedded tray icon should decode");
+        assert_eq!(icon.width(), 64);
+        assert_eq!(icon.height(), 64);
+        let rgba = icon.rgba();
+        let width = icon.width() as usize;
+        let height = icon.height() as usize;
+        assert_eq!(rgba.len(), width * height * 4);
+        let edge_midpoints = [
+            (width / 2) * 4,
+            ((height - 1) * width + width / 2) * 4,
+            ((height / 2) * width) * 4,
+            ((height / 2) * width + width - 1) * 4,
+        ];
+        for offset in edge_midpoints {
+            assert_eq!(rgba[offset], 255, "edge midpoint should be white");
+            assert_eq!(rgba[offset + 1], 255, "edge midpoint should be white");
+            assert_eq!(rgba[offset + 2], 255, "edge midpoint should be white");
+            assert_eq!(rgba[offset + 3], 255, "edge midpoint should be opaque");
+        }
     }
 }
