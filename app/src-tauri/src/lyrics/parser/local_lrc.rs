@@ -32,8 +32,13 @@ pub(super) fn is_netease_metadata(line: &str) -> bool {
     struct MetadataItem {
         tx: Option<String>,
     }
-    serde_json::from_str::<Metadata>(rest)
-        .is_ok_and(|metadata| metadata.c.iter().any(|item| item.tx.is_some()))
+    match serde_json::from_str::<Metadata>(rest) {
+        Ok(metadata) => metadata.c.iter().any(|item| item.tx.is_some()),
+        Err(error) => {
+            diagnostics::warn("lyrics.netease_metadata.parse", error);
+            false
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -50,10 +55,83 @@ pub(super) fn parse_local_lrc(content: &str) -> Vec<LyricLineOwned> {
     if lines.is_empty() {
         return lines;
     }
+    expand_enhanced_lrc_words(&mut lines);
     if apply_inline_translations(&mut lines) {
         return lines;
     }
     group_same_time_translations(lines)
+}
+
+/// Expands enhanced LRC inline `<mm:ss.xx>` word timestamps (unsupported by `amll-lyric` 0.3).
+pub(super) fn expand_enhanced_lrc_words(lines: &mut [LyricLineOwned]) -> bool {
+    let mut expanded_any = false;
+    for line in lines.iter_mut() {
+        if line.words.len() != 1 {
+            continue;
+        }
+        let raw = &line.words[0].word;
+        if !raw.contains('<') {
+            continue;
+        }
+        let line_start = line.start_time;
+        let line_end = line.end_time;
+        let mut segments: Vec<(u64, String)> = Vec::new();
+        let mut cursor = 0usize;
+        let mut current_start = line_start;
+        let mut found_tag = false;
+        while let Some(rel_open) = raw[cursor..].find('<') {
+            let open = cursor + rel_open;
+            let after_open = open + 1;
+            let Some(rel_close) = raw[after_open..].find('>') else {
+                break;
+            };
+            let close = after_open + rel_close;
+            let candidate = &raw[after_open..close];
+            if let Some(time) = parse_lrc_timestamp(candidate).filter(|&t| t <= MAX_TIMESTAMP_MS) {
+                let prefix = &raw[cursor..open];
+                if found_tag || !prefix.is_empty() {
+                    segments.push((current_start, prefix.to_owned()));
+                }
+                current_start = time;
+                found_tag = true;
+                cursor = close + 1;
+            } else {
+                cursor = after_open;
+            }
+        }
+        if !found_tag {
+            continue;
+        }
+        let tail = &raw[cursor..];
+        if !tail.is_empty() {
+            segments.push((current_start, tail.to_owned()));
+        }
+        if segments.is_empty() {
+            continue;
+        }
+        let mut words = Vec::with_capacity(segments.len());
+        for (index, (start_time, word)) in segments.iter().enumerate() {
+            let next_start = segments.get(index + 1).map_or(line_end, |(next, _)| *next);
+            let end_time = if next_start >= *start_time {
+                next_start
+            } else {
+                *start_time
+            };
+            if !word.is_empty() {
+                words.push(amll_lyric::LyricWordOwned {
+                    word: word.clone(),
+                    start_time: *start_time,
+                    end_time,
+                });
+            }
+        }
+        if !words.is_empty() {
+            line.start_time = words[0].start_time;
+            line.words = words;
+            expanded_any = true;
+        }
+    }
+    expanded_any
 }
 
 pub(super) fn apply_inline_translations(lines: &mut [LyricLineOwned]) -> bool {
@@ -155,7 +233,10 @@ pub(super) fn without_translation(
         if word.word.len() <= remaining {
             result.push(word.clone());
         } else {
-            let kept = word.word[..remaining.min(word.word.len())].trim_end();
+            let safe_end = word
+                .word
+                .floor_char_boundary(remaining.min(word.word.len()));
+            let kept = word.word[..safe_end].trim_end();
             if !kept.is_empty() {
                 let mut word = word.clone();
                 word.word = kept.to_owned();

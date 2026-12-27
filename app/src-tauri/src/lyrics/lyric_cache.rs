@@ -3,20 +3,24 @@ use crate::{
     storage::{now_seconds, CachedLyrics, LyricCacheScope, Store},
 };
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 const DEFAULT_MAX_MB: u64 = 128;
 const MAX_MB: u64 = 10 * 1024;
+const MAX_REFRESHED_KEYS: usize = 2000;
 const SETTING: &str = "localCache";
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheOptions {
     pub enabled: bool,
     pub max_mb: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheStatus {
     pub options: CacheOptions,
@@ -27,6 +31,8 @@ pub struct CacheStatus {
 struct State {
     options: CacheOptions,
     generation: u64,
+    global_generation: u64,
+    refreshed_at: HashMap<String, u64>,
 }
 
 /// Persists every lyric format in the library database while enabled. Disabling
@@ -59,6 +65,8 @@ impl LyricCache {
             state: Mutex::new(State {
                 options,
                 generation: 0,
+                global_generation: 0,
+                refreshed_at: HashMap::new(),
             }),
             store,
         })
@@ -95,6 +103,36 @@ impl LyricCache {
         self.state.lock().map(|s| s.generation).unwrap_or_default()
     }
 
+    pub fn global_generation(&self) -> u64 {
+        self.state
+            .lock()
+            .map(|s| s.global_generation)
+            .unwrap_or_default()
+    }
+
+    pub fn is_key_stale(&self, key: &str, local_gen: u64, global_gen: u64) -> bool {
+        let Ok(state) = self.state.lock() else {
+            return true;
+        };
+        state.global_generation != global_gen
+            || state
+                .refreshed_at
+                .get(key)
+                .is_some_and(|&version| version > local_gen)
+    }
+
+    pub fn keys_refreshed_since(&self, keys: &[&str], since_gen: u64) -> bool {
+        let Ok(state) = self.state.lock() else {
+            return true;
+        };
+        keys.iter().any(|key| {
+            state
+                .refreshed_at
+                .get(*key)
+                .is_some_and(|&version| version > since_gen)
+        })
+    }
+
     pub fn set_lyric_sources(&self, value: &str) -> AppResult<()> {
         self.set_lyric_setting("lyricSources", value)
     }
@@ -109,11 +147,14 @@ impl LyricCache {
             .map_err(|_| "缓存锁不可用")?;
         self.store.set_setting(name, value)?;
         state.generation += 1;
+        state.global_generation += 1;
+        state.refreshed_at.clear();
         self.store.clear_lyric_cache(LyricCacheScope::Session)
     }
 
     /// `ttl: None` keeps a found lyric until capacity eviction or an explicit
     /// refresh. A miss still expires so it can be retried.
+    #[allow(dead_code)] // Retained for legacy callers & unit tests.
     pub fn cache_result(
         &self,
         key: &str,
@@ -140,6 +181,40 @@ impl LyricCache {
         )
     }
 
+    /// Like `cache_result`, but ignores refreshes of unrelated cache keys so
+    /// concurrent track refreshes do not discard each other's fetched lyrics.
+    pub fn cache_result_checked(
+        &self,
+        key: &str,
+        lyrics: Option<&Lyrics>,
+        ttl: Option<i64>,
+        local_gen: u64,
+        global_gen: u64,
+    ) -> AppResult<()> {
+        let state = self
+            .state
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("lyrics.cache.store.lock", error);
+            })
+            .map_err(|_| "缓存锁不可用")?;
+        if state.global_generation != global_gen
+            || state
+                .refreshed_at
+                .get(key)
+                .is_some_and(|&version| version > local_gen)
+        {
+            return Ok(());
+        }
+        self.store.cache_lyrics(
+            scope(&state.options),
+            key,
+            lyrics,
+            ttl.map(|ttl| now_seconds() + ttl),
+            (state.options.max_mb * 1024 * 1024) as i64,
+        )
+    }
+
     pub fn refresh_lyrics(&self, keys: &[&str]) -> AppResult<()> {
         let mut state = self
             .state
@@ -149,7 +224,13 @@ impl LyricCache {
             })
             .map_err(|_| "缓存锁不可用")?;
         state.generation += 1;
+        let version = state.generation;
+        if state.refreshed_at.len().saturating_add(keys.len()) > MAX_REFRESHED_KEYS {
+            state.global_generation += 1;
+            state.refreshed_at.clear();
+        }
         for key in keys {
+            state.refreshed_at.insert((*key).to_owned(), version);
             self.store
                 .invalidate_lyrics(LyricCacheScope::Persistent, key)?;
             self.store
@@ -167,6 +248,8 @@ impl LyricCache {
             })
             .map_err(|_| "缓存锁不可用")?;
         state.generation += 1;
+        state.global_generation += 1;
+        state.refreshed_at.clear();
         self.store.clear_lyric_cache(LyricCacheScope::Persistent)?;
         self.store.clear_lyric_cache(LyricCacheScope::Session)
     }
@@ -188,6 +271,8 @@ impl LyricCache {
         )?;
         state.options = options;
         state.generation += 1;
+        state.global_generation += 1;
+        state.refreshed_at.clear();
         self.store.clear_lyric_cache(LyricCacheScope::Session)?;
         self.store
             .prune_lyric_cache((state.options.max_mb * 1024 * 1024) as i64)
@@ -400,5 +485,44 @@ mod tests {
             })
             .unwrap_err();
         assert!(error.contains("1–10240"));
+    }
+
+    #[test]
+    fn concurrent_refreshes_on_distinct_tracks_do_not_cancel_each_other() {
+        let root = TestDir::new();
+        let cache = open_cache(&root.0);
+        let global_a = cache.global_generation();
+        cache.refresh_lyrics(&["track:a"]).unwrap();
+        let local_a = cache.generation();
+
+        let global_b = cache.global_generation();
+        cache.refresh_lyrics(&["track:b"]).unwrap();
+        let local_b = cache.generation();
+
+        assert_eq!(global_a, global_b);
+        assert!(!cache.is_key_stale("track:a", local_a, global_a));
+        assert!(!cache.is_key_stale("track:b", local_b, global_b));
+
+        cache
+            .cache_result_checked("track:a", Some(&lyric("lrc", 10)), None, local_a, global_a)
+            .unwrap();
+        cache
+            .cache_result_checked("track:b", Some(&lyric("qrc", 10)), None, local_b, global_b)
+            .unwrap();
+        assert!(cache.get("track:a").unwrap().is_some());
+        assert!(cache.get("track:b").unwrap().is_some());
+
+        // A second refresh on track:a marks only track:a stale.
+        cache.refresh_lyrics(&["track:a"]).unwrap();
+        assert!(cache.is_key_stale("track:a", local_a, global_a));
+        assert!(!cache.is_key_stale("track:b", local_b, global_b));
+        cache
+            .cache_result_checked("track:a", Some(&lyric("lrc", 10)), None, local_a, global_a)
+            .unwrap();
+        assert!(cache.get("track:a").unwrap().is_none());
+
+        // A global clear invalidates both.
+        cache.clear().unwrap();
+        assert!(cache.is_key_stale("track:b", local_b, global_b));
     }
 }

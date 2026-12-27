@@ -40,7 +40,19 @@ const LYRIC_ENDPOINTS: LyricEndpoints<'static> = LyricEndpoints {
 
 const SEARCH_URL: &str = "https://u.y.qq.com/cgi-bin/musics.fcg";
 const SEARCH_USER_AGENT: &str = "QQMusic 14090008(android 10)";
+const DEFAULT_USER_AGENT: &str = "NonsPlayer/0.1";
 pub(super) const RATE_LIMITED_ERROR: &str = "QQ 搜索被限流";
+
+pub(super) fn request_client(
+    resolve: &ClientResolver<'_>,
+    url: &str,
+) -> Result<(reqwest::Client, url::Url)> {
+    let parsed = url::Url::parse(url).context("QQ URL 无效")?;
+    let client = resolve(&parsed).clone();
+    Ok((client, parsed))
+}
+
+pub(super) type ClientResolver<'a> = dyn Fn(&url::Url) -> &'a reqwest::Client + Sync + 'a;
 
 /// QQ 用子请求 `code=2001` 表示搜索限流；其他业务错误仍按普通失败处理。
 #[derive(Debug)]
@@ -154,39 +166,44 @@ fn desktop_payload(query: &str, num_per_page: u32) -> Value {
     })
 }
 
-fn signed_search_request(client: &reqwest::Client, payload: &Value) -> reqwest::RequestBuilder {
+fn signed_search_request(
+    resolve: &ClientResolver<'_>,
+    payload: &Value,
+) -> Result<reqwest::RequestBuilder> {
     let text = payload.to_string();
     let sign = zzc_sign(&text);
-    client
-        .post(format!("{SEARCH_URL}?_={}&sign={sign}", now_ms()))
+    let url = format!("{SEARCH_URL}?_={}&sign={sign}", now_ms());
+    let (client, parsed) = request_client(resolve, &url)?;
+    Ok(client
+        .post(parsed)
         .header("Referer", "https://y.qq.com/")
         .header("User-Agent", SEARCH_USER_AGENT)
         .header("Content-Type", "application/json")
-        .body(text)
+        .body(text))
 }
 
 fn search_rate_limited(value: &Value) -> bool {
     value["code"].as_i64() == Some(2001) || value["request"]["code"].as_i64() == Some(2001)
 }
 
-async fn search(client: &reqwest::Client, query: &str, num_per_page: u32) -> Result<Value> {
+async fn search(resolve: &ClientResolver<'_>, query: &str, num_per_page: u32) -> Result<Value> {
     let payload = search_payload(query, num_per_page, &search_id());
-    let response = read_json(signed_search_request(client, &payload)).await?;
+    let response = read_json(signed_search_request(resolve, &payload)?).await?;
     if !search_rate_limited(&response) {
         return Ok(response);
     }
     crate::infrastructure::diagnostics::warn("lyrics.qq.search.retry_desktop", "upstream-2001");
     let desktop = desktop_payload(query, num_per_page);
-    read_json(signed_search_request(client, &desktop)).await
+    read_json(signed_search_request(resolve, &desktop)?).await
 }
 
 pub const MINIMUM_SCORE: u32 = crate::lyric_matching::PREFERRED_MINIMUM_SCORE;
 
-pub(super) async fn search_manual(
-    client: &reqwest::Client,
+pub(super) async fn search_manual_with(
+    resolve: &ClientResolver<'_>,
     query: &str,
 ) -> AppResult<Vec<super::correction::Candidate>> {
-    let matches = search(client, query, 20)
+    let matches = search(resolve, query, 20)
         .await
         .and_then(candidates)
         .map_err(|error| report_request_error("lyrics.qq.search.manual", error))?;
@@ -205,13 +222,13 @@ pub(super) async fn search_manual(
         .collect())
 }
 
-pub(super) async fn fetch_manual(
-    client: &reqwest::Client,
+pub(super) async fn fetch_manual_with(
+    resolve: &ClientResolver<'_>,
     value: &super::correction::Candidate,
     skip_qrc: bool,
 ) -> AppResult<Option<Lyrics>> {
     fetch_candidate(
-        client,
+        resolve,
         &Candidate {
             id: value.id,
             mid: value.mid.clone(),
@@ -237,8 +254,19 @@ struct Candidate {
     duration: f64,
 }
 
+#[allow(dead_code)] // Used by the standalone `examples/lyrics_probe.rs` binary.
 pub async fn lookup(
     client: &reqwest::Client,
+    track: &Track,
+    subject: &crate::lyric_matching::Subject,
+    skip_qrc: bool,
+    separators: &[String],
+) -> AppResult<Option<Lyrics>> {
+    lookup_with(&|_| client, track, subject, skip_qrc, separators).await
+}
+
+pub async fn lookup_with(
+    resolve: &ClientResolver<'_>,
     track: &Track,
     subject: &crate::lyric_matching::Subject,
     skip_qrc: bool,
@@ -247,7 +275,7 @@ pub async fn lookup(
     // A single bounded stage; timeout and transport errors must remain retryable.
     tokio::time::timeout(
         Duration::from_secs(6),
-        lookup_inner(client, track, subject, skip_qrc, separators),
+        lookup_inner(resolve, track, subject, skip_qrc, separators),
     )
     .await
     .inspect_err(|error| {
@@ -257,7 +285,7 @@ pub async fn lookup(
 }
 
 async fn lookup_inner(
-    client: &reqwest::Client,
+    resolve: &ClientResolver<'_>,
     track: &Track,
     subject: &crate::lyric_matching::Subject,
     skip_qrc: bool,
@@ -266,7 +294,7 @@ async fn lookup_inner(
     let started = Instant::now();
     let exact = exact_candidates(track, separators);
     if !exact.is_empty() {
-        return fetch_exact(client, exact, skip_qrc, &LYRIC_ENDPOINTS).await;
+        return fetch_exact(resolve, exact, skip_qrc, &LYRIC_ENDPOINTS).await;
     }
     if subject.title.trim().is_empty() {
         return Ok(None);
@@ -282,7 +310,7 @@ async fn lookup_inner(
     let mut failed = false;
     let mut limited = false;
     for query in queries(track, subject, separators) {
-        let response = match search(client, &query, 20).await.and_then(candidates) {
+        let response = match search(resolve, &query, 20).await.and_then(candidates) {
             Ok(value) => value,
             Err(error) => {
                 let rate_limited = error.downcast_ref::<RateLimited>().is_some();
@@ -331,7 +359,7 @@ async fn lookup_inner(
         .saturating_sub(started.elapsed())
         .saturating_sub(Duration::from_millis(25));
     let mut lyrics =
-        fetch_candidate(client, &candidate, skip_qrc, &LYRIC_ENDPOINTS, budget).await?;
+        fetch_candidate(resolve, &candidate, skip_qrc, &LYRIC_ENDPOINTS, budget).await?;
     if let Some(value) = &mut lyrics {
         value.match_score = Some(score);
     }
@@ -377,7 +405,7 @@ fn exact_candidates(track: &Track, separators: &[String]) -> Vec<Candidate> {
 }
 
 async fn fetch_exact(
-    client: &reqwest::Client,
+    resolve: &ClientResolver<'_>,
     candidates: Vec<Candidate>,
     skip_qrc: bool,
     endpoints: &LyricEndpoints<'_>,
@@ -388,7 +416,7 @@ async fn fetch_exact(
         let budget = Duration::from_secs(6).saturating_sub(started.elapsed());
         match tokio::time::timeout(
             budget,
-            fetch_candidate(client, &candidate, skip_qrc, endpoints, budget),
+            fetch_candidate(resolve, &candidate, skip_qrc, endpoints, budget),
         )
         .await
         {
@@ -409,7 +437,7 @@ async fn fetch_exact(
 }
 
 async fn fetch_candidate(
-    client: &reqwest::Client,
+    resolve: &ClientResolver<'_>,
     candidate: &Candidate,
     skip_qrc: bool,
     endpoints: &LyricEndpoints<'_>,
@@ -420,8 +448,11 @@ async fn fetch_candidate(
     let mut failed = false;
     if let Some(id) = candidate.id.filter(|_| !skip_qrc) {
         // Reserve time for the legacy LRC request within the shared 6-second budget.
+        let (client, url) = request_client(resolve, endpoints.qrc)
+            .map_err(|error| report_request_error("lyrics.qq.qrc.url", error))?;
         let request = client
-            .post(endpoints.qrc)
+            .post(url)
+            .header(reqwest::header::USER_AGENT, DEFAULT_USER_AGENT)
             .header("Referer", "https://c.y.qq.com/")
             .form(&[
                 ("version", "15"),
@@ -467,7 +498,7 @@ async fn fetch_candidate(
     let modern = if candidate.id.is_some() && !modern_budget.is_zero() {
         tokio::time::timeout(
             modern_budget,
-            play_lyric::fetch(client, candidate, skip_qrc, endpoints.musicu),
+            play_lyric::fetch(resolve, candidate, skip_qrc, endpoints.musicu),
         )
         .await
         .inspect_err(|error| {
@@ -508,8 +539,11 @@ async fn fetch_candidate(
             Ok(None)
         };
     }
+    let (client, url) = request_client(resolve, endpoints.lrc)
+        .map_err(|error| report_request_error("lyrics.qq.lrc.url", error))?;
     let request = client
-        .get(endpoints.lrc)
+        .get(url)
+        .header(reqwest::header::USER_AGENT, DEFAULT_USER_AGENT)
         .header("Referer", "https://c.y.qq.com/")
         .query(&[
             ("songmid", candidate.mid.as_str()),
@@ -920,26 +954,32 @@ mod tests {
     #[test]
     #[ignore = "requires the live QQ Music service"]
     fn live_qq_search_and_qrc_download() {
-        let client = crate::infrastructure::http::client_builder()
-            .user_agent("NonsPlayer/0.1")
-            .connect_timeout(Duration::from_millis(500))
-            .build()
-            .unwrap();
+        let http = crate::infrastructure::http::Http::new().unwrap();
         let track = track();
         let separators = vec![" / ".to_owned()];
         let subject = crate::lyric_matching::Subject::from_track(&track, &separators);
-        let value =
-            tauri::async_runtime::block_on(lookup(&client, &track, &subject, false, &separators))
-                .unwrap()
-                .expect("晴天 should have matched QQ lyrics");
+        let value = tauri::async_runtime::block_on(lookup_with(
+            &|url| http.client_with_redirects(url, false),
+            &track,
+            &subject,
+            false,
+            &separators,
+        ))
+        .unwrap()
+        .expect("晴天 should have matched QQ lyrics");
         assert_eq!(value.source, "qq");
         assert_eq!(value.format, "qrc");
         assert!(value.content.contains("["));
         println!("QQ live lookup: {} UTF-8 bytes", value.content.len());
-        let lrc =
-            tauri::async_runtime::block_on(lookup(&client, &track, &subject, true, &separators))
-                .unwrap()
-                .unwrap();
+        let lrc = tauri::async_runtime::block_on(lookup_with(
+            &|url| http.client_with_redirects(url, false),
+            &track,
+            &subject,
+            true,
+            &separators,
+        ))
+        .unwrap()
+        .unwrap();
         assert_eq!(lrc.format, "lrc");
     }
     pub(super) fn track() -> Track {
