@@ -114,25 +114,75 @@ async function harness(track, settle = true, localSource = 'local', offsetMs = n
         return { candidate: null, localTtml: null, offsetMs }
       }
     },
+    '@/lib/ipc': {
+      ipc: {
+        trackParsedLyrics: (key, refresh) =>
+          new Promise((resolve) => {
+            requests.push({ key, refresh })
+            pending.push((value) => {
+              if (value) parsed.push(value)
+              resolve(
+                value
+                  ? {
+                      source: value.source ?? 'netease',
+                      format: value.format ?? 'lrc',
+                      timing: 'line',
+                      effectiveOffsetMs: 0,
+                      lines: [
+                        {
+                          words: [],
+                          translatedLyric: '',
+                          romanLyric: '',
+                          startTime: 0,
+                          endTime: 1000,
+                          isBG: false,
+                          isDuet: false
+                        }
+                      ]
+                    }
+                  : null
+              )
+            })
+          })
+      }
+    },
     '@/features/lyrics/load-lyrics': {
       lyricTrackVersion: (track) => JSON.stringify(track),
-      loadLyrics: (_track, _refresh, _sources, apply, isCurrent) =>
+      parsedLyricsToLines: (value) => (value ? value.lines : []),
+      loadParsedLyrics: (_track, _refresh, _sources, isCurrent) =>
         new Promise((resolve) => {
           requests.push({ key: _track.key, refresh: _refresh })
           pending.push((value) => {
-            if (isCurrent()) apply(value)
-            resolve(null)
+            if (!isCurrent()) {
+              resolve(null)
+              return
+            }
+            if (value) parsed.push(value)
+            resolve(
+              value
+                ? {
+                    source: value.source ?? 'netease',
+                    format: value.format ?? 'lrc',
+                    timing: 'line',
+                    effectiveOffsetMs: 0,
+                    lines: [
+                      {
+                        words: [],
+                        translatedLyric: '',
+                        romanLyric: '',
+                        startTime: 0,
+                        endTime: 1000,
+                        isBG: false,
+                        isDuet: false
+                      }
+                    ]
+                  }
+                : null
+            )
           })
         })
     },
     '@/features/playback/now-playing/now-playing-menu': { NowPlayingMenu: 'NowPlayingMenu' },
-    '@/features/lyrics/parse-lyrics': {
-      EmptyLyricsError: class extends Error {},
-      parseLyrics: (value) => {
-        parsed.push(value)
-        return [{ words: [], translatedLyric: '', romanLyric: '' }]
-      }
-    },
     '@/features/local/use-local-preferences': {
       useLocalPreferences: () => ({ options: localPreferences })
     },

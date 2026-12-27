@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { errorText, nativeCall, type Track } from '@/lib/player'
 import { getLyricSources, useLyricSources } from '@/features/lyrics/use-lyric-sources'
-import { loadLyrics, lyricTrackVersion } from '@/features/lyrics/load-lyrics'
+import { loadParsedLyrics, lyricTrackVersion } from '@/features/lyrics/load-lyrics'
 import { Heart } from 'lucide-react'
 
 const excerptCache = new Map<string, string[]>()
@@ -54,18 +54,10 @@ export function LyricExcerpt({ tracks, enabled = true }: { tracks?: Track[]; ena
       for (const track of (tracks ?? []).slice(0, 2)) {
         if (!isCurrent()) return
         try {
-          const { parseLyrics } = await import('@/features/lyrics/parse-lyrics')
-          if (!isCurrent()) return
-          const result = await loadLyrics(
-            track,
-            false,
-            sources,
-            (value) => (value ? parseLyrics(value, track.durationMs) : []),
-            isCurrent
-          )
+          const parsed = await loadParsedLyrics(track, false, sources, isCurrent)
           if (!isCurrent()) return
           const excerpt =
-            result?.parsed
+            parsed?.lines
               .map((line) =>
                 line.words
                   .map((word) => word.word)

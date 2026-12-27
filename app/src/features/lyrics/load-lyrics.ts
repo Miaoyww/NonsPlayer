@@ -1,6 +1,21 @@
+import type { LyricLine } from '@applemusic-like-lyrics/core'
 import { reportCaughtError } from '@/lib/diagnostics'
+import { ipc, type ParsedLyrics } from '@/lib/ipc'
 import { nativeCall, type Lyrics, type Track } from '@/lib/player'
 import type { LyricSources } from '@/features/lyrics/use-lyric-sources'
+
+/** Convert Rust `ParsedLyrics` lines into `@applemusic-like-lyrics/core` `LyricLine[]`. */
+export function parsedLyricsToLines(parsed: ParsedLyrics | null): LyricLine[] {
+  if (!parsed) return []
+  return parsed.lines.map((line) => ({
+    ...line,
+    words: line.words.map((word) => ({
+      startTime: word.startTime,
+      endTime: word.endTime,
+      word: word.word
+    }))
+  }))
+}
 
 // Stable across DTO property ordering; excludes artwork and the selected audio provider.
 export function lyricTrackVersion(track?: Track) {
@@ -23,8 +38,36 @@ export function lyricTrackVersion(track?: Track) {
   ])
 }
 
-// The native service selects sources; semantic parsing failures continue from
-// the next source without retrying a source already rejected by the renderer.
+/** Load and parse lyrics through the Rust backend unified lyric engine. */
+export async function loadParsedLyrics(
+  track: Track,
+  refresh: boolean,
+  sources: LyricSources,
+  isCurrent: () => boolean = () => true,
+  manual = false,
+  selectedSource?: 'qq' | 'netease' | null
+): Promise<ParsedLyrics | null> {
+  manual ||= !!selectedSource
+  if (!isCurrent()) return null
+  if (!manual && track.source?.kind === 'local' && sources.localSource === 'local') {
+    const parsed = await ipc.localTrackParsedLyrics(track.key, false, false)
+    return isCurrent() ? parsed : null
+  }
+  const skipAmll = !!selectedSource || !sources.amll
+  const skipQq = selectedSource ? selectedSource !== 'qq' : !sources.qq
+  const skipNetease = selectedSource === 'qq'
+  const parsed = await ipc.trackParsedLyrics(
+    track.key,
+    refresh,
+    skipAmll,
+    skipQq,
+    false,
+    skipNetease
+  )
+  return isCurrent() ? parsed : null
+}
+
+// Kept for callers that still consume raw Lyrics payloads (e.g. legacy tests).
 export async function loadLyrics<T>(
   track: Track,
   refresh: boolean,
@@ -50,7 +93,6 @@ export async function loadLyrics<T>(
         return { lyrics, parsed: parse(lyrics) }
       } catch (cause) {
         reportCaughtError('app/src/features/lyrics/load-lyrics.ts', cause)
-
         if (attempt === 2) throw cause
         if (lyrics?.format === 'ttml') {
           skipTtml = true
@@ -83,7 +125,6 @@ export async function loadLyrics<T>(
       return { lyrics, parsed: parse(lyrics) }
     } catch (cause) {
       reportCaughtError('app/src/features/lyrics/load-lyrics.ts', cause)
-
       if (manual && !(lyrics?.source === 'qq' && lyrics.format === 'qrc' && !skipQrc)) throw cause
       if (lyrics?.source === 'amll') skipAmll = true
       else if (lyrics?.source === 'qq' && lyrics.format === 'qrc' && !skipQrc) skipQrc = true

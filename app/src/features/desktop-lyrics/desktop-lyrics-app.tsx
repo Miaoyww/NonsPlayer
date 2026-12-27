@@ -22,9 +22,13 @@ import {
   useProgress,
   type Track
 } from '@/lib/player'
+import type { LyricLine } from '@applemusic-like-lyrics/core'
 import { offsetLyrics, type LyricCorrection } from '@/features/lyrics/correction'
-import { loadLyrics, lyricTrackVersion } from '@/features/lyrics/load-lyrics'
-import { parseLyrics } from '@/features/lyrics/parse-lyrics'
+import {
+  loadParsedLyrics,
+  lyricTrackVersion,
+  parsedLyricsToLines
+} from '@/features/lyrics/load-lyrics'
 import { useLyricSources } from '@/features/lyrics/use-lyric-sources'
 import {
   maxLyricsFontScale,
@@ -45,7 +49,7 @@ import {
 function useDesktopLyrics(track: Track | undefined) {
   const { sources, ready } = useLyricSources()
   const { lyricsOffsetMs } = useLyricsSettings()
-  const [lines, setLines] = useState<ReturnType<typeof parseLyrics>>([])
+  const [lines, setLines] = useState<LyricLine[]>([])
   const [loading, setLoading] = useState(false)
   const [revision, setRevision] = useState(0)
   const version = track ? lyricTrackVersion(track) : ''
@@ -89,28 +93,26 @@ function useDesktopLyrics(track: Track | undefined) {
       .then((correction) =>
         disposed
           ? null
-          : loadLyrics(
+          : loadParsedLyrics(
               track,
               !!correction.localTtml,
               sources,
-              (value) =>
-                value
-                  ? offsetLyrics(
-                      parseLyrics(
-                        value,
-                        track.durationMs,
-                        track.source.kind === 'local' ? track.source.cue : undefined
-                      ),
-                      lyricsOffsetMs + (correction.offsetMs ?? 0)
-                    )
-                  : [],
               () => !disposed,
               !!(correction.candidate || correction.localTtml || correction.source),
               correction.source
-            )
+            ).then((parsed) => ({ correction, parsed }))
       )
       .then((result) => {
-        if (!disposed && result) setLines(result.parsed)
+        if (!disposed && result) {
+          setLines(
+            result.parsed
+              ? offsetLyrics(
+                  parsedLyricsToLines(result.parsed),
+                  lyricsOffsetMs + (result.correction.offsetMs ?? 0)
+                )
+              : []
+          )
+        }
       })
       .catch((cause) => {
         if (disposed) return
