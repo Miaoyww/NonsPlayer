@@ -87,7 +87,7 @@ fn online_queue_requires_canonical_key_and_rejects_old_serialized_shapes() {
     let folder = tempfile::tempdir().unwrap();
     let store = crate::storage::Store::open(&folder.path().join("library.sqlite3")).unwrap();
     let track = online_track("netease", "1");
-    store.save_tracks(&[track.clone()]).unwrap();
+    store.save_tracks(std::slice::from_ref(&track)).unwrap();
     let mut wrong = track;
     wrong.key = "netease:1".into();
     assert!(store

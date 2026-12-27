@@ -418,12 +418,7 @@ impl AdapterManager {
             inner.page.cursor = Some(Cursor::try_from(raw)?);
         }
         let mut page = self
-            .run_provider(
-                &entry,
-                &context,
-                None,
-                entry.adapter.search(&inner, &context),
-            )
+            .run_provider(entry, context, None, entry.adapter.search(&inner, context))
             .await?;
         page.validate(&request.page)?;
         for track in &mut page.items {

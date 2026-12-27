@@ -94,7 +94,7 @@ pub(super) fn split_inline_translation(value: &str) -> Option<InlineTranslation>
             .map(|(next_index, next_character)| (next_index, next_character.is_whitespace()))
             .unwrap_or((value.len(), false));
         let repeated_slash = character == '/' && next.is_some_and(|(_, next)| next == '/');
-        if !repeated_slash && !(previous_is_space && next_is_space) {
+        if !(repeated_slash || previous_is_space && next_is_space) {
             continue;
         }
         let mut translation_start = next_index;

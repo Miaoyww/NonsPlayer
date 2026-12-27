@@ -318,13 +318,13 @@ impl AdapterInstaller {
                     );
                 });
             }
-            Ok(self.info(
+            self.info(
                 &PackageWithPath {
                     path: destination,
                     package: package.package,
                 },
                 previous.and_then(|item| item.version),
-            )?)
+            )
         }
         .await;
         if result.is_err() && staging.exists() {

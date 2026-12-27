@@ -48,7 +48,7 @@ impl AdapterManager {
     ) -> MusicResult<super::super::business::BusinessResponse> {
         use super::super::business::*;
         request.validate(source)?;
-        entry.check(&context)?;
+        entry.check(context)?;
         if !request.supported_by(&entry.adapter.descriptor().capabilities) {
             return Err(ErrorCode::Unsupported.into());
         }
@@ -56,22 +56,18 @@ impl AdapterManager {
             return Err(ErrorCode::Unauthenticated.into());
         }
         let _permit = entry
-            .admit(&entry.reads, &context, "music.business_read_admission")
+            .admit(&entry.reads, context, "music.business_read_admission")
             .await?;
         let revision = entry.revision.load(Ordering::Acquire);
-        let scope = format!("{}-{revision}", cursor_scope(request, &context)?);
+        let scope = format!("{}-{revision}", cursor_scope(request, context)?);
         let internal = decode_cursor(request, &scope)?;
         let mut result = self
-            .run(
-                &entry,
-                &context,
-                entry.adapter.business(&internal, &context),
-            )
+            .run(entry, context, entry.adapter.business(&internal, context))
             .await?;
         Self::probe_library_collections(source, request, &result);
         Self::probe_playlist_tracks(source, request, &result);
         result.validate(request, source)?;
-        self.rewrite_business_covers(&mut result, source, &context);
+        self.rewrite_business_covers(&mut result, source, context);
         if let BusinessResponse::Summary(summary) = &result {
             if context.session.account.as_ref() != Some(&summary.account.reference.id) {
                 return Err(ErrorCode::InvalidData.into());
@@ -86,7 +82,7 @@ impl AdapterManager {
             BusinessResponse::FavoritesPage(p) => encode_cursor(&mut p.next_cursor, &scope)?,
             _ => (),
         }
-        entry.check(&context)?;
+        entry.check(context)?;
         if request.is_write() {
             entry.revision.fetch_add(1, Ordering::AcqRel);
         }
@@ -666,7 +662,7 @@ impl AdapterManager {
             .await?;
         let mut track = self
             .run(
-                &entry,
+                entry,
                 &context,
                 entry.adapter.read_track(reference, &context),
             )

@@ -224,21 +224,19 @@ impl Mixer {
             let mut incoming_gain = 1.0;
             let mut outgoing_gain = 0.0;
             let mut outgoing_consumed = false;
-            if self.outgoing.is_some() && !self.transition_finished {
-                // Freeze both voices when incoming PCM stalls, preserving the transition clock.
-                if consumed || self.current.finished() {
-                    outgoing[..channels].fill(0.0);
-                    outgoing_consumed = self
-                        .outgoing
-                        .as_mut()
-                        .unwrap()
-                        .frame(&mut outgoing[..channels]);
-                    self.fade_frame += 1;
-                }
-                incoming_gain = self.fade_frame as f32 / self.fade_frames.max(1) as f32;
-                outgoing_gain = 1.0 - incoming_gain;
-                if self.fade_frame >= self.fade_frames {
-                    self.transition_finished = true;
+            if !self.transition_finished {
+                if let Some(outgoing_voice) = self.outgoing.as_mut() {
+                    // Freeze both voices when incoming PCM stalls, preserving the transition clock.
+                    if consumed || self.current.finished() {
+                        outgoing[..channels].fill(0.0);
+                        outgoing_consumed = outgoing_voice.frame(&mut outgoing[..channels]);
+                        self.fade_frame += 1;
+                    }
+                    incoming_gain = self.fade_frame as f32 / self.fade_frames.max(1) as f32;
+                    outgoing_gain = 1.0 - incoming_gain;
+                    if self.fade_frame >= self.fade_frames {
+                        self.transition_finished = true;
+                    }
                 }
             }
             for channel in 0..channels {

@@ -303,7 +303,7 @@ fn apply_cover(
     let window = window.clone();
     let lock = lock.clone();
     let generation = generation.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
+    drop(tauri::async_runtime::spawn_blocking(move || {
         let Ok(_guard) = lock.lock() else {
             return;
         };
@@ -313,7 +313,7 @@ fn apply_cover(
         if let Err(error) = window.app_handle().thumbar().set_cover(&window, cover) {
             crate::infrastructure::diagnostics::warn("thumbar.cover", error);
         }
-    });
+    }));
 }
 
 #[cfg(not(windows))]

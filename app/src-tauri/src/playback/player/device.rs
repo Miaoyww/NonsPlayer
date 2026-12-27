@@ -47,7 +47,7 @@ impl Actor {
         }
         self.audio_engine.emit(&self.app)?;
         self.publish();
-        return Ok(());
+        Ok(())
     }
 
     pub(super) fn default_device_changed(&mut self) -> AppResult<()> {

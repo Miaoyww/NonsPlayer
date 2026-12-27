@@ -336,11 +336,10 @@ impl Collections {
             && diagnostic.needs_revalidation()
             && !refresh
         {
-            if page.cursor.is_some() {
+            if let Some(raw_cursor) = &page.cursor {
                 // A new snapshot cannot continue an already delivered prefix.
-                let cursor: SnapshotCursor =
-                    serde_json::from_str(page.cursor.as_ref().unwrap().as_str())
-                        .map_err(|_| MusicError::from(ErrorCode::InvalidData))?;
+                let cursor: SnapshotCursor = serde_json::from_str(raw_cursor.as_str())
+                    .map_err(|_| MusicError::from(ErrorCode::InvalidData))?;
                 let (key, _) = self.context(entity)?;
                 let state = self.state(&key)?;
                 let next = self.epochs.fetch_add(1, Ordering::AcqRel);
@@ -402,6 +401,7 @@ impl Collections {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn read(
         self: &Arc<Self>,
         key: Key,
@@ -578,6 +578,7 @@ impl Collections {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn response(
         self: &Arc<Self>,
         key: Key,
@@ -668,6 +669,7 @@ impl Collections {
         Ok(result)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn fetch(
         &self,
         key: &Key,

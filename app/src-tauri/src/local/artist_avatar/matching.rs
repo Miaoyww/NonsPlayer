@@ -69,6 +69,7 @@ pub(super) fn preferred_cover(cover: &CoverImage) -> Option<(&str, CoverSize)> {
     })
 }
 
+#[allow(clippy::large_enum_variant)]
 pub(super) enum MatchDecision {
     Exact(MusicEntity),
     Pending(usize),

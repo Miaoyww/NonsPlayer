@@ -262,6 +262,7 @@ pub(crate) async fn local_artist_avatar_candidates(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn local_artist_avatar_start(
     artist_ids: Vec<String>,
     all: bool,
@@ -379,6 +380,7 @@ pub(crate) fn local_artist_avatar_restore(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_job(
     app: &tauri::AppHandle,
     store: &Arc<Store>,
@@ -466,6 +468,7 @@ enum Outcome {
     Skipped,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn process_auto(
     app: &tauri::AppHandle,
     store: &Arc<Store>,
@@ -566,6 +569,7 @@ async fn process_auto(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn select_avatar(
     app: &tauri::AppHandle,
     store: &Arc<Store>,
@@ -756,7 +760,7 @@ fn request_delay(store: &Store) -> AppResult<u64> {
 
 fn validate_delay(delay_ms: u64) -> AppResult<()> {
     if delay_ms > MAX_DELAY_MS {
-        return Err(format!("请求间隔不能超过 {MAX_DELAY_MS} 毫秒").into());
+        return Err(format!("请求间隔不能超过 {MAX_DELAY_MS} 毫秒"));
     }
     Ok(())
 }

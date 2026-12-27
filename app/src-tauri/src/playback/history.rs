@@ -15,6 +15,7 @@ struct PlaybackRecord {
     started_at: i64,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum HistoryMessage {
     Playback(PlaybackRecord),
     Listening { seconds: i64, at: i64 },

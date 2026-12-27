@@ -23,24 +23,13 @@ pub enum PlaybackMode {
     Stream,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlaybackOptions {
     pub fades: bool,
     pub crossfade: bool,
     pub taskbar_cover: bool,
     pub autoplay: bool,
-}
-
-impl Default for PlaybackOptions {
-    fn default() -> Self {
-        Self {
-            fades: false,
-            crossfade: false,
-            taskbar_cover: false,
-            autoplay: false,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

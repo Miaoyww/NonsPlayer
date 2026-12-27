@@ -70,11 +70,11 @@ impl Decoder {
                         let retryable = resolved.decoded_audio.is_none()
                             && matches!(resolved.track.source, crate::model::TrackSource::Online { .. })
                             && is_retryable_playback_error(&error);
-                        let decoded_ms = if stats.source_rate == 0 {
-                            0
-                        } else {
-                            stats.decoded_samples.saturating_mul(1000) / stats.source_rate
-                        };
+                        let decoded_ms = stats
+                            .decoded_samples
+                            .saturating_mul(1000)
+                            .checked_div(stats.source_rate)
+                            .unwrap_or(0);
                         let resource_age_ms =
                             resource.as_ref().map_or(0, |resource| resource.age_ms());
                         crate::infrastructure::diagnostics::warn(

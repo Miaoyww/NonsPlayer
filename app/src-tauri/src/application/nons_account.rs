@@ -243,9 +243,7 @@ fn build_user(
     let name = display_name(&remote);
     let avatar = safe_avatar(&remote);
     let mut providers = remote.providers;
-    if providers.is_empty() {
-        providers.push(provider);
-    } else if !providers.contains(&provider) {
+    if providers.is_empty() || !providers.contains(&provider) {
         providers.push(provider);
     }
     Some(NonsAccountUser {

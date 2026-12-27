@@ -99,7 +99,7 @@ pub(crate) fn field(value: &str) -> String {
     while !clean.is_char_boundary(end) {
         end -= 1;
     }
-    url::form_urlencoded::byte_serialize(clean[..end].as_bytes()).collect()
+    url::form_urlencoded::byte_serialize(&clean.as_bytes()[..end]).collect()
 }
 
 #[track_caller]

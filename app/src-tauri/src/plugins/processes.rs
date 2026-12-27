@@ -654,7 +654,6 @@ mod native {
             let result = start(&tasks,"$p=Start-Process -WindowStyle Hidden -FilePath ($env:SystemRoot+'\\System32\\WindowsPowerShell\\v1.0\\powershell.exe') -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 120' -PassThru; [Console]::Out.Write($p.Id)");
             let id = result["id"].as_u64().unwrap();
             let deadline = Instant::now() + Duration::from_secs(30);
-            let mut stdout = Vec::new();
             let pid = loop {
                 let page = call(
                     &tasks,
@@ -665,10 +664,10 @@ mod native {
                     &json!({"id":id,"stream":"stdout"}),
                 )
                 .unwrap();
-                stdout = STANDARD
+                let stdout = STANDARD
                     .decode(page["data"].as_str().unwrap_or_default())
                     .unwrap_or_default();
-                if let Some(pid) = String::from_utf8_lossy(&stdout).trim().parse::<u32>().ok() {
+                if let Ok(pid) = String::from_utf8_lossy(&stdout).trim().parse::<u32>() {
                     break pid;
                 }
                 if Instant::now() >= deadline {

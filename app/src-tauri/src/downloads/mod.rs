@@ -167,6 +167,7 @@ use files::*;
 mod tests;
 
 impl Downloads {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         app: tauri::AppHandle,
         store: Arc<Store>,

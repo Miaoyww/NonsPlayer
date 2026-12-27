@@ -337,6 +337,7 @@ impl AudioEngine {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn load(
         &mut self,
         _app: &tauri::AppHandle,

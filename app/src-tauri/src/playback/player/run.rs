@@ -1,6 +1,7 @@
 use super::*;
 
 impl Actor {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         app: tauri::AppHandle,
         store: Arc<Store>,

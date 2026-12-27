@@ -871,7 +871,8 @@ async fn playback_ticket_default_lifetime_exceeds_one_minute_and_caps_at_thirty_
 }
 #[test]
 fn unsafe_or_unimplemented_access_is_rejected() {
-    for url in ["file:///tmp/music"] {
+    {
+        let url = "file:///tmp/music";
         assert_eq!(
             validate_access(&ResourceAccess::Http(HttpAccess {
                 url: url.into(),

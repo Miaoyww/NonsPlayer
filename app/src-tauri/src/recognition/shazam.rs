@@ -38,7 +38,7 @@ fn hanning_window() -> Vec<f64> {
 /// 自动增益归一化，避免低音量回采漏检真实音乐峰值。
 fn normalize_pcm_16k(samples: &[i16]) -> Vec<i16> {
     let peak = samples.iter().map(|&s| (s as i32).abs()).max().unwrap_or(0);
-    if peak < 120 || peak >= 12_000 {
+    if !(120..12_000).contains(&peak) {
         return samples.to_vec();
     }
     let gain = (24_000.0 / (peak as f64)).min(24.0);
@@ -219,7 +219,7 @@ pub(crate) fn build_signature_uri(samples_16k: &[i16]) -> Result<(String, u64, u
             last_pass = peak.fft_pass_number;
         }
         let payload_len = band_buf.len() as u32;
-        while band_buf.len() % 4 != 0 {
+        while !band_buf.len().is_multiple_of(4) {
             band_buf.push(0);
         }
         contents.extend_from_slice(&(0x6003_0040u32 + band_id).to_le_bytes());

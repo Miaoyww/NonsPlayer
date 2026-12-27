@@ -110,7 +110,7 @@ fn embedded(path: &Path) -> Option<String> {
 
 fn decode(bytes: Vec<u8>) -> AppResult<String> {
     let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
-        if bytes.len() % 2 != 0 {
+        if !bytes.len().is_multiple_of(2) {
             return Err("本地歌词 UTF-16 内容不完整".into());
         }
         let little = bytes[0] == 0xff;

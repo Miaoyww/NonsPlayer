@@ -11,15 +11,15 @@ impl AdapterManager {
             })
             .map_err(|_| ErrorCode::Internal)?
             .values()
-            .filter_map(|entry| {
-                (!entry.generation.load(Ordering::Acquire).is_multiple_of(2)
+            .filter(|entry| {
+                !entry.generation.load(Ordering::Acquire).is_multiple_of(2)
                     && entry
                         .adapter
                         .descriptor()
                         .capabilities
-                        .contains(&Capability::Mv))
-                .then(|| entry.adapter.descriptor().clone())
+                        .contains(&Capability::Mv)
             })
+            .map(|entry| entry.adapter.descriptor().clone())
             .collect())
     }
     pub async fn search_mvs(

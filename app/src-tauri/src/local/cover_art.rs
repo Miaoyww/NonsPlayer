@@ -125,9 +125,7 @@ pub(super) fn candidates(directory: &Path) -> Vec<PathBuf> {
                 found.extend(
                     children
                         .flatten()
-                        .filter(|e| {
-                            e.file_type().is_ok_and(|t| t.is_file()) && supported(&e.path())
-                        })
+                        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && supported(e.path()))
                         .map(|e| e.path().to_path_buf()),
                 );
             }
