@@ -1,7 +1,8 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState } from 'react'
 import { reportCaughtError } from '@/lib/diagnostics'
+import { ipc } from '@/lib/ipc'
 
 export interface DesktopLyricsState {
   enabled: boolean
@@ -23,7 +24,8 @@ export function useDesktopLyricsState() {
     if (!isTauri()) return
     let disposed = false
     let unlisten: UnlistenFn | undefined
-    void invoke<DesktopLyricsState>('desktop_lyrics_state')
+    void ipc
+      .desktopLyricsState()
       .then((state) => {
         if (!disposed) setValue(state)
       })
@@ -66,7 +68,7 @@ export function useDesktopLyricsHover() {
         return
       }
       unlisten = cleanup
-      apply(await invoke<DesktopLyricsHoverState>('desktop_lyrics_hover_state'))
+      apply(await ipc.desktopLyricsHoverState())
     }
     void bind().catch((cause) =>
       reportCaughtError('app/src/features/desktop-lyrics/state.ts', cause)
@@ -81,22 +83,22 @@ export function useDesktopLyricsHover() {
 
 export async function restoreDesktopLyrics() {
   if (!isTauri()) return
-  const state = await invoke<DesktopLyricsState>('desktop_lyrics_state')
-  if (state.enabled) await invoke('desktop_lyrics_set_enabled', { enabled: true })
+  const state = await ipc.desktopLyricsState()
+  if (state.enabled) await ipc.desktopLyricsSetEnabled(true)
 }
 
 export function setDesktopLyricsEnabled(enabled: boolean) {
-  return invoke<DesktopLyricsState>('desktop_lyrics_set_enabled', { enabled })
+  return ipc.desktopLyricsSetEnabled(enabled)
 }
 
 export function setDesktopLyricsLocked(locked: boolean) {
-  return invoke<DesktopLyricsState>('desktop_lyrics_set_locked', { locked })
+  return ipc.desktopLyricsSetLocked(locked)
 }
 
 export function setDesktopLyricsHeight(height: number) {
-  return invoke('desktop_lyrics_set_height', { height })
+  return ipc.desktopLyricsSetHeight(height)
 }
 
 export function dragDesktopLyrics() {
-  return invoke('desktop_lyrics_begin_drag')
+  return ipc.desktopLyricsBeginDrag()
 }

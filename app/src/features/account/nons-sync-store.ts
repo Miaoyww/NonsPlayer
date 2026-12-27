@@ -1,7 +1,8 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { reportCaughtError } from '@/lib/diagnostics'
+import { ipc } from '@/lib/ipc'
 import { getNonsAccountSnapshot, useNonsAccount } from './nons-account-store'
 
 export type ListeningDay = {
@@ -62,7 +63,8 @@ export async function refreshNonsSync() {
   if (inFlight) return inFlight
   const current = generation
   publish({ ...snapshot, status: 'syncing', error: undefined })
-  inFlight = invoke<AccountSyncSnapshot>('account_sync')
+  inFlight = ipc
+    .accountSync()
     .then((data) => {
       if (current === generation && getNonsAccountSnapshot().status === 'authenticated')
         applyNonsSyncSnapshot(data)

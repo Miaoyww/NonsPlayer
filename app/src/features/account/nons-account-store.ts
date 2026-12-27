@@ -1,7 +1,8 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { reportCaughtError } from '@/lib/diagnostics'
+import { ipc } from '@/lib/ipc'
 import type { NonsAccountProvider } from './nons-oauth-provider'
 
 export type NonsAccountUser = {
@@ -20,7 +21,7 @@ type NonsAccountSnapshot =
   | { status: 'anonymous'; user: null; error?: string }
   | { status: 'authenticated'; user: NonsAccountUser; error?: string }
 
-type AuthResult = {
+export type AuthResult = {
   session: NonsAccountSession | null
   error: string | null
 }
@@ -56,7 +57,7 @@ export async function refreshNonsAccount(showLoading = false) {
   }
   if (showLoading) publish({ status: 'loading', user: null })
   try {
-    const session = await invoke<NonsAccountSession | null>('nons_account_session')
+    const session = await ipc.nonsAccountSession()
     if (session) publish({ status: 'authenticated', user: session.user })
     else publish({ status: 'anonymous', user: null })
   } catch (cause) {
@@ -69,18 +70,16 @@ export async function refreshNonsAccount(showLoading = false) {
 
 export async function startNonsSignIn(provider: NonsAccountProvider) {
   publish({ status: 'anonymous', user: null })
-  await invoke('nons_auth_start', { provider })
+  await ipc.nonsAuthStart(provider)
 }
 
 export async function bindNonsProvider(provider: NonsAccountProvider) {
   if (snapshot.status === 'authenticated') publish({ status: 'authenticated', user: snapshot.user })
-  await invoke('nons_auth_bind_start', { provider })
+  await ipc.nonsAuthBindStart(provider)
 }
 
 export async function setNonsDisplayProvider(provider: NonsAccountProvider) {
-  const session = await invoke<NonsAccountSession>('nons_auth_set_display_provider', {
-    provider
-  })
+  const session = await ipc.nonsAuthSetDisplayProvider(provider)
   publish({ status: 'authenticated', user: session.user })
 }
 
@@ -95,6 +94,17 @@ export function useNonsAccount() {
   return useSyncExternalStore(subscribe, getNonsAccountSnapshot)
 }
 
+export function applyNonsAccountAuthResult(payload: AuthResult) {
+  if (payload.session) publish({ status: 'authenticated', user: payload.session.user })
+  else if (snapshot.status === 'authenticated')
+    publish({
+      status: 'authenticated',
+      user: snapshot.user,
+      error: payload.error ?? '操作失败，请重试'
+    })
+  else publish({ status: 'anonymous', user: null, error: payload.error ?? '登录失败，请重试' })
+}
+
 export function NonsAccountProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let disposed = false
@@ -103,15 +113,7 @@ export function NonsAccountProvider({ children }: { children: ReactNode }) {
     if (!isTauri()) return
 
     void listen<AuthResult>('nons-auth-result', ({ payload }) => {
-      if (disposed) return
-      if (payload.session) publish({ status: 'authenticated', user: payload.session.user })
-      else if (snapshot.status === 'authenticated')
-        publish({
-          status: 'authenticated',
-          user: snapshot.user,
-          error: payload.error ?? '操作失败，请重试'
-        })
-      else publish({ status: 'anonymous', user: null, error: payload.error ?? '登录失败，请重试' })
+      if (!disposed) applyNonsAccountAuthResult(payload)
     }).then((unlisten) => {
       if (disposed) unlisten()
       else stop = unlisten
