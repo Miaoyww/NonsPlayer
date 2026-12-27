@@ -371,7 +371,7 @@ test('invalidation clears display snapshots and prevents late requests from repo
   cache.requestCache.set(key, { items: ['old'], more: true })
   const app = harness(cache, key)
   app.render()
-  cache.invalidateNativeCache(['music_query'])
+  cache.invalidateNativeCache(['music_query', 'presentation'])
   assert.equal(cache.requestCache.peekFresh(key), undefined)
   app.requests[0].resolve({ items: ['late'], more: false })
   await settle()

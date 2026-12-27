@@ -21,12 +21,20 @@ export interface CacheDiagnosticContext {
   attempt?: number
   attempts?: number
 }
+export interface CacheEntryMeta {
+  command?: string
+  source?: string
+  operation?: string
+  entity?: { source: string; kind?: string; id: string }
+  presentationKind?: string
+}
 interface ReadOptions {
   validate?: () => Promise<void>
   refresh?: boolean
   retryInvalidated?: number
   diagnostic?: CacheDiagnosticContext
   trigger?: string
+  meta?: CacheEntryMeta
 }
 interface PendingRead {
   readers: number
@@ -88,6 +96,7 @@ function estimateValueSize(value: unknown): number {
 export class RuntimeCache {
   private cache: LRUCache<string, Entry, Loader>
   private pending = new Map<string, PendingRead>()
+  private meta = new Map<string, CacheEntryMeta>()
   contextRevision = 0
   revision = 0
   constructor(
@@ -185,7 +194,10 @@ export class RuntimeCache {
       })
     ]).then((entry) => {
       if (!entry) throw new CacheInvalidatedError('unknown', pending.trigger)
-      if (pending.evicted && this.cache.peek(key) === entry) this.cache.delete(key)
+      if (pending.evicted && this.cache.peek(key) === entry) {
+        this.cache.delete(key)
+        this.meta.delete(key)
+      }
       return entry.value
     })
   }
@@ -203,6 +215,7 @@ export class RuntimeCache {
     if (pending !== current) {
       pending.refresh = Boolean(options.refresh)
       this.pending.set(key, pending)
+      if (options.meta) this.meta.set(key, options.meta)
       pending.promise = this.load(key, load, pending)
     }
     pending.readers++
@@ -236,7 +249,8 @@ export class RuntimeCache {
           validate: options.validate,
           refresh: attempt === 0 && options.refresh,
           diagnostic: options.diagnostic,
-          trigger: options.trigger
+          trigger: options.trigger,
+          meta: options.meta
         })
       } catch (cause) {
         if (cause instanceof CacheInvalidatedError) {
@@ -271,10 +285,14 @@ export class RuntimeCache {
     }
     return { usedBytes, entries }
   }
-  set<T>(key: string, value: T) {
+  set<T>(key: string, value: T, meta?: CacheEntryMeta) {
     const pending = this.pending.get(key)
     if (pending) this.invalidatePending(key, pending, 'replace', 'cache.set')
+    if (meta) this.meta.set(key, meta)
     this.cache.set(key, { value }, { noUpdateTTL: this.cache.has(key) })
+  }
+  getMeta(key: string): CacheEntryMeta | undefined {
+    return this.meta.get(key)
   }
   invalidate(
     prefixes?: readonly string[],
@@ -287,6 +305,7 @@ export class RuntimeCache {
       for (const [key, pending] of this.pending)
         this.invalidatePending(key, pending, reason, trigger)
       this.cache.clear()
+      this.meta.clear()
       return
     }
     for (const key of new Set([...this.cache.keys(), ...this.pending.keys()]))
@@ -299,16 +318,17 @@ export class RuntimeCache {
   ) {
     const pending = this.pending.get(key)
     if (pending) this.invalidatePending(key, pending, reason, trigger)
+    this.meta.delete(key)
     this.cache.delete(key)
   }
   invalidateMatching(
-    matches: (key: string) => boolean,
+    matches: (key: string, meta?: CacheEntryMeta) => boolean,
     reason: CacheInvalidationReason = 'refresh',
     trigger = 'runtime-cache.invalidateMatching'
   ) {
     this.revision++
     for (const key of new Set([...this.cache.keys(), ...this.pending.keys()]))
-      if (matches(key)) this.delete(key, reason, trigger)
+      if (matches(key, this.meta.get(key))) this.delete(key, reason, trigger)
   }
 }
 
@@ -421,7 +441,7 @@ export function invalidateNativeCache(
   reason: CacheInvalidationReason = 'refresh',
   trigger = 'invalidateNativeCache'
 ) {
-  requestCache.invalidate(commands ? [...commands, 'presentation'] : undefined, reason, trigger)
+  requestCache.invalidate(commands ? [...commands] : undefined, reason, trigger)
 }
 
 // Derived first-page display state shares the query cache's capacity and invalidation.

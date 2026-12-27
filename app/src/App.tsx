@@ -19,10 +19,10 @@ import { hasCompletedWelcome, openWelcomeEvent } from '@/features/onboarding/wel
 import { useEffect } from 'react'
 import { CloseBehaviorDialog } from '@/features/settings/general/close-behavior-dialog'
 import { GlobalSettingsScrim } from '@/features/settings/shell/global-settings-scrim'
-import { NonsAccountProvider } from '@/features/account/nons-account-store'
-import { NonsSyncProvider } from '@/features/account/nons-sync-store'
+import { useAppBootstrap } from '@/lib/app-bootstrap'
 
 function App() {
+  useAppBootstrap()
   const [welcomeOpen, setWelcomeOpen] = useState(() => !hasCompletedWelcome())
   const [playerPhase, setPlayerPhase] = useState<'closed' | 'open' | 'closing'>('closed')
   const nowPlaying = playerPhase === 'open'
@@ -48,63 +48,54 @@ function App() {
       <UpdateProvider>
         <CloseBehaviorDialog />
         {isAndroid() && <AndroidMediaLyrics />}
-        <NonsAccountProvider>
-          <NonsSyncProvider>
-            <AccountProvider>
-              <MusicOptionsProvider>
-                <AggregateLibraryProvider>
-                  <MusicNavigationProvider>
-                    <PluginProvider>
-                      <DownloadProvider>
-                        <div
-                          className={`app-shell relative flex h-dvh flex-col overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell' : 'bg-background'} ${nowPlaying ? 'now-playing' : ''}`}
-                        >
-                          {welcomeOpen ? (
-                            <>
-                              <WelcomeTitlebar />
-                              <WelcomePage onComplete={completeWelcome} />
-                            </>
+        <AccountProvider>
+          <MusicOptionsProvider>
+            <AggregateLibraryProvider>
+              <MusicNavigationProvider>
+                <PluginProvider>
+                  <DownloadProvider>
+                    <div
+                      className={`app-shell relative flex h-dvh flex-col overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell' : 'bg-background'} ${nowPlaying ? 'now-playing' : ''}`}
+                    >
+                      {welcomeOpen ? (
+                        <>
+                          <WelcomeTitlebar />
+                          <WelcomePage onComplete={completeWelcome} />
+                        </>
+                      ) : (
+                        <>
+                          {isAndroid() ? (
+                            <AndroidTitlebar playerMode={nowPlaying} />
                           ) : (
-                            <>
-                              {isAndroid() ? (
-                                <AndroidTitlebar playerMode={nowPlaying} />
-                              ) : (
-                                <Titlebar
-                                  playerMode={nowPlaying}
-                                  onBack={() => setNowPlaying(false)}
-                                />
-                              )}
-                              <MusicWorkspace
-                                nowPlaying={nowPlaying}
-                                playerVisible={playerPhase !== 'closed'}
-                                onNowPlayingChange={setNowPlaying}
-                                onPlayerExitComplete={() =>
-                                  setPlayerPhase((phase) =>
-                                    phase === 'closing' ? 'closed' : phase
-                                  )
-                                }
-                              />
-                              <div
-                                className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
-                                aria-hidden={playerPhase !== 'closed'}
-                                style={{
-                                  visibility: playerPhase !== 'closed' ? 'hidden' : undefined
-                                }}
-                              >
-                                <PluginSlot name="main.overlay" />
-                              </div>
-                            </>
+                            <Titlebar playerMode={nowPlaying} onBack={() => setNowPlaying(false)} />
                           )}
-                        </div>
-                        {isAndroid() && !welcomeOpen && <GlobalSettingsScrim />}
-                      </DownloadProvider>
-                    </PluginProvider>
-                  </MusicNavigationProvider>
-                </AggregateLibraryProvider>
-              </MusicOptionsProvider>
-            </AccountProvider>
-          </NonsSyncProvider>
-        </NonsAccountProvider>
+                          <MusicWorkspace
+                            nowPlaying={nowPlaying}
+                            playerVisible={playerPhase !== 'closed'}
+                            onNowPlayingChange={setNowPlaying}
+                            onPlayerExitComplete={() =>
+                              setPlayerPhase((phase) => (phase === 'closing' ? 'closed' : phase))
+                            }
+                          />
+                          <div
+                            className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
+                            aria-hidden={playerPhase !== 'closed'}
+                            style={{
+                              visibility: playerPhase !== 'closed' ? 'hidden' : undefined
+                            }}
+                          >
+                            <PluginSlot name="main.overlay" />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    {isAndroid() && !welcomeOpen && <GlobalSettingsScrim />}
+                  </DownloadProvider>
+                </PluginProvider>
+              </MusicNavigationProvider>
+            </AggregateLibraryProvider>
+          </MusicOptionsProvider>
+        </AccountProvider>
       </UpdateProvider>
     </MotionPolicyProvider>
   )

@@ -448,6 +448,7 @@ test('uniform details retain cursor and rows on failure, reload only their own s
     await act(async () => events.get('music-account-changed')({ payload: 'netease' }))
     assert.equal(pending.length, 4)
     await act(async () => events.get('music-account-changed')({ payload: 'qqmusic' }))
+    await act(async () => {})
     assert.equal(document.getElementById('tracks').textContent, '')
     assert.equal(pending[4].request.page.cursor, null)
     await act(async () => events.get('adapters-changed')({ payload: 'qqmusic' }))

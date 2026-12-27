@@ -101,6 +101,7 @@ function harness(initialMode = 'collapsible', storage) {
       },
       '@/features/workspace/use-android-window-layout': { useAndroidWindowLayout() {} },
       '@/features/lyrics/android-media-lyrics': { AndroidMediaLyrics: 'AndroidMediaLyrics' },
+      '@/lib/app-bootstrap': { useAppBootstrap() {} },
       '@/lib/platform': { isAndroid: () => false },
       react: {
         useState(initial) {
@@ -182,6 +183,7 @@ function harness(initialMode = 'collapsible', storage) {
       requestSettingsSheet() {},
       hasPendingSettingsSheetRequest: () => false
     },
+    '@/lib/app-bootstrap': { useAppBootstrap() {} },
     '@/lib/platform': { isAndroid: () => false },
     '@/components/music/loading': {
       MusicPageSkeleton: 'MusicPageSkeleton',
