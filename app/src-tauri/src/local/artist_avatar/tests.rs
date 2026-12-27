@@ -31,7 +31,7 @@ impl Fixture {
                 cue: None,
             },
         };
-        let db = self.store.0.lock().unwrap();
+        let db = self.store.write_conn().lock().unwrap();
         db.execute(
             "INSERT INTO tracks(key,source,title,artist,value) VALUES(?1,'local','Song',?2,?3)",
             params![key, name, serde_json::to_string(&track).unwrap()],

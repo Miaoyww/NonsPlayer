@@ -5,10 +5,11 @@ impl ExtensionStore {
         store: Arc<Store>,
         plugins: Arc<PluginManager>,
         adapters: Arc<AdapterInstaller>,
+        http: Arc<Http>,
         bundled_directory: Option<PathBuf>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            http: plugins.shared_http(),
+            http,
             store,
             plugins,
             adapters,

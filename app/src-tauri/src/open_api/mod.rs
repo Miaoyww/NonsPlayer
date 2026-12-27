@@ -345,7 +345,10 @@ fn read_bool(store: &crate::storage::Store, key: &str, fallback: bool) -> Result
 }
 
 fn persist(store: &crate::storage::Store, config: &Config) -> Result<(), String> {
-    let mut db = store.0.lock().map_err(|_| "配置锁不可用".to_string())?;
+    let mut db = store
+        .write_conn()
+        .lock()
+        .map_err(|_| "配置锁不可用".to_string())?;
     let transaction = db.transaction().map_err(|error| error.to_string())?;
     transaction
         .execute(

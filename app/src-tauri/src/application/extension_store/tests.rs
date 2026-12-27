@@ -517,7 +517,7 @@ async fn fixture_response(response: &'static [u8]) -> reqwest::Response {
         let _ = socket.write_all(response);
     });
     let http = Http::for_test(
-        reqwest::Client::builder()
+        crate::infrastructure::http::client_builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(3))
@@ -606,7 +606,7 @@ async fn failed_cdn_download_falls_back_and_verifies_the_same_digest() {
         }
     });
     let http = Http::for_test(
-        reqwest::Client::builder()
+        crate::infrastructure::http::client_builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(3))

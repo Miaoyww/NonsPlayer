@@ -57,7 +57,7 @@ impl Fixture {
 
     fn album_cover(&self) -> String {
         self.store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .query_row(
@@ -189,7 +189,7 @@ fn rebuild_embedded_cover_preserves_cue_metadata_bindings_playlists_and_history(
         .unwrap();
     let playlist_value = serde_json::to_string(&tracks[0]).unwrap();
     {
-        let db = fixture.store.0.lock().unwrap();
+        let db = fixture.store.write_conn().lock().unwrap();
         db.execute(
             "INSERT INTO local_playlists(id,name) VALUES(1,'测试歌单')",
             [],
@@ -224,7 +224,7 @@ fn rebuild_embedded_cover_preserves_cue_metadata_bindings_playlists_and_history(
     assert_eq!(
         fixture
             .store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .query_row(
@@ -500,7 +500,7 @@ fn cue_without_album_performer_uses_its_track_artists_without_inventing_album_ar
     }
     let subtitle: String = fixture
         .store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .query_row(

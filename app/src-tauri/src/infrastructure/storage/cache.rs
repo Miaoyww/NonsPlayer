@@ -8,7 +8,7 @@ impl Store {
     ) -> AppResult<Option<CachedLyrics>> {
         let table = scope.table();
         let db = self
-            .0
+            .write
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("storage.cached_lyrics.lock", error);
@@ -60,7 +60,7 @@ impl Store {
         }
         let table = scope.table();
         let mut db = self
-            .0
+            .write
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("storage.cache_lyrics.lock", error);
@@ -92,7 +92,7 @@ impl Store {
 
     pub fn prune_lyric_cache(&self, max_bytes: i64) -> AppResult<()> {
         let mut db = self
-            .0
+            .write
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("storage.prune_lyric_cache.lock", error);
@@ -106,22 +106,18 @@ impl Store {
     }
 
     pub fn lyric_cache_usage(&self) -> AppResult<(i64, i64)> {
-        self.0
-            .lock()
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("storage.lyric_cache_usage.lock", error);
-            })
-            .map_err(|_| "歌词缓存锁不可用")?
-            .query_row(
+        self.read("storage.lyric_cache_usage.lock", |db| {
+            db.query_row(
                 "SELECT COALESCE(SUM(bytes),0),COUNT(*) FROM lyric_cache",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(|e| e.to_string())
+        })
     }
 
     pub fn invalidate_lyrics(&self, scope: LyricCacheScope, key: &str) -> AppResult<()> {
-        self.0
+        self.write
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("storage.invalidate_lyrics.lock", error);
@@ -137,7 +133,7 @@ impl Store {
 
     pub fn clear_lyric_cache(&self, scope: LyricCacheScope) -> AppResult<()> {
         let db = self
-            .0
+            .write
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("storage.clear_lyric_cache.lock", error);
@@ -153,23 +149,19 @@ impl Store {
     }
 
     pub fn song_cache_lookup(&self, key: &str) -> AppResult<Option<(String, i64)>> {
-        self.0
-            .lock()
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("storage.song_cache_lookup.lock", error);
-            })
-            .map_err(|_| "歌曲缓存锁不可用")?
-            .query_row(
+        self.read("storage.song_cache_lookup.lock", |db| {
+            db.query_row(
                 "SELECT path,bytes FROM song_cache WHERE key=?1",
                 [key],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(|error| error.to_string())
+        })
     }
 
     pub fn touch_song_cache(&self, key: &str) -> AppResult<()> {
-        self.0
+        self.write
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("storage.song_cache_touch.lock", error);
@@ -184,7 +176,7 @@ impl Store {
     }
 
     pub fn upsert_song_cache(&self, key: &str, path: &str, bytes: i64) -> AppResult<()> {
-        self.0
+        self.write
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("storage.song_cache_upsert.lock", error);
@@ -200,42 +192,33 @@ impl Store {
     }
 
     pub fn song_cache_usage(&self) -> AppResult<(i64, i64)> {
-        self.0
-            .lock()
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("storage.song_cache_usage.lock", error);
-            })
-            .map_err(|_| "歌曲缓存锁不可用")?
-            .query_row(
+        self.read("storage.song_cache_usage.lock", |db| {
+            db.query_row(
                 "SELECT COALESCE(SUM(bytes),0),COUNT(*) FROM song_cache",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(|error| error.to_string())
+        })
     }
 
     pub fn song_cache_lru(&self, limit: usize) -> AppResult<Vec<(String, String, i64)>> {
-        let db = self
-            .0
-            .lock()
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("storage.song_cache_lru.lock", error);
-            })
-            .map_err(|_| "歌曲缓存锁不可用")?;
-        let mut statement = db
-            .prepare("SELECT key,path,bytes FROM song_cache ORDER BY accessed ASC LIMIT ?1")
-            .map_err(|error| error.to_string())?;
-        let rows = statement
-            .query_map([limit as i64], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .map_err(|error| error.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())
+        self.read("storage.song_cache_lru.lock", |db| {
+            let mut statement = db
+                .prepare("SELECT key,path,bytes FROM song_cache ORDER BY accessed ASC LIMIT ?1")
+                .map_err(|error| error.to_string())?;
+            let rows = statement
+                .query_map([limit as i64], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .map_err(|error| error.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())
+        })
     }
 
     pub fn delete_song_cache(&self, key: &str) -> AppResult<()> {
-        self.0
+        self.write
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("storage.song_cache_delete.lock", error);
@@ -248,7 +231,7 @@ impl Store {
 
     pub fn clear_song_cache(&self) -> AppResult<Vec<String>> {
         let db = self
-            .0
+            .write
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("storage.song_cache_clear.lock", error);

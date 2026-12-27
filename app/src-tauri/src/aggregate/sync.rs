@@ -297,7 +297,8 @@ pub async fn aggregate_sync(
             if let Some(id) = id.clone() {
                 let s = store.clone();
                 tauri::async_runtime::spawn_blocking(move || {
-                    s.0.lock()
+                    s.write_conn()
+                        .lock()
                         .map_err(|_| "曲库锁不可用")?
                         .execute(
                             "UPDATE aggregate_links SET last_attempt=?1 WHERE playlist_id=?2",
@@ -334,7 +335,8 @@ pub async fn aggregate_sync(
             let id = id.clone();
             let error = result.as_ref().err().cloned();
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                s.0.lock()
+                s.write_conn()
+                    .lock()
                     .map_err(|_| "曲库锁不可用")?
                     .execute(
                         "UPDATE aggregate_links SET last_attempt=?1,error=?2 WHERE playlist_id=?3",

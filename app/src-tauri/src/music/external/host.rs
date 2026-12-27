@@ -14,6 +14,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex, Weak,
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +56,7 @@ pub(crate) struct Context {
     pub services: Arc<Services>,
     context: Mutex<RequestContext>,
     pub active: Arc<AtomicBool>,
+    pub cancel: CancellationToken,
     sockets: Sockets,
     pub pending: Mutex<Option<(AccountRecord, OpaqueCredential)>>,
     login: bool,
@@ -63,15 +65,21 @@ pub(crate) struct Context {
 impl Context {
     pub fn new(services: Arc<Services>, context: RequestContext, login: bool) -> Arc<Self> {
         let active = Arc::new(AtomicBool::new(true));
+        let cancel = CancellationToken::new();
         Arc::new(Self {
             services,
             context: Mutex::new(context),
-            sockets: Sockets::new(active.clone()),
+            sockets: Sockets::new(cancel.clone()),
             active,
+            cancel,
             pending: Mutex::new(None),
             login,
             diagnostics: Mutex::new((std::time::Instant::now(), 0)),
         })
+    }
+    pub fn deactivate(&self) {
+        self.active.store(false, Ordering::Release);
+        self.cancel.cancel();
     }
     pub fn check(&self) -> AppResult<RequestContext> {
         if !self.active.load(Ordering::Acquire) {
@@ -117,7 +125,7 @@ impl Context {
         self.sockets.has_connections().await
     }
     pub async fn release(&self) {
-        self.active.store(false, Ordering::Release);
+        self.deactivate();
         self.sockets.clear().await;
         if let Ok(mut pending) = (self.pending.lock()).inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("adapter.host_pending_release_lock", error);
@@ -128,7 +136,7 @@ impl Context {
 }
 impl Drop for Context {
     fn drop(&mut self) {
-        self.active.store(false, Ordering::Release);
+        self.deactivate();
     }
 }
 impl HostHandler for Context {
@@ -207,7 +215,7 @@ impl HostHandler for Context {
                         follow_redirects: value.follow_redirects,
                         timeout_ms: value.timeout_ms,
                     },
-                    &self.active,
+                    &self.cancel,
                 )
                 .await?;
             self.check()?;

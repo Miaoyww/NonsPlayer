@@ -78,7 +78,7 @@ pub(super) fn entity_page(
     }
 
     let db = store
-        .0
+        .write_conn()
         .lock()
         .inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("local.entities.list.db_lock", error);
@@ -150,7 +150,7 @@ pub(super) fn entity_detail(store: &Store, kind: String, id: String) -> AppResul
     }
 
     let db = store
-        .0
+        .write_conn()
         .lock()
         .inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("local.entities.detail.db_lock", error);
@@ -213,7 +213,7 @@ pub(super) fn entity_tracks(
     }
 
     let db = store
-        .0
+        .write_conn()
         .lock()
         .inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("local.entities.tracks.db_lock", error);

@@ -74,13 +74,16 @@ fn emit_event(app: &AppHandle, phase: &'static str, level: Option<f32>) {
 pub(crate) struct RecognitionService {
     generation: AtomicU64,
     active: Mutex<Option<Arc<AtomicBool>>>,
+    #[allow(dead_code)]
+    http: Arc<crate::infrastructure::http::Http>,
 }
 
 impl RecognitionService {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(http: Arc<crate::infrastructure::http::Http>) -> Self {
         Self {
             generation: AtomicU64::new(0),
             active: Mutex::new(None),
+            http,
         }
     }
 
@@ -219,7 +222,7 @@ async fn start_recognition(
 
     let adapters = backend.music.adapters.clone();
     let service = backend.recognition.clone();
-    let client = match reqwest::Client::builder()
+    let client = match crate::infrastructure::http::client_builder()
         .timeout(Duration::from_secs(12))
         .build()
     {

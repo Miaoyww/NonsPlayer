@@ -140,14 +140,12 @@ fn bundled_plugin_directories(bundled: &Path) -> AppResult<Vec<PathBuf>> {
 }
 
 impl PluginManager {
-    pub(crate) fn shared_http(&self) -> Arc<crate::infrastructure::http::Http> {
-        self.http.clone()
-    }
     pub fn new(
         app: tauri::AppHandle,
         data: &Path,
         music: Arc<crate::music::service::MusicService>,
         player: Arc<Player>,
+        http: Arc<http::Http>,
         bundled_directory: Option<PathBuf>,
     ) -> AppResult<Arc<Self>> {
         let root = data.join("plugins");
@@ -165,7 +163,7 @@ impl PluginManager {
             configurations,
             files,
             songs: Arc::new(SongService::new(music)),
-            http: Arc::new(http::Http::new()?),
+            http,
             transfers: Arc::new(transfers::Transfers::default()),
             processes: Arc::new(processes::Processes::default()),
             windows: Arc::new(windows::Windows::default()),
@@ -327,6 +325,7 @@ impl PluginManager {
                 .map(|w| (w.id.clone(), w.export.clone()))
                 .collect(),
             active: Arc::new(AtomicBool::new(false)),
+            cancel: tokio_util::sync::CancellationToken::new(),
             database: self.database.clone(),
             configurations: self.configurations.clone(),
             files: self.files.clone(),
@@ -573,7 +572,7 @@ impl PluginManager {
             {
                 Ok(runtime) => Some(Arc::new(tokio::sync::Mutex::new(runtime))),
                 Err(error) => {
-                    context.active.store(false, Ordering::SeqCst);
+                    context.deactivate();
                     self.configurations.unloaded(id);
                     self.files.close_instance(id, generation);
                     self.processes.revoke(id, generation);
@@ -605,7 +604,7 @@ impl PluginManager {
         let runtime = {
             let mut records = self.lock()?;
             let record = records.get_mut(id).ok_or("插件未安装")?;
-            record.context.active.store(false, Ordering::SeqCst);
+            record.context.deactivate();
             self.files.close_instance(id, record.descriptor.generation);
             self.processes.revoke(id, record.descriptor.generation);
             self.windows.revoke(id, record.descriptor.generation);
@@ -686,7 +685,7 @@ impl PluginManager {
             .get_mut(id)
             .filter(|r| r.descriptor.loaded && r.descriptor.generation == generation)
         {
-            record.context.active.store(false, Ordering::SeqCst);
+            record.context.deactivate();
             self.files.close_instance(id, generation);
             self.processes.revoke(id, generation);
             self.windows.revoke(id, generation);
@@ -884,7 +883,7 @@ impl PluginManager {
             crate::infrastructure::diagnostics::warn("plugins.stop.registry_lock", error);
         }) {
             for record in records.values() {
-                record.context.active.store(false, Ordering::SeqCst);
+                record.context.deactivate();
                 self.files
                     .close_instance(&record.descriptor.manifest.id, record.descriptor.generation);
                 self.processes

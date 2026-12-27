@@ -69,7 +69,7 @@ fn device_id(store: &Store) -> AppResult<String> {
 
 fn local_sync_state(store: &Store) -> AppResult<LocalSyncState> {
     store
-        .0
+        .write_conn()
         .lock()
         .map_err(|_| "曲库锁不可用")?
         .query_row(
@@ -94,7 +94,7 @@ fn mark_synced(
     listening_updated_at: i64,
     include_playlists: bool,
 ) -> AppResult<()> {
-    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     if include_playlists {
         db.execute(
             "UPDATE account_sync_state SET
@@ -125,7 +125,7 @@ fn mark_synced(
 }
 
 fn listening_days(store: &Store) -> AppResult<Vec<ListeningDay>> {
-    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let mut days: BTreeMap<String, (i64, i64)> = BTreeMap::new();
     let plays = db
         .prepare(
@@ -196,7 +196,7 @@ pub(crate) async fn account_sync(
         playlists,
         days,
     };
-    let client = reqwest::Client::builder()
+    let client = crate::infrastructure::http::client_builder()
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -270,7 +270,7 @@ mod tests {
     fn listening_days_merge_local_plays_and_seconds_with_bounds() {
         let store = Store::open(&tempfile::tempdir().unwrap().path().join("sync.db")).unwrap();
         {
-            let db = store.0.lock().unwrap();
+            let db = store.write_conn().lock().unwrap();
             db.execute_batch(
                 "INSERT INTO playback_history(instance_id,track_key,source,title,artist,album,started_at) VALUES
                  ('a','k','local','T','A','B',1700000000),

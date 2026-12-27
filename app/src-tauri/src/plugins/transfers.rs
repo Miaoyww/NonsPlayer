@@ -405,7 +405,7 @@ mod tests {
                 }
             }
         });
-        let client = reqwest::Client::builder()
+        let client = crate::infrastructure::http::client_builder()
             .no_proxy()
             .resolve("example.org", address)
             .build()
@@ -436,7 +436,7 @@ mod tests {
                 remaining -= size as u64;
             }
         });
-        let client = reqwest::Client::builder()
+        let client = crate::infrastructure::http::client_builder()
             .no_proxy()
             .resolve("example.org", address)
             .build()

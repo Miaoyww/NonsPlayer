@@ -116,7 +116,7 @@ pub(super) fn rebuild(
     super::library::prepare_covers(covers, fallback)?;
     let _validation = super::cover_art::ValidationSession::new();
     let total = store
-        .0
+        .write_conn()
         .lock()
         .map_err(|_| "曲库锁不可用")?
         .query_row(
@@ -135,7 +135,7 @@ pub(super) fn rebuild(
     let mut last_update = Instant::now();
     loop {
         let rows = {
-            let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+            let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
             let mut statement = db.prepare("SELECT key,value FROM tracks WHERE source='local' AND key>?1 ORDER BY key LIMIT 64").map_err(|e| e.to_string())?;
             let rows = statement
                 .query_map([&after], |row| {
@@ -199,7 +199,7 @@ fn rebuild_track(store: &Store, track: &Track, covers: &Path, fallback: &str) ->
     let cover = serde_json::to_string(&updated.cover).map_err(|e| e.to_string())?;
     let embedded = serde_json::to_string(&embedded).map_err(|e| e.to_string())?;
     let signature = super::cover_art::signature(directory, embedded.is_empty());
-    let mut db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let mut db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let tx = db.transaction().map_err(|e| e.to_string())?;
     // Only replace cover fields on the current row, preserving concurrent lyric bindings.
     let changed = tx.execute("UPDATE tracks SET value=json_set(value,'$.cover',json(?2)) WHERE key=?1 AND source='local'", params![track.key, cover]).map_err(|e| e.to_string())?;

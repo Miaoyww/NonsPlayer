@@ -920,7 +920,7 @@ mod tests {
     #[test]
     #[ignore = "requires the live QQ Music service"]
     fn live_qq_search_and_qrc_download() {
-        let client = reqwest::Client::builder()
+        let client = crate::infrastructure::http::client_builder()
             .user_agent("NonsPlayer/0.1")
             .connect_timeout(Duration::from_millis(500))
             .build()
@@ -1099,7 +1099,10 @@ mod tests {
 
     #[test]
     fn qq_http_failure_keeps_typed_transport_cause_and_context_until_reporting() {
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client = crate::infrastructure::http::client_builder()
+            .no_proxy()
+            .build()
+            .unwrap();
         let error = tauri::async_runtime::block_on(read_json(client.get("http://127.0.0.1:0/")))
             .unwrap_err();
         assert!(error.to_string().contains("QQ HTTP 请求发送失败"));

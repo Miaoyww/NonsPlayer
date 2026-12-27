@@ -72,7 +72,7 @@ fn cloud_sync_sanitizes_local_paths_and_restores_portable_tracks() {
     assert_eq!(restored[0].track_count, 1);
     assert_eq!(keys(&second, &restored[0].id), vec![online.key.clone()]);
     let state: (i64, i64) = second
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .query_row(
@@ -83,7 +83,7 @@ fn cloud_sync_sanitizes_local_paths_and_restores_portable_tracks() {
         .unwrap();
     assert_eq!(state, (123456, 123456));
     let first_count: i64 = first
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .query_row(
@@ -111,7 +111,14 @@ fn cloud_sync_preserves_source_link_and_remote_members() {
     first
         .save_tracks(&[derived.clone(), manual.clone()])
         .unwrap();
-    let id = apply(&first, None, &link(), "派生", &[derived.clone()]).unwrap();
+    let id = apply(
+        &first,
+        None,
+        &link(),
+        "派生",
+        std::slice::from_ref(&derived),
+    )
+    .unwrap();
     write(
         &first,
         &Write::Add {
@@ -190,7 +197,14 @@ fn cloud_sync_backfills_missing_link_and_remote_from_local_state() {
     first
         .save_tracks(&[derived.clone(), manual.clone()])
         .unwrap();
-    let id = apply(&first, None, &link(), "派生", &[derived.clone()]).unwrap();
+    let id = apply(
+        &first,
+        None,
+        &link(),
+        "派生",
+        std::slice::from_ref(&derived),
+    )
+    .unwrap();
     write(
         &first,
         &Write::Add {
@@ -239,7 +253,7 @@ fn cloud_sync_backfills_missing_link_and_remote_from_local_state() {
             .remote
     );
     let state: (i64, i64) = second
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .query_row(
@@ -271,7 +285,7 @@ fn upgrade_marks_linked_playlists_for_snapshot_backfill_once() {
     let store = Store::open(&path).unwrap();
     apply(&store, None, &link(), "派生", &[song(1)]).unwrap();
     {
-        let db = store.0.lock().unwrap();
+        let db = store.write_conn().lock().unwrap();
         db.execute(
             "DELETE FROM settings WHERE key='aggregateSyncSnapshotFormat'",
             [],
@@ -286,7 +300,7 @@ fn upgrade_marks_linked_playlists_for_snapshot_backfill_once() {
     drop(store);
     let store = Store::open(&path).unwrap();
     let (modified, synced): (i64, i64) = store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .query_row(
@@ -297,7 +311,7 @@ fn upgrade_marks_linked_playlists_for_snapshot_backfill_once() {
         .unwrap();
     assert!(modified > synced);
     {
-        let db = store.0.lock().unwrap();
+        let db = store.write_conn().lock().unwrap();
         db.execute(
             "UPDATE account_sync_state SET playlists_modified_at=2000,synced_playlists_at=2000 WHERE id=1",
             [],
@@ -307,7 +321,7 @@ fn upgrade_marks_linked_playlists_for_snapshot_backfill_once() {
     drop(store);
     let store = Store::open(&path).unwrap();
     let (modified, synced): (i64, i64) = store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .query_row(
@@ -350,7 +364,7 @@ fn cloud_sync_canonicalizes_legacy_track_fields() {
         }
     });
     {
-        let db = store.0.lock().unwrap();
+        let db = store.write_conn().lock().unwrap();
         db.execute(
             "INSERT INTO local_playlists(id,name,playlist_type,sync_id) VALUES(1,'旧歌单','aggregate','legacy-sync-id-123456')",
             [],
@@ -396,7 +410,7 @@ fn membership_detects_visible_members_and_ignores_excluded_tracks() {
         vec![true, true, false]
     );
     store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute(
@@ -432,7 +446,7 @@ fn retained_local_metadata_survives_library_removal_and_restart() {
     )
     .unwrap();
     store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute_batch(

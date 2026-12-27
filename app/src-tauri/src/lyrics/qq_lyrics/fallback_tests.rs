@@ -64,7 +64,9 @@ fn run_chain_inner(
         musicu: &musicu,
         lrc: &lrc,
     };
-    let client = reqwest::Client::new();
+    let client = crate::infrastructure::http::client_builder()
+        .build()
+        .unwrap();
     let result = tauri::async_runtime::block_on(async {
         if let Some(candidates) = exact {
             fetch_exact(&client, candidates, skip_qrc, &endpoints).await
@@ -241,7 +243,9 @@ fn live_70047_rich_fallback_keeps_translation_in_both_modes() {
     };
     for skip_qrc in [false, true] {
         let value = tauri::async_runtime::block_on(play_lyric::fetch(
-            &reqwest::Client::new(),
+            &crate::infrastructure::http::client_builder()
+                .build()
+                .unwrap(),
             &candidate,
             skip_qrc,
             LYRIC_ENDPOINTS.musicu,

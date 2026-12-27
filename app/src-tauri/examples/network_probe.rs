@@ -43,6 +43,7 @@ async fn main() -> Result<(), String> {
         address.scheme(),
         address.host_str().unwrap_or_default()
     );
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let response = reqwest::Client::new()
         .get(&resource.uri)
         .header("Range", "bytes=0-1023")

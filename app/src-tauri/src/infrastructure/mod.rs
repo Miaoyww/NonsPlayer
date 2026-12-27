@@ -1,8 +1,10 @@
 mod cover_disk;
 pub(crate) mod covers;
+pub(crate) mod covers_commands;
 pub(crate) mod credentials;
 pub(crate) mod diagnostics;
 pub(crate) mod directories;
+pub(crate) mod error;
 pub(crate) mod http;
 pub(crate) mod other_cache;
 pub(crate) mod storage;

@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) const MAX_TRACKS: usize = 10000;
 pub(crate) fn queue(store: &Store, id: &str) -> AppResult<(Vec<Track>, u32)> {
-    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     exists(&db, id)?;
     let mut statement = db.prepare("SELECT COALESCE(t.value,p.value), CASE WHEN json_extract(COALESCE(t.value,p.value),'$.source.kind')='local' AND NOT EXISTS(SELECT 1 FROM local_origins o WHERE o.key=p.key) THEN 1 ELSE 0 END FROM local_playlist_tracks p LEFT JOIN tracks t ON t.key=p.key WHERE p.playlist_id=?1 AND p.excluded=0 ORDER BY p.position,p.key LIMIT 10001").map_err(|e|e.to_string())?;
     let rows = statement
@@ -204,7 +204,7 @@ fn summary(
     })
 }
 pub(crate) fn playlists(store: &Store) -> AppResult<Vec<Playlist>> {
-    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let rows = db
         .prepare("SELECT CAST(id AS TEXT),name,playlist_type FROM local_playlists ORDER BY id DESC")
         .map_err(|e| e.to_string())?
@@ -219,7 +219,7 @@ pub(crate) fn playlists(store: &Store) -> AppResult<Vec<Playlist>> {
         .collect()
 }
 pub(crate) fn playlist(store: &Store, id: &str) -> AppResult<Playlist> {
-    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let (name, playlist_type) = db
         .query_row(
             "SELECT name,playlist_type FROM local_playlists WHERE id=?1",
@@ -230,7 +230,7 @@ pub(crate) fn playlist(store: &Store, id: &str) -> AppResult<Playlist> {
     summary(&db, id.into(), name, PlaylistType::from_db(&playlist_type)?)
 }
 pub(crate) fn contains(store: &Store, id: &str, keys: &[String]) -> AppResult<Vec<bool>> {
-    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     exists(&db, id)?;
     let mut statement = db
         .prepare("SELECT key FROM local_playlist_tracks WHERE playlist_id=?1 AND excluded=0")
@@ -243,7 +243,7 @@ pub(crate) fn contains(store: &Store, id: &str, keys: &[String]) -> AppResult<Ve
     Ok(keys.iter().map(|key| members.contains(key)).collect())
 }
 pub(crate) fn tracks(store: &Store, id: &str, offset: u32, excluded: bool) -> AppResult<ReadPage> {
-    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let mut statement=db.prepare("SELECT COALESCE(t.value,p.value),p.manual,p.remote,CASE WHEN json_extract(COALESCE(t.value,p.value),'$.source.kind')='local' AND NOT EXISTS(SELECT 1 FROM local_origins o WHERE o.key=p.key) THEN '本地歌曲已退出曲库' END FROM local_playlist_tracks p LEFT JOIN tracks t ON t.key=p.key WHERE p.playlist_id=?1 AND p.excluded=?2 ORDER BY p.position,p.key LIMIT 101 OFFSET ?3").map_err(|e|e.to_string())?;
     let rows = statement
         .query_map(params![id, excluded, offset], |r| {
@@ -271,7 +271,7 @@ pub(crate) fn tracks(store: &Store, id: &str, offset: u32, excluded: bool) -> Ap
     Ok(ReadPage { items, more })
 }
 pub(crate) fn local_tracks(store: &Store, id: &str, offset: u32) -> AppResult<ReadPage> {
-    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let mut statement = db
         .prepare("SELECT t.value FROM local_playlist_tracks p JOIN visible_local_tracks t ON t.key=p.key WHERE p.playlist_id=?1 AND p.excluded=0 ORDER BY p.position,p.key LIMIT 101 OFFSET ?2")
         .map_err(|e| e.to_string())?;
@@ -316,7 +316,7 @@ fn read_playlist_type(db: &Connection, id: &str) -> AppResult<PlaylistType> {
     PlaylistType::from_db(&value)
 }
 pub(crate) fn playlist_type(store: &Store, id: &str) -> AppResult<PlaylistType> {
-    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     read_playlist_type(&db, id)
 }
 fn capacity(db: &Connection, id: &str) -> AppResult<()> {
@@ -355,7 +355,7 @@ fn create(db: &Connection, value: &str, playlist_type: PlaylistType) -> AppResul
     Ok(db.last_insert_rowid().to_string())
 }
 pub(crate) fn create_local(store: &Store, value: String) -> AppResult<String> {
-    let mut db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let mut db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let tx = db.transaction().map_err(|e| e.to_string())?;
     let id = create(&tx, &value, PlaylistType::Local)?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -375,7 +375,7 @@ fn prepend_position(db: &Connection, id: &str, count: usize) -> AppResult<i64> {
 }
 
 pub(crate) fn write(store: &Store, request: &Write) -> AppResult<String> {
-    let mut db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let mut db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let tx = db.transaction().map_err(|e| e.to_string())?;
     let keys = match request {
         Write::Create { keys, .. }
@@ -531,7 +531,7 @@ pub(crate) fn apply_checked(
     if tracks.len() > MAX_TRACKS {
         return Err("原歌单超过 10000 首，未应用同步".into());
     }
-    let mut db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let mut db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let tx = db.transaction().map_err(|e| e.to_string())?;
     validate()?;
     let id = if let Some(id) = id {
@@ -635,7 +635,7 @@ fn sanitize_cloud_value(value: &mut serde_json::Value) {
 }
 
 pub(crate) fn sync_snapshot(store: &Store) -> AppResult<(i64, Vec<SyncPlaylist>)> {
-    let db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let modified_at: i64 = db
         .query_row(
             "SELECT playlists_modified_at FROM account_sync_state WHERE id=1",
@@ -701,7 +701,7 @@ pub(crate) fn apply_sync_snapshot(
     updated_at: i64,
     playlists: &[SyncPlaylist],
 ) -> AppResult<()> {
-    let mut db = store.0.lock().map_err(|_| "曲库锁不可用")?;
+    let mut db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
     let tx = db.transaction().map_err(|e| e.to_string())?;
     let mut retained = HashSet::new();
     let mut needs_upload = false;

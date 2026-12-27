@@ -1,4 +1,5 @@
 mod amll;
+pub(crate) mod commands;
 pub(crate) mod correction;
 mod identity;
 pub(crate) mod local_lyrics;
@@ -59,6 +60,8 @@ pub struct LyricService {
     store: Arc<Store>,
     netease: Arc<Netease>,
     adapters: Arc<AdapterManager>,
+    #[allow(dead_code)]
+    http: Arc<crate::infrastructure::http::Http>,
     client: reqwest::Client,
     refreshing: Mutex<HashSet<String>>,
     retry_after: Mutex<HashMap<String, i64>>,
@@ -134,8 +137,9 @@ impl LyricService {
         netease: Arc<Netease>,
         adapters: Arc<AdapterManager>,
         cache: Arc<LyricCache>,
+        http: Arc<crate::infrastructure::http::Http>,
     ) -> AppResult<Self> {
-        let client = reqwest::Client::builder()
+        let client = crate::infrastructure::http::client_builder()
             .redirect(reqwest::redirect::Policy::none())
             .user_agent("NonsPlayer/0.1")
             .connect_timeout(Duration::from_millis(500))
@@ -146,6 +150,7 @@ impl LyricService {
             store,
             netease,
             adapters,
+            http,
             client,
             refreshing: Mutex::new(HashSet::new()),
             retry_after: Mutex::new(HashMap::new()),

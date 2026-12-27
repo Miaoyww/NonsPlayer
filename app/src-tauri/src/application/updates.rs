@@ -292,7 +292,7 @@ impl Updates {
                 crate::infrastructure::diagnostics::warn("updates.download.cleanup", error);
             }
         }
-        let client = reqwest::Client::builder()
+        let client = crate::infrastructure::http::client_builder()
             .timeout(Duration::from_secs(900))
             .build()
             .map_err(|e| e.to_string())?;
@@ -413,21 +413,9 @@ async fn fetch(app: &tauri::AppHandle, endpoint: &str) -> AppResult<Option<Updat
     // requires JNI setup the updater plugin does not provide; use the same
     // bundled webpki roots as the rest of the app's HTTP clients instead.
     #[cfg(target_os = "android")]
-    let builder =
-        builder.configure_client(|client| {
-            client.tls_certs_only(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().filter_map(
-                |root| match updater_reqwest::Certificate::from_der(root) {
-                    Ok(certificate) => Some(certificate),
-                    Err(error) => {
-                        crate::infrastructure::diagnostics::warn(
-                            "updates.client.root_certificate",
-                            error,
-                        );
-                        None
-                    }
-                },
-            ))
-        });
+    let builder = builder.configure_client(|client| {
+        client.tls_certs_only(crate::infrastructure::http::android_root_certificates())
+    });
     builder
         .build()
         .map_err(|e| e.to_string())?
@@ -625,7 +613,7 @@ pub async fn update_open_download(
     let mirror = format!("https://download.miaoyww.top/nons/releases/v{version}/{name}");
     let github = format!("https://github.com/Miaoyww/Nons/releases/download/v{version}/{name}");
     let reachable = if snapshot.source == "r2" {
-        reqwest::Client::builder()
+        crate::infrastructure::http::client_builder()
             .timeout(Duration::from_secs(5))
             .build()
             .map_err(|e| e.to_string())?

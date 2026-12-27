@@ -486,7 +486,7 @@ mod tests {
         let store =
             crate::storage::Store::open(&directory.path().join("settings.sqlite3")).unwrap();
         store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .execute_batch("PRAGMA query_only = ON")

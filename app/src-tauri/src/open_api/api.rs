@@ -859,7 +859,9 @@ mod tests {
         let provider = Arc::new(MockProvider::new());
         let (context, shutdown) = context(provider.clone(), 64);
         let (address, server, shutdown) = serve(context.clone(), shutdown).await;
-        let client = reqwest::Client::new();
+        let client = crate::infrastructure::http::client_builder()
+            .build()
+            .unwrap();
         let player = client
             .get(format!("http://{address}/v1/player"))
             .send()
@@ -868,7 +870,7 @@ mod tests {
         assert_eq!(player.status(), StatusCode::OK);
         let body = player.text().await.unwrap();
         assert!(!body.contains("C:/private"));
-        assert!(body.contains("internal-track-key") == false);
+        assert!(!body.contains("internal-track-key"));
         assert!(body.contains("\"error\":\"playback_error\""));
 
         let invalid = client
@@ -941,7 +943,9 @@ mod tests {
         let (context, shutdown) = context(provider.clone(), 64);
         let (address, server, shutdown) = serve(context, shutdown).await;
         let id = public_track_id(&provider.track.key);
-        let response = reqwest::Client::new()
+        let response = crate::infrastructure::http::client_builder()
+            .build()
+            .unwrap()
             .get(format!("http://{address}/v1/lyrics?trackId={id}"))
             .header(IF_NONE_MATCH, "\"stable\"")
             .send()

@@ -420,7 +420,7 @@ mod tests {
         let store = Arc::new(Store::open(&directory.path().join("settings.sqlite3")).unwrap());
         let settings = AdapterSettings::new(store.clone(), manager()).unwrap();
         store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .execute_batch("PRAGMA query_only = ON")

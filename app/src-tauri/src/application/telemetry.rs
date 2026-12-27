@@ -103,7 +103,7 @@ impl Telemetry {
         if body.len() > 65536 {
             return Err("遥测请求超过接口上限".into());
         }
-        let client = reqwest::Client::builder()
+        let client = crate::infrastructure::http::client_builder()
             .timeout(Duration::from_secs(8))
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -274,7 +274,9 @@ mod tests {
         let (enabled, receiver) = watch::channel(true);
         let body = br#"{"event_id":"same-id","plugins":[],"adapters":[]}"#.to_vec();
         transmit(
-            &reqwest::Client::new(),
+            &crate::infrastructure::http::client_builder()
+                .build()
+                .unwrap(),
             &url,
             "test-key",
             body.clone(),
@@ -292,7 +294,9 @@ mod tests {
         let (url, server) = server(vec![401]);
         let (enabled, receiver) = watch::channel(true);
         assert!(transmit(
-            &reqwest::Client::new(),
+            &crate::infrastructure::http::client_builder()
+                .build()
+                .unwrap(),
             &url,
             "test-key",
             b"{}".to_vec(),
@@ -303,7 +307,9 @@ mod tests {
         .is_err());
         assert_eq!(server.join().unwrap().len(), 1);
         let receiver = enabled.subscribe();
-        let client = reqwest::Client::new();
+        let client = crate::infrastructure::http::client_builder()
+            .build()
+            .unwrap();
         let request = transmit(
             &client,
             "http://127.0.0.1:1",

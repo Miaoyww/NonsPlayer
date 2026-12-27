@@ -48,7 +48,7 @@ pub fn information(file: &lofty::file::TaggedFile, path: &str) -> LocalInformati
 impl Store {
     pub fn local_information(&self, key: &str) -> AppResult<LocalInformation> {
         let value: String = self
-            .0
+            .write_conn()
             .lock()
             .map_err(|_| "曲库锁不可用")?
             .query_row(
@@ -61,7 +61,7 @@ impl Store {
     }
 
     pub fn has_local_information(&self, key: &str) -> AppResult<bool> {
-        self.0
+        self.write_conn()
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("local.metadata.exists.db_lock", error);
@@ -75,7 +75,7 @@ impl Store {
             .map_err(|e| e.to_string())
     }
     pub fn save_local_information(&self, key: &str, value: &LocalInformation) -> AppResult<()> {
-        self.0.lock().inspect_err(|error| { crate::infrastructure::diagnostics::warn("local.metadata.save.db_lock", error); }).map_err(|_| "曲库锁不可用")?.execute("INSERT INTO local_metadata(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, serde_json::to_string(value).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+        self.write_conn().lock().inspect_err(|error| { crate::infrastructure::diagnostics::warn("local.metadata.save.db_lock", error); }).map_err(|_| "曲库锁不可用")?.execute("INSERT INTO local_metadata(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, serde_json::to_string(value).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
         Ok(())
     }
 }

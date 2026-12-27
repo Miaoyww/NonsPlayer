@@ -96,6 +96,7 @@ async fn main() -> Result<(), String> {
         "request: {} / {} / {} / {}ms",
         track.title, track.artist, track.album, track.duration_ms
     );
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .user_agent("NonsPlayer/0.1")
         .build()

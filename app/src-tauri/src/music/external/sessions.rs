@@ -24,7 +24,7 @@ struct Slot {
 impl Slot {
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
-        self.host.active.store(false, Ordering::Release);
+        self.host.deactivate();
     }
 }
 impl Drop for Slot {
@@ -138,7 +138,7 @@ impl Sessions {
                                 _ => break,
                             }
                         },
-                        _ = async { while !slot.closed.load(Ordering::Acquire) { tokio::time::sleep(Duration::from_millis(20)).await; } } => break,
+                        _ = slot.host.cancel.cancelled() => break,
                     }
                 }
             }

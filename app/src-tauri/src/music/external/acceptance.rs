@@ -650,7 +650,9 @@ async fn bilibili_component_live_pcdn_range_probe() {
             .collect::<Vec<_>>()
     );
     for (index, url) in ticket.urls().iter().enumerate() {
-        let client = reqwest::Client::new();
+        let client = crate::infrastructure::http::client_builder()
+            .build()
+            .unwrap();
         let mut request = client
             .get(*url)
             .header(reqwest::header::RANGE, "bytes=1024-")

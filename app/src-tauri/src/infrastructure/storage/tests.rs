@@ -1,3 +1,6 @@
+use super::*;
+use std::collections::BTreeMap;
+
 #[test]
 fn account_index_uses_current_namespace_without_reading_old_records() {
     use crate::music::accounts::AccountRecordStore;
@@ -12,7 +15,6 @@ fn account_index_uses_current_namespace_without_reading_old_records() {
         Some("obsolete")
     );
 }
-use super::*;
 
 #[test]
 fn legacy_playlist_members_survive_the_playlist_schema_upgrade() {
@@ -53,7 +55,8 @@ fn legacy_playlist_members_survive_the_playlist_schema_upgrade() {
         )
         .unwrap();
     let store = Store::initialize(connection).unwrap();
-    let db = store.0.lock().unwrap();
+    assert_eq!(store.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    let db = store.write_conn().lock().unwrap();
     let rows = db
         .prepare("SELECT key,value,manual,remote,excluded FROM local_playlist_tracks ORDER BY key")
         .unwrap()
@@ -139,6 +142,7 @@ fn absence_expiry_and_permanent_results_are_distinct() {
         .unwrap();
     assert!(store.cached_lyrics(session, "amll:4").unwrap().is_some());
 }
+
 #[test]
 fn listening_statistics_accumulate_seconds_days_and_plays() {
     use crate::model::TrackSource;
@@ -193,4 +197,157 @@ fn large_lyrics_are_rejected_before_writing() {
         .cached_lyrics(LyricCacheScope::Persistent, "amll:1")
         .unwrap()
         .is_none());
+}
+
+#[test]
+fn wal_read_pool_serves_reads_while_write_lock_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wal-pool.sqlite3");
+    let store = std::sync::Arc::new(Store::open(&path).unwrap());
+    store.set_setting("theme", "dark").unwrap();
+
+    // Hold the write lock explicitly; reads must still succeed through the WAL ReadPool.
+    let _write_guard = store.write_conn().lock().unwrap();
+    let handles: Vec<_> = (0..6)
+        .map(|_| {
+            let store = store.clone();
+            std::thread::spawn(move || store.setting("theme").unwrap())
+        })
+        .collect();
+    for handle in handles {
+        assert_eq!(handle.join().unwrap().as_deref(), Some("dark"));
+    }
+}
+
+#[test]
+fn unversioned_db_migrates_mv_links_and_rejects_future_schema_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy-mv.sqlite3");
+    {
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO settings(key,value) VALUES('quality','lossless');
+                 CREATE TABLE mv_links (track_key TEXT PRIMARY KEY, source TEXT NOT NULL, mv_id TEXT NOT NULL, title TEXT NOT NULL, offset_ms INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+                 CREATE TABLE local_mv_links (track_key TEXT PRIMARY KEY, path TEXT NOT NULL, offset_ms INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+                 INSERT INTO mv_links(track_key,source,mv_id,title,offset_ms,updated_at) VALUES('t:adapter','bilibili','BV123','Adapter MV',250,100);
+                 INSERT INTO mv_links(track_key,source,mv_id,title,offset_ms,updated_at) VALUES('t:both','bilibili','BV999','Priority MV',100,100);
+                 INSERT INTO local_mv_links(track_key,path,offset_ms,updated_at) VALUES('t:both','C:/ignored.mp4',-50,90);
+                 INSERT INTO local_mv_links(track_key,path,offset_ms,updated_at) VALUES('t:local','C:/local.mp4',-120,200);",
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    assert_eq!(
+        store.setting("quality").unwrap().as_deref(),
+        Some("lossless")
+    );
+    assert_eq!(
+        store.track_mv_link("t:adapter").unwrap(),
+        Some(TrackMvLink::Adapter {
+            source: "bilibili".into(),
+            mv_id: "BV123".into(),
+            title: "Adapter MV".into(),
+            offset_ms: 250,
+        })
+    );
+    assert_eq!(
+        store.track_mv_link("t:both").unwrap(),
+        Some(TrackMvLink::Adapter {
+            source: "bilibili".into(),
+            mv_id: "BV999".into(),
+            title: "Priority MV".into(),
+            offset_ms: 100,
+        })
+    );
+    assert_eq!(
+        store.track_mv_link("t:local").unwrap(),
+        Some(TrackMvLink::Local {
+            path: "C:/local.mp4".into(),
+            offset_ms: -120,
+        })
+    );
+    drop(store);
+
+    // Re-opening at CURRENT_SCHEMA_VERSION preserves data cleanly.
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    assert!(reopened.track_mv_link("t:local").unwrap().is_some());
+    drop(reopened);
+
+    // A future schema version must fail closed instead of silently mutating.
+    {
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1)
+            .unwrap();
+    }
+    assert!(Store::open(&path).is_err());
+}
+
+#[test]
+fn settings_batch_patch_and_non_clobbering_legacy_import_work() {
+    let store = Store::initialize(Connection::open_in_memory().unwrap()).unwrap();
+    store.set_setting("theme", "dark").unwrap();
+
+    let legacy = BTreeMap::from([
+        ("theme".into(), "light".into()),
+        ("density".into(), "compact".into()),
+    ]);
+    assert_eq!(store.settings_import_legacy(&legacy).unwrap(), 1);
+    let snapshot = store.settings_snapshot().unwrap();
+    assert_eq!(snapshot.get("theme").map(String::as_str), Some("dark"));
+    assert_eq!(snapshot.get("density").map(String::as_str), Some("compact"));
+
+    let patch = BTreeMap::from([
+        ("theme".into(), Some("system".into())),
+        ("density".into(), None),
+    ]);
+    store.settings_patch(&patch).unwrap();
+    let updated = store.settings_snapshot().unwrap();
+    assert_eq!(updated.get("theme").map(String::as_str), Some("system"));
+    assert!(!updated.contains_key("density"));
+}
+
+#[test]
+fn favorite_tracks_and_sync_state_crud_round_trip() {
+    let store = Store::initialize(Connection::open_in_memory().unwrap()).unwrap();
+    assert!(store.favorite_track_ids("netease").unwrap().is_empty());
+    assert!(store.favorite_sync_state("netease").unwrap().is_none());
+
+    store
+        .replace_favorites(
+            "netease",
+            &["100".into(), "200".into(), "300".into()],
+            1_700_000_000,
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        store.favorite_track_ids("netease").unwrap(),
+        vec!["100", "200", "300"]
+    );
+    assert!(store.is_favorite_track("netease", "200").unwrap());
+    assert_eq!(
+        store.favorite_sync_state("netease").unwrap(),
+        Some(FavoriteSyncState {
+            source: "netease".into(),
+            synced_at: 1_700_000_000,
+            complete: true,
+        })
+    );
+
+    store.set_favorite("netease", "200", false, 0).unwrap();
+    store
+        .set_favorite("netease", "400", true, 1_700_000_100)
+        .unwrap();
+    assert!(!store.is_favorite_track("netease", "200").unwrap());
+    assert!(store.is_favorite_track("netease", "400").unwrap());
+
+    store.clear_favorites("netease").unwrap();
+    assert!(store.favorite_track_ids("netease").unwrap().is_empty());
+    assert!(store.favorite_sync_state("netease").unwrap().is_none());
 }

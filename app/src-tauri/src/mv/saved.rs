@@ -579,7 +579,11 @@ mod tests {
         let store = Arc::new(Store::open(&directory.path().join("mv.sqlite3")).unwrap());
         let saved = SavedMvs::new(
             store.clone(),
-            Arc::new(Http::for_test(reqwest::Client::new())),
+            Arc::new(Http::for_test(
+                crate::infrastructure::http::client_builder()
+                    .build()
+                    .unwrap(),
+            )),
             directory.path().join("mvs"),
             None,
         )

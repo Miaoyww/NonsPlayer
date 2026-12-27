@@ -9,7 +9,7 @@ pub(super) struct CoverState {
 
 impl Store {
     pub(super) fn local_cover_state(&self, key: &str) -> AppResult<Option<CoverState>> {
-        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
+        let db = self.write_conn().lock().map_err(|_| "曲库锁不可用")?;
         db.query_row(
             "SELECT signature,embedded FROM local_cover_state WHERE key=?1",
             [key],
@@ -35,7 +35,7 @@ impl Store {
     }
 
     pub(super) fn save_local_cover_state(&self, key: &str, state: &CoverState) -> AppResult<()> {
-        self.0.lock().map_err(|_| "曲库锁不可用")?.execute(
+        self.write_conn().lock().map_err(|_| "曲库锁不可用")?.execute(
             "INSERT INTO local_cover_state(key,signature,embedded) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET signature=excluded.signature,embedded=excluded.embedded",
             params![key, state.signature, serde_json::to_string(&state.embedded).map_err(|e| e.to_string())?],
         ).map_err(|e| e.to_string())?;

@@ -280,7 +280,12 @@ mod tests {
                 endpoints: vec!["fixture".into()],
             };
             let result = tauri::async_runtime::block_on(
-                request.lookup_addresses(&reqwest::Client::new(), vec![address]),
+                request.lookup_addresses(
+                    &crate::infrastructure::http::client_builder()
+                        .build()
+                        .unwrap(),
+                    vec![address],
+                ),
             );
             assert!(matches!(
                 (result, expected),

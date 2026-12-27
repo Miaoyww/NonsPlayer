@@ -1,6 +1,6 @@
 //! Authorized, bounded WebSocket transport. Application protocols stay in guests.
 use super::{
-    http::{checked_url, resolve_addresses},
+    http::{checked_url, ensure_crypto_provider, resolve_addresses},
     wasm_runtime::host_io::{Event, Message},
 };
 use crate::model::AppResult;
@@ -8,28 +8,16 @@ use futures_util::{SinkExt, StreamExt};
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU32, Ordering},
         Arc,
     },
     time::Duration,
 };
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::tungstenite::{
     client::IntoClientRequest, protocol::WebSocketConfig, Message as Frame,
 };
-
-fn ensure_crypto_provider() {
-    static INSTALL: std::sync::Once = std::sync::Once::new();
-    INSTALL.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
-}
-
-async fn wait_inactive(active: &AtomicBool) {
-    while active.load(Ordering::Acquire) {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
+use tokio_util::sync::CancellationToken;
 
 const EVENT_CAPACITY: usize = 32;
 const COMMAND_CAPACITY: usize = 16;
@@ -39,12 +27,12 @@ const JOIN_GRACE: Duration = Duration::from_secs(1);
 
 struct Connection {
     commands: mpsc::Sender<Vec<u8>>,
-    cancel: watch::Sender<bool>,
-    cancel_rx: watch::Receiver<bool>,
+    cancel: CancellationToken,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 impl Drop for Connection {
     fn drop(&mut self) {
+        self.cancel.cancel();
         if let Some(task) = &self.task {
             task.abort();
         }
@@ -56,26 +44,10 @@ pub(crate) struct Sockets {
     failed: Arc<AtomicU32>,
     events: mpsc::Sender<Event>,
     receiver: Mutex<mpsc::Receiver<Event>>,
-    active: Arc<AtomicBool>,
-}
-fn request_stop(cancel: &watch::Sender<bool>) {
-    let _ = cancel.send(true);
-}
-async fn wait_cancel(cancel: &mut watch::Receiver<bool>) {
-    while !*cancel.borrow() {
-        if cancel.changed().await.is_err() {
-            break;
-        }
-    }
-}
-async fn wait_stop(cancel: &mut watch::Receiver<bool>, active: &AtomicBool) {
-    tokio::select! {
-        _ = wait_cancel(cancel) => (),
-        _ = wait_inactive(active) => (),
-    }
+    cancel: CancellationToken,
 }
 impl Sockets {
-    pub fn new(active: Arc<AtomicBool>) -> Self {
+    pub fn new(cancel: CancellationToken) -> Self {
         let (events, receiver) = mpsc::channel(EVENT_CAPACITY);
         Self {
             connections: Arc::new(Mutex::new(HashMap::new())),
@@ -83,11 +55,11 @@ impl Sockets {
             failed: Arc::new(AtomicU32::new(0)),
             events,
             receiver: Mutex::new(receiver),
-            active,
+            cancel,
         }
     }
     pub async fn open(&self, input: String, protocol: String, timeout_ms: u32) -> AppResult<u32> {
-        if !self.active.load(Ordering::Acquire) {
+        if self.cancel.is_cancelled() {
             return Err("WebSocket 参数或上下文无效".into());
         }
         let mut url = url::Url::parse(&input)
@@ -192,11 +164,14 @@ impl Sockets {
         };
         let socket = if timeout_ms == 0 {
             tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err("WebSocket 上下文已失效".into()),
                 result = connect => result?,
-                _ = wait_inactive(&self.active) => return Err("WebSocket 上下文已失效".into()),
             }
         } else {
             tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err("WebSocket 上下文已失效".into()),
                 result = tokio::time::timeout(Duration::from_millis(timeout_ms as u64), connect) => {
                     match result {
                         Ok(result) => result?,
@@ -206,30 +181,31 @@ impl Sockets {
                         }
                     }
                 }
-                _ = wait_inactive(&self.active) => return Err("WebSocket 上下文已失效".into()),
             }
         };
-        if !self.active.load(Ordering::Acquire) {
+        if self.cancel.is_cancelled() {
             return Err("WebSocket 上下文已失效".into());
         }
         let (commands, mut command_rx) = mpsc::channel::<Vec<u8>>(COMMAND_CAPACITY);
-        let (cancel, cancel_rx) = watch::channel(false);
+        let cancel = self.cancel.child_token();
         let events = self.events.clone();
-        let active = self.active.clone();
         let failed = self.failed.clone();
         let connections = self.connections.clone();
-        let mut task_cancel = cancel_rx.clone();
+        let task_cancel = cancel.clone();
         let mut registered = self.connections.lock().await;
         let task = tokio::spawn(async move {
             let (mut writer, mut reader) = socket.split();
             loop {
                 tokio::select! {
+                    biased;
+                    _ = task_cancel.cancelled() => break,
                     command = command_rx.recv() => match command {
                         Some(bytes) => {
                             let send = writer.send(Frame::Binary(bytes.into()));
                             let sent = tokio::select! {
+                                biased;
+                                _ = task_cancel.cancelled() => break,
                                 result = send => result,
-                                _ = wait_stop(&mut task_cancel, &active) => break,
                             };
                             if let Err(error) = sent {
                                 super::diagnostics::warn("websocket.send", error);
@@ -242,8 +218,9 @@ impl Sockets {
                         Some(Ok(Frame::Binary(bytes))) => {
                             let publish = events.send(Event::Binary(Message { socket: id, data: bytes.to_vec() }));
                             let published = tokio::select! {
+                                biased;
+                                _ = task_cancel.cancelled() => break,
                                 result = publish => result,
-                                _ = wait_stop(&mut task_cancel, &active) => break,
                             };
                             if let Err(error) = published {
                                 super::diagnostics::warn("websocket.publish_binary", error);
@@ -253,8 +230,9 @@ impl Sockets {
                         Some(Ok(Frame::Ping(bytes))) => {
                             let send = writer.send(Frame::Pong(bytes));
                             let sent = tokio::select! {
+                                biased;
+                                _ = task_cancel.cancelled() => break,
                                 result = send => result,
-                                _ = wait_stop(&mut task_cancel, &active) => break,
                             };
                             if let Err(error) = sent {
                                 super::diagnostics::warn("websocket.pong", error);
@@ -265,7 +243,6 @@ impl Sockets {
                         Some(Err(error)) => { super::diagnostics::warn("websocket.receive", error); break; },
                         _ => break,
                     },
-                    _ = wait_stop(&mut task_cancel, &active) => break,
                 }
             }
             failed.store(id, Ordering::Release);
@@ -296,7 +273,6 @@ impl Sockets {
             Connection {
                 commands,
                 cancel,
-                cancel_rx,
                 task: Some(task),
             },
         );
@@ -304,30 +280,31 @@ impl Sockets {
         Ok(id)
     }
     pub async fn send(&self, socket: u32, bytes: Vec<u8>) -> AppResult<()> {
-        if !self.active.load(Ordering::Acquire) {
+        if self.cancel.is_cancelled() {
             return Err("WebSocket 上下文已失效".into());
         }
-        let (commands, mut cancel) = self
+        let (commands, cancel) = self
             .connections
             .lock()
             .await
             .get(&socket)
-            .map(|connection| (connection.commands.clone(), connection.cancel_rx.clone()))
+            .map(|connection| (connection.commands.clone(), connection.cancel.clone()))
             .ok_or("WebSocket 句柄无效")?;
         tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => Err("WebSocket 上下文已失效".into()),
+            _ = cancel.cancelled() => Err("WebSocket 已关闭".into()),
             result = commands.send(bytes) => result
                 .inspect_err(|error| {
                     crate::infrastructure::diagnostics::warn("websocket.send.enqueue", error);
                 })
                 .map_err(|_| "WebSocket 已关闭".into()),
-            _ = wait_cancel(&mut cancel) => Err("WebSocket 已关闭".into()),
-            _ = wait_inactive(&self.active) => Err("WebSocket 上下文已失效".into()),
         }
     }
     pub async fn close(&self, socket: u32) -> AppResult<()> {
         let connection = { self.connections.lock().await.remove(&socket) };
         if let Some(mut connection) = connection {
-            request_stop(&connection.cancel);
+            connection.cancel.cancel();
             if let Some(mut task) = connection.task.take() {
                 match tokio::time::timeout(JOIN_GRACE, &mut task).await {
                     Ok(Ok(())) => {}
@@ -342,7 +319,7 @@ impl Sockets {
         Ok(())
     }
     pub async fn next_event(&self, timeout_ms: u32) -> AppResult<Option<Event>> {
-        if !self.active.load(Ordering::Acquire) {
+        if self.cancel.is_cancelled() {
             return Err("WebSocket 上下文已失效".into());
         }
         let failed = self.failed.swap(0, Ordering::AcqRel);
@@ -367,8 +344,9 @@ impl Sockets {
             }
         };
         tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => Err("WebSocket 上下文已失效".into()),
             result = receive => result,
-            _ = wait_inactive(&self.active) => Err("WebSocket 上下文已失效".into()),
         }
     }
     pub async fn has_connections(&self) -> bool {
@@ -377,7 +355,7 @@ impl Sockets {
     pub async fn clear(&self) {
         let mut connections = self.connections.lock().await;
         for (_, connection) in connections.drain() {
-            request_stop(&connection.cancel);
+            connection.cancel.cancel();
         }
     }
 }
@@ -454,8 +432,8 @@ mod tests {
 
     #[tokio::test]
     async fn accepts_arbitrary_urls_unlimited_connections_and_large_frames() {
-        let active = Arc::new(AtomicBool::new(true));
-        let sockets = Sockets::new(active.clone());
+        let cancel = CancellationToken::new();
+        let sockets = Sockets::new(cancel.clone());
         for url in ["http://example.org/", "ws://", "wss://"] {
             assert!(sockets.open(url.into(), String::new(), 100).await.is_err());
         }
@@ -505,7 +483,7 @@ mod tests {
         assert!(sockets.connections.lock().await.is_empty());
         server.abort();
 
-        active.store(false, Ordering::Release);
+        cancel.cancel();
         assert!(sockets.next_event(1).await.is_err());
         assert!(sockets
             .open("wss://example.org/".into(), String::new(), 100)
@@ -517,8 +495,8 @@ mod tests {
 
     #[tokio::test]
     async fn event_backpressure_yields_to_close_disable_clear_and_recovery() {
-        let active = Arc::new(AtomicBool::new(true));
-        let sockets = Arc::new(Sockets::new(active.clone()));
+        let cancel = CancellationToken::new();
+        let sockets = Arc::new(Sockets::new(cancel.clone()));
         let (address, server) = event_flood(128).await;
         sockets
             .open(format!("ws://{address}/"), String::new(), 0)
@@ -550,7 +528,7 @@ mod tests {
             assert!(Instant::now() < deadline, "event queue did not stay full");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        active.store(false, Ordering::Release);
+        cancel.cancel();
         assert!(
             tokio::time::timeout(Duration::from_millis(300), sockets.next_event(0))
                 .await
@@ -562,16 +540,16 @@ mod tests {
             .await
             .unwrap();
         assert!(sockets.connections.lock().await.is_empty());
-        active.store(true, Ordering::Release);
-        while sockets.next_event(1).await.unwrap().is_some() {}
+        let recovered = Sockets::new(CancellationToken::new());
+        assert!(recovered.next_event(1).await.unwrap().is_none());
         server.abort();
         second.abort();
     }
 
     #[tokio::test]
     async fn close_interrupts_a_full_command_queue_without_hanging() {
-        let active = Arc::new(AtomicBool::new(true));
-        let sockets = Arc::new(Sockets::new(active));
+        let cancel = CancellationToken::new();
+        let sockets = Arc::new(Sockets::new(cancel));
         let (address, server) = silent_server().await;
         let id = sockets
             .open(format!("ws://{address}/"), String::new(), 0)
@@ -634,8 +612,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn closing_during_handshake_leaves_no_task_and_finished_sockets_unregister() {
-        let active = Arc::new(AtomicBool::new(true));
-        let sockets = Arc::new(Sockets::new(active.clone()));
+        let cancel = CancellationToken::new();
+        let sockets = Arc::new(Sockets::new(cancel.clone()));
         let (address, server) = stalled_handshake().await;
         let pending = tokio::spawn({
             let sockets = sockets.clone();
@@ -646,7 +624,7 @@ mod tests {
             }
         });
         tokio::time::sleep(Duration::from_millis(100)).await;
-        active.store(false, Ordering::Release);
+        cancel.cancel();
         assert!(tokio::time::timeout(Duration::from_secs(1), pending)
             .await
             .unwrap()
@@ -655,7 +633,7 @@ mod tests {
         assert!(sockets.connections.lock().await.is_empty());
         server.abort();
 
-        active.store(true, Ordering::Release);
+        let sockets = Arc::new(Sockets::new(CancellationToken::new()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {

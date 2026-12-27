@@ -1,5 +1,6 @@
 pub(crate) mod audio;
 mod collection;
+pub(crate) mod commands;
 mod control;
 pub(crate) mod engine;
 pub(crate) mod history;

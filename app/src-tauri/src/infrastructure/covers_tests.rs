@@ -280,7 +280,7 @@ async fn failed_cover_transport_preserves_timeout_cause_and_stack() {
     crate::infrastructure::diagnostics::test_log::start();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let client = reqwest::Client::builder()
+    let client = crate::infrastructure::http::client_builder()
         .no_proxy()
         .timeout(Duration::from_millis(30))
         .build()
@@ -348,7 +348,7 @@ async fn covers_larger_than_eight_mib_download_and_round_trip_through_cache() {
                 stream.write_all(&body).unwrap();
             }
         });
-        let client = reqwest::Client::builder()
+        let client = crate::infrastructure::http::client_builder()
             .no_proxy()
             .timeout(Duration::from_secs(10))
             .build()

@@ -2,16 +2,38 @@ use crate::model::AppResult;
 use hyper_util::client::proxy::matcher::Matcher;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{
-    collections::BTreeMap,
-    future::Future,
-    net::SocketAddr,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    time::Duration,
-};
+use std::{collections::BTreeMap, future::Future, net::SocketAddr, sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
+
+pub(crate) fn ensure_crypto_provider() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_root_certificates() -> Vec<reqwest::Certificate> {
+    webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .filter_map(|root| match reqwest::Certificate::from_der(root) {
+            Ok(certificate) => Some(certificate),
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn("http.tls.root_certificate", error);
+                None
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn client_builder() -> reqwest::ClientBuilder {
+    ensure_crypto_provider();
+    #[cfg(target_os = "android")]
+    let builder = reqwest::Client::builder().tls_certs_only(android_root_certificates());
+    #[cfg(not(target_os = "android"))]
+    let builder = reqwest::Client::builder();
+    builder
+}
 
 pub struct Http {
     direct: reqwest::Client,
@@ -115,22 +137,19 @@ where
     Ok(builder)
 }
 
-async fn wait_inactive(active: &AtomicBool) {
-    while active.load(Ordering::Acquire) {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
 async fn guard<F, T>(
     operation: F,
     timeout_ms: Option<u64>,
-    active: &AtomicBool,
+    cancel: &CancellationToken,
     cancelled: &'static str,
     timeout_operation: &'static str,
 ) -> AppResult<T>
 where
     F: Future<Output = AppResult<T>>,
 {
+    if cancel.is_cancelled() {
+        return Err(cancelled.into());
+    }
     let operation = async {
         match timeout_ms.filter(|timeout| *timeout > 0) {
             Some(timeout) => {
@@ -146,8 +165,9 @@ where
         }
     };
     tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(cancelled.into()),
         result = operation => result,
-        _ = wait_inactive(active) => Err(cancelled.into()),
     }
 }
 
@@ -213,7 +233,7 @@ impl Http {
         Self::with_system(system, system_no_redirect, Matcher::from_system())
     }
     fn builder() -> reqwest::ClientBuilder {
-        reqwest::Client::builder().redirect(redirect_policy())
+        client_builder().redirect(redirect_policy())
     }
     fn with_system(
         system: reqwest::Client,
@@ -285,9 +305,9 @@ impl Http {
     pub(crate) async fn binary_request(
         &self,
         request: BinaryRequest,
-        active: &AtomicBool,
+        cancel: &CancellationToken,
     ) -> AppResult<BinaryResponse> {
-        if !active.load(Ordering::Acquire) {
+        if cancel.is_cancelled() {
             return Err("调用上下文已失效".into());
         }
         let url = checked_url(&request.url)?;
@@ -339,17 +359,13 @@ impl Http {
         guard(
             operation,
             (request.timeout_ms > 0).then_some(request.timeout_ms as u64),
-            active,
+            cancel,
             "调用上下文已失效",
             "http.binary.timeout",
         )
         .await
     }
-    pub async fn request(
-        &self,
-        args: &Value,
-        active: &std::sync::atomic::AtomicBool,
-    ) -> AppResult<Value> {
+    pub async fn request(&self, args: &Value, cancel: &CancellationToken) -> AppResult<Value> {
         let request: Request = serde_json::from_value(args.clone())
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("http.request.decode", error);
@@ -368,11 +384,7 @@ impl Http {
         let mut builder = self
             .client_with_redirects(&url, request.follow_redirects)
             .request(method.clone(), url);
-        builder = apply_headers(
-            builder,
-            request.headers.iter().map(|(name, value)| (name, value)),
-            "http.request",
-        )?;
+        builder = apply_headers(builder, request.headers.iter(), "http.request")?;
         if let Some(body) = request.body {
             builder = builder.body(body);
         }
@@ -433,7 +445,7 @@ impl Http {
         guard(
             operation,
             request.timeout_ms,
-            active,
+            cancel,
             "插件已卸载或禁用",
             "http.request.timeout",
         )
@@ -470,10 +482,7 @@ mod tests {
     use super::*;
     use std::{
         io::{Read, Write},
-        sync::{
-            atomic::{AtomicBool, Ordering},
-            Arc, Mutex,
-        },
+        sync::{Arc, Mutex},
     };
 
     fn fixture(response: String, delay: Duration) -> (Http, std::thread::JoinHandle<()>) {
@@ -518,12 +527,12 @@ mod tests {
             std::thread::sleep(delay);
             let _ = socket.write_all(response.as_bytes());
         });
-        let client = reqwest::Client::builder()
+        let client = client_builder()
             .no_proxy()
             .resolve("example.org", address)
             .build()
             .unwrap();
-        let no_redirect = reqwest::Client::builder()
+        let no_redirect = client_builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .resolve("example.org", address)
@@ -569,7 +578,7 @@ mod tests {
                 body.len()
             );
         });
-        let client = reqwest::Client::builder()
+        let client = client_builder()
             .no_proxy()
             .resolve("example.org", address)
             .build()
@@ -689,10 +698,10 @@ mod tests {
     #[test]
     fn follows_redirects_and_keeps_large_text_and_empty_responses() {
         run(async {
-            let active = AtomicBool::new(true);
+            let cancel = CancellationToken::new();
             let (http, final_url, server) = redirect_fixture("ok".into());
             let result = http
-                .request(&json!({"url":"http://example.org/start"}), &active)
+                .request(&json!({"url":"http://example.org/start"}), &cancel)
                 .await
                 .unwrap();
             assert_eq!(result["status"], 200);
@@ -708,7 +717,7 @@ mod tests {
             let result = http
                 .request(
                     &json!({"url":"http://example.org/start","followRedirects":false}),
-                    &active,
+                    &cancel,
                 )
                 .await
                 .unwrap();
@@ -724,7 +733,7 @@ mod tests {
             let result = http
                 .request(
                     &json!({"url":"http://example.org/","responseType":"none"}),
-                    &active,
+                    &cancel,
                 )
                 .await
                 .unwrap();
@@ -740,7 +749,7 @@ mod tests {
                 Duration::ZERO,
             );
             let result = http
-                .request(&json!({"url":"http://example.org/"}), &active)
+                .request(&json!({"url":"http://example.org/"}), &cancel)
                 .await
                 .unwrap();
             assert_eq!(result["body"].as_str().unwrap().len(), 3 * 1024 * 1024);
@@ -789,7 +798,7 @@ mod tests {
                             "x-public":"kept"
                         }
                     }),
-                    &AtomicBool::new(true),
+                    &CancellationToken::new(),
                 )
                 .await
                 .unwrap();
@@ -820,7 +829,7 @@ mod tests {
             let error = redirect_client(address)
                 .request(
                     &json!({"url":"http://example.org/start"}),
-                    &AtomicBool::new(true),
+                    &CancellationToken::new(),
                 )
                 .await
                 .unwrap_err();
@@ -852,7 +861,7 @@ mod tests {
                         "headers":{"x-custom-header":"custom-value","content-length":body.len().to_string()},
                         "body":body.clone()
                     }),
-                    &AtomicBool::new(true),
+                    &CancellationToken::new(),
                 )
                 .await
                 .unwrap();
@@ -876,7 +885,10 @@ mod tests {
                 if let Some(timeout) = timeout {
                     args["timeoutMs"] = json!(timeout);
                 }
-                let result = http.request(&args, &AtomicBool::new(true)).await.unwrap();
+                let result = http
+                    .request(&args, &CancellationToken::new())
+                    .await
+                    .unwrap();
                 assert_eq!(result["body"], "ok");
                 server.join().unwrap();
             }
@@ -885,7 +897,7 @@ mod tests {
     #[test]
     fn max_bytes_is_optional_and_rejects_only_when_explicit() {
         run(async {
-            let active = AtomicBool::new(true);
+            let cancel = CancellationToken::new();
             for (limit, expected) in [
                 (None, Ok(16)),
                 (Some(16), Ok(16)),
@@ -901,7 +913,7 @@ mod tests {
                 if let Some(limit) = limit {
                     args["maxBytes"] = json!(limit);
                 }
-                let result = http.request(&args, &active).await;
+                let result = http.request(&args, &cancel).await;
                 eprintln!("request {result:?}");
                 match expected {
                     Ok(length) => {
@@ -914,7 +926,7 @@ mod tests {
             }
             let http = Http::new().unwrap();
             assert!(http
-                .request(&json!({"url":"http://example.org/","maxBytes":0}), &active)
+                .request(&json!({"url":"http://example.org/","maxBytes":0}), &cancel)
                 .await
                 .unwrap_err()
                 .contains("正整数"));
@@ -925,11 +937,11 @@ mod tests {
         run(async {
             let response = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             let (http, server) = fixture(response.into(), Duration::from_millis(100));
-            let active = AtomicBool::new(true);
+            let cancel = CancellationToken::new();
             assert!(http
                 .request(
                     &json!({"url":"http://example.org/","timeoutMs":25}),
-                    &active
+                    &cancel
                 )
                 .await
                 .unwrap_err()
@@ -946,7 +958,7 @@ mod tests {
                         follow_redirects: true,
                         timeout_ms: 25,
                     },
-                    &AtomicBool::new(true),
+                    &CancellationToken::new(),
                 )
                 .await
                 .unwrap_err()
@@ -963,31 +975,31 @@ mod tests {
                         follow_redirects: true,
                         timeout_ms: 0,
                     },
-                    &AtomicBool::new(true),
+                    &CancellationToken::new(),
                 )
                 .await
                 .is_ok());
             server.join().unwrap();
             let (http, server) = fixture(response.into(), Duration::from_millis(150));
-            let active = Arc::new(AtomicBool::new(true));
-            let cancelled = active.clone();
+            let cancel = CancellationToken::new();
+            let cancelled = cancel.clone();
             let toggle = std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(40));
-                cancelled.store(false, Ordering::SeqCst);
+                cancelled.cancel();
             });
             assert!(http
-                .request(&json!({"url":"http://example.org/"}), &active)
+                .request(&json!({"url":"http://example.org/"}), &cancel)
                 .await
                 .unwrap_err()
                 .contains("禁用"));
             toggle.join().unwrap();
             server.join().unwrap();
             let (http, server) = fixture(response.into(), Duration::from_millis(150));
-            let active = Arc::new(AtomicBool::new(true));
-            let cancelled = active.clone();
+            let cancel = CancellationToken::new();
+            let cancelled = cancel.clone();
             let toggle = std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(40));
-                cancelled.store(false, Ordering::SeqCst);
+                cancelled.cancel();
             });
             assert!(http
                 .binary_request(
@@ -999,7 +1011,7 @@ mod tests {
                         follow_redirects: true,
                         timeout_ms: 0,
                     },
-                    &active,
+                    &cancel,
                 )
                 .await
                 .unwrap_err()
@@ -1058,7 +1070,7 @@ mod tests {
                         follow_redirects: true,
                         timeout_ms: 1000,
                     },
-                    &AtomicBool::new(true),
+                    &CancellationToken::new(),
                 )
                 .await
                 .unwrap();
@@ -1090,7 +1102,7 @@ mod tests {
                         follow_redirects: true,
                         timeout_ms: 0,
                     },
-                    &AtomicBool::new(true),
+                    &CancellationToken::new(),
                 )
                 .await
                 .unwrap();
@@ -1118,7 +1130,7 @@ mod tests {
                         follow_redirects: false,
                         timeout_ms: 0,
                     },
-                    &AtomicBool::new(true),
+                    &CancellationToken::new(),
                 )
                 .await
                 .unwrap();
@@ -1136,6 +1148,7 @@ mod tests {
     }
     #[test]
     fn request_headers_keep_only_library_syntax_validation() {
+        ensure_crypto_provider();
         for header in [
             "Content-Length",
             "Transfer-Encoding",

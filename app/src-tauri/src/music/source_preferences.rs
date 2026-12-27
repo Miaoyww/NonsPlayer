@@ -345,7 +345,7 @@ mod tests {
             .set_enabled(&source("netease"), true)
             .unwrap();
         store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .execute_batch("PRAGMA query_only = ON")

@@ -43,7 +43,6 @@ fn first_artist_cover_survives_reimport_reindex_and_restart() {
     store
         .configure_local_preferences(&LocalPreferences {
             artist_separators: vec![],
-            ..Default::default()
         })
         .unwrap();
     assert_eq!(
@@ -139,7 +138,7 @@ fn index_version_rebuild_removes_compound_ids_and_preserves_music_history_and_pl
     let playlist = create_playlist(&store, "保留歌单".into()).unwrap();
     add_playlist_track(&store, playlist.clone(), song.key.clone()).unwrap();
     {
-        let db = store.0.lock().unwrap();
+        let db = store.write_conn().lock().unwrap();
         db.execute(
             "UPDATE settings SET value='1' WHERE key='localIndexVersion'",
             [],
@@ -176,7 +175,7 @@ fn index_version_rebuild_removes_compound_ids_and_preserves_music_history_and_pl
             .key,
         "local:a"
     );
-    let db = store.0.lock().unwrap();
+    let db = store.write_conn().lock().unwrap();
     assert_eq!(
         db.query_row(
             "SELECT COUNT(*) FROM local_members WHERE id='[旧专辑,旧艺术家]'",
@@ -195,7 +194,7 @@ fn index_version_rebuild_discards_legacy_cover_tracks_instead_of_failing_startup
     let store = Store::open(&path).unwrap();
     store.save_tracks(&[track("local:valid", "A", "")]).unwrap();
     {
-        let db = store.0.lock().unwrap();
+        let db = store.write_conn().lock().unwrap();
         let legacy = serde_json::json!({
             "key": "local:legacy",
             "title": "旧格式歌曲",
@@ -238,7 +237,7 @@ fn index_version_rebuild_discards_legacy_cover_tracks_instead_of_failing_startup
     assert!(!record.contains("disabled backtrace"));
     assert!(store.track("local:valid").is_ok());
     assert!(store.track("local:legacy").is_err());
-    let db = store.0.lock().unwrap();
+    let db = store.write_conn().lock().unwrap();
     assert_eq!(
         db.query_row(
             "SELECT COUNT(*) FROM tracks WHERE key='local:legacy'",
@@ -264,7 +263,7 @@ fn invalid_saved_local_preferences_fall_back_to_defaults() {
     let dir = crate::test_support::TestDir::new();
     let store = Store::open(&dir.0.join("library.sqlite")).unwrap();
     store.set_setting("localPreferences", "{invalid").unwrap();
-    let db = store.0.lock().unwrap();
+    let db = store.write_conn().lock().unwrap();
     assert_eq!(
         options_from_db(&db).unwrap().artist_separators,
         LocalPreferences::default().artist_separators
@@ -279,7 +278,7 @@ fn invalid_embedded_cover_state_is_discarded_during_album_refresh() {
     let song = track("local:broken-cover-state", "A", &cover.to_string_lossy());
     store.save_tracks(&[song]).unwrap();
     store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute(
@@ -290,7 +289,7 @@ fn invalid_embedded_cover_state_is_discarded_during_album_refresh() {
     store.refresh_local_albums().unwrap();
     assert_eq!(
         store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .query_row(
@@ -327,7 +326,7 @@ fn album_cover_uses_stable_member_order_after_reimport() {
             )
             .unwrap();
         store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .execute(
@@ -410,7 +409,7 @@ fn music_search_includes_albums_and_pagination_does_not_drop_a_song() {
     assert!(!second.more);
     assert_eq!(second.items.len(), 2);
     assert_eq!(second.items[0].key, "local:100");
-    let db = store.0.lock().unwrap();
+    let db = store.write_conn().lock().unwrap();
     db.execute("INSERT INTO local_playlists(name) VALUES('空歌单')", [])
         .unwrap();
     drop(db);
@@ -543,7 +542,7 @@ fn artist_avatar_override_is_used_by_list_and_detail_and_keeps_the_local_fallbac
         .save_tracks(&[track("local:a", "Artist", "album-cover.jpg")])
         .unwrap();
     store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute(
@@ -557,7 +556,7 @@ fn artist_avatar_override_is_used_by_list_and_detail_and_keeps_the_local_fallbac
     let detail = entity_detail(&store, "artist".into(), "Artist".into()).unwrap();
     assert_eq!(detail.cover, "avatar.jpg");
     store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute(
@@ -581,7 +580,7 @@ fn artist_avatar_never_leaks_into_an_album_with_the_same_id() {
     store.save_tracks(&[song]).unwrap();
     store.refresh_local_albums().unwrap();
     store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute(

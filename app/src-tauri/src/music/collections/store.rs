@@ -83,7 +83,7 @@ impl Collections {
     ) -> MusicResult<T> {
         let store = self.store.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let mut db = store.0.lock().map_err(failure)?;
+            let mut db = store.write_conn().lock().map_err(failure)?;
             work(&mut db)
         })
         .await
@@ -151,6 +151,7 @@ impl Collections {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn append(
         &self,
         key: Key,

@@ -204,7 +204,7 @@ async fn clearing_playlist_cache_preserves_tracks_and_rejects_old_cursors_and_lo
     assert_eq!(collections.cache_status().await.unwrap().used_bytes, 0);
     assert_eq!(
         h.store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .query_row("SELECT COUNT(*) FROM tracks", [], |row| row
@@ -364,7 +364,7 @@ async fn query_diagnostics_identify_cursor_and_snapshot_failures() {
     assert!(logs.contains("stage=request_source"), "{logs}");
     assert!(logs.contains("reason=entity_source_mismatch"), "{logs}");
     h.store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute("DELETE FROM tracks", [])
@@ -414,7 +414,7 @@ async fn invalid_cached_metadata_refetches_the_playlist_without_converting_old_k
     let h = harness(10);
     browse(&h, 1).await;
     h.fixture.calls.lock().unwrap().clear();
-    h.store.0.lock().unwrap().execute_batch(
+    h.store.write_conn().lock().unwrap().execute_batch(
         "UPDATE tracks SET key='fixture-cache:old-key',value=json_set(value,'$.key','fixture-cache:old-key') WHERE key=(SELECT key FROM music_collection_tracks WHERE position=0 LIMIT 1);
          UPDATE music_collection_tracks SET key='fixture-cache:old-key' WHERE position=0;"
     ).unwrap();
@@ -452,7 +452,7 @@ async fn invalid_cached_metadata_refresh_failure_is_bounded_and_retryable() {
     browse(&h, 1).await;
     h.fixture.calls.lock().unwrap().clear();
     h.store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute(
@@ -487,7 +487,7 @@ async fn invalid_cached_metadata_on_continuation_requires_a_fresh_prefix() {
     let cursor = browse(&h, 1).await;
     browse(&h, 2).await;
     h.fixture.calls.lock().unwrap().clear();
-    h.store.0.lock().unwrap().execute(
+    h.store.write_conn().lock().unwrap().execute(
         "UPDATE tracks SET value=json_set(value,'$.key','fixture-cache:old-key') WHERE key=(SELECT key FROM music_collection_tracks WHERE position=100 LIMIT 1)", []
     ).unwrap();
     let error = h
@@ -551,11 +551,11 @@ async fn browsing_and_playback_share_inflight_page_and_persist_empty_progress() 
 #[tokio::test]
 async fn failed_membership_write_rolls_back_tracks_and_does_not_advance_page() {
     let h = harness(100);
-    h.store.0.lock().unwrap().execute_batch("CREATE TRIGGER fail_members BEFORE INSERT ON music_collection_tracks BEGIN SELECT RAISE(ABORT,'test write failure'); END;").unwrap();
+    h.store.write_conn().lock().unwrap().execute_batch("CREATE TRIGGER fail_members BEFORE INSERT ON music_collection_tracks BEGIN SELECT RAISE(ABORT,'test write failure'); END;").unwrap();
     assert!(h.music.collection_queue(&entity()).await.is_err());
     assert_eq!(
         h.store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))
@@ -564,7 +564,7 @@ async fn failed_membership_write_rolls_back_tracks_and_does_not_advance_page() {
     );
     assert_eq!(
         h.store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .query_row("SELECT COUNT(*) FROM music_collection_snapshots", [], |r| r
@@ -573,7 +573,7 @@ async fn failed_membership_write_rolls_back_tracks_and_does_not_advance_page() {
         0
     );
     h.store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute_batch("DROP TRIGGER fail_members")
@@ -717,7 +717,7 @@ fn current_schema_initialization_is_repeatable_and_retains_current_data() {
             store.setting("current").unwrap().as_deref(),
             Some("preserved")
         );
-        let db = store.0.lock().unwrap();
+        let db = store.write_conn().lock().unwrap();
         assert_eq!(
             db.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
@@ -762,7 +762,7 @@ async fn manual_refresh_cancels_older_inflight_delivery_and_storage() {
     let cached = h.music.cached_collection(&entity()).await.unwrap().unwrap();
     assert!(cached.tracks[0].title.starts_with("Song"));
     assert!(cached.tracks[0].key.contains("new:"));
-    let db = h.store.0.lock().unwrap();
+    let db = h.store.write_conn().lock().unwrap();
     assert_eq!(
         db.query_row(
             "SELECT COUNT(*) FROM tracks WHERE key LIKE '%original%'",
@@ -789,7 +789,7 @@ async fn account_change_cancels_inflight_fetch_without_persisting_old_results() 
         .is_err());
     assert_eq!(
         h.store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))
@@ -803,7 +803,7 @@ async fn expired_snapshot_and_cached_pages_are_readable_while_refresh_waits() {
     let h = harness(300);
     browse(&h, 3).await;
     h.store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute("UPDATE music_collection_snapshots SET updated=0", [])
@@ -866,14 +866,14 @@ async fn membership_eviction_is_lru_and_does_not_delete_shared_track_metadata() 
         h.music.query(&source(), &request, false).await.unwrap();
         if index == 0 {
             h.store
-                .0
+                .write_conn()
                 .lock()
                 .unwrap()
                 .execute("UPDATE music_collection_snapshots SET accessed=0", [])
                 .unwrap();
         }
     }
-    let db = h.store.0.lock().unwrap();
+    let db = h.store.write_conn().lock().unwrap();
     assert_eq!(
         db.query_row("SELECT COUNT(*) FROM music_collection_snapshots", [], |r| r
             .get::<_, i64>(0))
@@ -902,7 +902,7 @@ async fn byte_budget_does_not_evict_active_snapshot_to_admit_an_unfinished_refre
     let h = harness(100);
     browse(&h, 1).await;
     h.store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .execute("UPDATE music_collection_snapshots SET bytes=33554431", [])
@@ -927,7 +927,7 @@ async fn byte_budget_does_not_evict_active_snapshot_to_admit_an_unfinished_refre
     );
     assert_eq!(
         h.store
-            .0
+            .write_conn()
             .lock()
             .unwrap()
             .query_row("SELECT COUNT(*) FROM music_collection_snapshots", [], |r| r
@@ -941,7 +941,7 @@ async fn byte_budget_does_not_evict_active_snapshot_to_admit_an_unfinished_refre
 async fn materializing_a_persisted_page_is_readonly_and_keeps_the_requested_order() {
     let h = harness(100);
     browse(&h, 1).await;
-    h.store.0.lock().unwrap().execute_batch("CREATE TRIGGER forbid_track_update BEFORE UPDATE ON tracks BEGIN SELECT RAISE(ABORT,'unexpected duplicate write'); END;").unwrap();
+    h.store.write_conn().lock().unwrap().execute_batch("CREATE TRIGGER forbid_track_update BEFORE UPDATE ON tracks BEGIN SELECT RAISE(ABORT,'unexpected duplicate write'); END;").unwrap();
     let scope = h.music.adapters.cache_identity(&source()).unwrap();
     let tracks = h
         .music
@@ -973,7 +973,7 @@ async fn removing_an_account_clears_only_its_membership_and_retains_tracks() {
         .await
         .unwrap();
     assert!(cache.cached(&entity()).await.unwrap().is_none());
-    let db = h.store.0.lock().unwrap();
+    let db = h.store.write_conn().lock().unwrap();
     assert_eq!(
         db.query_row("SELECT COUNT(*) FROM music_collection_tracks", [], |r| r
             .get::<_, i64>(0))

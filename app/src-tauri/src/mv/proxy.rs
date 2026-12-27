@@ -42,7 +42,7 @@ impl MvProxy {
             .to_string();
         let data = StateData {
             entries: Default::default(),
-            client: reqwest::Client::builder()
+            client: crate::infrastructure::http::client_builder()
                 .connect_timeout(Duration::from_secs(12))
                 .read_timeout(Duration::from_secs(20))
                 .pool_max_idle_per_host(1)
@@ -347,7 +347,9 @@ mod tests {
             vec![format!("http://{address}/good")],
         );
         let url = proxy.issue(ticket, 0).unwrap();
-        let response = reqwest::Client::new()
+        let response = crate::infrastructure::http::client_builder()
+            .build()
+            .unwrap()
             .get(url)
             .header(header::RANGE, "bytes=2-5")
             .send()

@@ -113,7 +113,7 @@ fn writing_tags_updates_file_indexes_cover_and_queue_metadata() {
     assert_eq!(information.album_artist.as_deref(), Some("新专辑艺术家"));
     let album = fixture
         .store
-        .0
+        .write_conn()
         .lock()
         .unwrap()
         .query_row(
@@ -124,7 +124,7 @@ fn writing_tags_updates_file_indexes_cover_and_queue_metadata() {
         .unwrap();
     assert_eq!(album, "新专辑艺术家");
 
-    let tags = read_tags(&updated.source_path()).unwrap();
+    let tags = read_tags(updated.source_path()).unwrap();
     assert_eq!(tags.title, "新标题");
     assert_eq!(tags.artist, "新艺术家");
     assert_eq!(tags.album_artist, "新专辑艺术家");
@@ -238,7 +238,7 @@ fn empty_fields_and_removed_cover_clear_tags_and_restore_fallback() {
     assert_eq!(cleared.artist, "未知艺术家");
     assert_eq!(cleared.album, "未知专辑");
     assert_eq!(cleared.cover.to_string(), fixture.fallback);
-    let tags = read_tags(&cleared.source_path()).unwrap();
+    let tags = read_tags(cleared.source_path()).unwrap();
     assert!(tags.title.is_empty());
     assert!(tags.artist.is_empty());
     assert!(tags.album_artist.is_empty());

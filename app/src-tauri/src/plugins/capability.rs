@@ -26,6 +26,7 @@ pub struct Context {
     pub windows: Arc<super::windows::Windows>,
     pub window_exports: std::collections::BTreeMap<String, String>,
     pub active: Arc<AtomicBool>,
+    pub cancel: tokio_util::sync::CancellationToken,
     pub database: Arc<Database>,
     pub configurations: Arc<super::configuration::Configurations>,
     pub files: Arc<super::files::Files>,
@@ -53,6 +54,10 @@ impl Context {
             crate::infrastructure::diagnostics::warn("plugins.files.resolve.worker_join", error);
         })
         .map_err(|_| "文件路径解析失败")?
+    }
+    pub fn deactivate(&self) {
+        self.active.store(false, Ordering::SeqCst);
+        self.cancel.cancel();
     }
     pub fn check(&self, permission: Option<&str>) -> AppResult<()> {
         if !self.active.load(Ordering::SeqCst) {
@@ -98,7 +103,7 @@ impl Context {
                 self.check(Some("clipboard:read"))?;
                 Value::String(text)
             }
-            "http.request" => self.http.request(&args, &self.active).await?,
+            "http.request" => self.http.request(&args, &self.cancel).await?,
             op if op.starts_with("secrets.") => {
                 self.check(Some("secrets"))?;
                 let id = self.id.clone();

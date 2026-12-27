@@ -11,7 +11,7 @@ impl Store {
         &self,
         artist_id: &str,
     ) -> AppResult<Option<ArtistAvatarRecord>> {
-        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
+        let db = self.write_conn().lock().map_err(|_| "曲库锁不可用")?;
         db.query_row(
             "SELECT artist_id,status,source,platform_id,platform_name,cover_variants,cover_size,avatar_path,width,height,error,updated_at FROM local_artist_avatars WHERE artist_id=?1",
             [artist_id],
@@ -22,7 +22,7 @@ impl Store {
     }
 
     pub(super) fn artist_avatar_name(&self, artist_id: &str) -> AppResult<Option<String>> {
-        self.0
+        self.write_conn()
             .lock()
             .map_err(|_| "曲库锁不可用")?
             .query_row(
@@ -39,7 +39,7 @@ impl Store {
         keyword: &str,
         offset: u32,
     ) -> AppResult<(Vec<ArtistAvatarItem>, bool, u64)> {
-        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
+        let db = self.write_conn().lock().map_err(|_| "曲库锁不可用")?;
         let total = db
             .query_row(
                 "SELECT COUNT(DISTINCT e.id) FROM local_entities e JOIN local_members m ON m.kind=e.kind AND m.id=e.id JOIN visible_local_tracks t ON t.key=m.key AND t.source='local' WHERE e.kind='artist' AND instr(lower(e.name),lower(?1))>0",
@@ -96,7 +96,7 @@ impl Store {
         if artist_ids.len() > 50_000 {
             return Err("一次最多补齐 50000 位艺术家".into());
         }
-        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
+        let db = self.write_conn().lock().map_err(|_| "曲库锁不可用")?;
         let mut statuses = HashMap::new();
         {
             let mut statement = db
@@ -171,7 +171,7 @@ impl Store {
     }
 
     pub(super) fn save_artist_avatar_auto(&self, value: &ArtistAvatarRecord) -> AppResult<bool> {
-        let db = self.0.lock().map_err(|_| "曲库锁不可用")?;
+        let db = self.write_conn().lock().map_err(|_| "曲库锁不可用")?;
         Ok(db
             .execute(
                 "INSERT INTO local_artist_avatars(artist_id,status,source,platform_id,platform_name,cover_variants,cover_size,avatar_path,width,height,error,updated_at)
@@ -202,7 +202,7 @@ impl Store {
     }
 
     pub(super) fn save_artist_avatar_replace(&self, value: &ArtistAvatarRecord) -> AppResult<()> {
-        self.0
+        self.write_conn()
             .lock()
             .map_err(|_| "曲库锁不可用")?
             .execute(
@@ -241,7 +241,7 @@ impl Store {
     }
 
     pub(super) fn set_artist_avatar_error(&self, artist_id: &str, error: &str) -> AppResult<()> {
-        self.0
+        self.write_conn()
             .lock()
             .map_err(|_| "曲库锁不可用")?
             .execute(
@@ -257,7 +257,7 @@ impl Store {
         artist_id: &str,
         path: &str,
     ) -> AppResult<u64> {
-        self.0
+        self.write_conn()
             .lock()
             .map_err(|_| "曲库锁不可用")?
             .query_row(
@@ -270,7 +270,7 @@ impl Store {
     }
 
     pub(super) fn artist_avatar_path_referenced(&self, path: &str) -> AppResult<u64> {
-        self.0
+        self.write_conn()
             .lock()
             .map_err(|_| "曲库锁不可用")?
             .query_row(

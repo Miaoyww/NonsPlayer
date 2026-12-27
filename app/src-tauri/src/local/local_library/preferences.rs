@@ -35,7 +35,7 @@ pub fn options_from_db(db: &Connection) -> AppResult<LocalPreferences> {
 pub fn preferences(store: &Store) -> AppResult<LocalPreferences> {
     {
         let db = store
-            .0
+            .write_conn()
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("local.preferences.read.db_lock", error);
@@ -68,7 +68,7 @@ pub fn split_artists(value: &str, separators: &[String]) -> Vec<String> {
 impl Store {
     pub fn configure_local_preferences(&self, options: &LocalPreferences) -> AppResult<()> {
         let mut db = self
-            .0
+            .write_conn()
             .lock()
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn(

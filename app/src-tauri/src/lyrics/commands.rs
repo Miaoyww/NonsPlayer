@@ -1,0 +1,164 @@
+use crate::{
+    application::Backend,
+    lyrics::{self, lyric_cache},
+    model::{AppResult, Lyrics, TrackSource},
+};
+use tauri::{Emitter, State};
+
+#[tauri::command]
+pub(crate) async fn local_cache_status(
+    backend: State<'_, Backend>,
+) -> AppResult<lyric_cache::CacheStatus> {
+    let cache = backend.cache.clone();
+    tauri::async_runtime::spawn_blocking(move || cache.status())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn set_local_cache_options(
+    options: lyric_cache::CacheOptions,
+    app: tauri::AppHandle,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
+    let cache = backend.cache.clone();
+    tauri::async_runtime::spawn_blocking(move || cache.configure(options))
+        .await
+        .map_err(|e| e.to_string())??;
+    app.emit("lyric-cache-changed", ())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn clear_local_cache(
+    app: tauri::AppHandle,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
+    let cache = backend.cache.clone();
+    tauri::async_runtime::spawn_blocking(move || cache.clear())
+        .await
+        .map_err(|e| e.to_string())??;
+    app.emit("lyric-cache-changed", ())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // Flat IPC arguments retain the existing source-skip contract.
+pub(crate) async fn track_lyrics(
+    key: String,
+    refresh: bool,
+    skip_amll: bool,
+    skip_qq: bool,
+    skip_qrc: Option<bool>,
+    skip_netease: Option<bool>,
+    app: tauri::AppHandle,
+    backend: State<'_, Backend>,
+) -> AppResult<Option<Lyrics>> {
+    let track = backend.store.track(&key)?;
+    backend
+        .lyrics
+        .get(
+            track,
+            refresh,
+            lyrics::LyricSkips {
+                amll: skip_amll,
+                qq: skip_qq,
+                qrc: skip_qrc.unwrap_or(false),
+                netease: skip_netease.unwrap_or(false),
+            },
+            app,
+        )
+        .await
+}
+
+#[tauri::command]
+pub(crate) fn bind_local_lyrics(
+    key: String,
+    netease_id: Option<u64>,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
+    if netease_id == Some(0) {
+        return Err("网易云歌曲 ID 无效".into());
+    }
+    let mut track = backend.store.track(&key)?;
+    match &mut track.source {
+        TrackSource::Local { netease_id: id, .. } => *id = netease_id,
+        _ => return Err("仅本地音乐需要手动绑定歌词".into()),
+    }
+    backend.store.save_tracks(&[track])
+}
+
+#[tauri::command]
+pub(crate) async fn local_track_lyrics(
+    key: String,
+    skip_embedded: Option<bool>,
+    skip_ttml: Option<bool>,
+    backend: State<'_, Backend>,
+) -> AppResult<Option<Lyrics>> {
+    let track = backend.store.track(&key)?;
+    lyrics::local_lyrics::get(
+        track,
+        skip_embedded.unwrap_or(false),
+        skip_ttml.unwrap_or(false),
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) fn lyric_sources(backend: State<'_, Backend>) -> AppResult<lyrics::LyricSources> {
+    backend.lyrics.sources()
+}
+
+#[tauri::command]
+pub(crate) fn android_media_lyrics(
+    key: String,
+    lines: Vec<crate::lyrics::media_metadata::Line>,
+) -> AppResult<()> {
+    crate::lyrics::media_metadata::validate(&lines)?;
+    #[cfg(target_os = "android")]
+    {
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::platform::android::playback::call(
+            "mediaLyrics",
+            serde_json::json!({"key": key, "sequence": sequence, "lines": lines}),
+        )?;
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = key;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn android_media_status() -> AppResult<serde_json::Value> {
+    if !cfg!(debug_assertions) {
+        return Err("媒体诊断仅供调试构建使用".into());
+    }
+    #[cfg(target_os = "android")]
+    return crate::platform::android::playback::debug_status();
+    #[cfg(not(target_os = "android"))]
+    Err("仅 Android 支持媒体诊断".into())
+}
+
+#[tauri::command]
+pub(crate) fn set_lyric_sources(
+    sources: lyrics::LyricSources,
+    backend: State<'_, Backend>,
+    app: tauri::AppHandle,
+) -> AppResult<()> {
+    backend.lyrics.set_sources(sources.clone())?;
+    let _ = app.emit("lyric-sources-changed", sources);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn set_lyric_endpoints(
+    endpoints: Vec<String>,
+    platform: Option<String>,
+    app: tauri::AppHandle,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
+    backend.lyrics.set_endpoints(platform, endpoints)?;
+    app.emit("lyric-cache-changed", ())
+        .map_err(|error| error.to_string())
+}
