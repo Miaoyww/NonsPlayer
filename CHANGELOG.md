@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 问题修复
+
+- 修复读取歌单缓存时拒绝宿主生成的 `nons-cover://` 封面句柄、导致网易云等使用封面引用的歌单无法显示歌曲并提示“音乐来源返回了无效数据”的问题。
+
 ## [1.16.0] - 2026-12-27
 
 ![NonsPlayer v1.16.0 ARM64 支持与播放核心升级头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.16.0/docs/release-assets/header.png)

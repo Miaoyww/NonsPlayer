@@ -676,18 +676,23 @@ impl Collections {
                 Ok(*music)
             })
             .collect::<MusicResult<_>>()?;
+        let result_page = Page { items, next_cursor };
+        diagnostic.stage("response_validate", "collection_response_contract_invalid");
+        result_page.validate(&page)?;
+        for track in &result_page.items {
+            if track.reference.source != key.entity.source {
+                return Err(ErrorCode::InvalidData.into());
+            }
+        }
+        diagnostic.stage("cover_validate", "collection_cover_host_invalid");
+        for track in &result_page.items {
+            validate_stored_cover(&track.cover)?;
+        }
         let result = business::BusinessResponse::Tracks(business::TrackPage {
-            page: Page { items, next_cursor },
+            page: result_page,
             total: snapshot.total,
             description: snapshot.description.clone(),
         });
-        let request = business::BusinessRequest::Tracks {
-            entity: key.entity.clone(),
-            page,
-        };
-        diagnostic.stage("response_validate", "collection_response_contract_invalid");
-        result.validate(&request, &key.entity.source)?;
-        diagnostic.stage("cover_validate", "collection_cover_host_invalid");
         diagnostic.stage("context_check", "collection_context_changed");
         self.check(&key, &scope, &state, epoch)?;
         if self.stale(&snapshot) {
@@ -845,4 +850,30 @@ impl Collections {
             state.background.store(false, Ordering::Release);
         });
     }
+}
+
+fn validate_stored_cover(cover: &nons_music_adapter_sdk::cover::CoverImage) -> MusicResult<()> {
+    use nons_music_adapter_sdk::cover::{CoverImage, CoverSize};
+    if let CoverImage::Variants(variants) = cover {
+        if let Some(original) = super::cover_handles::parse_cover_handle(&variants.original) {
+            let expected = [
+                (CoverSize::Original, &variants.original),
+                (CoverSize::Small, &variants.small),
+                (CoverSize::Normal, &variants.normal),
+                (CoverSize::Large, &variants.large),
+                (CoverSize::Exlarge, &variants.exlarge),
+            ];
+            if original.size == CoverSize::Original
+                && expected.iter().all(|(size, url)| {
+                    super::cover_handles::parse_cover_handle(url).is_some_and(|parsed| {
+                        parsed.size == *size && parsed.token == original.token
+                    })
+                })
+            {
+                return Ok(());
+            }
+            return Err(ErrorCode::InvalidData.into());
+        }
+    }
+    cover.validate_adapter()
 }

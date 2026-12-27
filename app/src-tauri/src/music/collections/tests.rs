@@ -12,6 +12,7 @@ struct Fixture {
     duplicate: AtomicBool,
     changed: AtomicBool,
     fail: AtomicBool,
+    reference_covers: AtomicBool,
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
 }
@@ -83,14 +84,20 @@ impl MusicAdapter for Fixture {
             } else {
                 (offset..end)
                     .map(|index| {
-                        track(
+                        let mut item = track(
                             if index == 100 && self.duplicate.load(Ordering::Acquire) {
                                 99
                             } else {
                                 index
                             },
                             self.changed.load(Ordering::Acquire),
-                        )
+                        );
+                        if self.reference_covers.load(Ordering::Acquire) {
+                            item.cover = nons_music_adapter_sdk::cover::CoverImage::reference(
+                                format!("cover-{index}"),
+                            );
+                        }
+                        item
                     })
                     .collect()
             };
@@ -131,6 +138,7 @@ fn harness(total: u64) -> Harness {
         duplicate: Default::default(),
         changed: Default::default(),
         fail: Default::default(),
+        reference_covers: Default::default(),
         entered: Default::default(),
         release: Default::default(),
     });
@@ -1082,4 +1090,83 @@ async fn restarted_partial_snapshot_continues_only_after_comparing_the_cached_pr
             "a revalidated prefix must not be downloaded twice"
         );
     }
+}
+
+#[tokio::test]
+async fn cached_playlist_tracks_accept_host_rewritten_cover_handles() {
+    use nons_music_adapter_sdk::cover::{CoverImage, CoverSize, CoverVariants};
+
+    let h = harness(10);
+    h.fixture.reference_covers.store(true, Ordering::Release);
+    let request = business::BusinessRequest::Tracks {
+        entity: entity(),
+        page: PageRequest {
+            cursor: None,
+            limit: 100,
+        },
+    };
+    let business::BusinessResponse::Tracks(first) =
+        h.music.query(&source(), &request, false).await.unwrap()
+    else {
+        panic!("expected tracks response")
+    };
+    assert_eq!(first.page.items.len(), 10);
+    let first_url = first.page.items[0].cover.url(CoverSize::Normal).to_owned();
+    assert!(first_url.starts_with("nons-cover://cover/normal/"));
+
+    h.fixture.calls.lock().unwrap().clear();
+    let business::BusinessResponse::Tracks(cached) =
+        h.music.query(&source(), &request, false).await.unwrap()
+    else {
+        panic!("expected cached tracks response")
+    };
+    assert!(h.fixture.calls.lock().unwrap().is_empty());
+    assert_eq!(cached.page.items[0].cover.url(CoverSize::Normal), first_url);
+
+    let token = "0123456789abcdef0123456789abcdef";
+    let other_token = "fedcba9876543210fedcba9876543210";
+    let valid_handle = CoverImage::Variants(CoverVariants {
+        original: format!("nons-cover://cover/original/{token}"),
+        small: format!("nons-cover://cover/small/{token}"),
+        normal: format!("nons-cover://cover/normal/{token}"),
+        large: format!("nons-cover://cover/large/{token}"),
+        exlarge: format!("nons-cover://cover/exlarge/{token}"),
+    });
+    assert!(validate_stored_cover(&valid_handle).is_ok());
+    assert!(validate_stored_cover(&CoverImage::from("https://cdn.example/a.jpg")).is_ok());
+    assert!(validate_stored_cover(&CoverImage::default()).is_ok());
+
+    let mismatched_token = CoverImage::Variants(CoverVariants {
+        original: format!("nons-cover://cover/original/{token}"),
+        small: format!("nons-cover://cover/small/{other_token}"),
+        normal: format!("nons-cover://cover/normal/{token}"),
+        large: format!("nons-cover://cover/large/{token}"),
+        exlarge: format!("nons-cover://cover/exlarge/{token}"),
+    });
+    assert_eq!(
+        validate_stored_cover(&mismatched_token).unwrap_err().code,
+        ErrorCode::InvalidData
+    );
+    let wrong_size = CoverImage::Variants(CoverVariants {
+        original: format!("nons-cover://cover/small/{token}"),
+        small: format!("nons-cover://cover/small/{token}"),
+        normal: format!("nons-cover://cover/normal/{token}"),
+        large: format!("nons-cover://cover/large/{token}"),
+        exlarge: format!("nons-cover://cover/exlarge/{token}"),
+    });
+    assert_eq!(
+        validate_stored_cover(&wrong_size).unwrap_err().code,
+        ErrorCode::InvalidData
+    );
+    let mixed_scheme = CoverImage::Variants(CoverVariants {
+        original: "https://cdn.example/a.jpg".into(),
+        small: format!("nons-cover://cover/small/{token}"),
+        normal: "https://cdn.example/a.jpg".into(),
+        large: "https://cdn.example/a.jpg".into(),
+        exlarge: "https://cdn.example/a.jpg".into(),
+    });
+    assert_eq!(
+        validate_stored_cover(&mixed_scheme).unwrap_err().code,
+        ErrorCode::InvalidData
+    );
 }
