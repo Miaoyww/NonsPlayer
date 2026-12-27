@@ -69,7 +69,6 @@ jobs:
       - name: Install frontend dependencies
         run: |
           pnpm --dir app install --frozen-lockfile
-          npm ci --prefix packages/wasm-crypto --include=dev
 
       - name: Check Tauri dependency versions
         run: node scripts/check-tauri-versions.mjs
@@ -441,7 +440,6 @@ jobs:
       - name: Install frontend and adapter dependencies
         run: |
           pnpm --dir app install --frozen-lockfile
-          npm ci --prefix packages/wasm-crypto --include=dev
 
       - name: Check Tauri dependency versions
         run: node scripts/check-tauri-versions.mjs
@@ -536,7 +534,6 @@ jobs:
       - name: Install frontend and adapter dependencies
         run: |
           pnpm --dir app install --frozen-lockfile
-          npm ci --prefix packages/wasm-crypto --include=dev
 
       - name: Check Tauri dependency versions
         run: node scripts/check-tauri-versions.mjs

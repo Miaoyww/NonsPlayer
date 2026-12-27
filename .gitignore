@@ -46,6 +46,5 @@ app/src-tauri/gen/android/gradle/gradle-daemon-jvm.properties
 adapters/*/target/
 packages/music-adapter-sdk/target/
 packages/music-web-provider/target/
-packages/wasm-crypto/target/
 
 .local/adapters/

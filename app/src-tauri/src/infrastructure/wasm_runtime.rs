@@ -26,10 +26,6 @@ pub(crate) mod host_io {
 type HostFuture<'a, T> = Pin<Box<dyn Future<Output = AppResult<T>> + Send + 'a>>;
 
 pub(crate) trait HostHandler: Send + Sync {
-    /// Declared by the trusted loader, never chosen by guest request arguments.
-    fn system_capabilities(&self) -> bool {
-        false
-    }
     fn http_request(&self, _value: host_io::Request) -> HostFuture<'_, host_io::Response> {
         Box::pin(async { Err("permissionDenied".into()) })
     }
@@ -78,20 +74,6 @@ pub(crate) trait HostHandler: Send + Sync {
 
 struct State {
     host: Arc<dyn HostHandler>,
-    wasi: wasmtime_wasi::WasiCtx,
-    table: wasmtime::component::ResourceTable,
-}
-impl wasmtime_wasi::WasiView for State {
-    fn ctx(&mut self) -> wasmtime_wasi::WasiCtxView<'_> {
-        wasmtime_wasi::WasiCtxView {
-            ctx: &mut self.wasi,
-            table: &mut self.table,
-        }
-    }
-}
-struct PollData;
-impl wasmtime::component::HasData for PollData {
-    type Data<'a> = &'a mut wasmtime::component::ResourceTable;
 }
 impl nons::plugin::host::Host for State {
     async fn call(&mut self, operation: String, args: String) -> Result<String, String> {
@@ -146,27 +128,29 @@ impl host_io::TransportHost for State {
     }
 }
 pub fn engine() -> AppResult<Engine> {
-    let mut config = Config::new();
-    config
-        .wasm_component_model(true)
-        .consume_fuel(false)
-        .epoch_interruption(true);
-    compilation::configure_engine(&mut config);
-    let engine = Engine::new(&config).map_err(|e| e.to_string())?;
-    // Cooperative yield only: guest computation returns to the async executor
-    // every 10ms. Nothing is denied or counted; without it a guest loop would
-    // hold the calling thread forever and the app could not stay responsive.
-    // Weak ownership lets the timer exit after the last runtime/adapter is dropped.
-    let weak = engine.weak();
-    std::thread::Builder::new()
-        .name("nons-wasm-epoch".into())
-        .spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(10));
-            let Some(engine) = weak.upgrade() else { break };
-            engine.increment_epoch();
+    static SHARED: std::sync::OnceLock<Result<Engine, String>> = std::sync::OnceLock::new();
+    SHARED
+        .get_or_init(|| {
+            let mut config = Config::new();
+            config
+                .wasm_component_model(true)
+                .consume_fuel(false)
+                .epoch_interruption(true);
+            compilation::configure_engine(&mut config);
+            let engine = Engine::new(&config).map_err(|e| e.to_string())?;
+            // Single process-wide cooperative yield timer shared across all adapters and plugins.
+            let weak = engine.weak();
+            std::thread::Builder::new()
+                .name("nons-wasm-epoch".into())
+                .spawn(move || loop {
+                    std::thread::sleep(Duration::from_millis(10));
+                    let Some(engine) = weak.upgrade() else { break };
+                    engine.increment_epoch();
+                })
+                .map_err(|e| e.to_string())?;
+            Ok(engine)
         })
-        .map_err(|e| e.to_string())?;
-    Ok(engine)
+        .clone()
 }
 pub struct Runtime {
     store: Store<State>,
@@ -205,48 +189,7 @@ impl Runtime {
             |state| state,
         )
         .map_err(|e| e.to_string())?;
-        if host.system_capabilities() {
-            use wasmtime_wasi::p2::bindings::{clocks, io, random};
-            use wasmtime_wasi::{
-                cli::{WasiCli, WasiCliView},
-                clocks::{WasiClocks, WasiClocksView},
-                random::{WasiRandom, WasiRandomView},
-            };
-            clocks::wall_clock::add_to_linker::<State, WasiClocks>(&mut linker, State::clocks)
-                .map_err(|e| e.to_string())?;
-            clocks::monotonic_clock::add_to_linker::<State, WasiClocks>(&mut linker, State::clocks)
-                .map_err(|e| e.to_string())?;
-            random::random::add_to_linker::<State, WasiRandom>(&mut linker, State::random)
-                .map_err(|e| e.to_string())?;
-            random::insecure::add_to_linker::<State, WasiRandom>(&mut linker, State::random)
-                .map_err(|e| e.to_string())?;
-            random::insecure_seed::add_to_linker::<State, WasiRandom>(&mut linker, State::random)
-                .map_err(|e| e.to_string())?;
-            io::poll::add_to_linker::<State, PollData>(&mut linker, |s| &mut s.table)
-                .map_err(|e| e.to_string())?;
-            io::error::add_to_linker::<State, PollData>(&mut linker, |s| &mut s.table)
-                .map_err(|e| e.to_string())?;
-            io::streams::add_to_linker::<State, PollData>(&mut linker, |s| &mut s.table)
-                .map_err(|e| e.to_string())?;
-            // The engine retains stderr plumbing for timer errors. It is a sink,
-            // never inherited process stderr or arbitrary CLI/environment access.
-            wasmtime_wasi::p2::bindings::cli::stderr::add_to_linker::<State, WasiCli>(
-                &mut linker,
-                State::cli,
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        let table = wasmtime::component::ResourceTable::new();
-        let mut store = Store::new(
-            &engine,
-            State {
-                host,
-                wasi: wasmtime_wasi::WasiCtxBuilder::new()
-                    .max_random_size(65536)
-                    .build(),
-                table,
-            },
-        );
+        let mut store = Store::new(&engine, State { host });
         store.epoch_deadline_async_yield_and_update(1);
         store.set_epoch_deadline(1);
         let bindings = Plugin::instantiate_async(&mut store, component, &linker)
@@ -268,6 +211,25 @@ impl Runtime {
     /// Re-arms the cooperative yield point. It restores no quota and denies no work.
     fn arm_yield(&mut self) {
         self.store.set_epoch_deadline(1);
+    }
+    pub async fn call_typed<T: serde::de::DeserializeOwned>(
+        &mut self,
+        method: &str,
+        args: &str,
+    ) -> AppResult<T> {
+        self.arm_yield();
+        let result = match self.bindings.call_call(&mut self.store, method, args).await {
+            Ok(result) => result?,
+            Err(error) => {
+                self.faulted = true;
+                return Err(format!("插件执行失败: {error:#}"));
+            }
+        };
+        serde_json::from_str::<T>(&result).map_err(|error| {
+            crate::infrastructure::diagnostics::warn("wasm.response.decode", &error);
+            self.faulted = true;
+            "插件返回了无效 JSON".into()
+        })
     }
     pub async fn call(&mut self, method: &str, args: &str) -> AppResult<String> {
         self.arm_yield();
@@ -401,11 +363,7 @@ mod tests {
         }
         run(async {
             let host = Arc::new(RecordingHost::default());
-            let mut state = State {
-                host: host.clone(),
-                wasi: wasmtime_wasi::WasiCtxBuilder::new().build(),
-                table: wasmtime::component::ResourceTable::new(),
-            };
+            let mut state = State { host: host.clone() };
             let response = host_io::TransportHost::http_request(
                 &mut state,
                 host_io::Request {

@@ -33,9 +33,8 @@ impl Drop for Slot {
     }
 }
 impl Sessions {
-    #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
-        self.slots.lock().unwrap().is_empty()
+        self.slots.lock().is_ok_and(|slots| slots.is_empty())
     }
     pub fn cancel(&self, key: &str) {
         if let Ok(mut slots) = (self.slots.lock()).inspect_err(|error| {
@@ -163,8 +162,9 @@ impl ExternalAdapter {
             AccountRequest::BeginLogin { .. } => {
                 let expires = Instant::now() + Duration::from_secs(180);
                 let host = host::Context::new(services, context.clone(), true);
+                let component = self.ensure_component().await?;
                 let mut runtime =
-                    Runtime::from_component(self.engine.clone(), &self.component, host.clone())
+                    Runtime::from_component(self.engine.clone(), &component, host.clone())
                         .await
                         .map_err(|error| {
                             log::error!(target: "nons::adapter", "runtime_failure reason={error}");
@@ -172,41 +172,25 @@ impl ExternalAdapter {
                         })?;
                 // Each generic phase gets one invocation budget. The UI receives no
                 // challenge until creation finishes; both phases share the same deadline.
-                let preparation = runtime
-                    .call("music.prepare-login", &self.arguments(request, context)?)
+                let preparation: Reply<()> = runtime
+                    .call_typed("music.prepare-login", &self.arguments(request, context)?)
                     .await
                     .map_err(|error| {
                         log::error!(target: "nons::adapter", "login_preparation_failure reason={error}");
                         ErrorCode::Internal
                     })?;
-                match serde_json::from_str::<Reply<()>>(&preparation)
-                    .inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn(
-                            "adapter.login_prepare_reply_decode",
-                            error,
-                        );
-                    })
-                    .map_err(|_| ErrorCode::InvalidData)?
-                {
+                match preparation {
                     Reply::Ok(()) => {}
                     Reply::Error(error) => return Err(error),
                 }
-                let reply = runtime
-                    .call("music.account", &self.arguments(request, context)?)
+                let reply: Reply<AccountPresentation> = runtime
+                    .call_typed("music.account", &self.arguments(request, context)?)
                     .await
                     .map_err(|error| {
                         log::error!(target: "nons::adapter", "runtime_failure reason={error}");
                         ErrorCode::Internal
                     })?;
-                let presentation = match serde_json::from_str::<Reply<AccountPresentation>>(&reply)
-                    .inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn(
-                            "adapter.login_start_reply_decode",
-                            error,
-                        );
-                    })
-                    .map_err(|_| ErrorCode::InvalidData)?
-                {
+                let presentation = match reply {
                     Reply::Ok(value) => value,
                     Reply::Error(error) => return Err(error),
                 };
@@ -247,22 +231,14 @@ impl ExternalAdapter {
                     })
                     .map_err(|_| ErrorCode::StaleContext)?;
                 let mut runtime = slot.runtime.lock().await;
-                let reply = runtime
-                    .call("music.account", &self.arguments(request, context)?)
+                let reply: Reply<AccountPresentation> = runtime
+                    .call_typed("music.account", &self.arguments(request, context)?)
                     .await
                     .map_err(|error| {
                         log::error!(target: "nons::adapter", "runtime_failure reason={error}");
                         ErrorCode::Internal
                     })?;
-                let presentation = match serde_json::from_str::<Reply<AccountPresentation>>(&reply)
-                    .inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn(
-                            "adapter.login_poll_reply_decode",
-                            error,
-                        );
-                    })
-                    .map_err(|_| ErrorCode::InvalidData)?
-                {
+                let presentation = match reply {
                     Reply::Ok(value) => value,
                     Reply::Error(error) => return Err(error),
                 };
@@ -321,33 +297,25 @@ impl ExternalAdapter {
             ConnectionRequest::Begin { .. } => {
                 let expires = Instant::now() + Duration::from_secs(180);
                 let host = host::Context::new(services, context.clone(), true);
+                let component = self.ensure_component().await?;
                 let mut runtime =
-                    Runtime::from_component(self.engine.clone(), &self.component, host.clone())
+                    Runtime::from_component(self.engine.clone(), &component, host.clone())
                         .await
                         .map_err(|error| {
                             log::error!(target: "nons::adapter", "runtime_failure reason={error}");
                             ErrorCode::Internal
                         })?;
-                let reply = runtime
-                    .call("music.connection", &self.arguments(request, context)?)
+                let reply: Reply<ConnectionPresentation> = runtime
+                    .call_typed("music.connection", &self.arguments(request, context)?)
                     .await
                     .map_err(|error| {
                         log::error!(target: "nons::adapter", "runtime_failure reason={error}");
                         ErrorCode::Internal
                     })?;
-                let presentation =
-                    match serde_json::from_str::<Reply<ConnectionPresentation>>(&reply)
-                        .inspect_err(|error| {
-                            crate::infrastructure::diagnostics::warn(
-                                "adapter.connection_reply_decode",
-                                error,
-                            );
-                        })
-                        .map_err(|_| ErrorCode::InvalidData)?
-                    {
-                        Reply::Ok(value) => value,
-                        Reply::Error(error) => return Err(error),
-                    };
+                let presentation = match reply {
+                    Reply::Ok(value) => value,
+                    Reply::Error(error) => return Err(error),
+                };
                 presentation.validate()?;
                 let key = match &presentation {
                     ConnectionPresentation::Challenge { key, .. }
@@ -390,26 +358,17 @@ impl ExternalAdapter {
                     })
                     .map_err(|_| ErrorCode::StaleContext)?;
                 let mut runtime = slot.runtime.lock().await;
-                let reply = runtime
-                    .call("music.connection", &self.arguments(request, context)?)
+                let reply: Reply<ConnectionPresentation> = runtime
+                    .call_typed("music.connection", &self.arguments(request, context)?)
                     .await
                     .map_err(|error| {
                         log::error!(target: "nons::adapter", "runtime_failure reason={error}");
                         ErrorCode::Internal
                     })?;
-                let presentation =
-                    match serde_json::from_str::<Reply<ConnectionPresentation>>(&reply)
-                        .inspect_err(|error| {
-                            crate::infrastructure::diagnostics::warn(
-                                "adapter.connection_reply_decode",
-                                error,
-                            );
-                        })
-                        .map_err(|_| ErrorCode::InvalidData)?
-                    {
-                        Reply::Ok(value) => value,
-                        Reply::Error(error) => return Err(error),
-                    };
+                let presentation = match reply {
+                    Reply::Ok(value) => value,
+                    Reply::Error(error) => return Err(error),
+                };
                 presentation.validate()?;
                 let credential = if matches!(
                     presentation,

@@ -57,14 +57,82 @@ struct WireCover {
 pub struct ExternalAdapter {
     descriptor: SourceDescriptor,
     engine: Engine,
-    component: Component,
+    path: std::path::PathBuf,
+    component: Arc<tokio::sync::RwLock<Option<(Component, std::time::Instant)>>>,
     services: Option<Arc<host::Services>>,
     sessions: Arc<sessions::Sessions>,
     configuration: std::sync::RwLock<serde_json::Map<String, serde_json::Value>>,
     settings: Option<super::settings::AdapterSettingsDefinition>,
     connection_methods: Vec<LoginMethod>,
 }
+const ADAPTER_IDLE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
 impl ExternalAdapter {
+    fn schedule_idle_eviction(&self) {
+        let component = Arc::downgrade(&self.component);
+        let sessions = Arc::downgrade(&self.sessions);
+        tokio::spawn(async move {
+            tokio::time::sleep(ADAPTER_IDLE_TTL).await;
+            let (Some(component), Some(sessions)) = (component.upgrade(), sessions.upgrade())
+            else {
+                return;
+            };
+            if !sessions.is_empty() {
+                return;
+            }
+            let mut slot = component.write().await;
+            if slot
+                .as_ref()
+                .is_some_and(|(_, used)| used.elapsed() >= ADAPTER_IDLE_TTL)
+            {
+                *slot = None;
+            }
+        });
+    }
+    async fn ensure_component(&self) -> MusicResult<Component> {
+        {
+            let guard = self.component.read().await;
+            if let Some((component, _)) = guard.as_ref() {
+                return Ok(component.clone());
+            }
+        }
+        let mut guard = self.component.write().await;
+        if let Some((component, used)) = guard.as_mut() {
+            *used = std::time::Instant::now();
+            return Ok(component.clone());
+        }
+        let permit = COMPILATIONS.acquire().await.map_err(|error| {
+            crate::infrastructure::diagnostics::warn("adapter.compile_admission", error);
+            ErrorCode::RateLimited
+        })?;
+        let compile_engine = self.engine.clone();
+        let path = self.path.clone();
+        let compile_source = self.descriptor.source.clone();
+        let component = tauri::async_runtime::spawn_blocking(move || {
+            let _permit = permit;
+            let bytes = std::fs::read(&path).inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.component_read", error);
+            }).map_err(|_| ErrorCode::InvalidData)?;
+            runtime::compile_component(&compile_engine, &bytes)
+                .map(|compiled| {
+                    log::info!(target: "nons::adapter", "source={} stage=lazy_compile cache={} elapsed_ms={}", compile_source.as_str(), compiled.cache, compiled.elapsed.as_millis());
+                    compiled.component
+                })
+                .map_err(|error| {
+                    log::error!(target: "nons::adapter", "stage=compile_component reason={error:#}");
+                    ErrorCode::InvalidData
+                })
+        })
+        .await
+        .inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("adapter.compile_join", error);
+        })
+        .map_err(|_| ErrorCode::Internal)??;
+        *guard = Some((component.clone(), std::time::Instant::now()));
+        drop(guard);
+        self.schedule_idle_eviction();
+        Ok(component)
+    }
     /// Explicit backend loading only. No auto-discovery, frontend, WASI or credential access.
     #[cfg(test)]
     pub async fn load(path: &Path, expected: SourceDescriptor) -> MusicResult<Self> {
@@ -122,12 +190,12 @@ impl ExternalAdapter {
         })?;
         log::info!(target: "nons::adapter", "source={} stage=create_engine elapsed_ms={}", expected.source.as_str(), engine_started.elapsed().as_millis());
         let compile_engine = engine.clone();
-        let path = path.to_owned();
+        let compile_path = path.to_owned();
         let compile_source = expected.source.clone();
         let component = tauri::async_runtime::spawn_blocking(move || {
             let _permit = permit;
             let read_started = std::time::Instant::now();
-            let bytes = std::fs::read(&path)
+            let bytes = std::fs::read(&compile_path)
                 .inspect_err(|error| { crate::infrastructure::diagnostics::warn("adapter.component_read", error); }).map_err(|_| ErrorCode::InvalidData)?;
             log::info!(target: "nons::adapter", "source={} stage=read_component bytes={} elapsed_ms={}", compile_source.as_str(), bytes.len(), read_started.elapsed().as_millis());
             runtime::compile_component(&compile_engine, &bytes).map(|compiled| {
@@ -143,7 +211,11 @@ impl ExternalAdapter {
         let adapter = Self {
             descriptor: expected,
             engine,
-            component,
+            path: path.to_owned(),
+            component: Arc::new(tokio::sync::RwLock::new(Some((
+                component,
+                std::time::Instant::now(),
+            )))),
             services,
             sessions: Arc::new(sessions::Sessions::default()),
             configuration: Default::default(),
@@ -185,6 +257,7 @@ impl ExternalAdapter {
         {
             return Err(ErrorCode::InvalidData.into());
         }
+        adapter.schedule_idle_eviction();
         Ok(adapter)
     }
 
@@ -213,22 +286,18 @@ impl ExternalAdapter {
             ),
             _ => Arc::new(NoCapabilities),
         };
-        let mut runtime = Runtime::from_component(self.engine.clone(), &self.component, handler)
+        let component = self.ensure_component().await?;
+        let mut runtime = Runtime::from_component(self.engine.clone(), &component, handler)
             .await
             .map_err(|error| {
                 log::error!(target: "nons::adapter", "runtime_failure reason={error}");
                 ErrorCode::Internal
             })?;
-        let response = runtime.call(method, args).await.map_err(|error| {
+        let reply: Reply<T> = runtime.call_typed(method, args).await.map_err(|error| {
             log::error!(target: "nons::adapter", "runtime_failure reason={error}");
             ErrorCode::Internal
         })?;
-        match serde_json::from_str::<Reply<T>>(&response)
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("adapter.reply_decode", error);
-            })
-            .map_err(|_| ErrorCode::InvalidData)?
-        {
+        match reply {
             Reply::Ok(value) => Ok(value),
             Reply::Error(error) => Err(error),
         }
@@ -412,6 +481,9 @@ impl MusicAdapter for ExternalAdapter {
     }
     fn revoke(&self) {
         self.sessions.revoke();
+        if let Ok(mut slot) = self.component.try_write() {
+            *slot = None;
+        }
     }
     fn account<'a>(
         &'a self,

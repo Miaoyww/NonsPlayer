@@ -310,6 +310,7 @@ impl AdapterManager {
             .map_err(|_| ErrorCode::Internal)?
             .insert(source.clone(), entry)
         {
+            previous.adapter.revoke();
             previous.notify_change();
         }
         self.providers
@@ -338,6 +339,7 @@ impl AdapterManager {
         let had_entry = removed_entry.is_some();
         let had_provider = removed_provider.is_some();
         if let Some(entry) = removed_entry {
+            entry.adapter.revoke();
             entry.notify_change();
         }
         if let Some(provider) = removed_provider {

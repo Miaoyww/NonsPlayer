@@ -65,7 +65,6 @@ sha2 = "0.10"
 sha1 = "0.10"
 fastrand = "2"
 walkdir = "2"
-notify = "8"
 quick-xml = "0.39"
 html-escape = "0.2.15"
 tauri-plugin-dialog = "2"
@@ -77,14 +76,11 @@ regex = "1"
 flate2 = "1"
 hex = "0.4"
 wasmtime = { version = "=46.0.1", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "async", "cache", "parallel-compilation"] }
-wasmtime-wasi = { version = "=46.0.1", default-features = false, features = ["p2"] }
 rayon = "1.11"
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 futures-util = { version = "0.3", features = ["sink"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
-tower-http = { version = "0.6", features = ["cors", "fs"] }
-if-addrs = "0.14"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 http-range = "0.1.5"
 mime_guess = "2"
 semver = "1"
@@ -105,6 +101,10 @@ cpal = { version = "0.18.2", default-features = false, features = ["realtime"] }
 webpki-root-certs = "1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+notify = "8"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+if-addrs = "0.14"
 cpal = { version = "0.18.2", default-features = false, features = ["pipewire", "pulseaudio"] }
 notify-rust = "4.19"
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
