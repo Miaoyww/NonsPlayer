@@ -120,6 +120,133 @@ pub(super) fn validate_cover_resource(
 }
 
 impl AdapterManager {
+    pub(crate) fn rewrite_business_response(
+        &self,
+        source: &SourceId,
+        response: &mut super::super::business::BusinessResponse,
+    ) -> MusicResult<()> {
+        let entry = self.entry(source)?;
+        let context = Self::context(&entry);
+        self.rewrite_business_covers(response, source, &context);
+        Ok(())
+    }
+
+    pub(crate) fn rewrite_cover_for_source(
+        &self,
+        source: &SourceId,
+        cover: nons_music_adapter_sdk::cover::CoverImage,
+    ) -> nons_music_adapter_sdk::cover::CoverImage {
+        use nons_music_adapter_sdk::cover::CoverImage;
+        if !matches!(cover, CoverImage::Reference(_)) {
+            return cover;
+        }
+        let Ok(entry) = self.entry(source).inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("music.cover_rewrite_entry", error);
+        }) else {
+            return CoverImage::default();
+        };
+        if !entry.lifecycle.snapshot().enabled {
+            crate::infrastructure::diagnostics::warn(
+                "music.cover_rewrite_disabled",
+                "cover source is disabled",
+            );
+            return CoverImage::default();
+        }
+        let context = Self::context(&entry);
+        self.cover_handles.rewrite_cover(
+            cover,
+            source,
+            context.session.account.as_ref(),
+            context.session.generation,
+        )
+    }
+
+    pub(crate) fn rewrite_track_cover(&self, track: &mut crate::model::Track) {
+        use nons_music_adapter_sdk::cover::CoverImage;
+        let crate::model::TrackSource::Online { track: music } = &mut track.source else {
+            return;
+        };
+        let same = track.cover == music.cover;
+        if matches!(music.cover, CoverImage::Reference(_)) {
+            music.cover = self.rewrite_cover_for_source(
+                &music.reference.source,
+                std::mem::take(&mut music.cover),
+            );
+        }
+        if same {
+            track.cover = music.cover.clone();
+        } else if matches!(track.cover, CoverImage::Reference(_)) {
+            track.cover = self.rewrite_cover_for_source(
+                &music.reference.source,
+                std::mem::take(&mut track.cover),
+            );
+        }
+    }
+
+    pub(crate) fn unrewrite_cover(
+        &self,
+        source: &SourceId,
+        cover: nons_music_adapter_sdk::cover::CoverImage,
+    ) -> nons_music_adapter_sdk::cover::CoverImage {
+        use nons_music_adapter_sdk::cover::CoverImage;
+        if !super::super::cover_handles::contains_cover_handle(&cover) {
+            return cover;
+        }
+        let Some(original) = super::super::cover_handles::parse_cover_handle_variants(&cover)
+        else {
+            crate::infrastructure::diagnostics::warn(
+                "music.cover_unrewrite_invalid",
+                "malformed host cover handle variants dropped",
+            );
+            return CoverImage::default();
+        };
+        let Some(handle) = self.cover_handles.resolve(&original) else {
+            crate::infrastructure::diagnostics::warn(
+                "music.cover_unrewrite_missing",
+                "host cover handle not found",
+            );
+            return CoverImage::default();
+        };
+        let Ok(entry) = self.entry(source).inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("music.cover_unrewrite_entry", error);
+        }) else {
+            return CoverImage::default();
+        };
+        let context = Self::context(&entry);
+        if !entry.lifecycle.snapshot().enabled
+            || handle.source != *source
+            || handle.account != context.session.account
+            || handle.session_generation != context.session.generation
+        {
+            crate::infrastructure::diagnostics::warn(
+                "music.cover_unrewrite_scope",
+                "host cover handle does not match current session",
+            );
+            return CoverImage::default();
+        }
+        CoverImage::reference(handle.reference)
+    }
+
+    pub(crate) fn unrewrite_music_track(&self, track: &mut MusicTrack) {
+        let cover = std::mem::take(&mut track.cover);
+        track.cover = self.unrewrite_cover(&track.reference.source, cover);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unrewrite_track(&self, track: &mut crate::model::Track) {
+        let crate::model::TrackSource::Online { track: music } = &mut track.source else {
+            return;
+        };
+        let same = track.cover == music.cover;
+        self.unrewrite_music_track(music);
+        if same {
+            track.cover = music.cover.clone();
+        } else {
+            let cover = std::mem::take(&mut track.cover);
+            track.cover = self.unrewrite_cover(&music.reference.source, cover);
+        }
+    }
+
     pub(super) fn rewrite_business_covers(
         &self,
         response: &mut super::super::business::BusinessResponse,

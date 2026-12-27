@@ -205,12 +205,12 @@ impl Actor {
                 self.collection_job = Some(tauri::async_runtime::spawn(async move {
                     let result = async {
                         let mut page = if first {
-                            music.collection_first(&entity).await?
+                            music.collection_first_raw(&entity).await?
                         } else {
-                            music.collection_queue(&entity).await?
+                            music.collection_queue_raw(&entity).await?
                         };
                         for track in &mut page.tracks {
-                            if track.cover.is_empty() {
+                            if track.cover.is_empty() && track.cover.as_reference().is_none() {
                                 track.cover = fallback_cover.clone().into();
                             }
                         }
@@ -219,6 +219,9 @@ impl Actor {
                             || music.collections.is_none()
                         {
                             store_blocking(store, move |store| store.save_tracks(&tracks)).await?;
+                        }
+                        for track in &mut page.tracks {
+                            music.adapters.rewrite_track_cover(track);
                         }
                         Ok((page.tracks, page.more))
                     }

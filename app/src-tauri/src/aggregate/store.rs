@@ -12,6 +12,13 @@ pub(crate) fn queue(store: &Store, id: &str) -> AppResult<(Vec<Track>, u32)> {
     store.aggregate_queue(id)
 }
 
+pub(crate) fn playlist_covers(
+    store: &Store,
+    id: &str,
+) -> AppResult<Vec<(Option<String>, nons_music_adapter_sdk::cover::CoverImage)>> {
+    store.aggregate_playlist_covers(id)
+}
+
 pub(crate) fn initialize(db: &Connection) -> rusqlite::Result<()> {
     crate::infrastructure::storage::initialize_playlists_in(db)
 }

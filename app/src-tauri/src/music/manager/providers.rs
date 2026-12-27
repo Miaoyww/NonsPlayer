@@ -375,10 +375,26 @@ impl AdapterManager {
             }
         }
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn search_resource_provider(
         &self,
         id: &SourceId,
         request: &ResourceSearchRequest,
+    ) -> MusicResult<Page<MusicTrack>> {
+        self.search_resource_provider_call(id, request, true).await
+    }
+    pub(crate) async fn search_resource_provider_raw(
+        &self,
+        id: &SourceId,
+        request: &ResourceSearchRequest,
+    ) -> MusicResult<Page<MusicTrack>> {
+        self.search_resource_provider_call(id, request, false).await
+    }
+    async fn search_resource_provider_call(
+        &self,
+        id: &SourceId,
+        request: &ResourceSearchRequest,
+        rewrite_covers: bool,
     ) -> MusicResult<Page<MusicTrack>> {
         let entry = self
             .providers
@@ -398,7 +414,7 @@ impl AdapterManager {
             &context,
             None,
             retry::rate_limited(|| {
-                self.search_resource_provider_inner(&entry, &context, id, request)
+                self.search_resource_provider_inner(&entry, &context, id, request, rewrite_covers)
             }),
         )
         .await
@@ -409,6 +425,7 @@ impl AdapterManager {
         context: &RequestContext,
         id: &SourceId,
         request: &ResourceSearchRequest,
+        rewrite_covers: bool,
     ) -> MusicResult<Page<MusicTrack>> {
         entry.check(context)?;
         request.validate(entry.adapter.descriptor())?;
@@ -439,13 +456,15 @@ impl AdapterManager {
             }
             track.validate(&track.reference)?;
             track.cover.validate_adapter()?;
-            let cover = std::mem::take(&mut track.cover);
-            track.cover = self.cover_handles.rewrite_cover(
-                cover,
-                &track.reference.source,
-                context.session.account.as_ref(),
-                context.session.generation,
-            );
+            if rewrite_covers {
+                let cover = std::mem::take(&mut track.cover);
+                track.cover = self.cover_handles.rewrite_cover(
+                    cover,
+                    &track.reference.source,
+                    context.session.account.as_ref(),
+                    context.session.generation,
+                );
+            }
         }
         super::business::encode_cursor(&mut page.next_cursor, &scope)?;
         // Account for the cursor envelope as well as the guest's page.

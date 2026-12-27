@@ -311,10 +311,13 @@ async fn collection_first_returns_before_slow_remaining_pages() {
             kind,
             id: OpaqueId::try_from("collection".to_owned()).unwrap(),
         };
-        let first = tokio::time::timeout(Duration::from_secs(1), service.collection_first(&entity))
-            .await
-            .expect("first song must not wait for blocked later pages")
-            .unwrap();
+        let first = tokio::time::timeout(
+            Duration::from_secs(1),
+            service.collection_first_raw(&entity),
+        )
+        .await
+        .expect("first song must not wait for blocked later pages")
+        .unwrap();
         assert_eq!(first.tracks.len(), 1);
         assert!(first.more);
         assert_eq!(provider.calls.load(Ordering::SeqCst), 1);

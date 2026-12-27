@@ -67,7 +67,7 @@ pub(crate) async fn resource_search(
     let page = backend
         .music
         .adapters
-        .search_resource_provider(&id, &request)
+        .search_resource_provider_raw(&id, &request)
         .await
         .map_err(|e| e.to_string())?;
     let mut tracks = page
@@ -97,6 +97,9 @@ pub(crate) async fn resource_search(
         return Err("音源状态已变化".into());
     }
     backend.store.save_tracks(&tracks)?;
+    for track in &mut tracks {
+        backend.music.adapters.rewrite_track_cover(track);
+    }
     Ok(SearchPage {
         items: tracks,
         next_cursor: page.next_cursor,
@@ -117,9 +120,12 @@ pub(crate) async fn player_select_source(
     if matches!(current.source, crate::model::TrackSource::Local { .. }) {
         return Err("本地歌曲不切换在线音源".into());
     }
-    let track = alternate_key
+    let mut track = alternate_key
         .map(|key| backend.store.track(&key))
         .transpose()?;
+    if let Some(track) = track.as_mut() {
+        backend.music.adapters.rewrite_track_cover(track);
+    }
     let target = track.as_ref().unwrap_or(current);
     if let Some(id) = provider.as_deref().filter(|id| *id != "official") {
         if !backend

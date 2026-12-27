@@ -130,7 +130,7 @@ impl Collections {
             .map(|track| Track::from_music(track).map(|track| track.key))
             .collect::<MusicResult<Vec<_>>>()?;
         let store = self.store.clone();
-        let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut result = tauri::async_runtime::spawn_blocking(move || {
             let values = store.tracks_by_keys(&keys).map_err(store::failure)?;
             keys.iter()
                 .map(|key| values.get(key).cloned().ok_or(ErrorCode::NotFound.into()))
@@ -140,6 +140,9 @@ impl Collections {
         .map_err(store::failure)??;
         if self.adapters.cache_identity(source)? != scope {
             return Err(ErrorCode::StaleContext.into());
+        }
+        for track in &mut result {
+            self.adapters.rewrite_track_cover(track);
         }
         Ok(result)
     }
@@ -217,6 +220,19 @@ impl Collections {
 
     /// Returns cached prefix only; never blocks queue admission on a network request.
     pub async fn cached(
+        self: &Arc<Self>,
+        entity: &identity::EntityRef,
+    ) -> MusicResult<Option<CachedCollection>> {
+        let Some(mut cached) = self.cached_raw(entity).await? else {
+            return Ok(None);
+        };
+        for track in &mut cached.tracks {
+            self.adapters.rewrite_track_cover(track);
+        }
+        Ok(Some(cached))
+    }
+
+    pub(crate) async fn cached_raw(
         self: &Arc<Self>,
         entity: &identity::EntityRef,
     ) -> MusicResult<Option<CachedCollection>> {
@@ -336,6 +352,18 @@ impl Collections {
     }
 
     pub async fn query(
+        self: &Arc<Self>,
+        entity: &identity::EntityRef,
+        page: &PageRequest,
+        refresh: bool,
+    ) -> MusicResult<business::BusinessResponse> {
+        let mut result = self.query_raw(entity, page, refresh).await?;
+        self.adapters
+            .rewrite_business_response(&entity.source, &mut result)?;
+        Ok(result)
+    }
+
+    pub(crate) async fn query_raw(
         self: &Arc<Self>,
         entity: &identity::EntityRef,
         page: &PageRequest,
@@ -668,6 +696,10 @@ impl Collections {
                         MusicError::from(ErrorCode::InvalidData)
                     },
                 )?;
+                if super::cover_handles::contains_cover_handle(&track.cover) {
+                    diagnostic.invalid_metadata("cover.host_handle_in_storage", offset + index);
+                    return Err(ErrorCode::InvalidData.into());
+                }
                 let nons_music_adapter_sdk::queue::TrackSource::Online { track: music } =
                     track.source
                 else {
@@ -676,23 +708,17 @@ impl Collections {
                 Ok(*music)
             })
             .collect::<MusicResult<_>>()?;
-        let result_page = Page { items, next_cursor };
-        diagnostic.stage("response_validate", "collection_response_contract_invalid");
-        result_page.validate(&page)?;
-        for track in &result_page.items {
-            if track.reference.source != key.entity.source {
-                return Err(ErrorCode::InvalidData.into());
-            }
-        }
-        diagnostic.stage("cover_validate", "collection_cover_host_invalid");
-        for track in &result_page.items {
-            validate_stored_cover(&track.cover)?;
-        }
         let result = business::BusinessResponse::Tracks(business::TrackPage {
-            page: result_page,
+            page: Page { items, next_cursor },
             total: snapshot.total,
             description: snapshot.description.clone(),
         });
+        let request = business::BusinessRequest::Tracks {
+            entity: key.entity.clone(),
+            page,
+        };
+        diagnostic.stage("response_validate", "collection_response_contract_invalid");
+        result.validate(&request, &key.entity.source)?;
         diagnostic.stage("context_check", "collection_context_changed");
         self.check(&key, &scope, &state, epoch)?;
         if self.stale(&snapshot) {
@@ -745,8 +771,10 @@ impl Collections {
             previous.as_ref().map_or(0, |snapshot| snapshot.loaded),
             cursor.is_some()
         ));
-        let business::BusinessResponse::Tracks(page) =
-            self.adapters.business(&key.entity.source, &request).await?
+        let business::BusinessResponse::Tracks(page) = self
+            .adapters
+            .business_raw(&key.entity.source, &request)
+            .await?
         else {
             diagnostic.stage("adapter_response", "unexpected_response_type");
             return Err(ErrorCode::InvalidData.into());
@@ -850,30 +878,4 @@ impl Collections {
             state.background.store(false, Ordering::Release);
         });
     }
-}
-
-fn validate_stored_cover(cover: &nons_music_adapter_sdk::cover::CoverImage) -> MusicResult<()> {
-    use nons_music_adapter_sdk::cover::{CoverImage, CoverSize};
-    if let CoverImage::Variants(variants) = cover {
-        if let Some(original) = super::cover_handles::parse_cover_handle(&variants.original) {
-            let expected = [
-                (CoverSize::Original, &variants.original),
-                (CoverSize::Small, &variants.small),
-                (CoverSize::Normal, &variants.normal),
-                (CoverSize::Large, &variants.large),
-                (CoverSize::Exlarge, &variants.exlarge),
-            ];
-            if original.size == CoverSize::Original
-                && expected.iter().all(|(size, url)| {
-                    super::cover_handles::parse_cover_handle(url).is_some_and(|parsed| {
-                        parsed.size == *size && parsed.token == original.token
-                    })
-                })
-            {
-                return Ok(());
-            }
-            return Err(ErrorCode::InvalidData.into());
-        }
-    }
-    cover.validate_adapter()
 }

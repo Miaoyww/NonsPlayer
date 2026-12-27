@@ -97,9 +97,12 @@ pub(crate) async fn music_queue_tracks(
     if backend.music.adapters.cache_identity(&source)? != scope {
         return Err(crate::music::ErrorCode::StaleContext.into());
     }
-    let tracks = tracks
+    let mut tracks = tracks
         .into_iter()
-        .map(Track::from_music)
+        .map(|mut track| {
+            backend.music.adapters.unrewrite_music_track(&mut track);
+            Track::from_music(track)
+        })
         .collect::<crate::music::MusicResult<Vec<_>>>()?;
     let store = backend.store.clone();
     let to_save = tracks.clone();
@@ -114,6 +117,9 @@ pub(crate) async fn music_queue_tracks(
         .map_err(|error| {
             crate::infrastructure::diagnostics::internal_error("save_queue_tracks", &error)
         })?;
+    for track in &mut tracks {
+        backend.music.adapters.rewrite_track_cover(track);
+    }
     Ok(tracks)
 }
 
@@ -142,8 +148,8 @@ pub(crate) async fn music_queue_track(
     if backend.music.adapters.cache_identity(&reference.source)? != scope {
         return Err(crate::music::ErrorCode::StaleContext.into());
     }
-    let music = backend.music.adapters.read_track(&reference).await?;
-    let track = Track::from_music(music)?;
+    let music = backend.music.adapters.read_track_raw(&reference).await?;
+    let mut track = Track::from_music(music)?;
     if backend.music.adapters.cache_identity(&reference.source)? != scope {
         return Err(crate::music::ErrorCode::StaleContext.into());
     }
@@ -160,6 +166,7 @@ pub(crate) async fn music_queue_track(
         .map_err(|error| {
             crate::infrastructure::diagnostics::internal_error("save_queue_track", &error)
         })?;
+    backend.music.adapters.rewrite_track_cover(&mut track);
     Ok(track)
 }
 
@@ -334,7 +341,7 @@ pub(crate) async fn music_play_collection(
         return Err("收藏参数无效".into());
     }
     if next {
-        let mut page = backend.music.collection_queue(&entity).await?;
+        let mut page = backend.music.collection_queue_raw(&entity).await?;
         if entity.kind != crate::music::identity::EntityKind::Playlist
             || backend.music.collections.is_none()
         {
@@ -343,7 +350,7 @@ pub(crate) async fn music_play_collection(
             let mut to_save = page.tracks.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 for track in to_save.iter_mut() {
-                    if track.cover.is_empty() {
+                    if track.cover.is_empty() && track.cover.as_reference().is_none() {
                         track.cover = fallback_cover.clone().into();
                     }
                 }
@@ -356,6 +363,9 @@ pub(crate) async fn music_play_collection(
             .zip(page.tracks.iter_mut())
             .for_each(|(saved, target)| *target = saved);
         }
+        for track in &mut page.tracks {
+            backend.music.adapters.rewrite_track_cover(track);
+        }
         backend.player.send(Command::PlayNext(page.tracks))?;
         return Ok(page.more);
     }
@@ -365,7 +375,7 @@ pub(crate) async fn music_play_collection(
         .cache_identity(&entity.source)
         .map_err(|e| e.to_string())?;
     let cached = backend.music.cached_collection(&entity).await?;
-    let track = if let Some(key) = key {
+    let mut track = if let Some(key) = key {
         let store = backend.store.clone();
         Some(
             tauri::async_runtime::spawn_blocking(move || store.track(&key))
@@ -375,6 +385,9 @@ pub(crate) async fn music_play_collection(
     } else {
         None
     };
+    if let Some(track) = track.as_mut() {
+        backend.music.adapters.rewrite_track_cover(track);
+    }
     let (reply, completion) = tokio::sync::oneshot::channel();
     if track
         .as_ref()

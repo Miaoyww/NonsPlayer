@@ -139,6 +139,45 @@ pub(crate) fn parse_cover_handle(value: &str) -> Option<CoverHandlePath> {
     })
 }
 
+pub(crate) fn parse_cover_handle_variants(cover: &CoverImage) -> Option<CoverHandlePath> {
+    let CoverImage::Variants(variants) = cover else {
+        return None;
+    };
+    let original = parse_cover_handle(&variants.original)?;
+    let expected = [
+        (CoverSize::Original, &variants.original),
+        (CoverSize::Small, &variants.small),
+        (CoverSize::Normal, &variants.normal),
+        (CoverSize::Large, &variants.large),
+        (CoverSize::Exlarge, &variants.exlarge),
+    ];
+    if original.size == CoverSize::Original
+        && expected.iter().all(|(size, url)| {
+            parse_cover_handle(url)
+                .is_some_and(|parsed| parsed.size == *size && parsed.token == original.token)
+        })
+    {
+        Some(original)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn contains_cover_handle(cover: &CoverImage) -> bool {
+    match cover {
+        CoverImage::Variants(variants) => [
+            &variants.original,
+            &variants.small,
+            &variants.normal,
+            &variants.large,
+            &variants.exlarge,
+        ]
+        .iter()
+        .any(|url| is_cover_handle(url)),
+        CoverImage::Reference(_) => false,
+    }
+}
+
 fn lookup_key(
     source: &SourceId,
     account: Option<&OpaqueId>,
@@ -430,5 +469,53 @@ mod tests {
         let state = registry.state.lock().unwrap();
         assert!(state.by_token.is_empty());
         assert!(state.by_lookup.is_empty());
+    }
+
+    #[test]
+    fn handle_variant_validation_rejects_mismatched_tokens_sizes_and_mixed_schemes() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let other = "fedcba9876543210fedcba9876543210";
+        let valid = CoverImage::Variants(CoverVariants {
+            original: format!("nons-cover://cover/original/{token}"),
+            small: format!("nons-cover://cover/small/{token}"),
+            normal: format!("nons-cover://cover/normal/{token}"),
+            large: format!("nons-cover://cover/large/{token}"),
+            exlarge: format!("nons-cover://cover/exlarge/{token}"),
+        });
+        assert!(contains_cover_handle(&valid));
+        assert_eq!(parse_cover_handle_variants(&valid).unwrap().token, token);
+        assert!(!contains_cover_handle(&CoverImage::reference("private")));
+        assert!(!contains_cover_handle(&CoverImage::from(
+            "https://cdn.example/a.jpg"
+        )));
+
+        let mismatched = CoverImage::Variants(CoverVariants {
+            original: format!("nons-cover://cover/original/{token}"),
+            small: format!("nons-cover://cover/small/{other}"),
+            normal: format!("nons-cover://cover/normal/{token}"),
+            large: format!("nons-cover://cover/large/{token}"),
+            exlarge: format!("nons-cover://cover/exlarge/{token}"),
+        });
+        assert!(contains_cover_handle(&mismatched));
+        assert!(parse_cover_handle_variants(&mismatched).is_none());
+
+        let wrong_size = CoverImage::Variants(CoverVariants {
+            original: format!("nons-cover://cover/small/{token}"),
+            small: format!("nons-cover://cover/small/{token}"),
+            normal: format!("nons-cover://cover/normal/{token}"),
+            large: format!("nons-cover://cover/large/{token}"),
+            exlarge: format!("nons-cover://cover/exlarge/{token}"),
+        });
+        assert!(parse_cover_handle_variants(&wrong_size).is_none());
+
+        let mixed = CoverImage::Variants(CoverVariants {
+            original: "https://cdn.example/a.jpg".into(),
+            small: format!("nons-cover://cover/small/{token}"),
+            normal: "https://cdn.example/a.jpg".into(),
+            large: "https://cdn.example/a.jpg".into(),
+            exlarge: "https://cdn.example/a.jpg".into(),
+        });
+        assert!(contains_cover_handle(&mixed));
+        assert!(parse_cover_handle_variants(&mixed).is_none());
     }
 }

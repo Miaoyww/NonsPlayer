@@ -1093,7 +1093,7 @@ async fn restarted_partial_snapshot_continues_only_after_comparing_the_cached_pr
 }
 
 #[tokio::test]
-async fn cached_playlist_tracks_accept_host_rewritten_cover_handles() {
+async fn playlist_storage_keeps_raw_cover_references_and_rewrites_on_egress() {
     use nons_music_adapter_sdk::cover::{CoverImage, CoverSize, CoverVariants};
 
     let h = harness(10);
@@ -1113,7 +1113,17 @@ async fn cached_playlist_tracks_accept_host_rewritten_cover_handles() {
     assert_eq!(first.page.items.len(), 10);
     let first_url = first.page.items[0].cover.url(CoverSize::Normal).to_owned();
     assert!(first_url.starts_with("nons-cover://cover/normal/"));
+    assert!(h.music.adapters.cover_access(&first_url).is_ok());
 
+    // Storage holds raw CoverImage::Reference, never ephemeral host handle URLs.
+    let key = first.page.items[0].reference.key();
+    let stored = h.store.track(&key).unwrap();
+    assert_eq!(stored.cover.as_reference(), Some("cover-0"));
+    assert!(!crate::music::cover_handles::contains_cover_handle(
+        &stored.cover
+    ));
+
+    // Reading from cache returns the host handle without touching the adapter.
     h.fixture.calls.lock().unwrap().clear();
     let business::BusinessResponse::Tracks(cached) =
         h.music.query(&source(), &request, false).await.unwrap()
@@ -1123,50 +1133,106 @@ async fn cached_playlist_tracks_accept_host_rewritten_cover_handles() {
     assert!(h.fixture.calls.lock().unwrap().is_empty());
     assert_eq!(cached.page.items[0].cover.url(CoverSize::Normal), first_url);
 
-    let token = "0123456789abcdef0123456789abcdef";
-    let other_token = "fedcba9876543210fedcba9876543210";
-    let valid_handle = CoverImage::Variants(CoverVariants {
-        original: format!("nons-cover://cover/original/{token}"),
-        small: format!("nons-cover://cover/small/{token}"),
-        normal: format!("nons-cover://cover/normal/{token}"),
-        large: format!("nons-cover://cover/large/{token}"),
-        exlarge: format!("nons-cover://cover/exlarge/{token}"),
-    });
-    assert!(validate_stored_cover(&valid_handle).is_ok());
-    assert!(validate_stored_cover(&CoverImage::from("https://cdn.example/a.jpg")).is_ok());
-    assert!(validate_stored_cover(&CoverImage::default()).is_ok());
+    // cached() and stored_tracks() also rewrite raw references before returning.
+    let cached_queue = h.music.cached_collection(&entity()).await.unwrap().unwrap();
+    assert_eq!(
+        cached_queue.tracks[0].cover.url(CoverSize::Normal),
+        first_url
+    );
+    let scope = h.music.adapters.cache_identity(&source()).unwrap();
+    let stored_list = h
+        .music
+        .collections
+        .as_ref()
+        .unwrap()
+        .stored_tracks(&source(), &scope, vec![first.page.items[0].clone()])
+        .await
+        .unwrap();
+    assert_eq!(stored_list[0].cover.url(CoverSize::Normal), first_url);
 
-    let mismatched_token = CoverImage::Variants(CoverVariants {
+    // Evicting the cover_handles entry (e.g. LRU cap) invalidates the old token, while
+    // cached raw references mint a fresh valid handle on egress instead of failing.
+    h.store
+        .write_conn()
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM cover_handles", [])
+        .unwrap();
+    h.music.adapters.clear_cover_handles();
+    assert!(h.music.adapters.cover_access(&first_url).is_err());
+    let next_cached = h.music.cached_collection(&entity()).await.unwrap().unwrap();
+    let second_url = next_cached.tracks[0]
+        .cover
+        .url(CoverSize::Normal)
+        .to_owned();
+    assert!(second_url.starts_with("nons-cover://cover/normal/"));
+    assert_ne!(second_url, first_url);
+    assert!(h.music.adapters.cover_access(&second_url).is_ok());
+
+    // Round-tripping a valid handle from the frontend back through unrewrite_track
+    // restores the raw reference; stale/evicted handles are cleared.
+    let mut roundtrip = next_cached.tracks[0].clone();
+    h.music.adapters.unrewrite_track(&mut roundtrip);
+    assert_eq!(roundtrip.cover.as_reference(), Some("cover-0"));
+    let mut stale = first.page.items[0].clone();
+    h.music.adapters.unrewrite_music_track(&mut stale);
+    assert_eq!(stale.cover, CoverImage::default());
+
+    // Legacy rows containing host handle URLs in SQLite automatically trigger revalidation
+    // on page 0 and overwrite storage with raw references.
+    let token = "0123456789abcdef0123456789abcdef";
+    let mut legacy = h.store.track(&key).unwrap();
+    let legacy_cover = CoverImage::Variants(CoverVariants {
         original: format!("nons-cover://cover/original/{token}"),
-        small: format!("nons-cover://cover/small/{other_token}"),
-        normal: format!("nons-cover://cover/normal/{token}"),
-        large: format!("nons-cover://cover/large/{token}"),
-        exlarge: format!("nons-cover://cover/exlarge/{token}"),
-    });
-    assert_eq!(
-        validate_stored_cover(&mismatched_token).unwrap_err().code,
-        ErrorCode::InvalidData
-    );
-    let wrong_size = CoverImage::Variants(CoverVariants {
-        original: format!("nons-cover://cover/small/{token}"),
         small: format!("nons-cover://cover/small/{token}"),
         normal: format!("nons-cover://cover/normal/{token}"),
         large: format!("nons-cover://cover/large/{token}"),
         exlarge: format!("nons-cover://cover/exlarge/{token}"),
     });
+    legacy.cover = legacy_cover.clone();
+    let crate::model::TrackSource::Online {
+        track: ref mut inner,
+    } = legacy.source
+    else {
+        panic!("expected online track")
+    };
+    inner.cover = legacy_cover;
+    h.store.save_tracks(&[legacy]).unwrap();
+    h.fixture.calls.lock().unwrap().clear();
+    let business::BusinessResponse::Tracks(healed) =
+        h.music.query(&source(), &request, false).await.unwrap()
+    else {
+        panic!("expected revalidated tracks response")
+    };
+    assert_eq!(*h.fixture.calls.lock().unwrap(), vec![0]);
     assert_eq!(
-        validate_stored_cover(&wrong_size).unwrap_err().code,
-        ErrorCode::InvalidData
+        healed.page.items[0].cover.url(CoverSize::Normal),
+        second_url
     );
-    let mixed_scheme = CoverImage::Variants(CoverVariants {
-        original: "https://cdn.example/a.jpg".into(),
-        small: format!("nons-cover://cover/small/{token}"),
-        normal: "https://cdn.example/a.jpg".into(),
-        large: "https://cdn.example/a.jpg".into(),
-        exlarge: "https://cdn.example/a.jpg".into(),
-    });
     assert_eq!(
-        validate_stored_cover(&mixed_scheme).unwrap_err().code,
-        ErrorCode::InvalidData
+        h.store.track(&key).unwrap().cover.as_reference(),
+        Some("cover-0")
     );
+
+    // Session generation change revokes the previous handle and isolates the old snapshot.
+    h.session.lock().unwrap().generation = 2;
+    assert!(h.music.adapters.cover_access(&second_url).is_err());
+    assert!(h
+        .music
+        .cached_collection(&entity())
+        .await
+        .unwrap()
+        .is_none());
+    let business::BusinessResponse::Tracks(new_session) =
+        h.music.query(&source(), &request, false).await.unwrap()
+    else {
+        panic!("expected tracks response for new session")
+    };
+    let third_url = new_session.page.items[0]
+        .cover
+        .url(CoverSize::Normal)
+        .to_owned();
+    assert!(third_url.starts_with("nons-cover://cover/normal/"));
+    assert_ne!(third_url, second_url);
+    assert!(h.music.adapters.cover_access(&third_url).is_ok());
 }

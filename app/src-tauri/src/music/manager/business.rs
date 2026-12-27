@@ -46,17 +46,34 @@ impl AdapterManager {
         source: &SourceId,
         request: &super::super::business::BusinessRequest,
     ) -> MusicResult<super::super::business::BusinessResponse> {
+        self.business_call(source, request, true).await
+    }
+    pub(crate) async fn business_raw(
+        &self,
+        source: &SourceId,
+        request: &super::super::business::BusinessRequest,
+    ) -> MusicResult<super::super::business::BusinessResponse> {
+        self.business_call(source, request, false).await
+    }
+    async fn business_call(
+        &self,
+        source: &SourceId,
+        request: &super::super::business::BusinessRequest,
+        rewrite_covers: bool,
+    ) -> MusicResult<super::super::business::BusinessResponse> {
         crate::infrastructure::diagnostics::observe(source.as_str(), request.operation(), async {
             let entry = self.entry(source)?;
             let context = Self::context(&entry);
             if request.is_write() {
-                return self.business_inner(&entry, &context, source, request).await;
+                return self
+                    .business_inner(&entry, &context, source, request, rewrite_covers)
+                    .await;
             }
             self.run(
                 &entry,
                 &context,
                 retry::rate_limited_or(
-                    || self.business_inner(&entry, &context, source, request),
+                    || self.business_inner(&entry, &context, source, request, rewrite_covers),
                     |response| matches!(response,
                         super::super::business::BusinessResponse::Summary(summary)
                         if summary.liked_error.as_ref().is_some_and(|error| error.code == ErrorCode::RateLimited)
@@ -73,6 +90,7 @@ impl AdapterManager {
         context: &RequestContext,
         source: &SourceId,
         request: &super::super::business::BusinessRequest,
+        rewrite_covers: bool,
     ) -> MusicResult<super::super::business::BusinessResponse> {
         use super::super::business::*;
         request.validate(source)?;
@@ -95,7 +113,9 @@ impl AdapterManager {
         Self::probe_library_collections(source, request, &result);
         Self::probe_playlist_tracks(source, request, &result);
         result.validate(request, source)?;
-        self.rewrite_business_covers(&mut result, source, context);
+        if rewrite_covers {
+            self.rewrite_business_covers(&mut result, source, context);
+        }
         if let BusinessResponse::Summary(summary) = &result {
             if context.session.account.as_ref() != Some(&summary.account.reference.id) {
                 return Err(ErrorCode::InvalidData.into());
@@ -660,13 +680,25 @@ impl AdapterManager {
         Ok(outcome.presentation)
     }
     pub async fn read_track(&self, reference: &EntityRef) -> MusicResult<MusicTrack> {
+        self.read_track_call(reference, true).await
+    }
+    pub(crate) async fn read_track_raw(&self, reference: &EntityRef) -> MusicResult<MusicTrack> {
+        self.read_track_call(reference, false).await
+    }
+    async fn read_track_call(
+        &self,
+        reference: &EntityRef,
+        rewrite_covers: bool,
+    ) -> MusicResult<MusicTrack> {
         crate::infrastructure::diagnostics::observe(reference.source.as_str(), "readTrack", async {
             let entry = self.entry(&reference.source)?;
             let context = Self::context(&entry);
             self.run(
                 &entry,
                 &context,
-                retry::rate_limited(|| self.read_track_inner(&entry, &context, reference)),
+                retry::rate_limited(|| {
+                    self.read_track_inner(&entry, &context, reference, rewrite_covers)
+                }),
             )
             .await
         })
@@ -677,6 +709,7 @@ impl AdapterManager {
         entry: &Entry,
         original: &RequestContext,
         reference: &EntityRef,
+        rewrite_covers: bool,
     ) -> MusicResult<MusicTrack> {
         let context = original.clone();
         entry.check(&context)?;
@@ -693,12 +726,14 @@ impl AdapterManager {
             .await?;
         track.validate(reference)?;
         track.cover.validate_adapter()?;
-        track.cover = self.cover_handles.rewrite_cover(
-            track.cover,
-            &reference.source,
-            context.session.account.as_ref(),
-            context.session.generation,
-        );
+        if rewrite_covers {
+            track.cover = self.cover_handles.rewrite_cover(
+                track.cover,
+                &reference.source,
+                context.session.account.as_ref(),
+                context.session.generation,
+            );
+        }
         entry.check(&context)?;
         Ok(track)
     }

@@ -54,7 +54,44 @@ fn cloud_sync_sanitizes_local_paths_and_restores_portable_tracks() {
         },
     )
     .unwrap();
-    let (modified_at, snapshot) = sync_snapshot(&first).unwrap();
+    let (_, snapshot) = sync_snapshot(&first).unwrap();
+    let mut private_ref = song(3);
+    private_ref.cover = nons_music_adapter_sdk::cover::CoverImage::reference(
+        "https://user:secret@example.test/private-cover.png",
+    );
+    let crate::model::TrackSource::Online {
+        track: ref mut inner,
+    } = private_ref.source
+    else {
+        unreachable!()
+    };
+    inner.cover = private_ref.cover.clone();
+    first.save_tracks(&[private_ref.clone()]).unwrap();
+    let ref_playlist_id = write(
+        &first,
+        &Write::Create {
+            name: "封面引用测试".into(),
+            keys: vec![private_ref.key.clone()],
+        },
+    )
+    .unwrap();
+    let covers = playlist_covers(&first, &ref_playlist_id).unwrap();
+    assert_eq!(covers.len(), 1);
+    assert_eq!(covers[0].0.as_deref(), Some("netease"));
+    assert_eq!(
+        covers[0].1.as_reference(),
+        Some("https://user:secret@example.test/private-cover.png")
+    );
+    let (_, ref_snapshot) = sync_snapshot(&first).unwrap();
+    let synced_ref_track = &ref_snapshot
+        .iter()
+        .find(|p| p.name == "封面引用测试")
+        .unwrap()
+        .tracks[0];
+    assert!(synced_ref_track["cover"].get("reference").is_none());
+    assert_eq!(synced_ref_track["cover"]["original"], "");
+    assert_eq!(synced_ref_track["source"]["track"]["cover"]["original"], "");
+    let modified_at = sync_snapshot(&first).unwrap().0;
     assert!(modified_at > 0);
     let cloud_tracks = &snapshot[0].tracks;
     assert_eq!(cloud_tracks.len(), 2);

@@ -206,6 +206,16 @@ fn sanitize_cover(value: &mut serde_json::Value) {
     let Some(cover) = value.as_object_mut() else {
         return;
     };
+    if cover.contains_key("reference") {
+        *value = serde_json::json!({
+            "original": "",
+            "small": "",
+            "normal": "",
+            "large": "",
+            "exlarge": ""
+        });
+        return;
+    }
     for key in ["original", "small", "normal", "large", "exlarge"] {
         if let Some(url) = cover
             .get(key)
@@ -272,6 +282,56 @@ impl Store {
                 return Err("歌单超过 10000 首".into());
             }
             Ok((tracks, skipped))
+        })
+    }
+
+    pub(crate) fn aggregate_playlist_covers(
+        &self,
+        id: &str,
+    ) -> AppResult<Vec<(Option<String>, nons_music_adapter_sdk::cover::CoverImage)>> {
+        self.read("storage.playlists.covers", |db| {
+            let mut statement = db
+                .prepare(
+                    "SELECT json_extract(COALESCE(t.value,p.value),'$.source.track.reference.source'),
+                            json_extract(COALESCE(t.value,p.value),'$.cover')
+                     FROM local_playlist_tracks p
+                     LEFT JOIN tracks t ON t.key=p.key
+                     WHERE p.playlist_id=?1 AND p.excluded=0
+                       AND (COALESCE(json_extract(COALESCE(t.value,p.value),'$.cover.original'),'')<>''
+                            OR COALESCE(json_extract(COALESCE(t.value,p.value),'$.cover.reference'),'')<>'')
+                     ORDER BY p.position",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = statement
+                .query_map([id], |row| {
+                    Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut seen = HashSet::new();
+            let mut result = Vec::new();
+            for row in rows {
+                let (source, Some(raw_cover)) = row.map_err(|e| e.to_string())? else {
+                    continue;
+                };
+                if !seen.insert(raw_cover.clone()) {
+                    continue;
+                }
+                let cover = match serde_json::from_str(&raw_cover) {
+                    Ok(cover) => cover,
+                    Err(error) => {
+                        crate::infrastructure::diagnostics::warn(
+                            "storage.playlists.cover_decode",
+                            error,
+                        );
+                        continue;
+                    }
+                };
+                result.push((source, cover));
+                if result.len() >= 4 {
+                    break;
+                }
+            }
+            Ok(result)
         })
     }
 
