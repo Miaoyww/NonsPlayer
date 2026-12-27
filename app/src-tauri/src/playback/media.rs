@@ -620,6 +620,11 @@ impl SmtcInner {
 }
 
 #[cfg(windows)]
+fn normalize_windows_path(cover: &str) -> String {
+    crate::infrastructure::covers::strip_verbatim_prefix_str(cover).replace('/', r"\")
+}
+
+#[cfg(windows)]
 fn thumbnail(
     cover: &str,
 ) -> AppResult<Option<windows::Storage::Streams::RandomAccessStreamReference>> {
@@ -632,7 +637,8 @@ fn thumbnail(
         RandomAccessStreamReference::CreateFromUri(&uri)
             .map_err(|e| format!("CreateFromUri: {e}"))?
     } else {
-        let file = windows::Storage::StorageFile::GetFileFromPathAsync(&HSTRING::from(cover))
+        let path = normalize_windows_path(cover);
+        let file = windows::Storage::StorageFile::GetFileFromPathAsync(&HSTRING::from(path))
             .map_err(|e| format!("GetFileFromPathAsync: {e}"))?
             .join()
             .map_err(|e| format!("GetFileFromPathAsync.await: {e}"))?;
@@ -686,6 +692,22 @@ mod tests {
         let error = thumbnail(missing.to_str().unwrap()).unwrap_err();
         assert!(error.starts_with("GetFileFromPathAsync"), "{error}");
         assert!(error.contains("0x80070002"), "{error}");
+        unsafe { CoUninitialize() };
+    }
+
+    #[test]
+    fn thumbnail_accepts_verbatim_and_forward_slash_windows_paths() {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("cover.png");
+        std::fs::write(&file, b"img").unwrap();
+        let canonical = file.canonicalize().unwrap();
+        let canonical = canonical.to_string_lossy();
+        assert!(canonical.starts_with(r"\\?\"), "{canonical}");
+        assert!(thumbnail(&canonical).unwrap().is_some());
+        let forward = file.to_string_lossy().replace('\\', "/");
+        assert!(thumbnail(&forward).unwrap().is_some());
         unsafe { CoUninitialize() };
     }
 

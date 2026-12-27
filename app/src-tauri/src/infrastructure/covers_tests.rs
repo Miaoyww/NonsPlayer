@@ -381,3 +381,20 @@ async fn covers_larger_than_eight_mib_download_and_round_trip_through_cache() {
         assert_eq!(resolved.disk.read(&resolved.asset).unwrap(), payload);
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn strip_verbatim_prefix_normalizes_drive_and_unc_paths() {
+    assert_eq!(
+        strip_verbatim_prefix_str(r"\\?\C:\Users\demo\cover.jpg"),
+        r"C:\Users\demo\cover.jpg"
+    );
+    assert_eq!(
+        strip_verbatim_prefix_str(r"\\?\UNC\server\share\cover.jpg"),
+        r"\\server\share\cover.jpg"
+    );
+    assert_eq!(
+        strip_verbatim_prefix_str(r"C:\Users\demo\cover.jpg"),
+        r"C:\Users\demo\cover.jpg"
+    );
+}

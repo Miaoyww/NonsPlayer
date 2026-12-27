@@ -305,13 +305,8 @@ impl CoverRuntime {
 
     #[tracing::instrument(target = "nons::covers", skip_all)]
     pub(crate) async fn fetch(&self, url: String, app: &tauri::AppHandle) -> AppResult<String> {
-        Ok(self
-            .resolve(url, app)
-            .await?
-            .asset
-            .path
-            .to_string_lossy()
-            .into_owned())
+        let path = self.resolve(url, app).await?.asset.path;
+        Ok(strip_verbatim_prefix(&path))
     }
 
     pub(crate) async fn read(&self, url: String, app: &tauri::AppHandle) -> AppResult<Vec<u8>> {
@@ -403,6 +398,29 @@ fn image_mime(value: &str) -> Option<&'static str> {
         "image/webp" => Some("image/webp"),
         "image/gif" => Some("image/gif"),
         _ => None,
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn strip_verbatim_prefix_str(value: &str) -> String {
+    if let Some(rest) = value.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = value.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
+fn strip_verbatim_prefix(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        strip_verbatim_prefix_str(&raw)
+    }
+    #[cfg(not(windows))]
+    {
+        raw.into_owned()
     }
 }
 
