@@ -17,6 +17,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum Capability {
     Search,
@@ -37,6 +38,7 @@ pub enum Capability {
 
 /// Track read and playback resolution are mandatory, not optional capability groups.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SourceDescriptor {
     pub source: SourceId,
@@ -56,6 +58,7 @@ pub struct SourceDescriptor {
     pub share_link_templates: BTreeMap<super::identity::EntityKind, String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LoginMethod {
     pub id: String,
@@ -78,6 +81,7 @@ impl LoginMethod {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum OperationAvailability {
     Available,
@@ -220,6 +224,7 @@ impl RequestContext {
 
 /// A cursor is not an entity ID and may encode arbitrary platform pagination state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type), specta(transparent))]
 #[serde(try_from = "String")]
 pub struct Cursor(String);
 impl Cursor {
@@ -238,6 +243,7 @@ impl TryFrom<String> for Cursor {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PageRequest {
     pub cursor: Option<Cursor>,
@@ -253,6 +259,7 @@ impl PageRequest {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct Page<T> {
     pub items: Vec<T>,
@@ -270,6 +277,7 @@ impl<T: Serialize> Page<T> {
 
 /// Host-owned cache identity; actual results still use the existing cache services.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CacheScope {
     pub source: SourceId,
@@ -283,6 +291,7 @@ pub struct CacheScope {
 
 /// Suggestions only: the host clamps TTL/size and owns eviction and invalidation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CacheAdvice {
     pub max_age_ms: u64,
@@ -290,6 +299,7 @@ pub struct CacheAdvice {
 
 /// Published only after a successful write under a still-current request context.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct WriteImpact {
     pub operations: BTreeSet<String>,

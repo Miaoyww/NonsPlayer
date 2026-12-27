@@ -5,6 +5,7 @@ use crate::identity::MusicTrack;
 use crate::ErrorCode;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LyricMatchRequest {
     pub track: MusicTrack,
@@ -18,6 +19,7 @@ impl LyricMatchRequest {
 
 /// Never an identity: only query/scoring input for the independent lyric service.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LyricMatchSubject {
     pub title: String,

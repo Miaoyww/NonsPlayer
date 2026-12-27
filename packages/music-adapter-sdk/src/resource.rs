@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ResolveRequest {
     pub track: EntityRef,
@@ -20,6 +21,7 @@ impl ResolveRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -31,6 +33,7 @@ pub enum PlaybackExtent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceMetadata {
     pub actual_quality: String,
@@ -68,6 +71,7 @@ pub struct PlaybackResource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type), specta(transparent))]
 #[serde(try_from = "String")]
 pub struct ResourceHandle(String);
 impl ResourceHandle {

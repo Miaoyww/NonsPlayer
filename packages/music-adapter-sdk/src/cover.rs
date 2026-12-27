@@ -3,6 +3,7 @@ use crate::{ErrorCode, MusicResult};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum CoverSize {
     Small,
@@ -14,6 +15,7 @@ pub enum CoverSize {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct CoverVariants {
     pub original: String,
@@ -24,6 +26,7 @@ pub struct CoverVariants {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct CoverReference {
     pub reference: String,
@@ -31,6 +34,7 @@ pub struct CoverReference {
 
 /// Artwork metadata always uses semantic sizes, including host-owned local paths.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(untagged)]
 pub enum CoverImage {
     Variants(CoverVariants),
@@ -143,6 +147,7 @@ fn valid_reference(value: &str) -> bool {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CoverRequest {
     pub reference: String,

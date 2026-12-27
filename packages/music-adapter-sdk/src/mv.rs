@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 const MAX_MV_DURATION_MS: u64 = 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MvTrackQuery {
     pub title: String,
@@ -20,6 +21,7 @@ pub struct MvTrackQuery {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MvSearchRequest {
     pub track: MvTrackQuery,
@@ -43,6 +45,7 @@ impl MvSearchRequest {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MvCandidate {
     pub reference: EntityRef,
@@ -67,6 +70,7 @@ impl MvCandidate {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MvResolveRequest {
     pub mv: EntityRef,

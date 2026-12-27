@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Stable platform identity, independent of adapter package name/version.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type), specta(transparent))]
 #[serde(try_from = "String")]
 pub struct SourceId(String);
 
@@ -30,6 +31,7 @@ impl TryFrom<String> for SourceId {
 
 /// Opaque UTF-8 ID: never parse as a number, split, trim or case-fold in the host.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type), specta(transparent))]
 #[serde(try_from = "String")]
 pub struct OpaqueId(String);
 
@@ -50,6 +52,7 @@ impl TryFrom<String> for OpaqueId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum EntityKind {
     Track,
@@ -59,6 +62,7 @@ pub enum EntityKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EntityRef {
     pub source: SourceId,
@@ -75,6 +79,7 @@ impl EntityRef {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct MusicCredit {
     pub name: String,
@@ -82,6 +87,7 @@ pub struct MusicCredit {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LyricIdentifier {
     /// Platform-local ID namespace, e.g. song-id, song-mid or track-id.
@@ -90,6 +96,7 @@ pub struct LyricIdentifier {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct MusicTrack {
     pub reference: EntityRef,

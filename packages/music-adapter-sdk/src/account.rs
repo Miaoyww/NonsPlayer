@@ -5,6 +5,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AccountRef {
     pub source: SourceId,
@@ -12,6 +13,7 @@ pub struct AccountRef {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AccountRecord {
     pub reference: AccountRef,
@@ -21,6 +23,7 @@ pub struct AccountRecord {
 
 /// Issued by AccountManager, never accepted from a plugin-supplied identity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionContext {
     pub source: SourceId,

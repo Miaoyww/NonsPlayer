@@ -20,6 +20,7 @@ pub fn supports_contract_version(version: u32) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
     Unauthenticated,
@@ -39,6 +40,7 @@ pub enum ErrorCode {
 
 /// Public errors carry stable codes only. Raw platform errors are not public messages.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct MusicError {
     pub code: ErrorCode,

@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 /// Public playback attribution; access URLs and headers stay backend-only.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PlaybackSource {
     pub provider: String,
@@ -22,6 +23,7 @@ pub struct PlaybackSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceProviderDescriptor {
     pub id: SourceId,
@@ -58,6 +60,7 @@ impl ResourceProviderDescriptor {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResourceRequest {
     pub track: MusicTrack,
@@ -79,6 +82,7 @@ impl ResourceRequest {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResourceSearchRequest {
     pub platform: SourceId,

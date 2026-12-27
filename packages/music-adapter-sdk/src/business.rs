@@ -3,6 +3,7 @@ use super::{account::*, adapter::*, identity::*, ErrorCode, MusicResult};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct MusicEntity {
     pub reference: EntityRef,
@@ -17,6 +18,7 @@ pub struct MusicEntity {
     pub artists: Vec<MusicCredit>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct EntityDetail {
     pub item: MusicEntity,
@@ -24,6 +26,7 @@ pub struct EntityDetail {
     pub album_count: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct TrackInformation {
     pub artists: Vec<MusicCredit>,
@@ -31,6 +34,7 @@ pub struct TrackInformation {
     pub published_at: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LibrarySummary {
     pub account: AccountRecord,
@@ -39,12 +43,14 @@ pub struct LibrarySummary {
     pub liked_error: Option<super::MusicError>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Category {
     pub name: String,
     pub group: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(
     tag = "operation",
     rename_all = "camelCase",
@@ -287,6 +293,7 @@ impl BusinessRequest {
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct TrackPage {
     #[serde(flatten)]
@@ -295,6 +302,7 @@ pub struct TrackPage {
     pub description: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum BusinessResponse {
     Tracks(TrackPage),
@@ -451,6 +459,7 @@ impl BusinessResponse {
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AccountRequest {
     BeginLogin {
@@ -464,6 +473,7 @@ pub enum AccountRequest {
     Logout,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(
     tag = "type",
     content = "data",
@@ -483,6 +493,7 @@ pub struct AccountOutcome {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LogoutReport {
     pub local_cleared: bool,
