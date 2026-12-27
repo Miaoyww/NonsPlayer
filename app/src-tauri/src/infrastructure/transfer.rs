@@ -252,11 +252,11 @@ pub(crate) async fn download_with_fallback(
                 return Err(TransferError::Fatal(message));
             }
             Err(TransferError::Retryable(message)) => {
-                last_error = Some(TransferError::Retryable(message));
                 if index + 1 < urls.len() {
+                    last_error = Some(TransferError::Retryable(message));
                     continue;
                 }
-                return Err(last_error.unwrap());
+                return Err(TransferError::Retryable(message));
             }
         };
         if validate(&stats) {

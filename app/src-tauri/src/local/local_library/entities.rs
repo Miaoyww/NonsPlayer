@@ -77,62 +77,9 @@ pub(super) fn entity_page(
         return Ok(EntityPage { items, more });
     }
 
-    let db = store
-        .write_conn()
-        .lock()
-        .inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("local.entities.list.db_lock", error);
-        })
-        .map_err(|_| "曲库锁不可用")?;
-    let sql = "SELECT e.id,e.kind,e.name,COALESCE(NULLIF(a.avatar_path,''),e.cover),e.subtitle,COUNT(t.key),a.status,a.source,a.error FROM local_entities e JOIN local_members m ON m.kind=e.kind AND m.id=e.id JOIN visible_local_tracks t ON t.key=m.key AND t.source='local' LEFT JOIN local_artist_avatars a ON a.artist_id=e.id AND e.kind='artist' WHERE e.kind=?1 AND instr(lower(e.name),lower(?2))>0 GROUP BY e.kind,e.id ORDER BY CASE WHEN ?1='artist' THEN lower(e.name) ELSE e.name END,e.id LIMIT 31 OFFSET ?3";
-    let mut stmt = db.prepare(sql).map_err(|e| e.to_string())?;
-    let mut items = stmt
-        .query_map(params![kind, keyword, offset], |r| {
-            let avatar_status: Option<String> = r.get(6)?;
-            Ok(LocalEntity {
-                id: r.get(0)?,
-                kind: r.get(1)?,
-                name: r.get(2)?,
-                cover: r.get(3)?,
-                subtitle: r.get(4)?,
-                track_count: r.get(5)?,
-                playlist_type: None,
-                avatar_status: avatar_status
-                    .as_deref()
-                    .map(ArtistAvatarStatus::from_storage),
-                avatar_source: r.get(7)?,
-                avatar_error: r.get(8)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    let more = items.len() > 30;
-    items.truncate(30);
-    Ok(EntityPage { items, more })
+    store.local_entity_page(&kind, &keyword, offset)
 }
 
-fn resolve_entity_id(db: &Connection, kind: &str, id: String) -> AppResult<String> {
-    if kind == "album"
-        && id.starts_with("local:")
-        && !db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM local_entities WHERE kind='album' AND id=?1)",
-                [&id],
-                |row| row.get::<_, bool>(0),
-            )
-            .map_err(|e| e.to_string())?
-    {
-        db.query_row(
-            "SELECT id FROM local_members WHERE key=?1 AND kind='album'",
-            [&id],
-            |r| r.get::<_, String>(0),
-        )
-        .map_err(|e| e.to_string())
-    } else {
-        Ok(id)
-    }
-}
 #[tauri::command]
 pub async fn local_entity_detail(
     kind: String,
@@ -149,32 +96,7 @@ pub(super) fn entity_detail(store: &Store, kind: String, id: String) -> AppResul
         return crate::aggregate::playlist(store, &id).map(aggregate_entity);
     }
 
-    let db = store
-        .write_conn()
-        .lock()
-        .inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("local.entities.detail.db_lock", error);
-        })
-        .map_err(|_| "曲库锁不可用")?;
-    let id = resolve_entity_id(&db, &kind, id)?;
-    let row = |r: &rusqlite::Row<'_>| {
-        let avatar_status: Option<String> = r.get(6)?;
-        Ok(LocalEntity {
-            id: r.get(0)?,
-            kind: r.get(1)?,
-            name: r.get(2)?,
-            cover: r.get(3)?,
-            subtitle: r.get(4)?,
-            track_count: r.get(5)?,
-            playlist_type: None,
-            avatar_status: avatar_status
-                .as_deref()
-                .map(ArtistAvatarStatus::from_storage),
-            avatar_source: r.get(7)?,
-            avatar_error: r.get(8)?,
-        })
-    };
-    db.query_row("SELECT e.id,e.kind,e.name,COALESCE(NULLIF(a.avatar_path,''),e.cover),e.subtitle,(SELECT COUNT(*) FROM local_members m JOIN visible_local_tracks t ON t.key=m.key WHERE m.kind=e.kind AND m.id=e.id AND t.source='local'),a.status,a.source,a.error FROM local_entities e LEFT JOIN local_artist_avatars a ON a.artist_id=e.id AND e.kind='artist' WHERE e.kind=?1 AND e.id=?2", params![kind,id], row).map_err(|e| e.to_string())
+    store.local_entity_detail(&kind, id)
 }
 
 #[tauri::command]
@@ -212,38 +134,7 @@ pub(super) fn entity_tracks(
         });
     }
 
-    let db = store
-        .write_conn()
-        .lock()
-        .inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn("local.entities.tracks.db_lock", error);
-        })
-        .map_err(|_| "曲库锁不可用")?;
-    let id = resolve_entity_id(&db, &kind, id)?;
-    let options = options_from_db(&db)?;
-    let sql = match kind.as_str() {
-            "artist" | "album" => "SELECT t.value FROM visible_local_tracks t JOIN local_members m ON m.key=t.key WHERE t.source='local' AND m.kind=?1 AND m.id=?2 ORDER BY COALESCE(json_extract((SELECT value FROM local_metadata WHERE key=t.key),'$.discNumber'),0),COALESCE(json_extract((SELECT value FROM local_metadata WHERE key=t.key),'$.trackNumber'),0),t.title,t.key LIMIT 101 OFFSET ?4",
-            _ => "SELECT value FROM visible_local_tracks WHERE source='local' AND (instr(lower(title),lower(?3))>0 OR instr(lower(artist),lower(?3))>0 OR instr(lower(json_extract(value,'$.album')),lower(?3))>0) ORDER BY title,key LIMIT 101 OFFSET ?4"
-        };
-    let mut stmt = db.prepare(sql).map_err(|e| e.to_string())?;
-    let values = stmt
-        .query_map(params![kind, id, keyword, offset], |r| {
-            r.get::<_, String>(0)
-        })
-        .map_err(|e| e.to_string())?;
-    let mut items = Vec::new();
-    for value in values {
-        let mut track: Track =
-            serde_json::from_str(&value.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        track.artists = split_artists(&track.artist, &options.artist_separators)
-            .into_iter()
-            .map(|name| MusicCredit { name })
-            .collect();
-        items.push(track);
-    }
-    let more = items.len() > 100;
-    items.truncate(100);
-    Ok(TrackPage { items, more })
+    store.local_entity_tracks_page(&kind, id, &keyword, offset)
 }
 
 fn local_folder(track: Track) -> AppResult<PathBuf> {

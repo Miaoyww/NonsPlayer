@@ -1,6 +1,6 @@
 use crate::{
     local::artist_avatar::ArtistAvatarStatus,
-    model::{AppResult, MusicCredit, Track, TrackSource},
+    model::{AppResult, Track, TrackSource},
     storage::Store,
     Backend,
 };

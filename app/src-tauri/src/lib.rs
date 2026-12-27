@@ -8,7 +8,6 @@ mod lyrics;
 mod model;
 pub mod music;
 mod mv;
-mod netease;
 #[cfg(desktop)]
 mod open_api;
 mod performance;
@@ -24,7 +23,7 @@ use discovery::hitokoto;
 use infrastructure::{storage, wasm_runtime};
 use local::{encoded_audio, playback_resource};
 use local::{library, local_folders, local_library};
-use lyrics::{lyric_matching, netease_lyrics, qq_lyrics, qrc_decrypt};
+use lyrics::{lyric_matching, qrc_decrypt};
 use platform::fonts;
 use playback::{audio, media, player};
 

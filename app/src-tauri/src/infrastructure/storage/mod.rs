@@ -209,8 +209,7 @@ impl Store {
         })
     }
 
-    /// Temporary write-connection accessor retained only for out-of-scope raw-SQL callers
-    /// (`open_api/mod.rs`, `local_library/entities.rs`, and tests) pending repository consolidation.
+    #[cfg(test)]
     pub(crate) fn write_conn(&self) -> &Mutex<Connection> {
         &self.write
     }
