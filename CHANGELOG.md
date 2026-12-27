@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-27
+
+![NonsPlayer v1.16.0 ARM64 支持与播放核心升级头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.16.0/docs/release-assets/header.png)
+
+NonsPlayer 1.16.0 ARM64 支持与播放核心升级。本次 Release 提供 **Windows、Linux、macOS、Android** 构建附件：Windows 提供 x64 与 ARM64 的 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 x64 与 ARM64 的 AppImage 与 deb，macOS 提供 ARM64 与 x64 DMG，Android 提供 ARM64 APK。
+
 ### 新功能
 
 - 新增 Windows ARM64 与 Linux ARM64 构建附件：Windows 提供 ARM64 的 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 ARM64 的 AppImage 与 deb；Windows ARM64 安装版与 Linux ARM64 AppImage 支持应用内自动更新。
