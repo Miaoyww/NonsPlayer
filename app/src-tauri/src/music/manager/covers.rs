@@ -10,9 +10,9 @@ impl AdapterManager {
                 .resolve(&path)
                 .ok_or(ErrorCode::InvalidData)?;
             let entry = self.entry(&handle.source)?;
-            let generation = entry.generation.load(Ordering::Acquire);
+            let state = entry.lifecycle.snapshot();
             let context = Self::context(&entry);
-            if generation.is_multiple_of(2)
+            if !state.enabled
                 || context.session.account != handle.account
                 || context.session.generation != handle.session_generation
             {
@@ -21,7 +21,7 @@ impl AdapterManager {
             return serde_json::to_string(&(
                 "cover",
                 handle.source,
-                generation,
+                state.generation,
                 context.session.account,
                 context.session.generation,
             ))
@@ -37,11 +37,10 @@ impl AdapterManager {
         let mut owners = entries
             .values()
             .filter_map(|entry| {
-                let generation = entry.generation.load(Ordering::Acquire);
+                let state = entry.lifecycle.snapshot();
                 let descriptor = entry.adapter.descriptor();
-                (!generation.is_multiple_of(2)
-                    && nons_music_adapter_sdk::cover::checked_url(url).is_ok())
-                .then(|| (descriptor.source.clone(), generation))
+                (state.enabled && nons_music_adapter_sdk::cover::checked_url(url).is_ok())
+                    .then(|| (descriptor.source.clone(), state.generation))
             })
             .collect::<Vec<_>>();
         for provider in self
@@ -53,12 +52,10 @@ impl AdapterManager {
             .map_err(|_| ErrorCode::Internal)?
             .values()
         {
-            let generation = provider.generation.load(Ordering::Acquire);
+            let state = provider.lifecycle.snapshot();
             let descriptor = provider.adapter.descriptor();
-            if !generation.is_multiple_of(2)
-                && nons_music_adapter_sdk::cover::checked_url(url).is_ok()
-            {
-                owners.push((descriptor.id.clone(), generation));
+            if state.enabled && nons_music_adapter_sdk::cover::checked_url(url).is_ok() {
+                owners.push((descriptor.id.clone(), state.generation));
             }
         }
         if owners.is_empty() {
@@ -84,7 +81,7 @@ impl AdapterManager {
             .ok_or(ErrorCode::InvalidData)?;
         let entry = self.entry(&handle.source)?;
         let context = Self::context(&entry);
-        if entry.generation.load(Ordering::Acquire).is_multiple_of(2)
+        if !entry.lifecycle.snapshot().enabled
             || context.session.account != handle.account
             || context.session.generation != handle.session_generation
         {

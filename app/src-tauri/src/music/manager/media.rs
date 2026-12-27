@@ -12,7 +12,7 @@ impl AdapterManager {
             .map_err(|_| ErrorCode::Internal)?
             .values()
             .filter(|entry| {
-                !entry.generation.load(Ordering::Acquire).is_multiple_of(2)
+                entry.lifecycle.snapshot().enabled
                     && entry
                         .adapter
                         .descriptor()

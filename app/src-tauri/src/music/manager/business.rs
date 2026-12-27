@@ -1,3 +1,31 @@
+/// Semantic interpretation of the wire login/connection progress codes
+/// (`803` = confirmed, `800` = expired) retained for already-compiled adapters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChallengeProgress {
+    Confirmed,
+    Expired,
+    Other,
+}
+
+impl ChallengeProgress {
+    pub(crate) fn from_code(code: impl Into<i64>) -> Self {
+        match code.into() {
+            803 => Self::Confirmed,
+            800 => Self::Expired,
+            _ => Self::Other,
+        }
+    }
+    pub(crate) fn is_confirmed(code: impl Into<i64>) -> bool {
+        Self::from_code(code) == Self::Confirmed
+    }
+    pub(crate) fn is_expired(code: impl Into<i64>) -> bool {
+        Self::from_code(code) == Self::Expired
+    }
+    pub(crate) fn is_terminal(code: impl Into<i64>) -> bool {
+        matches!(Self::from_code(code), Self::Confirmed | Self::Expired)
+    }
+}
+
 use super::*;
 
 impl AdapterManager {
@@ -269,7 +297,7 @@ impl AdapterManager {
             (
                 ConnectionRequest::Submit { .. } | ConnectionRequest::Poll { .. },
                 ConnectionPresentation::Progress { code, .. },
-            ) => (*code == 803) == outcome.credential.is_some(),
+            ) => ChallengeProgress::is_confirmed(*code) == outcome.credential.is_some(),
             _ => false,
         };
         if !valid {
@@ -362,10 +390,8 @@ impl AdapterManager {
         if let ConnectionRequest::Submit { key, .. } | ConnectionRequest::Poll { key } = request {
             if matches!(
                 outcome.presentation,
-                ConnectionPresentation::Progress {
-                    code: 803 | 800,
-                    ..
-                }
+                ConnectionPresentation::Progress { code, .. }
+                    if ChallengeProgress::is_terminal(code)
             ) {
                 entry
                     .login_challenges
@@ -527,7 +553,7 @@ impl AdapterManager {
                     && outcome.credential.is_none()
             }
             (AccountRequest::PollLogin { .. }, AccountPresentation::Progress { code, .. }) => {
-                (*code == 803) == outcome.credential.is_some()
+                ChallengeProgress::is_confirmed(*code) == outcome.credential.is_some()
             }
             (AccountRequest::Profile, AccountPresentation::Profile(record)) => {
                 record.as_ref().is_none_or(|r| {
@@ -614,10 +640,8 @@ impl AdapterManager {
         if let AccountRequest::PollLogin { key } = request {
             if matches!(
                 outcome.presentation,
-                AccountPresentation::Progress {
-                    code: 803 | 800,
-                    ..
-                }
+                AccountPresentation::Progress { code, .. }
+                    if ChallengeProgress::is_terminal(code)
             ) {
                 entry
                     .login_challenges

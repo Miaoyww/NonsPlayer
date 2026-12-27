@@ -244,7 +244,8 @@ impl ExternalAdapter {
                 };
                 let credential = if matches!(
                     presentation,
-                    AccountPresentation::Progress { code: 803, .. }
+                    AccountPresentation::Progress { code, .. }
+                        if crate::music::manager::ChallengeProgress::is_confirmed(code)
                 ) {
                     let pending = slot.host.pending.lock().map_err(|error| {
                         log::error!(target: "nons::adapter", "runtime_failure reason={error}");
@@ -261,7 +262,8 @@ impl ExternalAdapter {
                 };
                 if matches!(
                     presentation,
-                    AccountPresentation::Progress { code: 800, .. }
+                    AccountPresentation::Progress { code, .. }
+                        if crate::music::manager::ChallengeProgress::is_expired(code)
                 ) {
                     self.sessions.cancel(key);
                 }
@@ -372,7 +374,8 @@ impl ExternalAdapter {
                 presentation.validate()?;
                 let credential = if matches!(
                     presentation,
-                    ConnectionPresentation::Progress { code: 803, .. }
+                    ConnectionPresentation::Progress { code, .. }
+                        if crate::music::manager::ChallengeProgress::is_confirmed(code)
                 ) {
                     let pending = slot.host.pending.lock().map_err(|error| {
                         log::error!(target: "nons::adapter", "runtime_failure reason={error}");
@@ -388,7 +391,8 @@ impl ExternalAdapter {
                 };
                 if matches!(
                     presentation,
-                    ConnectionPresentation::Progress { code: 800, .. }
+                    ConnectionPresentation::Progress { code, .. }
+                        if crate::music::manager::ChallengeProgress::is_expired(code)
                 ) {
                     self.sessions.cancel(key);
                 }

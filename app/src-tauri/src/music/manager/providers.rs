@@ -8,7 +8,7 @@ mod tests;
 
 pub(super) struct ProviderEntry {
     pub adapter: Arc<dyn ResourceProvider>,
-    pub generation: Arc<AtomicU64>,
+    pub lifecycle: Arc<LifecycleState>,
     state_changed: watch::Sender<u64>,
     catalog: Option<Arc<Entry>>,
 }
@@ -28,11 +28,11 @@ impl ProviderEntry {
         }
     }
     fn check(&self, context: &RequestContext) -> MusicResult<()> {
-        let generation = self.generation.load(Ordering::Acquire);
-        if generation.is_multiple_of(2) {
+        let state = self.lifecycle.snapshot();
+        if !state.enabled {
             return Err(ErrorCode::SourceUnavailable.into());
         }
-        context.check(&self.session(), generation)
+        context.check(&self.session(), state.generation)
     }
 }
 pub(super) struct ProviderLease {
@@ -41,28 +41,21 @@ pub(super) struct ProviderLease {
 }
 impl ProviderLease {
     pub(super) fn check(&self, lease: &ResourceLease, generation: u64) -> MusicResult<()> {
-        if self
-            .entry
-            .generation
-            .load(Ordering::Acquire)
-            .is_multiple_of(2)
-        {
+        let state = self.entry.lifecycle.snapshot();
+        if !state.enabled {
             return Err(ErrorCode::SourceUnavailable.into());
         }
         if let Some((entry, context)) = &self.origin {
+            let origin_state = entry.lifecycle.snapshot();
             // Resolution deadline does not expire already prepared resources.
-            if entry.generation.load(Ordering::Acquire).is_multiple_of(2)
+            if !origin_state.enabled
                 || (entry.session)() != context.session
-                || entry.generation.load(Ordering::Acquire) != context.adapter_generation
+                || origin_state.generation != context.adapter_generation
             {
                 return Err(ErrorCode::StaleContext.into());
             }
         }
-        lease.check(
-            &self.entry.session(),
-            self.entry.generation.load(Ordering::Acquire),
-            generation,
-        )
+        lease.check(&self.entry.session(), state.generation, generation)
     }
 }
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -124,7 +117,7 @@ impl AdapterManager {
                     search_platforms: Default::default(),
                 },
             }),
-            generation: entry.generation.clone(),
+            lifecycle: entry.lifecycle.clone(),
             state_changed: entry.state_changed.clone(),
             catalog: Some(entry.clone()),
         })
@@ -137,7 +130,7 @@ impl AdapterManager {
             .map_err(|_| ErrorCode::Internal)?
             .values()
             .filter(|entry| {
-                !entry.generation.load(Ordering::Acquire).is_multiple_of(2)
+                entry.lifecycle.snapshot().enabled
                     && entry.adapter.descriptor().platforms.contains(platform)
             })
             .cloned()
@@ -150,7 +143,7 @@ impl AdapterManager {
         {
             let descriptor = entry.adapter.descriptor();
             if &descriptor.source == platform
-                || entry.generation.load(Ordering::Acquire).is_multiple_of(2)
+                || !entry.lifecycle.snapshot().enabled
                 || !descriptor.supports_resource_platform(platform)
             {
                 continue;
@@ -221,7 +214,7 @@ impl AdapterManager {
             id.clone(),
             Arc::new(ProviderEntry {
                 adapter,
-                generation: Arc::new(AtomicU64::new(if enabled { 1 } else { 2 })),
+                lifecycle: LifecycleState::new(enabled),
                 state_changed: watch::channel(0).0,
                 catalog: None,
             }),
@@ -248,7 +241,7 @@ impl AdapterManager {
             id.clone(),
             Arc::new(ProviderEntry {
                 adapter,
-                generation: Arc::new(AtomicU64::new(if enabled { 1 } else { 2 })),
+                lifecycle: LifecycleState::new(enabled),
                 state_changed: watch::channel(0).0,
                 catalog: None,
             }),
@@ -289,7 +282,7 @@ impl AdapterManager {
             .values()
             .map(|entry| ResourceProviderStatus {
                 descriptor: entry.adapter.descriptor().clone(),
-                enabled: !entry.generation.load(Ordering::Acquire).is_multiple_of(2),
+                enabled: entry.lifecycle.snapshot().enabled,
                 loading: false,
                 load_error: None,
             })
@@ -317,12 +310,7 @@ impl AdapterManager {
             .get(id)
             .cloned()
             .ok_or(ErrorCode::NotFound)?;
-        entry
-            .generation
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                (current.is_multiple_of(2) == enabled).then_some(current + 1)
-            })
-            .ok();
+        entry.lifecycle.set_enabled(enabled);
         entry.notify_change();
         if !enabled {
             entry.adapter.revoke();
@@ -341,11 +329,11 @@ impl AdapterManager {
             .cloned();
         entry
             .map(|e| {
-                let generation = e.generation.load(Ordering::Acquire);
-                if generation.is_multiple_of(2) {
+                let state = e.lifecycle.snapshot();
+                if !state.enabled {
                     return Err(ErrorCode::SourceUnavailable.into());
                 }
-                Ok((e.session(), generation))
+                Ok((e.session(), state.generation))
             })
             .transpose()
     }
@@ -401,7 +389,7 @@ impl AdapterManager {
             .ok_or(ErrorCode::NotFound)?;
         let context = RequestContext {
             session: entry.session(),
-            adapter_generation: entry.generation.load(Ordering::Acquire),
+            adapter_generation: entry.lifecycle.snapshot().generation,
             deadline: None,
             cancellation: Default::default(),
         };
@@ -595,8 +583,7 @@ impl AdapterManager {
             };
             if let Some(id) = &id {
                 if providers.iter().any(|p| {
-                    p.adapter.descriptor().id.as_str() == id
-                        && p.generation.load(Ordering::Acquire).is_multiple_of(2)
+                    p.adapter.descriptor().id.as_str() == id && !p.lifecycle.snapshot().enabled
                 }) {
                     return Err(ErrorCode::SourceUnavailable.into());
                 }
@@ -632,7 +619,7 @@ impl AdapterManager {
         );
         let context = RequestContext {
             session: entry.session(),
-            adapter_generation: entry.generation.load(Ordering::Acquire),
+            adapter_generation: entry.lifecycle.snapshot().generation,
             deadline: None,
             cancellation: Default::default(),
         };

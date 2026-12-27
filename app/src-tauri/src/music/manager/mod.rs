@@ -14,6 +14,7 @@ use std::{
 };
 use tokio::sync::{watch, Semaphore, SemaphorePermit};
 mod business;
+pub(crate) use business::ChallengeProgress;
 mod covers;
 mod media;
 mod playback;
@@ -38,10 +39,51 @@ type SessionProvider = Arc<dyn Fn() -> SessionContext + Send + Sync>;
 /// atomics and closure-backed `SessionProvider` mutations.
 const EXTERNAL_STATE_FALLBACK: Duration = Duration::from_millis(150);
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LifecycleSnapshot {
+    pub enabled: bool,
+    pub generation: u64,
+}
+
+pub(super) struct LifecycleState(Mutex<LifecycleSnapshot>);
+
+impl LifecycleState {
+    pub(super) fn new(enabled: bool) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(LifecycleSnapshot {
+            enabled,
+            generation: 1,
+        })))
+    }
+    pub(super) fn snapshot(&self) -> LifecycleSnapshot {
+        self.0
+            .lock()
+            .map(|guard| *guard)
+            .unwrap_or(LifecycleSnapshot {
+                enabled: false,
+                generation: 0,
+            })
+    }
+    pub(super) fn set_enabled(&self, enabled: bool) -> bool {
+        if let Ok(mut guard) = self.0.lock() {
+            if guard.enabled != enabled {
+                guard.enabled = enabled;
+                guard.generation = guard.generation.saturating_add(1);
+                return true;
+            }
+        }
+        false
+    }
+    pub(super) fn bump_generation(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            guard.generation = guard.generation.saturating_add(1);
+        }
+    }
+}
+
 struct Entry {
     adapter: Arc<dyn MusicAdapter>,
     session: SessionProvider,
-    generation: Arc<AtomicU64>,
+    lifecycle: Arc<LifecycleState>,
     state_changed: watch::Sender<u64>,
     accounts: Semaphore,
     reads: Semaphore,
@@ -56,10 +98,11 @@ impl Entry {
             .send_modify(|value| *value = value.wrapping_add(1));
     }
     fn check(&self, context: &RequestContext) -> MusicResult<()> {
-        if self.generation.load(Ordering::Acquire).is_multiple_of(2) {
+        let state = self.lifecycle.snapshot();
+        if !state.enabled {
             return Err(ErrorCode::SourceUnavailable.into());
         }
-        context.check(&(self.session)(), self.generation.load(Ordering::Acquire))
+        context.check(&(self.session)(), state.generation)
     }
     async fn admit<'a>(
         &self,
@@ -218,14 +261,12 @@ impl ResourceTicket {
                 playback_generation,
             );
         };
-        if entry.generation.load(Ordering::Acquire).is_multiple_of(2) {
+        let state = entry.lifecycle.snapshot();
+        if !state.enabled {
             return Err(ErrorCode::SourceUnavailable.into());
         }
-        self.lease.check(
-            &(entry.session)(),
-            entry.generation.load(Ordering::Acquire),
-            playback_generation,
-        )
+        self.lease
+            .check(&(entry.session)(), state.generation, playback_generation)
     }
     pub(crate) fn uri(&self) -> &str {
         match &self.resource.access {
@@ -301,15 +342,16 @@ impl AdapterManager {
             return Ok(stamp);
         }
         let entry = self.entry(source)?;
-        if entry.generation.load(Ordering::Acquire).is_multiple_of(2) {
+        let state = entry.lifecycle.snapshot();
+        if !state.enabled {
             return Err(ErrorCode::SourceUnavailable.into());
         }
-        Ok(((entry.session)(), entry.generation.load(Ordering::Acquire)))
+        Ok(((entry.session)(), state.generation))
     }
     fn context(entry: &Entry) -> RequestContext {
         RequestContext {
             session: (entry.session)(),
-            adapter_generation: entry.generation.load(Ordering::Acquire),
+            adapter_generation: entry.lifecycle.snapshot().generation,
             deadline: None,
             cancellation: Cancellation::default(),
         }

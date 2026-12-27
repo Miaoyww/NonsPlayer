@@ -229,9 +229,16 @@ impl AdapterInstaller {
             return Err("安装适配器前必须确认权限".into());
         }
         let staging = self.root.join(format!(".staging-{}", uuid::Uuid::new_v4()));
+        let staging_for_task = staging.clone();
+        let source_for_task = source.clone();
         let result = async {
-            install_source(&source, &staging)?;
-            let package = read_package(&staging)?;
+            let package =
+                tauri::async_runtime::spawn_blocking(move || -> AppResult<PackageWithPath> {
+                    install_source(&source_for_task, &staging_for_task)?;
+                    read_package(&staging_for_task)
+                })
+                .await
+                .map_err(|error| format!("适配器解包任务失败：{error}"))??;
             let id = source_of(&package.package).ok_or("适配器描述缺失")?;
             if id == super::bundled::default_source() {
                 return Err("不能覆盖或安装内置网易云适配器".into());
@@ -266,56 +273,85 @@ impl AdapterInstaller {
             let backup =
                 self.root
                     .join(format!(".backup-{}-{}", id.as_str(), uuid::Uuid::new_v4()));
-            if destination.exists() {
-                move_directory(&destination, &backup)
-                    .map_err(|error| format!("已安装适配器备份失败：{error}"))?;
-            }
-            if let Err(error) = move_directory(&staging, &destination) {
-                if destination.exists() {
-                    let _ = fs::remove_dir_all(&destination).inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn(
-                            "adapter.install_remove_partial",
-                            error,
-                        );
-                    });
+            let backup_move = backup.clone();
+            let destination_move = destination.clone();
+            let staging_move = staging.clone();
+            tauri::async_runtime::spawn_blocking(move || -> AppResult<()> {
+                if destination_move.exists() {
+                    move_directory(&destination_move, &backup_move)
+                        .map_err(|error| format!("已安装适配器备份失败：{error}"))?;
                 }
-                if backup.exists() {
-                    let _ = move_directory(&backup, &destination).inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn(
-                            "adapter.install_restore_package",
-                            error,
-                        );
-                    });
+                if let Err(error) = move_directory(&staging_move, &destination_move) {
+                    if destination_move.exists() {
+                        let _ = fs::remove_dir_all(&destination_move).inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "adapter.install_remove_partial",
+                                error,
+                            );
+                        });
+                    }
+                    if backup_move.exists() {
+                        let _ =
+                            move_directory(&backup_move, &destination_move).inspect_err(|error| {
+                                crate::infrastructure::diagnostics::warn(
+                                    "adapter.install_restore_package",
+                                    error,
+                                );
+                            });
+                    }
+                    return Err(format!("适配器包移动失败：{error}"));
                 }
-                restore_setting(&self.store, &auth_key(&id), old_auth.as_deref())?;
-                return Err(format!("适配器包移动失败：{error}"));
-            }
+                Ok(())
+            })
+            .await
+            .map_err(|error| format!("适配器安装移动任务失败：{error}"))?
+            .inspect_err(|_| {
+                let _ = restore_setting(&self.store, &auth_key(&id), old_auth.as_deref());
+            })?;
             let replacing = previous.as_ref().is_some_and(|_| self.is_loaded(&id));
             if let Err(error) = self
                 .load_package(&destination, &package.package, replacing)
                 .await
             {
-                let _ = fs::remove_dir_all(&destination).inspect_err(|error| {
-                    crate::infrastructure::diagnostics::warn(
-                        "adapter.install_remove_rejected",
-                        error,
-                    );
-                });
-                if backup.exists() {
-                    let _ = move_directory(&backup, &destination).inspect_err(|error| {
+                let destination_rb = destination.clone();
+                let backup_rb = backup.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    let _ = fs::remove_dir_all(&destination_rb).inspect_err(|error| {
                         crate::infrastructure::diagnostics::warn(
-                            "adapter.install_restore_package",
+                            "adapter.install_remove_rejected",
                             error,
                         );
                     });
-                }
+                    if backup_rb.exists() {
+                        let _ = move_directory(&backup_rb, &destination_rb).inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "adapter.install_restore_package",
+                                error,
+                            );
+                        });
+                    }
+                })
+                .await
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn("adapter.install_restore_join", error);
+                });
                 restore_setting(&self.store, &auth_key(&id), old_auth.as_deref())?;
                 return Err(format!("适配器 Component 加载失败：{error}"));
             }
             if backup.exists() {
-                let _ = fs::remove_dir_all(&backup).inspect_err(|error| {
+                let backup_cleanup = backup.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    let _ = fs::remove_dir_all(&backup_cleanup).inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "adapter.install_remove_backup",
+                            error,
+                        );
+                    });
+                })
+                .await
+                .inspect_err(|error| {
                     crate::infrastructure::diagnostics::warn(
-                        "adapter.install_remove_backup",
+                        "adapter.install_remove_backup_join",
                         error,
                     );
                 });

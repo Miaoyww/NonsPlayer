@@ -132,7 +132,7 @@ impl AdapterManager {
                 descriptor: entry.adapter.descriptor().clone(),
                 settings: entry.adapter.settings(),
                 connection_methods: entry.adapter.connection_methods(),
-                enabled: !entry.generation.load(Ordering::Acquire).is_multiple_of(2),
+                enabled: entry.lifecycle.snapshot().enabled,
                 loading: false,
                 load_error: None,
                 account_expired: entry.is_account_expired(),
@@ -244,7 +244,7 @@ impl AdapterManager {
             Arc::new(Entry {
                 adapter,
                 session,
-                generation: Arc::new(AtomicU64::new(1)),
+                lifecycle: LifecycleState::new(true),
                 state_changed: watch::channel(0).0,
                 accounts: Semaphore::new(1),
                 reads: Semaphore::new(4),
@@ -295,7 +295,7 @@ impl AdapterManager {
         let entry = Arc::new(Entry {
             adapter,
             session,
-            generation: Arc::new(AtomicU64::new(1)),
+            lifecycle: LifecycleState::new(true),
             state_changed: watch::channel(0).0,
             accounts: Semaphore::new(1),
             reads: Semaphore::new(4),
@@ -361,12 +361,7 @@ impl AdapterManager {
     }
     pub fn set_enabled(&self, source: &SourceId, enabled: bool) -> MusicResult<()> {
         let entry = self.entry(source)?;
-        entry
-            .generation
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                (current.is_multiple_of(2) == enabled).then_some(current + 1)
-            })
-            .ok();
+        entry.lifecycle.set_enabled(enabled);
         entry.notify_change();
         if !enabled {
             entry.adapter.revoke();
@@ -387,7 +382,7 @@ impl AdapterManager {
     /// Internal built-in reload; package loading is introduced with external ABI.
     pub fn reload(&self, source: &SourceId) -> MusicResult<()> {
         let entry = self.entry(source)?;
-        entry.generation.fetch_add(2, Ordering::AcqRel);
+        entry.lifecycle.bump_generation();
         entry.notify_change();
         entry.adapter.revoke();
         entry
