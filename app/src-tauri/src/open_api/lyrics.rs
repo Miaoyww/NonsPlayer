@@ -1,13 +1,12 @@
-use super::{
-    api::ApiError,
-    dto::LyricsAsset,
-    settings,
-    ttml::{self, GeneratedTtml, LyricCue},
-};
+use super::{api::ApiError, dto::LyricsAsset, settings};
 use crate::{
     application::Backend,
     infrastructure::diagnostics,
-    lyrics::{local_lyrics, LocalLyricSource, LyricSkips, LyricSources},
+    lyrics::{
+        self,
+        parser::{self, GeneratedTtml, PreparedLyrics},
+        LoadLyricsError, LocalLyricSource, LyricSkips, TrackFingerprint,
+    },
     model::{Lyrics, Track, TrackSource},
 };
 use axum::http::StatusCode;
@@ -64,21 +63,36 @@ impl Failure {
     }
 }
 
+impl From<LoadLyricsError> for Failure {
+    fn from(error: LoadLyricsError) -> Self {
+        match error {
+            LoadLyricsError::Unavailable(message) => {
+                diagnostics::warn("open_api.lyrics.unavailable", message);
+                Self::unavailable()
+            }
+            LoadLyricsError::Parse(error) => {
+                diagnostics::warn("open_api.lyrics.parse", error);
+                Self::unavailable()
+            }
+        }
+    }
+}
+
 pub(crate) async fn load(
     app: &tauri::AppHandle,
     track: Track,
 ) -> Result<Option<LyricsAsset>, ApiError> {
-    let requested = serde_json::to_vec(&track).map_err(|error| {
-        diagnostics::warn("open_api.lyrics.track.serialize", error);
-        Failure::unavailable().api_error()
-    })?;
-    let (cache, cache_generation) = {
+    let requested = TrackFingerprint::of(&track);
+    let (cache, cache_global_generation) = {
         let backend = app.state::<Backend>();
-        (backend.cache.clone(), backend.cache.generation())
+        (backend.cache.clone(), backend.cache.global_generation())
     };
     let mut fingerprint = Sha256::new();
-    fingerprint.update(&requested);
-    fingerprint.update(cache_generation.to_le_bytes());
+    requested.hash_into(&mut fingerprint).map_err(|error| {
+        diagnostics::warn("open_api.lyrics.track.fingerprint", error);
+        Failure::unavailable().api_error()
+    })?;
+    fingerprint.update(cache_global_generation.to_le_bytes());
     let key = format!("{:x}", fingerprint.finalize());
     let (flight, leader) = {
         let mut flights = IN_FLIGHT.lock().await;
@@ -101,8 +115,14 @@ pub(crate) async fn load(
         tauri::async_runtime::spawn(async move {
             let result = match tokio::time::timeout(
                 Duration::from_secs(30),
-                AssertUnwindSafe(load_inner(app, track, requested, cache, cache_generation))
-                    .catch_unwind(),
+                AssertUnwindSafe(load_inner(
+                    app,
+                    track,
+                    requested,
+                    cache,
+                    cache_global_generation,
+                ))
+                .catch_unwind(),
             )
             .await
             {
@@ -156,9 +176,9 @@ pub(crate) async fn load(
 async fn load_inner(
     app: tauri::AppHandle,
     track: Track,
-    requested: Vec<u8>,
-    cache: Arc<crate::lyrics::lyric_cache::LyricCache>,
-    cache_generation: u64,
+    requested: TrackFingerprint,
+    cache: Arc<lyrics::lyric_cache::LyricCache>,
+    cache_global_generation: u64,
 ) -> Result<Option<LyricsAsset>, Failure> {
     let permit = tokio::time::timeout(Duration::from_secs(5), CONVERSIONS.acquire())
         .await
@@ -197,23 +217,45 @@ async fn load_inner(
         && correction.candidate.is_none()
         && correction.source.is_none();
     let outcome = if local_mode {
-        load_local(track.clone()).await
+        lyrics::load_local_prepared(track.clone(), false, false)
+            .await
+            .map_err(Failure::from)?
     } else {
-        load_online(app.clone(), track.clone(), sources.clone(), correction).await
+        let base_skips = LyricSkips {
+            amll: false,
+            qq: false,
+            qrc: false,
+            netease: false,
+        };
+        let notifier = lyrics::commands::app_notifier(app.clone());
+        lyric_service
+            .load_online_prepared(
+                track.clone(),
+                false,
+                sources.clone(),
+                correction,
+                base_skips,
+                Some(notifier),
+            )
+            .await
+            .map_err(Failure::from)?
     };
-    let Some((lyrics, generated)) = outcome? else {
+    // Online absence returns Ok(None) so /v1/lyrics maps both local and online misses to HTTP 404.
+    let Some((lyrics, prepared)) = outcome else {
         return Ok(None);
     };
+    let generated = generate_blocking(prepared).await?;
+
     let final_store = store.clone();
     let final_service = lyric_service.clone();
-    let final_track = track.clone();
+    let final_track_key = track.key.clone();
     let final_sources = sources.clone();
     let final_result = tauri::async_runtime::spawn_blocking(move || {
-        if cache.generation() != cache_generation {
+        if cache.global_generation() != cache_global_generation {
             return Ok::<_, String>(Err(Failure::stale()));
         }
-        let current = final_store.track(&final_track.key)?;
-        if serde_json::to_vec(&current).ok().as_deref() != Some(requested.as_slice()) {
+        let current = final_store.track(&final_track_key)?;
+        if !requested.matches(&current) {
             return Ok(Err(Failure::stale()));
         }
         let current_sources = final_service.sources()?;
@@ -223,7 +265,7 @@ async fn load_inner(
         {
             return Ok(Err(Failure::stale()));
         }
-        let correction = final_service.correction(&final_track.key)?;
+        let correction = final_service.correction(&final_track_key)?;
         Ok(Ok((settings::read(&final_store)?, correction)))
     })
     .await
@@ -241,139 +283,20 @@ async fn load_inner(
     Ok(Some(asset(lyrics, generated, effective_offset)))
 }
 
-async fn load_local(track: Track) -> Result<Option<(Lyrics, GeneratedTtml)>, Failure> {
-    let duration = track.duration_ms;
-    let cue = track.cue().map(|cue| LyricCue {
-        start_ms: cue.start_ms,
-        end_ms: cue.end_ms,
-    });
-    let mut skip_embedded = false;
-    let mut skip_ttml = false;
-    for attempt in 0..3 {
-        let value = local_lyrics::get(track.clone(), skip_embedded, skip_ttml)
-            .await
-            .map_err(|error| {
-                diagnostics::warn("open_api.lyrics.local.read", &error);
-                Failure::unavailable()
-            })?;
-        let Some(value) = value else {
-            return Ok(None);
-        };
-        match convert_blocking(value.clone(), duration, cue).await {
-            Ok(generated) => return Ok(Some((value, generated))),
-            Err(error) if attempt < 2 => {
-                diagnostics::warn(
-                    &format!("open_api.lyrics.local.parse.attempt{}", attempt + 1),
-                    &error,
-                );
-                if value.format == "ttml" {
-                    skip_embedded = true;
-                    skip_ttml = true;
-                } else if value.format == "lrc" && !skip_embedded {
-                    skip_embedded = true;
-                } else {
-                    return Err(Failure::unavailable());
-                }
-            }
-            Err(error) => {
-                diagnostics::warn("open_api.lyrics.local.parse", error);
-                return Err(Failure::unavailable());
-            }
-        }
-    }
-    Ok(None)
-}
-
-async fn load_online(
-    app: tauri::AppHandle,
-    track: Track,
-    sources: LyricSources,
-    correction: crate::lyrics::correction::Correction,
-) -> Result<Option<(Lyrics, GeneratedTtml)>, Failure> {
-    let (manual, selected) = match correction.source {
-        Some(source) => (true, Some(source)),
-        None => (
-            correction.candidate.is_some() || correction.local_ttml.is_some(),
-            correction.candidate.map(|candidate| candidate.source),
-        ),
-    };
-    let mut skip_amll = manual || !sources.amll;
-    let mut skip_qq = selected.map_or(!sources.qq, |source| {
-        source != crate::lyrics::correction::Source::Qq
-    });
-    let mut skip_qrc = false;
-    let mut skip_netease = selected == Some(crate::lyrics::correction::Source::Qq);
-    let duration = track.duration_ms;
-    let cue = matches!(track.source, TrackSource::Local { .. })
-        .then(|| track.cue())
-        .flatten()
-        .map(|cue| LyricCue {
-            start_ms: cue.start_ms,
-            end_ms: cue.end_ms,
-        });
-    let lyric_service = {
-        let backend = app.state::<Backend>();
-        backend.lyrics.clone()
-    };
-    for attempt in 0..5 {
-        let skips = LyricSkips {
-            amll: skip_amll,
-            qq: skip_qq,
-            qrc: skip_qrc,
-            netease: skip_netease,
-        };
-        let value = lyric_service
-            .get(track.clone(), false, skips, app.clone())
-            .await
-            .map_err(|error| {
-                diagnostics::warn("open_api.lyrics.online.fetch", &error);
-                Failure::unavailable()
-            })?;
-        let Some(value) = value else {
-            diagnostics::warn(
-                "open_api.lyrics.online.absence",
-                format!("source={} attempt={}", track.source_id(), attempt + 1),
-            );
-            return Err(Failure::unavailable());
-        };
-        match convert_blocking(value.clone(), duration, cue).await {
-            Ok(generated) => return Ok(Some((value, generated))),
-            Err(error) => {
-                diagnostics::warn(
-                    &format!("open_api.lyrics.online.parse.attempt{}", attempt + 1),
-                    &error,
-                );
-                if manual && !(value.source == "qq" && value.format == "qrc" && !skip_qrc) {
-                    return Err(Failure::unavailable());
-                }
-                match value.source.as_str() {
-                    "amll" if !skip_amll => skip_amll = true,
-                    "qq" if value.format == "qrc" && !skip_qrc => skip_qrc = true,
-                    "qq" if !skip_qq => skip_qq = true,
-                    "netease"
-                        if matches!(track.source, TrackSource::Local { .. }) && !skip_netease =>
-                    {
-                        skip_netease = true
-                    }
-                    _ => return Err(Failure::unavailable()),
-                }
-            }
-        }
-    }
-    Err(Failure::unavailable())
-}
-
-async fn convert_blocking(
-    value: Lyrics,
-    duration: u64,
-    cue: Option<LyricCue>,
-) -> Result<GeneratedTtml, ttml::ConversionError> {
-    tauri::async_runtime::spawn_blocking(move || ttml::convert(&value, duration, cue))
+async fn generate_blocking(prepared: PreparedLyrics) -> Result<GeneratedTtml, Failure> {
+    tauri::async_runtime::spawn_blocking(move || prepared.generate_ttml())
         .await
-        .map_err(|error| ttml::ConversionError {
-            stage: ttml::ConvertStage::Generate,
-            detail: error.to_string(),
+        .map_err(|error| {
+            diagnostics::warn("open_api.lyrics.generate.join", error);
+            Failure::unavailable()
         })?
+        .map_err(|error: parser::ConversionError| {
+            diagnostics::warn(
+                &format!("open_api.lyrics.generate.{}", error.stage.as_str()),
+                &error.detail,
+            );
+            Failure::unavailable()
+        })
 }
 
 fn asset(lyrics: Lyrics, generated: GeneratedTtml, offset: i64) -> LyricsAsset {
