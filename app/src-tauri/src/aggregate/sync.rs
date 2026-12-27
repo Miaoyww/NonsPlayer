@@ -296,19 +296,9 @@ pub async fn aggregate_sync(
                 .map_err(|e| e.to_string())?;
             if let Some(id) = id.clone() {
                 let s = store.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    s.write_conn()
-                        .lock()
-                        .map_err(|_| "曲库锁不可用")?
-                        .execute(
-                            "UPDATE aggregate_links SET last_attempt=?1 WHERE playlist_id=?2",
-                            rusqlite::params![now_seconds(), id],
-                        )
-                        .map_err(|e| e.to_string())?;
-                    Ok::<_, String>(())
-                })
-                .await
-                .map_err(|e| e.to_string())??;
+                tauri::async_runtime::spawn_blocking(move || s.mark_aggregate_sync_attempt(&id))
+                    .await
+                    .map_err(|e| e.to_string())??;
             }
             let (title, tracks) = read(&music, &link, &expected, &task_job).await?;
             let s = store.clone();
@@ -335,15 +325,7 @@ pub async fn aggregate_sync(
             let id = id.clone();
             let error = result.as_ref().err().cloned();
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                s.write_conn()
-                    .lock()
-                    .map_err(|_| "曲库锁不可用")?
-                    .execute(
-                        "UPDATE aggregate_links SET last_attempt=?1,error=?2 WHERE playlist_id=?3",
-                        rusqlite::params![now_seconds(), error, id],
-                    )
-                    .map_err(|e| e.to_string())?;
-                Ok::<_, String>(())
+                s.mark_aggregate_sync_result(&id, error.as_deref())
             })
             .await;
         }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::local::library;
+use crate::model::Track;
 use std::{path::PathBuf, sync::Arc};
 
 struct Fixture {

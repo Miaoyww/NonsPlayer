@@ -1,6 +1,6 @@
 use crate::{
     application::Backend,
-    model::{AppResult, Track, TrackSource},
+    model::{AppResult, TrackSource},
     storage::Store,
 };
 use std::{collections::BTreeSet, path::Path};
@@ -45,16 +45,7 @@ fn repair(url: &str, store: &Store, covers: &Path, fallback: &str) -> AppResult<
     if super::cover_art::valid(requested) {
         return Ok((url.to_owned(), false));
     }
-    let tracks = {
-        let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
-        let values = db.prepare("SELECT DISTINCT t.value FROM tracks t WHERE t.source='local' AND (json_extract(t.value,'$.cover.original')=?1 OR EXISTS(SELECT 1 FROM local_cover_state s,json_each(s.embedded) e WHERE s.key=t.key AND e.value=?1) OR EXISTS(SELECT 1 FROM local_members m JOIN local_entities a ON a.kind=m.kind AND a.id=m.id WHERE m.key=t.key AND a.kind='album' AND a.cover=?1))").map_err(|e| e.to_string())?
-            .query_map([url], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
-        values
-            .into_iter()
-            .map(|v| serde_json::from_str::<Track>(&v).map_err(|e| e.to_string()))
-            .collect::<AppResult<Vec<_>>>()?
-    };
+    let tracks = store.local_tracks_referencing_cover(url)?;
     let mut sources = BTreeSet::new();
     for track in &tracks {
         if let TrackSource::Local { path, cue, .. } = &track.source {

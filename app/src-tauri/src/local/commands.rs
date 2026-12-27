@@ -6,18 +6,31 @@ use crate::{
 use tauri::State;
 
 #[tauri::command]
-pub(crate) fn local_options(backend: State<'_, Backend>) -> AppResult<serde_json::Value> {
-    Ok(serde_json::json!({
-        "showCovers": backend.store.setting("showLocalCovers")?.as_deref() != Some("false")
-    }))
+pub(crate) async fn local_options(backend: State<'_, Backend>) -> AppResult<serde_json::Value> {
+    let store = backend.store.clone();
+    tauri::async_runtime::spawn_blocking(move || -> AppResult<_> {
+        Ok(serde_json::json!({
+            "showCovers": store.setting("showLocalCovers")?.as_deref() != Some("false")
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) fn set_local_options(show_covers: bool, backend: State<'_, Backend>) -> AppResult<()> {
-    backend.store.set_setting(
-        "showLocalCovers",
-        if show_covers { "true" } else { "false" },
-    )
+pub(crate) async fn set_local_options(
+    show_covers: bool,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
+    let store = backend.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        store.set_setting(
+            "showLocalCovers",
+            if show_covers { "true" } else { "false" },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

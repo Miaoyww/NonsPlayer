@@ -45,41 +45,6 @@ pub fn information(file: &lofty::file::TaggedFile, path: &str) -> LocalInformati
     }
 }
 
-impl Store {
-    pub fn local_information(&self, key: &str) -> AppResult<LocalInformation> {
-        let value: String = self
-            .write_conn()
-            .lock()
-            .map_err(|_| "曲库锁不可用")?
-            .query_row(
-                "SELECT value FROM local_metadata WHERE key=?1",
-                [key],
-                |row| row.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        serde_json::from_str(&value).map_err(|e| e.to_string())
-    }
-
-    pub fn has_local_information(&self, key: &str) -> AppResult<bool> {
-        self.write_conn()
-            .lock()
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("local.metadata.exists.db_lock", error);
-            })
-            .map_err(|_| "曲库锁不可用")?
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM local_metadata WHERE key=?1)",
-                [key],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())
-    }
-    pub fn save_local_information(&self, key: &str, value: &LocalInformation) -> AppResult<()> {
-        self.write_conn().lock().inspect_err(|error| { crate::infrastructure::diagnostics::warn("local.metadata.save.db_lock", error); }).map_err(|_| "曲库锁不可用")?.execute("INSERT INTO local_metadata(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, serde_json::to_string(value).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
-        Ok(())
-    }
-}
-
 #[tauri::command]
 pub async fn local_track_information(
     key: String,

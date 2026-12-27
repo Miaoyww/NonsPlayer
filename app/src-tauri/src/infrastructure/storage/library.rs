@@ -450,4 +450,177 @@ impl Store {
             .collect()
         })
     }
+
+    pub fn local_information(
+        &self,
+        key: &str,
+    ) -> AppResult<crate::local_library::LocalInformation> {
+        let value: String = self.read("storage.local_metadata.read", |db| {
+            db.query_row(
+                "SELECT value FROM local_metadata WHERE key=?1",
+                [key],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())
+        })?;
+        serde_json::from_str(&value).map_err(|e| e.to_string())
+    }
+
+    pub fn has_local_information(&self, key: &str) -> AppResult<bool> {
+        self.read("storage.local_metadata.exists", |db| {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM local_metadata WHERE key=?1)",
+                [key],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())
+        })
+    }
+
+    pub fn save_local_information(
+        &self,
+        key: &str,
+        value: &crate::local_library::LocalInformation,
+    ) -> AppResult<()> {
+        let encoded = serde_json::to_string(value).map_err(|e| e.to_string())?;
+        self.write("storage.local_metadata.save", |db| {
+            db.execute(
+                "INSERT INTO local_metadata(key,value) VALUES(?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                params![key, encoded],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn local_preferences(&self) -> AppResult<crate::local_library::LocalPreferences> {
+        self.read("storage.local_preferences.read", |db| {
+            crate::local_library::options_from_db(db)
+        })
+    }
+
+    pub fn configure_local_preferences(
+        &self,
+        options: &crate::local_library::LocalPreferences,
+    ) -> AppResult<()> {
+        let encoded = serde_json::to_string(options).map_err(|e| e.to_string())?;
+        self.write("storage.local_preferences.configure", |db| {
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            let previous = crate::local_library::options_from_db(&tx)?;
+            tx.execute(
+                "INSERT INTO settings(key,value) VALUES('localPreferences',?1)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [encoded],
+            )
+            .map_err(|e| e.to_string())?;
+            if previous.artist_separators != options.artist_separators {
+                crate::local_library::rebuild_local_index(&tx)?;
+            }
+            tx.commit().map_err(|e| e.to_string())
+        })
+    }
+
+    pub(crate) fn local_cover_state_raw(&self, key: &str) -> AppResult<Option<(String, String)>> {
+        self.read("storage.local_cover_state.read", |db| {
+            db.query_row(
+                "SELECT signature,embedded FROM local_cover_state WHERE key=?1",
+                [key],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+        })
+    }
+
+    pub(crate) fn save_local_cover_state_raw(
+        &self,
+        key: &str,
+        signature: &str,
+        embedded_json: &str,
+    ) -> AppResult<()> {
+        self.write("storage.local_cover_state.save", |db| {
+            db.execute(
+                "INSERT INTO local_cover_state(key,signature,embedded) VALUES(?1,?2,?3)
+                 ON CONFLICT(key) DO UPDATE SET signature=excluded.signature,embedded=excluded.embedded",
+                params![key, signature, embedded_json],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn local_track_count(&self) -> AppResult<i64> {
+        self.read("storage.local_tracks.count", |db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM tracks WHERE source='local'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(|e| e.to_string())
+        })
+    }
+
+    pub(crate) fn local_tracks_page_after(
+        &self,
+        after: &str,
+        limit: usize,
+    ) -> AppResult<Vec<(String, String)>> {
+        self.read("storage.local_tracks.page_after", |db| {
+            let mut statement = db
+                .prepare("SELECT key,value FROM tracks WHERE source='local' AND key>?1 ORDER BY key LIMIT ?2")
+                .map_err(|e| e.to_string())?;
+            let rows = statement
+                .query_map(params![after, limit as i64], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    pub(crate) fn update_local_track_cover_and_state(
+        &self,
+        key: &str,
+        cover_json: &str,
+        signature: &str,
+        embedded_json: &str,
+    ) -> AppResult<()> {
+        self.write("storage.local_tracks.update_cover", |db| {
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            // Only replace cover fields on the current row, preserving concurrent lyric bindings.
+            let changed = tx
+                .execute(
+                    "UPDATE tracks SET value=json_set(value,'$.cover',json(?2)) WHERE key=?1 AND source='local'",
+                    params![key, cover_json],
+                )
+                .map_err(|e| e.to_string())?;
+            if changed > 0 {
+                tx.execute(
+                    "INSERT INTO local_cover_state(key,signature,embedded) VALUES(?1,?2,?3)
+                     ON CONFLICT(key) DO UPDATE SET signature=excluded.signature,embedded=excluded.embedded",
+                    params![key, signature, embedded_json],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            tx.commit().map_err(|e| e.to_string())
+        })
+    }
+
+    pub(crate) fn local_tracks_referencing_cover(&self, url: &str) -> AppResult<Vec<Track>> {
+        self.read("storage.local_tracks.referencing_cover", |db| {
+            let values = db
+                .prepare("SELECT DISTINCT t.value FROM tracks t WHERE t.source='local' AND (json_extract(t.value,'$.cover.original')=?1 OR EXISTS(SELECT 1 FROM local_cover_state s,json_each(s.embedded) e WHERE s.key=t.key AND e.value=?1) OR EXISTS(SELECT 1 FROM local_members m JOIN local_entities a ON a.kind=m.kind AND a.id=m.id WHERE m.key=t.key AND a.kind='album' AND a.cover=?1))")
+                .map_err(|e| e.to_string())?
+                .query_map([url], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            values
+                .into_iter()
+                .map(|v| serde_json::from_str::<Track>(&v).map_err(|e| e.to_string()))
+                .collect::<AppResult<Vec<_>>>()
+        })
+    }
 }

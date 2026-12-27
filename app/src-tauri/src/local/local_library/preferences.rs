@@ -1,4 +1,3 @@
-use super::index::rebuild_index;
 use super::*;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -33,16 +32,7 @@ pub fn options_from_db(db: &Connection) -> AppResult<LocalPreferences> {
         .unwrap_or_default())
 }
 pub fn preferences(store: &Store) -> AppResult<LocalPreferences> {
-    {
-        let db = store
-            .write_conn()
-            .lock()
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("local.preferences.read.db_lock", error);
-            })
-            .map_err(|_| "曲库锁不可用")?;
-        options_from_db(&db)
-    }
+    store.local_preferences()
 }
 pub fn split_artists(value: &str, separators: &[String]) -> Vec<String> {
     let mut parts = vec![value.to_string()];
@@ -65,31 +55,16 @@ pub fn split_artists(value: &str, separators: &[String]) -> Vec<String> {
     names
 }
 
-impl Store {
-    pub fn configure_local_preferences(&self, options: &LocalPreferences) -> AppResult<()> {
-        let mut db = self
-            .write_conn()
-            .lock()
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn(
-                    "local.preferences.configure.db_lock",
-                    error,
-                );
-            })
-            .map_err(|_| "曲库锁不可用")?;
-        let tx = db.transaction().map_err(|e| e.to_string())?;
-        let previous = options_from_db(&tx)?;
-        tx.execute("INSERT INTO settings(key,value) VALUES('localPreferences',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(options).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
-        if previous.artist_separators != options.artist_separators {
-            rebuild_index(&tx)?;
-        }
-        tx.commit().map_err(|e| e.to_string())
-    }
+pub(crate) fn rebuild_local_index(tx: &Connection) -> AppResult<()> {
+    super::index::rebuild_index(tx)
 }
 
 #[tauri::command]
-pub fn local_preferences(backend: State<'_, Backend>) -> AppResult<LocalPreferences> {
-    preferences(&backend.store)
+pub async fn local_preferences(backend: State<'_, Backend>) -> AppResult<LocalPreferences> {
+    let store = backend.store.clone();
+    tauri::async_runtime::spawn_blocking(move || preferences(&store))
+        .await
+        .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn set_local_preferences(

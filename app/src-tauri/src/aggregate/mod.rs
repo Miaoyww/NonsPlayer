@@ -6,7 +6,8 @@ mod tests;
 use crate::{model::AppResult, Backend};
 pub(crate) use store::{
     apply_sync_snapshot, contains, create_local, initialize, local_tracks, playlist, playlist_type,
-    playlists, sync_snapshot, tracks, write, Playlist, PlaylistType, ReadPage, SyncPlaylist, Write,
+    playlists, sync_snapshot, tracks, write, Link, Member, Playlist, PlaylistType, ReadPage,
+    SyncPlaylist, Write,
 };
 pub(crate) use sync::SyncJobs;
 use tauri::{Emitter, State};
@@ -100,14 +101,12 @@ pub async fn aggregate_tracks(
     .await
     .map_err(|e| e.to_string())?
 }
-#[tauri::command]
-pub async fn aggregate_write(
+pub(crate) async fn execute_write(
+    store: std::sync::Arc<crate::storage::Store>,
+    jobs: std::sync::Arc<SyncJobs>,
+    app: &tauri::AppHandle,
     request: Write,
-    app: tauri::AppHandle,
-    backend: State<'_, Backend>,
 ) -> AppResult<String> {
-    let store = backend.store.clone();
-    let jobs = backend.aggregate.clone();
     let id = tauri::async_runtime::spawn_blocking(move || {
         // Remove completed links before cancelling their outstanding task.
         let mut active = jobs.active.lock().map_err(|_| "同步状态不可用")?;
@@ -121,8 +120,22 @@ pub async fn aggregate_write(
     })
     .await
     .map_err(|e| e.to_string())??;
-    changed(&app, &id);
+    changed(app, &id);
     Ok(id)
+}
+#[tauri::command]
+pub async fn aggregate_write(
+    request: Write,
+    app: tauri::AppHandle,
+    backend: State<'_, Backend>,
+) -> AppResult<String> {
+    execute_write(
+        backend.store.clone(),
+        backend.aggregate.clone(),
+        &app,
+        request,
+    )
+    .await
 }
 pub(crate) fn changed(app: &tauri::AppHandle, id: &str) {
     if let Err(error) = app.emit("aggregate-playlist-updated", id) {

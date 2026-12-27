@@ -9,11 +9,25 @@ use std::{
 
 pub use crate::model::MAX_LYRIC_BYTES;
 #[allow(unused_imports)]
+pub(crate) use collections::{CollectionAppendParams, CollectionSnapshotRow};
+#[allow(unused_imports)]
 pub use favorites::FavoriteSyncState;
+#[allow(unused_imports)]
+pub(crate) use favorites::{
+    favorites_replace, favorites_set_track, favorites_snapshot, FavoritesChangedEvent,
+    FavoritesSnapshot,
+};
 #[allow(unused_imports)]
 pub use migrations::CURRENT_SCHEMA_VERSION;
 #[allow(unused_imports)]
 pub use mv::TrackMvLink;
+pub(crate) use playlists::{initialize_playlists_in, MAX_PLAYLIST_TRACKS};
+#[allow(unused_imports)]
+pub(crate) use settings::{
+    settings_import_legacy, settings_patch, settings_snapshot, SettingsChangedEvent,
+};
+#[allow(unused_imports)]
+pub(crate) use sync::{ListeningDay, LocalSyncState};
 
 const READ_POOL_SIZE: usize = 4;
 
@@ -159,7 +173,9 @@ pub(crate) fn now_millis() -> i64 {
 }
 
 mod accounts;
+mod artist_avatars;
 mod cache;
+mod collections;
 mod favorites;
 mod history;
 mod library;
@@ -193,8 +209,8 @@ impl Store {
         })
     }
 
-    /// Temporary write-connection accessor retained only for external raw-SQL callers
-    /// pending repository consolidation.
+    /// Temporary write-connection accessor retained only for out-of-scope raw-SQL callers
+    /// (`open_api/mod.rs`, `local_library/entities.rs`, and tests) pending repository consolidation.
     pub(crate) fn write_conn(&self) -> &Mutex<Connection> {
         &self.write
     }

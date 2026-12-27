@@ -4,7 +4,6 @@ use crate::{
     storage::Store,
 };
 use lofty::file::TaggedFileExt;
-use rusqlite::params;
 use serde::Serialize;
 use std::{
     path::Path,
@@ -115,16 +114,7 @@ pub(super) fn rebuild(
         .map_err(|_| "封面写入锁不可用")?;
     super::library::prepare_covers(covers, fallback)?;
     let _validation = super::cover_art::ValidationSession::new();
-    let total = store
-        .write_conn()
-        .lock()
-        .map_err(|_| "曲库锁不可用")?
-        .query_row(
-            "SELECT COUNT(*) FROM tracks WHERE source='local'",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .map_err(|e| e.to_string())?;
+    let total = store.local_track_count()?;
     let mut progress = Progress {
         total: total as u64,
         running: true,
@@ -134,18 +124,7 @@ pub(super) fn rebuild(
     let mut after = String::new();
     let mut last_update = Instant::now();
     loop {
-        let rows = {
-            let db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
-            let mut statement = db.prepare("SELECT key,value FROM tracks WHERE source='local' AND key>?1 ORDER BY key LIMIT 64").map_err(|e| e.to_string())?;
-            let rows = statement
-                .query_map([&after], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })
-                .map_err(|e| e.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?;
-            rows
-        };
+        let rows = store.local_tracks_page_after(&after, 64)?;
         if rows.is_empty() {
             break;
         }
@@ -199,14 +178,7 @@ fn rebuild_track(store: &Store, track: &Track, covers: &Path, fallback: &str) ->
     let cover = serde_json::to_string(&updated.cover).map_err(|e| e.to_string())?;
     let embedded = serde_json::to_string(&embedded).map_err(|e| e.to_string())?;
     let signature = super::cover_art::signature(directory, embedded.is_empty());
-    let mut db = store.write_conn().lock().map_err(|_| "曲库锁不可用")?;
-    let tx = db.transaction().map_err(|e| e.to_string())?;
-    // Only replace cover fields on the current row, preserving concurrent lyric bindings.
-    let changed = tx.execute("UPDATE tracks SET value=json_set(value,'$.cover',json(?2)) WHERE key=?1 AND source='local'", params![track.key, cover]).map_err(|e| e.to_string())?;
-    if changed > 0 {
-        tx.execute("INSERT INTO local_cover_state(key,signature,embedded) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET signature=excluded.signature,embedded=excluded.embedded", params![track.key, signature, embedded]).map_err(|e| e.to_string())?;
-    }
-    tx.commit().map_err(|e| e.to_string())
+    store.update_local_track_cover_and_state(&track.key, &cover, &signature, &embedded)
 }
 
 #[cfg(test)]

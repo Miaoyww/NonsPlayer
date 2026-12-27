@@ -1,12 +1,13 @@
 //! Persistent membership snapshots; song metadata remains in the shared tracks table.
 use super::*;
-use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashSet;
+use crate::infrastructure::storage::{CollectionAppendParams, CollectionSnapshotRow};
+use rusqlite::Connection;
 
 pub(crate) fn failure(error: impl std::fmt::Display) -> MusicError {
     crate::infrastructure::diagnostics::warn("collection.store", error);
     ErrorCode::Internal.into()
 }
+
 pub(crate) fn initialize(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("BEGIN;
         CREATE TABLE IF NOT EXISTS music_collection_snapshots (
@@ -23,68 +24,74 @@ pub(crate) fn initialize(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("COMMIT;")
 }
 
+impl From<CollectionSnapshotRow> for Snapshot {
+    fn from(row: CollectionSnapshotRow) -> Self {
+        Self {
+            id: row.id,
+            scope: row.scope,
+            run: row.run,
+            total: row.total,
+            description: row.description,
+            loaded: row.loaded,
+            pages: row.pages,
+            complete: row.complete,
+            cursor: row.cursor,
+            updated: row.updated,
+        }
+    }
+}
+
+impl From<Snapshot> for CollectionSnapshotRow {
+    fn from(snapshot: Snapshot) -> Self {
+        Self {
+            id: snapshot.id,
+            scope: snapshot.scope,
+            run: snapshot.run,
+            total: snapshot.total,
+            description: snapshot.description,
+            loaded: snapshot.loaded,
+            pages: snapshot.pages,
+            complete: snapshot.complete,
+            cursor: snapshot.cursor,
+            updated: snapshot.updated,
+        }
+    }
+}
+
 impl Collections {
     pub(crate) async fn cache_status(
         &self,
     ) -> MusicResult<crate::infrastructure::other_cache::Usage> {
-        self.database(|db| {
-            db.query_row(
-                "SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM music_collection_snapshots",
-                [],
-                |row| {
-                    Ok(crate::infrastructure::other_cache::Usage {
-                        entries: row.get::<_, i64>(0)?.max(0) as u64,
-                        used_bytes: row.get::<_, i64>(1)?.max(0) as u64,
-                    })
-                },
-            )
-            .map_err(failure)
-        })
-        .await
+        let store = self.store.clone();
+        tauri::async_runtime::spawn_blocking(move || store.collection_cache_status())
+            .await
+            .map_err(failure)?
     }
 
     pub(crate) async fn clear_cache(self: &Arc<Self>) -> MusicResult<()> {
         let this = self.clone();
-        self.database(move |db| {
-            // Keep coordinators alive so existing cursors cannot acquire a fresh identity.
-            let states = this.states.lock().map_err(failure)?;
-            for state in states.values() {
-                state.epoch.store(
-                    this.epochs.fetch_add(1, Ordering::AcqRel),
-                    Ordering::Release,
-                );
-            }
-            let tx = db.transaction().map_err(failure)?;
-            tx.execute("DELETE FROM music_collection_tracks", [])
-                .map_err(failure)?;
-            tx.execute("DELETE FROM music_collection_snapshots", [])
-                .map_err(failure)?;
-            tx.commit().map_err(failure)?;
-            Ok(())
+        let store = self.store.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            store.clear_collection_cache(|| {
+                // Advance active coordinators so existing cursors cannot acquire a fresh identity.
+                if let Ok(mut states) = this.states.lock() {
+                    for state in states.values() {
+                        let next = this.epochs.fetch_add(1, Ordering::AcqRel);
+                        state.epoch.store(next, Ordering::Release);
+                        state.notify_epoch(next);
+                    }
+                    states.retain(|_, state| Arc::strong_count(state) > 1);
+                }
+            })
         })
         .await
+        .map_err(failure)?
     }
 
     pub(super) async fn invalidate_snapshot(&self, snapshot: String) -> MusicResult<()> {
-        self.database(move |db| {
-            db.execute(
-                "UPDATE music_collection_snapshots SET active=0 WHERE id=?1",
-                [snapshot],
-            )
-            .map_err(failure)?;
-            Ok(())
-        })
-        .await
-    }
-
-    pub(super) async fn database<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&mut Connection) -> MusicResult<T> + Send + 'static,
-    ) -> MusicResult<T> {
         let store = self.store.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let mut db = store.write_conn().lock().map_err(failure)?;
-            work(&mut db)
+            store.invalidate_collection_snapshot(&snapshot)
         })
         .await
         .map_err(failure)?
@@ -95,17 +102,14 @@ impl Collections {
         identity: String,
         id: Option<String>,
     ) -> MusicResult<Option<Snapshot>> {
-        self.database(move |db| {
-            let sql = "SELECT id,scope,run,total,description,loaded,pages,complete,cursor,updated FROM music_collection_snapshots WHERE identity=?1 AND ((?2 IS NULL AND active=1) OR id=?2)";
-            let snapshot = db.query_row(sql, params![identity, id], |r| Ok(Snapshot {
-                id:r.get(0)?, scope:r.get(1)?, run:r.get(2)?, total:r.get::<_,Option<i64>>(3)?.map(|value|value as u64), description:r.get(4)?,
-                loaded:r.get::<_,u32>(5)? as usize, pages:r.get::<_,u32>(6)? as usize, complete:r.get(7)?, cursor:r.get(8)?, updated:r.get(9)?,
-            })).optional().map_err(failure)?;
-            if let Some(snapshot) = &snapshot {
-                db.execute("UPDATE music_collection_snapshots SET accessed=?1 WHERE id=?2",params![crate::storage::now_seconds(),snapshot.id]).map_err(failure)?;
-            }
-            Ok(snapshot)
-        }).await
+        let store = self.store.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            store
+                .collection_snapshot(&identity, id.as_deref())
+                .map(|row| row.map(Into::into))
+        })
+        .await
+        .map_err(failure)?
     }
 
     pub(super) async fn tracks(
@@ -114,11 +118,10 @@ impl Collections {
         offset: usize,
         limit: usize,
     ) -> MusicResult<Vec<Track>> {
-        self.database(move |db| {
-            let mut query = db.prepare_cached("SELECT t.value FROM music_collection_tracks c JOIN tracks t ON t.key=c.key WHERE c.snapshot=?1 AND c.position>=?2 ORDER BY c.position LIMIT ?3").map_err(failure)?;
-            let rows = query.query_map(params![id,offset as i64,limit as i64], |r| r.get::<_,String>(0)).map_err(failure)?;
-            rows.map(|row| serde_json::from_str(&row.map_err(failure)?).map_err(failure)).collect()
-        }).await
+        let store = self.store.clone();
+        tauri::async_runtime::spawn_blocking(move || store.collection_tracks(&id, offset, limit))
+            .await
+            .map_err(failure)?
     }
 
     pub(super) async fn membership(
@@ -126,29 +129,10 @@ impl Collections {
         snapshot: String,
         keys: Vec<String>,
     ) -> MusicResult<Vec<bool>> {
-        self.database(move |db| {
-            let mut found = HashSet::new();
-            for chunk in keys.chunks(500) {
-                let sql = format!(
-                    "SELECT key FROM music_collection_tracks WHERE snapshot=?1 AND key IN ({})",
-                    vec!["?"; chunk.len()].join(",")
-                );
-                let mut values = Vec::with_capacity(chunk.len() + 1);
-                values.push(snapshot.as_str());
-                values.extend(chunk.iter().map(String::as_str));
-                let mut statement = db.prepare(&sql).map_err(failure)?;
-                let rows = statement
-                    .query_map(rusqlite::params_from_iter(values), |row| {
-                        row.get::<_, String>(0)
-                    })
-                    .map_err(failure)?;
-                for row in rows {
-                    found.insert(row.map_err(failure)?);
-                }
-            }
-            Ok(keys.iter().map(|key| found.contains(key)).collect())
-        })
-        .await
+        let store = self.store.clone();
+        tauri::async_runtime::spawn_blocking(move || store.collection_membership(&snapshot, &keys))
+            .await
+            .map_err(failure)?
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -162,65 +146,45 @@ impl Collections {
         page: business::TrackPage,
         publish: bool,
     ) -> MusicResult<Snapshot> {
+        let store = self.store.clone();
         let adapters = self.adapters.clone();
         let run = self.run.clone();
-        self.database(move |db| {
-            let check = || -> MusicResult<()> {
-                if state.epoch.load(Ordering::Acquire)!=epoch || adapters.cache_identity(&key.entity.source)?!=scope {
-                    return Err(ErrorCode::StaleContext.into());
-                }
-                Ok(())
-            };
-            check()?;
-            let tx = db.transaction().map_err(failure)?;
-            let mut snapshot = previous.unwrap_or_else(|| Snapshot {
-                id:uuid::Uuid::new_v4().to_string(), scope:scope.clone(), run:run.clone(), total:None,
-                description:None, loaded:0, pages:0, complete:false, cursor:None, updated:0,
-            });
-            let old_bytes:i64=tx.query_row("SELECT bytes FROM music_collection_snapshots WHERE id=?1",[&snapshot.id],|row|row.get(0)).optional().map_err(failure)?.unwrap_or(0);
-            let old_overhead=serde_json::to_vec(&(&key.identity,&scope,&snapshot.description,&snapshot.cursor)).map_err(failure)?.len() as i64;
-            let mut relation_bytes=old_bytes.saturating_sub(old_overhead).max(0);
-            let tracks = page.page.items.into_iter().map(Track::from_music).collect::<MusicResult<Vec<_>>>()?;
-            crate::storage::Store::save_tracks_in(&tx,&tracks).map_err(failure)?;
-            for track in tracks {
-                let inserted = tx.execute("INSERT OR IGNORE INTO music_collection_tracks(snapshot,position,key) VALUES(?1,?2,?3)",params![snapshot.id,snapshot.loaded as i64,track.key]).map_err(failure)?;
-                if inserted!=0 {relation_bytes+=serde_json::to_vec(&(&snapshot.id,snapshot.loaded,&track.key)).map_err(failure)?.len() as i64;}
-                snapshot.loaded += inserted;
-            }
-            snapshot.pages += 1;
-            snapshot.complete = page.page.next_cursor.is_none();
-            snapshot.cursor = page.page.next_cursor.map(|cursor|cursor.as_str().to_owned());
-            snapshot.total = page.total.or(snapshot.total);
-            snapshot.description = page.description.or(snapshot.description);
-            snapshot.updated = crate::storage::now_seconds();
-            if publish {
-                tx.execute("UPDATE music_collection_snapshots SET active=0 WHERE identity=?1",[&key.identity]).map_err(failure)?;
-            }
-            let overhead=serde_json::to_vec(&(&key.identity,&scope,&snapshot.description,&snapshot.cursor)).map_err(failure)?.len() as i64;
-            let total=snapshot.total.map(i64::try_from).transpose().map_err(|_|MusicError::from(ErrorCode::InvalidData))?;
-            tx.execute("INSERT INTO music_collection_snapshots(id,identity,source,account,entity,scope,run,total,description,loaded,pages,complete,cursor,updated,accessed,active,bytes)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14,?15,?16)
-                ON CONFLICT(id) DO UPDATE SET total=excluded.total,description=excluded.description,loaded=excluded.loaded,pages=excluded.pages,complete=excluded.complete,cursor=excluded.cursor,updated=excluded.updated,accessed=excluded.accessed,active=MAX(music_collection_snapshots.active,excluded.active),bytes=excluded.bytes",
-                params![snapshot.id,key.identity,key.entity.source.as_str(),key.account,key.entity.id.as_str(),scope,run,total,snapshot.description,snapshot.loaded as i64,snapshot.pages as i64,snapshot.complete,snapshot.cursor,snapshot.updated,publish,relation_bytes+overhead]).map_err(failure)?;
-            prune(&tx,&snapshot.id,&key.identity)?;
-            check()?;
-            tx.commit().map_err(failure)?;
-            check()?;
-            Ok(snapshot)
-        }).await
+        tauri::async_runtime::spawn_blocking(move || {
+            store
+                .append_collection_page(
+                    CollectionAppendParams {
+                        identity: &key.identity,
+                        source: key.entity.source.as_str(),
+                        account: &key.account,
+                        entity_id: key.entity.id.as_str(),
+                        scope: &scope,
+                        run: &run,
+                        previous: previous.map(Into::into),
+                        page,
+                        publish,
+                    },
+                    || {
+                        if state.epoch.load(Ordering::Acquire) != epoch
+                            || adapters.cache_identity(&key.entity.source)? != scope
+                        {
+                            return Err(ErrorCode::StaleContext.into());
+                        }
+                        Ok(())
+                    },
+                )
+                .map(Into::into)
+        })
+        .await
+        .map_err(failure)?
     }
 
     pub async fn invalidate_source(&self, source: identity::SourceId) -> MusicResult<()> {
-        // Admission has already advanced the host write revision. Do not wait on a network gate.
-        self.database(move |db| {
-            db.execute(
-                "UPDATE music_collection_snapshots SET active=0 WHERE source=?1",
-                [source.as_str()],
-            )
-            .map_err(failure)?;
-            Ok(())
+        let store = self.store.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            store.invalidate_collection_source(source.as_str())
         })
         .await
+        .map_err(failure)?
     }
 
     pub async fn invalidate_entity(
@@ -228,16 +192,13 @@ impl Collections {
         source: identity::SourceId,
         entity: &str,
     ) -> MusicResult<()> {
+        let store = self.store.clone();
         let entity = entity.to_owned();
-        self.database(move |db| {
-            db.execute(
-                "UPDATE music_collection_snapshots SET active=0 WHERE source=?1 AND entity=?2",
-                rusqlite::params![source.as_str(), entity],
-            )
-            .map_err(failure)?;
-            Ok(())
+        tauri::async_runtime::spawn_blocking(move || {
+            store.invalidate_collection_entity(source.as_str(), &entity)
         })
         .await
+        .map_err(failure)?
     }
 
     pub(super) async fn promote(
@@ -248,75 +209,28 @@ impl Collections {
         epoch: u64,
         id: String,
     ) -> MusicResult<()> {
+        let store = self.store.clone();
         let adapters = self.adapters.clone();
-        self.database(move |db| {
-            let check = || -> MusicResult<()> {
+        tauri::async_runtime::spawn_blocking(move || {
+            store.promote_collection_snapshot(&key.identity, &id, || {
                 if state.epoch.load(Ordering::Acquire) != epoch
                     || adapters.cache_identity(&key.entity.source)? != scope
                 {
                     return Err(ErrorCode::StaleContext.into());
                 }
                 Ok(())
-            };
-            check()?;
-            let tx = db.transaction().map_err(failure)?;
-            tx.execute(
-                "UPDATE music_collection_snapshots SET active=0 WHERE identity=?1",
-                [&key.identity],
-            )
-            .map_err(failure)?;
-            let changed = tx
-                .execute(
-                    "UPDATE music_collection_snapshots SET active=1 WHERE id=?1 AND identity=?2",
-                    params![id, key.identity],
-                )
-                .map_err(failure)?;
-            if changed != 1 {
-                return Err(ErrorCode::StaleContext.into());
-            }
-            check()?;
-            tx.commit().map_err(failure)?;
-            check()
+            })
         })
         .await
+        .map_err(failure)?
     }
 
     pub async fn remove_account(&self, reference: account::AccountRef) -> MusicResult<()> {
-        self.database(move |db| {
-            let tx=db.transaction().map_err(failure)?;
-            tx.execute("DELETE FROM music_collection_tracks WHERE snapshot IN (SELECT id FROM music_collection_snapshots WHERE source=?1 AND account=?2)",params![reference.source.as_str(),reference.id.as_str()]).map_err(failure)?;
-            tx.execute("DELETE FROM music_collection_snapshots WHERE source=?1 AND account=?2",params![reference.source.as_str(),reference.id.as_str()]).map_err(failure)?;
-            tx.commit().map_err(failure)?;
-            Ok(())
-        }).await
-    }
-}
-
-fn prune(db: &Connection, keep: &str, identity: &str) -> MusicResult<()> {
-    loop {
-        let (count, bytes): (i64, i64) = db
-            .query_row(
-                "SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM music_collection_snapshots",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .map_err(failure)?;
-        if count <= 128 && bytes <= 32 * 1024 * 1024 {
-            return Ok(());
-        }
-        let oldest:Option<String>=db.query_row("SELECT id FROM music_collection_snapshots WHERE id<>?1 AND NOT(identity=?2 AND active=1) ORDER BY accessed,id LIMIT 1",params![keep,identity],|r|r.get(0)).optional().map_err(failure)?;
-        let Some(oldest) = oldest else {
-            return Err(ErrorCode::InvalidData.into());
-        };
-        db.execute(
-            "DELETE FROM music_collection_tracks WHERE snapshot=?1",
-            [&oldest],
-        )
-        .map_err(failure)?;
-        db.execute(
-            "DELETE FROM music_collection_snapshots WHERE id=?1",
-            [oldest],
-        )
-        .map_err(failure)?;
+        let store = self.store.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            store.remove_collection_account(reference.source.as_str(), reference.id.as_str())
+        })
+        .await
+        .map_err(failure)?
     }
 }

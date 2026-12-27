@@ -1,6 +1,15 @@
 use super::*;
 use crate::infrastructure::error::{AppError, TypedResult};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type, tauri_specta::Event,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsChangedEvent {
+    pub patch: BTreeMap<String, Option<String>>,
+}
 
 impl Store {
     pub fn setting(&self, key: &str) -> AppResult<Option<String>> {
@@ -83,14 +92,17 @@ impl Store {
     }
 
     /// One-time migration helper for legacy frontend settings: never overwrites
-    /// keys that already exist in SQLite.
-    pub fn settings_import_legacy(&self, entries: &BTreeMap<String, String>) -> TypedResult<usize> {
+    /// keys that already exist in SQLite. Returns the newly inserted key/value pairs.
+    pub fn settings_import_legacy_entries(
+        &self,
+        entries: &BTreeMap<String, String>,
+    ) -> TypedResult<BTreeMap<String, String>> {
         if entries.len() > 512 {
             return Err(AppError::InvalidInput("导入的设置数量超过上限".into()));
         }
         self.write_typed("storage.settings_import_legacy", |db| {
             let tx = db.transaction()?;
-            let mut imported = 0usize;
+            let mut imported = BTreeMap::new();
             {
                 let mut insert =
                     tx.prepare_cached("INSERT OR IGNORE INTO settings(key,value) VALUES(?1,?2)")?;
@@ -98,11 +110,81 @@ impl Store {
                     if key.is_empty() || key.len() > 256 {
                         return Err(AppError::InvalidInput("设置键名无效".into()));
                     }
-                    imported += insert.execute(params![key, value])?;
+                    if insert.execute(params![key, value])? > 0 {
+                        imported.insert(key.clone(), value.clone());
+                    }
                 }
             }
             tx.commit()?;
             Ok(imported)
         })
     }
+
+    /// One-time migration helper for legacy frontend settings: never overwrites
+    /// keys that already exist in SQLite.
+    #[allow(dead_code)]
+    pub fn settings_import_legacy(&self, entries: &BTreeMap<String, String>) -> TypedResult<usize> {
+        Ok(self.settings_import_legacy_entries(entries)?.len())
+    }
+}
+
+#[allow(dead_code)]
+#[tauri::command]
+pub(crate) async fn settings_snapshot(
+    backend: tauri::State<'_, crate::application::Backend>,
+) -> TypedResult<BTreeMap<String, String>> {
+    let store = backend.store.clone();
+    tauri::async_runtime::spawn_blocking(move || store.settings_snapshot())
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))?
+}
+
+#[allow(dead_code)]
+#[tauri::command]
+pub(crate) async fn settings_patch(
+    patch: BTreeMap<String, Option<String>>,
+    app: tauri::AppHandle,
+    backend: tauri::State<'_, crate::application::Backend>,
+) -> TypedResult<BTreeMap<String, Option<String>>> {
+    let store = backend.store.clone();
+    let applied = tauri::async_runtime::spawn_blocking(move || store.settings_patch(&patch))
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))??;
+    if !applied.is_empty() {
+        let event = SettingsChangedEvent {
+            patch: applied.clone(),
+        };
+        if let Err(error) = tauri_specta::Event::emit(&event, &app) {
+            crate::infrastructure::diagnostics::warn("settings.emit", error);
+        }
+    }
+    Ok(applied)
+}
+
+#[allow(dead_code)]
+#[tauri::command]
+pub(crate) async fn settings_import_legacy(
+    entries: BTreeMap<String, String>,
+    app: tauri::AppHandle,
+    backend: tauri::State<'_, crate::application::Backend>,
+) -> TypedResult<usize> {
+    let store = backend.store.clone();
+    let imported = tauri::async_runtime::spawn_blocking(move || {
+        store.settings_import_legacy_entries(&entries)
+    })
+    .await
+    .map_err(|error| AppError::Internal(error.to_string()))??;
+    let count = imported.len();
+    if count > 0 {
+        let event = SettingsChangedEvent {
+            patch: imported
+                .into_iter()
+                .map(|(key, value)| (key, Some(value)))
+                .collect(),
+        };
+        if let Err(error) = tauri_specta::Event::emit(&event, &app) {
+            crate::infrastructure::diagnostics::warn("settings.import.emit", error);
+        }
+    }
+    Ok(count)
 }

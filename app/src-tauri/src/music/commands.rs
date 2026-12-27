@@ -7,15 +7,6 @@ use crate::{
 use std::sync::Arc;
 use tauri::State;
 
-fn save_library_tracks(tracks: &mut [Track], backend: &Backend) -> AppResult<()> {
-    for track in tracks.iter_mut() {
-        if track.cover.is_empty() {
-            track.cover = backend.fallback_cover.clone().into();
-        }
-    }
-    backend.store.save_tracks(tracks)
-}
-
 #[tauri::command]
 pub(crate) fn music_sources(
     backend: State<'_, Backend>,
@@ -94,7 +85,7 @@ pub(crate) async fn music_read_track(
 }
 
 #[tauri::command]
-pub(crate) fn music_queue_tracks(
+pub(crate) async fn music_queue_tracks(
     source: crate::music::identity::SourceId,
     scope: String,
     tracks: Vec<crate::music::identity::MusicTrack>,
@@ -110,9 +101,19 @@ pub(crate) fn music_queue_tracks(
         .into_iter()
         .map(Track::from_music)
         .collect::<crate::music::MusicResult<Vec<_>>>()?;
-    backend.store.save_tracks(&tracks).map_err(|error| {
-        crate::infrastructure::diagnostics::internal_error("save_queue_tracks", &error)
-    })?;
+    let store = backend.store.clone();
+    let to_save = tracks.clone();
+    tauri::async_runtime::spawn_blocking(move || store.save_tracks(&to_save))
+        .await
+        .map_err(|error| {
+            crate::infrastructure::diagnostics::internal_error(
+                "save_queue_tracks",
+                &error.to_string(),
+            )
+        })?
+        .map_err(|error| {
+            crate::infrastructure::diagnostics::internal_error("save_queue_tracks", &error)
+        })?;
     Ok(tracks)
 }
 
@@ -146,9 +147,16 @@ pub(crate) async fn music_queue_track(
     if backend.music.adapters.cache_identity(&reference.source)? != scope {
         return Err(crate::music::ErrorCode::StaleContext.into());
     }
-    backend
-        .store
-        .save_tracks(std::slice::from_ref(&track))
+    let store = backend.store.clone();
+    let to_save = track.clone();
+    tauri::async_runtime::spawn_blocking(move || store.save_tracks(std::slice::from_ref(&to_save)))
+        .await
+        .map_err(|error| {
+            crate::infrastructure::diagnostics::internal_error(
+                "save_queue_track",
+                &error.to_string(),
+            )
+        })?
         .map_err(|error| {
             crate::infrastructure::diagnostics::internal_error("save_queue_track", &error)
         })?;
@@ -189,6 +197,7 @@ pub(crate) async fn music_account(
         .account(&source, &request, accounts)
         .await;
     if accounts.session(&source) != before {
+        backend.music.adapters.notify_session_change(&source);
         plugins.account_changed().await;
     }
     result
@@ -213,6 +222,7 @@ pub(crate) async fn music_connection(
         .connection(&source, &request, accounts)
         .await;
     if accounts.session(&source) != before {
+        backend.music.adapters.notify_session_change(&source);
         plugins.account_changed().await;
     }
     result
@@ -268,6 +278,10 @@ pub(crate) async fn music_select_account(
     accounts
         .blocking(move |accounts| accounts.select(&selected))
         .await?;
+    backend
+        .music
+        .adapters
+        .notify_session_change(&reference.source);
     plugins.account_changed().await;
 
     Ok(())
@@ -300,6 +314,10 @@ pub(crate) async fn music_remove_account(
         }
     }
     if accounts.session(&reference.source) != before {
+        backend
+            .music
+            .adapters
+            .notify_session_change(&reference.source);
         plugins.account_changed().await;
     }
     result
@@ -320,7 +338,23 @@ pub(crate) async fn music_play_collection(
         if entity.kind != crate::music::identity::EntityKind::Playlist
             || backend.music.collections.is_none()
         {
-            save_library_tracks(&mut page.tracks, &backend)?;
+            let store = backend.store.clone();
+            let fallback_cover = backend.fallback_cover.clone();
+            let mut to_save = page.tracks.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                for track in to_save.iter_mut() {
+                    if track.cover.is_empty() {
+                        track.cover = fallback_cover.clone().into();
+                    }
+                }
+                store.save_tracks(&to_save)?;
+                Ok::<_, String>(to_save)
+            })
+            .await
+            .map_err(|error| error.to_string())??
+            .into_iter()
+            .zip(page.tracks.iter_mut())
+            .for_each(|(saved, target)| *target = saved);
         }
         backend.player.send(Command::PlayNext(page.tracks))?;
         return Ok(page.more);
@@ -361,15 +395,20 @@ pub(crate) async fn music_play_collection(
 }
 
 #[tauri::command]
-pub(crate) fn music_options(backend: State<'_, Backend>) -> AppResult<serde_json::Value> {
-    Ok(serde_json::json!({
-        "quality": backend.store.setting("quality")?.unwrap_or_else(|| "exhigh".into()),
-        "allowDowngrade": backend.store.setting("allowDowngrade")?.as_deref() != Some("false")
-    }))
+pub(crate) async fn music_options(backend: State<'_, Backend>) -> AppResult<serde_json::Value> {
+    let store = backend.store.clone();
+    tauri::async_runtime::spawn_blocking(move || -> AppResult<_> {
+        Ok(serde_json::json!({
+            "quality": store.setting("quality")?.unwrap_or_else(|| "exhigh".into()),
+            "allowDowngrade": store.setting("allowDowngrade")?.as_deref() != Some("false")
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) fn set_music_options(
+pub(crate) async fn set_music_options(
     quality: String,
     allow_downgrade: bool,
     backend: State<'_, Backend>,
@@ -377,9 +416,14 @@ pub(crate) fn set_music_options(
     if !["standard", "higher", "exhigh", "lossless", "hires"].contains(&quality.as_str()) {
         return Err("音质设置无效".into());
     }
-    backend.store.set_setting("quality", &quality)?;
-    backend.store.set_setting(
-        "allowDowngrade",
-        if allow_downgrade { "true" } else { "false" },
-    )
+    let store = backend.store.clone();
+    tauri::async_runtime::spawn_blocking(move || -> AppResult<()> {
+        store.set_setting("quality", &quality)?;
+        store.set_setting(
+            "allowDowngrade",
+            if allow_downgrade { "true" } else { "false" },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

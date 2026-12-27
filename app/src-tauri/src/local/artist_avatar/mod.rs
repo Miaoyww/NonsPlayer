@@ -41,7 +41,7 @@ pub(crate) enum ArtistAvatarStatus {
 }
 
 impl ArtistAvatarStatus {
-    pub(super) fn from_storage(value: &str) -> Self {
+    pub(crate) fn from_storage(value: &str) -> Self {
         match value {
             "auto" => Self::Auto,
             "manual" => Self::Manual,
@@ -52,7 +52,7 @@ impl ArtistAvatarStatus {
         }
     }
 
-    pub(super) const fn storage(self) -> &'static str {
+    pub(crate) const fn storage(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::Manual => "manual",
@@ -65,7 +65,7 @@ impl ArtistAvatarStatus {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct ArtistAvatarRecord {
+pub(crate) struct ArtistAvatarRecord {
     pub artist_id: String,
     pub status: ArtistAvatarStatus,
     pub source: Option<String>,
