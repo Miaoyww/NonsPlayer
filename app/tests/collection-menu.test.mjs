@@ -78,7 +78,10 @@ function harness(android = false) {
     '@/features/library/shared/library-api': {},
     '@/components/ui/dialog': {},
     '@/components/ui/button': {},
-    '@/features/account/account': { useAccount: () => ({ profile }) },
+    '@/features/account/account': {
+      useAccount: () => ({ profile }),
+      useAccountProfile: () => profile
+    },
     '@/features/workspace/music-navigation': {}
   }
   const exports = {}

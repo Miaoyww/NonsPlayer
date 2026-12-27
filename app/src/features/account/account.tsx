@@ -1,6 +1,9 @@
 export {
   AccountProvider,
+  startAccountStoreSync,
+  getAccountSnapshot,
   useAccount,
+  useAccountProfile,
   useSourceAccount,
   useTrackFavorite,
   accountProfile,

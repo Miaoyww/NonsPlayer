@@ -1,10 +1,10 @@
-import { playAggregate, useAggregateReplacement } from '@/features/aggregate/aggregate-library'
+import { playAggregate, resolveAggregateReplacement } from '@/features/aggregate/aggregate-library'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { collectionShareLink } from '@/features/music/share-links'
 import { musicClient } from '@/features/music/client'
 import { collectionReference } from '@/features/music/references'
-import { useMusicSources } from '@/features/music/use-music-sources'
+import { getMusicSourcesSnapshot, useMusicSources } from '@/features/music/use-music-sources'
 import { TextSkeleton } from '@/components/music/loading'
 import { ContextMenu } from '@base-ui/react/context-menu'
 import {
@@ -24,10 +24,13 @@ import {
   cloneElement,
   createContext,
   Fragment,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
+  type MutableRefObject,
   type ReactElement,
   type ReactNode
 } from 'react'
@@ -46,8 +49,12 @@ import {
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Button as ActionButton } from '@/components/ui/button'
-import { useAccount } from '@/features/account/account'
-import { useMusicNavigation, type MusicCollection } from '@/features/workspace/music-navigation'
+import { useAccountProfile } from '@/features/account/account'
+import {
+  useMusicNavigation,
+  useNavigationActions,
+  type MusicCollection
+} from '@/features/workspace/music-navigation'
 
 export type CollectionActionsValue = {
   link: (item: MusicCollection) => string
@@ -68,42 +75,47 @@ export function useCollectionActions() {
   if (!value) throw new Error('CollectionActionsProvider is required')
   return value
 }
-export function CollectionActionsProvider({
-  children,
-  onError,
+type CollectionActionTarget = { item: MusicCollection; deleting: boolean }
+
+function CollectionActionDialog({
+  target,
+  busy,
+  pendingRef,
+  onBusyChange,
+  onChanged,
+  onClose,
   onNotice
 }: {
-  children: ReactNode
-  onError: (error: unknown) => void
+  target: CollectionActionTarget
+  busy: boolean
+  pendingRef: MutableRefObject<boolean>
+  onBusyChange: (busy: boolean) => void
+  onChanged: () => void
+  onClose: () => void
   onNotice: (message: string) => void
 }) {
-  const { statuses } = useMusicSources()
-  const sources = statuses.filter((status) => status.enabled).map((status) => status.descriptor)
-  const link = (item: MusicCollection) => collectionShareLink(item, sources)
-  const { profile } = useAccount()
+  const profile = useAccountProfile()
   const { page, navigate } = useMusicNavigation()
-  const [revision, setRevision] = useState(0)
-  const replacement = useAggregateReplacement()
-  const [target, setTarget] = useState<{ item: MusicCollection; deleting: boolean }>()
-  const [name, setName] = useState('')
+  const [name, setName] = useState(target.item.name)
   const [description, setDescription] = useState('')
   const [ready, setReady] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const pending = useRef(false)
+  const [loading, setLoading] = useState(!target.deleting)
   const [error, setError] = useState<string>()
-  const changed = () => setRevision((v) => v + 1)
+  const [reloadNonce, setReloadNonce] = useState(0)
+  const initialUserId = useRef(profile?.userId)
+
   useEffect(() => {
-    setTarget(undefined)
-  }, [profile?.userId])
+    if (profile?.userId !== initialUserId.current) onClose()
+  }, [profile?.userId, onClose])
+
   useEffect(() => {
     let disposed = false
     setReady(false)
     setError(undefined)
-    setName(target?.item.name ?? '')
+    setName(target.item.name)
     setDescription('')
-    setLoading(!!target && !target.deleting)
-    if (target && !target.deleting && profile)
+    setLoading(!target.deleting)
+    if (!target.deleting && profile)
       void getLibraryTracks(target.item, 0, profile.userId)
         .then((value) => {
           if (!disposed) {
@@ -122,39 +134,12 @@ export function CollectionActionsProvider({
     return () => {
       disposed = true
     }
-  }, [target, profile?.userId])
-  async function play(item: MusicCollection, next = false) {
-    if (pending.current) return
-    pending.current = true
-    setBusy(true)
-    try {
-      const local = replacement(item)
-      if (local || item.localId) {
-        const skipped = await playAggregate(local?.id ?? item.localId!, undefined, next)
-        onNotice(
-          skipped
-            ? `已准备聚合歌单，跳过 ${skipped} 首已退出曲库的歌曲。`
-            : '已准备聚合歌单播放队列。'
-        )
-        return
-      }
-      const truncated = await playMusicCollection(item, next)
-      onNotice(
-        `${next ? '已按顺序加入下一首播放' : '已替换播放列表'}${truncated ? '（前 1000 首）' : ''}。`
-      )
-    } catch (cause) {
-      reportCaughtError('app/src/features/library/collection/collection-actions.tsx', cause)
+  }, [target, profile?.userId, reloadNonce])
 
-      onError(cause)
-    } finally {
-      pending.current = false
-      setBusy(false)
-    }
-  }
   async function save() {
-    if (!target || pending.current || !profile) return
-    pending.current = true
-    setBusy(true)
+    if (pendingRef.current || !profile) return
+    pendingRef.current = true
+    onBusyChange(true)
     setError(undefined)
     try {
       const playlist = collectionReference(target.item)
@@ -164,8 +149,8 @@ export function CollectionActionsProvider({
           ? { operation: 'deletePlaylist', playlist }
           : { operation: 'updatePlaylist', playlist, name: name.trim(), description }
       )
-      changed()
-      setTarget(undefined)
+      onChanged()
+      onClose()
       if (page.collection?.id === target.item.id && page.collection.kind === 'playlist')
         navigate(
           target.deleting ? 'library' : 'collection',
@@ -178,107 +163,207 @@ export function CollectionActionsProvider({
 
       setError(errorText(cause))
     } finally {
+      pendingRef.current = false
+      onBusyChange(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose()
+      }}
+    >
+      <DialogContent showCloseButton={!busy}>
+        <DialogTitle>{target.deleting ? '删除歌单' : '编辑歌单信息'}</DialogTitle>
+        <DialogDescription>
+          {target.deleting
+            ? `确定删除「${target.item.name}」吗？删除后无法恢复。`
+            : '修改歌单名称和简介。'}
+        </DialogDescription>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void save()
+          }}
+        >
+          {!target.deleting && (
+            <>
+              <label className="flex flex-col gap-2 text-sm">
+                歌单名称
+                <Input
+                  value={name}
+                  maxLength={40}
+                  required
+                  disabled={busy || loading}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </label>
+              <label className="flex flex-col gap-2 text-sm">
+                简介
+                <Textarea
+                  className="min-h-28"
+                  value={description}
+                  maxLength={1000}
+                  disabled={busy || loading}
+                  onChange={(event) => setDescription(event.target.value)}
+                />
+              </label>
+            </>
+          )}
+          {loading && <TextSkeleton />}
+          {error && (
+            <div className="text-sm text-destructive">
+              <ErrorNotice error={error} />
+              {!ready && !target.deleting && (
+                <ActionButton
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setReloadNonce((value) => value + 1)}
+                >
+                  重试读取
+                </ActionButton>
+              )}
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <DialogClose render={<ActionButton variant="outline" disabled={busy} />}>
+              取消
+            </DialogClose>
+            <ActionButton
+              type="submit"
+              variant={target.deleting ? 'destructive' : 'default'}
+              disabled={busy || loading || (!target.deleting && (!name.trim() || !ready))}
+            >
+              {busy ? '正在处理…' : target.deleting ? '删除' : '保存'}
+            </ActionButton>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function CollectionActionsProvider({
+  children,
+  onError,
+  onNotice
+}: {
+  children: ReactNode
+  onError: (error: unknown) => void
+  onNotice: (message: string) => void
+}) {
+  const { navigate } = useNavigationActions()
+  const [revision, setRevision] = useState(0)
+  const [target, setTarget] = useState<CollectionActionTarget>()
+  const [busy, setBusy] = useState(false)
+  const pending = useRef(false)
+  const callbacksRef = useRef({ onError, onNotice })
+  callbacksRef.current = { onError, onNotice }
+
+  const handleError = useCallback((cause: unknown) => callbacksRef.current.onError(cause), [])
+  const handleNotice = useCallback((message: string) => callbacksRef.current.onNotice(message), [])
+  const changed = useCallback(() => setRevision((v) => v + 1), [])
+  const closeTarget = useCallback(() => setTarget(undefined), [])
+
+  const link = useCallback((item: MusicCollection) => {
+    const sources = getMusicSourcesSnapshot()
+      .statuses.filter((status) => status.enabled)
+      .map((status) => status.descriptor)
+    return collectionShareLink(item, sources)
+  }, [])
+
+  const play = useCallback(async (item: MusicCollection, next = false) => {
+    if (pending.current) return
+    pending.current = true
+    setBusy(true)
+    try {
+      const local = resolveAggregateReplacement(item)
+      if (local || item.localId) {
+        const skipped = await playAggregate(local?.id ?? item.localId!, undefined, next)
+        callbacksRef.current.onNotice(
+          skipped
+            ? `已准备聚合歌单，跳过 ${skipped} 首已退出曲库的歌曲。`
+            : '已准备聚合歌单播放队列。'
+        )
+        return
+      }
+      const truncated = await playMusicCollection(item, next)
+      callbacksRef.current.onNotice(
+        `${next ? '已按顺序加入下一首播放' : '已替换播放列表'}${truncated ? '（前 1000 首）' : ''}。`
+      )
+    } catch (cause) {
+      reportCaughtError('app/src/features/library/collection/collection-actions.tsx', cause)
+
+      callbacksRef.current.onError(cause)
+    } finally {
       pending.current = false
       setBusy(false)
     }
-  }
+  }, [])
+
+  const manageAggregate = useCallback(
+    (item: MusicCollection) => navigate('local-playlist', '', item),
+    [navigate]
+  )
+  const edit = useCallback((item: MusicCollection) => setTarget({ item, deleting: false }), [])
+  const remove = useCallback((item: MusicCollection) => setTarget({ item, deleting: true }), [])
+  const copy = useCallback(
+    (item: MusicCollection) => {
+      const url = link(item)
+      if (!url) return
+      void writeText(url).then(() => callbacksRef.current.onNotice('已复制分享链接。'), handleError)
+    },
+    [link, handleError]
+  )
+
+  const value = useMemo<CollectionActionsValue>(
+    () => ({
+      link,
+      manageAggregate,
+      revision,
+      changed,
+      edit,
+      remove,
+      play: (item, next) => {
+        void play(item, next)
+      },
+      busy,
+      onError: handleError,
+      onNotice: handleNotice,
+      copy
+    }),
+    [
+      link,
+      manageAggregate,
+      revision,
+      changed,
+      edit,
+      remove,
+      play,
+      busy,
+      handleError,
+      handleNotice,
+      copy
+    ]
+  )
+
   return (
-    <CollectionActions.Provider
-      value={{
-        link,
-        manageAggregate: (item) => navigate('local-playlist', '', item),
-        revision,
-        changed,
-        edit: (item) => setTarget({ item, deleting: false }),
-        remove: (item) => setTarget({ item, deleting: true }),
-        play: (item, next) => {
-          void play(item, next)
-        },
-        busy,
-        onError,
-        onNotice,
-        copy: (item) => {
-          const url = link(item)
-          if (!url) return
-          void writeText(url).then(() => onNotice('已复制分享链接。'), onError)
-        }
-      }}
-    >
+    <CollectionActions.Provider value={value}>
       {children}
-      <Dialog
-        open={!!target}
-        onOpenChange={(open) => {
-          if (!open && !busy) setTarget(undefined)
-        }}
-      >
-        <DialogContent showCloseButton={!busy}>
-          <DialogTitle>{target?.deleting ? '删除歌单' : '编辑歌单信息'}</DialogTitle>
-          <DialogDescription>
-            {target?.deleting
-              ? `确定删除「${target.item.name}」吗？删除后无法恢复。`
-              : '修改歌单名称和简介。'}
-          </DialogDescription>
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void save()
-            }}
-          >
-            {!target?.deleting && (
-              <>
-                <label className="flex flex-col gap-2 text-sm">
-                  歌单名称
-                  <Input
-                    value={name}
-                    maxLength={40}
-                    required
-                    disabled={busy || loading}
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </label>
-                <label className="flex flex-col gap-2 text-sm">
-                  简介
-                  <Textarea
-                    className="min-h-28"
-                    value={description}
-                    maxLength={1000}
-                    disabled={busy || loading}
-                    onChange={(event) => setDescription(event.target.value)}
-                  />
-                </label>
-              </>
-            )}
-            {loading && <TextSkeleton />}
-            {error && (
-              <div className="text-sm text-destructive">
-                <ErrorNotice error={error} />
-                {!ready && !target?.deleting && (
-                  <ActionButton
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setTarget((value) => (value ? { ...value } : value))}
-                  >
-                    重试读取
-                  </ActionButton>
-                )}
-              </div>
-            )}
-            <div className="flex justify-end gap-2">
-              <DialogClose render={<ActionButton variant="outline" disabled={busy} />}>
-                取消
-              </DialogClose>
-              <ActionButton
-                type="submit"
-                variant={target?.deleting ? 'destructive' : 'default'}
-                disabled={busy || loading || (!target?.deleting && (!name.trim() || !ready))}
-              >
-                {busy ? '正在处理…' : target?.deleting ? '删除' : '保存'}
-              </ActionButton>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {target && (
+        <CollectionActionDialog
+          target={target}
+          busy={busy}
+          pendingRef={pending}
+          onBusyChange={setBusy}
+          onChanged={changed}
+          onClose={closeTarget}
+          onNotice={handleNotice}
+        />
+      )}
     </CollectionActions.Provider>
   )
 }
@@ -482,7 +567,7 @@ export function CollectionContextMenu({
   onNext?: () => void
 }) {
   const actions = useCollectionActions()
-  const { profile } = useAccount()
+  const profile = useAccountProfile()
   const { statuses } = useMusicSources()
   const items = collectionMenuItems({ item, busy, actions, profile, statuses, onPlay, onNext })
   if (item?.kind === 'artist' || !items.length) return cloneElement(render, undefined, children)

@@ -2,14 +2,14 @@ import { FolderPlus } from 'lucide-react'
 import { isTauri } from '@tauri-apps/api/core'
 import { ActionButton } from '@/components/music/action-button'
 import { useSongActions } from '@/components/music/song-actions'
-import { useAccount } from '@/features/account/account'
+import { useAccountProfile } from '@/features/account/account'
 import { onlineReference } from '@/features/music/references'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import type { Track } from '@/lib/player'
 
 export function CurrentTrackCollect({ track }: { track?: Track }) {
   const actions = useSongActions()
-  const { profile } = useAccount(track ? onlineReference(track)?.source : undefined)
+  const profile = useAccountProfile(track ? onlineReference(track)?.source : undefined)
   const { statuses } = useMusicSources()
   const reference = track ? onlineReference(track) : null
   const canCollect =

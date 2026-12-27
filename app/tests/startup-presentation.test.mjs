@@ -102,7 +102,8 @@ test('unresolved startup source renders the actual library shell instead of the 
     '@/features/mobile/mobile-batch-state': { useMobileBatchActive: () => false },
     '@/features/settings/shell/settings-sections': { settingsSections: [] },
     '@/features/music/use-music-sources': {
-      useMusicSources: () => ({ statuses: [], loading: true, revision: 0, error: '' })
+      useMusicSources: () => ({ statuses: [], loading: true, revision: 0, error: '' }),
+      useMusicSourcesError: () => ''
     },
     '@/features/music/source-label': { sourceLabel: String },
     '@/lib/player': { usePlayer: () => ({}) },

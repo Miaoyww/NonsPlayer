@@ -15,7 +15,7 @@ import { usePlaybackBarMode } from '@/features/playback/bar/use-playback-bar-mod
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import { SongActionsProvider } from '@/components/music/song-actions'
 import { useInterfaceDensity } from '@/features/settings/appearance/use-interface-density'
-import { useMusicSources } from '@/features/music/use-music-sources'
+import { useMusicSourcesError } from '@/features/music/use-music-sources'
 import { useAndroidBack } from './use-android-back'
 import { isAndroid } from '@/lib/platform'
 import { usePrimaryMusicPage } from './use-primary-music-page'
@@ -46,6 +46,16 @@ import { useImportMusic } from './use-import-music'
 import { WorkspaceRouteView } from './workspace-route-view'
 
 const PerformanceProbe = lazy(() => import('@/features/performance/performance-probe'))
+
+function MusicSourcesErrorNotice() {
+  const error = useMusicSourcesError()
+  return <ErrorNotice error={error} />
+}
+
+function PlaybackShortcuts({ onError }: { onError: (cause: unknown) => void }) {
+  usePlaybackShortcuts(onError)
+  return null
+}
 
 function WorkspacePageLayer({
   direction,
@@ -149,7 +159,6 @@ export function MusicWorkspace({
     priority: OVERLAY_PRIORITY.dialog,
     onDismiss: closeListSearch
   })
-  const sources = useMusicSources()
   const previousPage = useRef(page)
   useEffect(() => {
     if (previousPage.current !== page) {
@@ -224,7 +233,6 @@ export function MusicWorkspace({
     window.addEventListener('nons-open-download-manager', openDownloads)
     return () => window.removeEventListener('nons-open-download-manager', openDownloads)
   }, [navigate])
-  usePlaybackShortcuts(onError)
   const wasPlayerVisible = useRef(playerVisible)
 
   useEffect(() => {
@@ -306,9 +314,10 @@ export function MusicWorkspace({
           <PerformanceProbe openLyrics={onNowPlayingChange} />
         </Suspense>
       )}
+      <PlaybackShortcuts onError={onError} />
       <ErrorNotice error={['stopped', 'error'].includes(state.status) ? undefined : state.error} />
       <ErrorNotice error={state.mediaError} />
-      <ErrorNotice error={sources.error} />
+      <MusicSourcesErrorNotice />
       <SongActionsProvider onError={onError} onNotice={showNotice}>
         <PlaybackRecovery
           fallback={barMode === 'off' && !playerVisible}

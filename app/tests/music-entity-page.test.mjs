@@ -36,6 +36,10 @@ test('uniform details retain cursor and rows on failure, reload only their own s
       useAccount: (source) => {
         assert.equal(source, 'qqmusic')
         return { profile: { userId: 'owner', reference: { source, id: 'owner' } } }
+      },
+      useAccountProfile: (source) => {
+        assert.equal(source, 'qqmusic')
+        return { userId: 'owner', reference: { source, id: 'owner' } }
       }
     },
     '@/features/music/references': {

@@ -5,7 +5,7 @@ import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { ActionButton } from '@/components/music/action-button'
 import { Cover } from '@/components/music/cover'
 import { MobileSheetMenuItem } from '@/components/music/mobile-sheet-menu-item'
-import { useAccount } from '@/features/account/account'
+import { useAccountProfile } from '@/features/account/account'
 import { aggregateCollection, useAggregateLibrary } from '@/features/aggregate/aggregate-library'
 import { derivePlaylist } from '@/features/aggregate/playlist-targets'
 import {
@@ -141,7 +141,7 @@ export function PlaylistMenu({
   compact?: boolean
 }) {
   const actions = useCollectionActions()
-  const { profile } = useAccount(collection.reference?.source)
+  const profile = useAccountProfile(collection.reference?.source)
   const { statuses } = useMusicSources()
   const { reload } = useAggregateLibrary()
   const { navigate } = useMusicNavigation()

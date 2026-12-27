@@ -86,6 +86,16 @@ async function readonlyFavoritesScenario(scenario = 'complete') {
         publishFavoriteChange() {}
       },
       '@/features/music/use-music-sources': {
+        subscribeMusicSources: () => () => {},
+        getMusicSourcesSnapshot: () => ({
+          preferences: { current: 'qqmusic' },
+          statuses: [
+            {
+              enabled: true,
+              descriptor: { source: 'qqmusic', capabilities: ['account', 'userLibrary', 'browse'] }
+            }
+          ]
+        }),
         useMusicSources: () => ({
           preferences: { current: 'qqmusic' },
           statuses: [
@@ -281,6 +291,14 @@ test('page source selection preserves every platform account and routes favorite
         publishFavoriteChange() {}
       },
       '@/features/music/use-music-sources': {
+        subscribeMusicSources: () => () => {},
+        getMusicSourcesSnapshot: () => ({
+          preferences: { current },
+          statuses: ['netease', 'qqmusic'].map((source) => ({
+            enabled: true,
+            descriptor: { source, capabilities: ['account', 'favorites'] }
+          }))
+        }),
         useMusicSources: () => ({
           preferences: { current },
           statuses: ['netease', 'qqmusic'].map((source) => ({

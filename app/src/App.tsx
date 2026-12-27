@@ -6,7 +6,6 @@ import { WelcomeTitlebar } from '@/features/onboarding/welcome-titlebar'
 import { MusicWorkspace } from '@/features/workspace/music-workspace'
 import { MusicOptionsProvider } from '@/features/playback/now-playing/music-options'
 import { MusicNavigationProvider } from '@/features/workspace/music-navigation'
-import { AccountProvider } from '@/features/account/account'
 import { useState } from 'react'
 import { PluginProvider, PluginSlot } from '@/plugins/host'
 import { useAndroidWindowLayout } from '@/features/workspace/use-android-window-layout'
@@ -60,54 +59,52 @@ function App() {
       <UpdateProvider>
         <CloseBehaviorDialog />
         {isAndroid() && <AndroidMediaLyrics />}
-        <AccountProvider>
-          <MusicOptionsProvider>
-            <AggregateLibraryProvider>
-              <MusicNavigationProvider>
-                <PluginProvider>
-                  <DownloadProvider>
-                    <div
-                      className={`app-shell relative flex h-dvh flex-col overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell' : 'bg-background'} ${nowPlaying ? 'now-playing' : ''}`}
-                    >
-                      {welcomeOpen ? (
-                        <>
-                          <WelcomeTitlebar />
-                          <WelcomePage onComplete={completeWelcome} />
-                        </>
-                      ) : (
-                        <>
-                          {isAndroid() ? (
-                            <AndroidTitlebar playerMode={nowPlaying} />
-                          ) : (
-                            <Titlebar playerMode={nowPlaying} onBack={() => setNowPlaying(false)} />
-                          )}
-                          <MusicWorkspace
-                            nowPlaying={nowPlaying}
-                            playerVisible={playerPhase !== 'closed'}
-                            onNowPlayingChange={setNowPlaying}
-                            onPlayerExitComplete={() =>
-                              setPlayerPhase((phase) => (phase === 'closing' ? 'closed' : phase))
-                            }
-                          />
-                          <div
-                            className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
-                            aria-hidden={playerPhase !== 'closed'}
-                            style={{
-                              visibility: playerPhase !== 'closed' ? 'hidden' : undefined
-                            }}
-                          >
-                            <PluginSlot name="main.overlay" />
-                          </div>
-                        </>
-                      )}
-                    </div>
-                    {isAndroid() && !welcomeOpen && <GlobalSettingsScrim />}
-                  </DownloadProvider>
-                </PluginProvider>
-              </MusicNavigationProvider>
-            </AggregateLibraryProvider>
-          </MusicOptionsProvider>
-        </AccountProvider>
+        <MusicOptionsProvider>
+          <AggregateLibraryProvider>
+            <MusicNavigationProvider>
+              <PluginProvider>
+                <DownloadProvider>
+                  <div
+                    className={`app-shell relative flex h-dvh flex-col overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell' : 'bg-background'} ${nowPlaying ? 'now-playing' : ''}`}
+                  >
+                    {welcomeOpen ? (
+                      <>
+                        <WelcomeTitlebar />
+                        <WelcomePage onComplete={completeWelcome} />
+                      </>
+                    ) : (
+                      <>
+                        {isAndroid() ? (
+                          <AndroidTitlebar playerMode={nowPlaying} />
+                        ) : (
+                          <Titlebar playerMode={nowPlaying} onBack={() => setNowPlaying(false)} />
+                        )}
+                        <MusicWorkspace
+                          nowPlaying={nowPlaying}
+                          playerVisible={playerPhase !== 'closed'}
+                          onNowPlayingChange={setNowPlaying}
+                          onPlayerExitComplete={() =>
+                            setPlayerPhase((phase) => (phase === 'closing' ? 'closed' : phase))
+                          }
+                        />
+                        <div
+                          className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
+                          aria-hidden={playerPhase !== 'closed'}
+                          style={{
+                            visibility: playerPhase !== 'closed' ? 'hidden' : undefined
+                          }}
+                        >
+                          <PluginSlot name="main.overlay" />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  {isAndroid() && !welcomeOpen && <GlobalSettingsScrim />}
+                </DownloadProvider>
+              </PluginProvider>
+            </MusicNavigationProvider>
+          </AggregateLibraryProvider>
+        </MusicOptionsProvider>
       </UpdateProvider>
     </MotionPolicyProvider>
   )

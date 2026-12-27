@@ -42,6 +42,8 @@ function subscribe(listener: () => void) {
   }
 }
 
+export const subscribeNonsAccount = subscribe
+
 export function getNonsAccountSnapshot() {
   return snapshot
 }

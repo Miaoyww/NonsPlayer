@@ -1,12 +1,5 @@
 import { reportCaughtError } from '@/lib/diagnostics'
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useSyncExternalStore,
-  type ReactNode
-} from 'react'
+import { useCallback, useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { errorText, nativeCall, type Track } from '@/lib/player'
@@ -25,7 +18,12 @@ import {
   type MusicWriteChange
 } from '@/features/music/change-events'
 import { musicClient } from '@/features/music/client'
-import { useMusicSources, type SourceStatus } from '@/features/music/use-music-sources'
+import {
+  getMusicSourcesSnapshot,
+  subscribeMusicSources,
+  useMusicSources,
+  type SourceStatus
+} from '@/features/music/use-music-sources'
 import type { FavoriteNotificationMeta } from '@/features/music/references'
 import type { AccountRecord, AccountRef, EntityRef, MusicReadRequest } from '@/features/music/types'
 
@@ -457,10 +455,11 @@ class SourceAccountController {
     }
   }
 
-  flushPendingLikes() {
-    if (!this.likesPending || this.disposed) return
+  flushPendingLikes(): boolean {
+    if (!this.likesPending || this.disposed) return false
     this.likesPending = false
     this.loadLikes()
+    return true
   }
 
   private scheduleLikes(defer: boolean) {
@@ -485,8 +484,8 @@ class SourceAccountController {
     const nextReference = this.profile?.reference
     if (prevReference !== nextReference) {
       this.syncRevalidation()
-      // Defer the active source's favorite read until AccountLibraryBridge's
-      // useLayoutEffect has invalidated the previous account's native cache.
+      // Defer the active source's favorite read until AccountStore has
+      // invalidated the previous account's native cache and updated library-api.
       this.scheduleLikes(this.isCurrentSource())
     } else {
       this.emit()
@@ -772,13 +771,35 @@ class AccountStore {
   private controllers = new Map<string, SourceAccountController>()
   private listeners = new Map<string, Set<() => void>>()
   private currentSource = ''
+  private libraryAccountInitialized = false
+  private lastLibraryAccount: AccountRef | null = null
 
-  setCurrentSource(source: string) {
-    this.currentSource = source
+  private syncLibraryAccount(): boolean {
+    const next = this.currentSource
+      ? (this.controllers.get(this.currentSource)?.getSnapshot().profile?.reference ?? null)
+      : null
+    if (this.libraryAccountInitialized && this.lastLibraryAccount === next) return false
+    this.libraryAccountInitialized = true
+    this.lastLibraryAccount = next
+    resetAccountCache()
+    setLibraryAccount(next)
+    return true
   }
 
-  flushPendingLikes() {
-    for (const controller of this.controllers.values()) controller.flushPendingLikes()
+  setCurrentSource(source: string) {
+    if (this.currentSource === source) return
+    this.currentSource = source
+    if (this.libraryAccountInitialized && this.syncLibraryAccount()) {
+      this.flushPendingLikes()
+    }
+  }
+
+  flushPendingLikes(): boolean {
+    let flushed = false
+    for (const controller of this.controllers.values()) {
+      if (controller.flushPendingLikes()) flushed = true
+    }
+    return flushed
   }
 
   subscribe = (source: string, listener: () => void): (() => void) => {
@@ -797,6 +818,9 @@ class AccountStore {
   }
 
   private notifySource(source: string) {
+    if (source === this.currentSource && this.syncLibraryAccount()) {
+      if (this.flushPendingLikes()) return
+    }
     const set = this.listeners.get(source)
     if (!set) return
     for (const listener of [...set]) listener()
@@ -854,9 +878,14 @@ class AccountStore {
         controller.start()
       }
     }
+    if (this.syncLibraryAccount()) {
+      this.flushPendingLikes()
+    }
   }
 
   reset() {
+    this.libraryAccountInitialized = false
+    this.lastLibraryAccount = null
     for (const [source, controller] of [...this.controllers]) {
       controller.dispose()
       this.controllers.delete(source)
@@ -866,6 +895,20 @@ class AccountStore {
 }
 
 const accountStore = new AccountStore()
+
+export function startAccountStoreSync(): () => void {
+  const sync = () => {
+    const { statuses, preferences } = getMusicSourcesSnapshot()
+    accountStore.setCurrentSource(preferences?.current ?? '')
+    accountStore.syncSources(statuses)
+  }
+  const stop = subscribeMusicSources(sync)
+  sync()
+  return () => {
+    stop()
+    accountStore.reset()
+  }
+}
 
 export function AccountProvider({ children }: { children: ReactNode }) {
   const { statuses, preferences } = useMusicSources()
@@ -881,28 +924,47 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     },
     []
   )
-  return <AccountLibraryBridge>{children}</AccountLibraryBridge>
+  return children
 }
 
-function AccountLibraryBridge({ children }: { children: ReactNode }) {
-  const { profile } = useAccount()
-  const reference = profile?.reference
-  useLayoutEffect(() => {
-    resetAccountCache()
-    setLibraryAccount(reference ?? null)
-  }, [reference])
-  useEffect(() => {
-    accountStore.flushPendingLikes()
-  }, [reference])
-  return children
+const noopSubscribe = () => () => {}
+
+function useResolvedSource(source?: string): string {
+  const subscribe = source !== undefined ? noopSubscribe : subscribeMusicSources
+  const getSnapshot = useCallback(
+    () => (source !== undefined ? source : (getMusicSourcesSnapshot().preferences?.current ?? '')),
+    [source]
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+export function getAccountSnapshot(source?: string): AccountState {
+  const target = source ?? getMusicSourcesSnapshot().preferences?.current ?? ''
+  return target ? accountStore.getSnapshot(target) : unavailableAccount
 }
 
 export function useSourceAccount(source: string): AccountState {
   const subscribe = useCallback(
-    (listener: () => void) => accountStore.subscribe(source, listener),
+    (listener: () => void) => (source ? accountStore.subscribe(source, listener) : () => {}),
     [source]
   )
-  const getSnapshot = useCallback(() => accountStore.getSnapshot(source), [source])
+  const getSnapshot = useCallback(
+    () => (source ? accountStore.getSnapshot(source) : unavailableAccount),
+    [source]
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+export function useAccountProfile(source?: string): AccountProfile | null {
+  const target = useResolvedSource(source)
+  const subscribe = useCallback(
+    (listener: () => void) => (target ? accountStore.subscribe(target, listener) : () => {}),
+    [target]
+  )
+  const getSnapshot = useCallback(
+    () => (target ? accountStore.getSnapshot(target).profile : null),
+    [target]
+  )
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
@@ -966,8 +1028,7 @@ export function useTrackFavorite(
 const getAccount = (target: string) => accountStore.getSnapshot(target)
 
 export function useAccount(source?: string) {
-  const { preferences } = useMusicSources()
-  const target = source ?? preferences?.current ?? ''
+  const target = useResolvedSource(source)
   const state = useSourceAccount(target)
   return { ...state, getAccount }
 }

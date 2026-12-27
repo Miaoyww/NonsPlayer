@@ -1,5 +1,5 @@
 import { Skeleton } from '@/components/ui/skeleton'
-import { useAccount } from '@/features/account/account'
+import { useAccountProfile } from '@/features/account/account'
 import { Cover } from '@/components/music/cover'
 import { TrackList } from '@/components/music/track-list'
 import {
@@ -114,7 +114,7 @@ export function TrackListSkeleton({
 }
 
 export function LibraryPageSkeleton() {
-  const { profile } = useAccount()
+  const profile = useAccountProfile()
   return (
     <MusicPage aria-label="正在加载音乐库" aria-busy="true">
       <header className="library-profile">

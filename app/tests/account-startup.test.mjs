@@ -105,6 +105,8 @@ for (const changedMetadata of [false, true])
         '@/lib/player': { errorText: String, usePlayer: () => ({ index: null, queue: [] }) },
         '@/lib/runtime-cache': cache,
         '@/features/music/use-music-sources': {
+          subscribeMusicSources: () => () => {},
+          getMusicSourcesSnapshot: () => ({ preferences: { current: 'netease' }, statuses }),
           useMusicSources: () => ({ preferences: { current: 'netease' }, statuses })
         },
         '@/features/music/client': {

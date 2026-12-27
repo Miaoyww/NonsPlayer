@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode
@@ -77,6 +78,34 @@ const Context = createContext<{
   error?: string
   reload: () => Promise<void>
 } | null>(null)
+let latestAggregate: {
+  playlists: AggregatePlaylist[]
+  accounts: Record<string, AccountRef | null>
+} = { playlists: [], accounts: {} }
+
+function matchAggregateReplacement(
+  playlists: AggregatePlaylist[],
+  accounts: Record<string, AccountRef | null>,
+  item: MusicCollection
+) {
+  return item.bypassAggregate
+    ? undefined
+    : item.localId
+      ? playlists.find((p) => p.id === item.localId)
+      : playlists.find(
+          (p) =>
+            p.link &&
+            item.reference?.kind === 'playlist' &&
+            p.link.reference.source === item.reference.source &&
+            p.link.reference.id === item.reference.id &&
+            matchesAccount(accounts[item.reference.source], p.link.account)
+        )
+}
+
+export function resolveAggregateReplacement(item: MusicCollection) {
+  return matchAggregateReplacement(latestAggregate.playlists, latestAggregate.accounts, item)
+}
+
 export function AggregateLibraryProvider({ children }: { children: ReactNode }) {
   const [playlists, setPlaylists] = useState<AggregatePlaylist[]>([])
   const [accounts, setAccounts] = useState<Record<string, AccountRef | null>>({})
@@ -101,8 +130,10 @@ export function AggregateLibraryProvider({ children }: { children: ReactNode }) 
         )
       )
       if (request !== serial.current) return
+      const nextAccounts = Object.fromEntries(selected)
+      latestAggregate = { playlists: items, accounts: nextAccounts }
       setPlaylists(items)
-      setAccounts(Object.fromEntries(selected))
+      setAccounts(nextAccounts)
       setRevision((v) => v + 1)
       setError(undefined)
     } catch (cause) {
@@ -158,11 +189,11 @@ export function AggregateLibraryProvider({ children }: { children: ReactNode }) 
       stops.forEach((stop) => stop())
     }
   }, [reload])
-  return (
-    <Context.Provider value={{ playlists, accounts, revision, reload, error }}>
-      {children}
-    </Context.Provider>
+  const value = useMemo(
+    () => ({ playlists, accounts, revision, reload, error }),
+    [playlists, accounts, revision, reload, error]
   )
+  return <Context.Provider value={value}>{children}</Context.Provider>
 }
 export function useAggregateLibrary() {
   const value = useContext(Context)
@@ -187,19 +218,10 @@ export function aggregateCollection(p: AggregatePlaylist): MusicCollection {
 }
 export function useAggregateReplacement() {
   const { playlists, accounts } = useAggregateLibrary()
-  return (item: MusicCollection) =>
-    item.bypassAggregate
-      ? undefined
-      : item.localId
-        ? playlists.find((p) => p.id === item.localId)
-        : playlists.find(
-            (p) =>
-              p.link &&
-              item.reference?.kind === 'playlist' &&
-              p.link.reference.source === item.reference.source &&
-              p.link.reference.id === item.reference.id &&
-              matchesAccount(accounts[item.reference.source], p.link.account)
-          )
+  return useCallback(
+    (item: MusicCollection) => matchAggregateReplacement(playlists, accounts, item),
+    [playlists, accounts]
+  )
 }
 export async function writeAggregate(request: AggregateWrite) {
   const id = await nativeCall<string>('aggregate_write', { request })

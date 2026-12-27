@@ -56,7 +56,7 @@ import {
   discoveryRadar,
   dislikeTrack
 } from '@/features/discovery/discovery-api'
-import { useAccount } from '@/features/account/account'
+import { useAccountProfile } from '@/features/account/account'
 import { ActionButton } from '@/components/music/action-button'
 import {
   BatchDownloadButton,
@@ -180,7 +180,7 @@ function CategoryPicker({ value, onChange }: { value: string; onChange: (value: 
 }
 
 function PrivateFM({ onError }: { onError: (cause: unknown) => void }) {
-  const { profile } = useAccount()
+  const profile = useAccountProfile()
   const account = profile ? `${profile.reference?.source ?? ''}:${profile.userId}` : undefined
   const player = usePlayer('index', 'privateFmError', 'privateFmSession', 'queue', 'status')
   const [tracks, setTracks] = useState<Track[]>([])
@@ -384,7 +384,7 @@ export default function Discovery({
   onError: (cause: unknown) => void
   onNotice: (message: string) => void
 }) {
-  const { profile } = useAccount()
+  const profile = useAccountProfile()
   const { page, navigate } = useMusicNavigation()
   const player = usePlayer('index', 'privateFmError', 'privateFmSession', 'queue', 'status')
   const current = player.index !== null ? player.queue[player.index] : undefined

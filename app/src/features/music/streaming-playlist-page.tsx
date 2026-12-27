@@ -1,4 +1,4 @@
-import { useAccount } from '@/features/account/account'
+import { useAccountProfile } from '@/features/account/account'
 import {
   invalidateNativeCache,
   registeredPresentationMeta,
@@ -101,7 +101,7 @@ export default function StreamingPlaylistPage(props: StreamingPlaylistPageProps)
 
 function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPlaylistPageProps) {
   const reference = collection.reference!
-  const { profile } = useAccount(reference.source)
+  const profile = useAccountProfile(reference.source)
   const cacheKey = presentationKey('entity-tracks', reference)
   const cached = requestCache.peekFresh<{ tracks: Track[]; total: number | null }>(cacheKey)
   const [tracks, setTracks] = useState<Track[]>(cached?.tracks ?? [])

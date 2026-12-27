@@ -75,6 +75,11 @@ function harness(snapshot = null, storage = new Map()) {
     )
   const modules = {
     '@/features/music/use-music-sources': {
+      subscribeMusicSources: () => () => {},
+      getMusicSourcesSnapshot: () => ({
+        preferences: { current: 'netease' },
+        statuses: [{ descriptor, enabled: true }]
+      }),
       useMusicSources: () => ({
         preferences: { current: 'netease' },
         statuses: [{ descriptor, enabled: true }]
@@ -175,8 +180,7 @@ function harness(snapshot = null, storage = new Map()) {
   })
   function render() {
     cursor = 0
-    const tree = exports.AccountProvider({ children: null })
-    tree.type(tree.props)
+    exports.AccountProvider({ children: null })
     effects.splice(0).forEach((fn) => fn())
     return exports.useSourceAccount('netease')
   }

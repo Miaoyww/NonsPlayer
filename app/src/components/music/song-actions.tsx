@@ -1,7 +1,7 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { trackShareLink } from '@/features/music/share-links'
 import { favoriteId, favoriteNotificationMeta, onlineReference } from '@/features/music/references'
-import { useMusicSources } from '@/features/music/use-music-sources'
+import { getMusicSourcesSnapshot } from '@/features/music/use-music-sources'
 import { PluginSongMenuItems } from '@/plugins/song-menu'
 import { AggregatePlaylistPicker } from '@/features/aggregate/aggregate-playlist-picker'
 import { ContextMenu } from '@base-ui/react/context-menu'
@@ -25,7 +25,9 @@ import {
 } from 'lucide-react'
 import {
   createContext,
+  useCallback,
   useContext,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -51,7 +53,7 @@ export function songCopyName(track: Track) {
   return `${track.title} - ${track.artist}`
 }
 
-const SongActionsContext = createContext<{
+type SongActionsValue = {
   songLink: (track: Track) => string
   collectAggregate: (track: Track) => void
   collect: (track: Track) => void
@@ -64,7 +66,9 @@ const SongActionsContext = createContext<{
     notice?: string | ((result: unknown) => string | undefined)
   ) => void
   copy: (text: string) => void
-} | null>(null)
+}
+
+const SongActionsContext = createContext<SongActionsValue | null>(null)
 
 export function useSongActions() {
   const actions = useContext(SongActionsContext)
@@ -81,9 +85,6 @@ export function SongActionsProvider({
   onError: (error: unknown) => void
   onNotice: (message: string) => void
 }) {
-  const { statuses } = useMusicSources()
-  const sources = statuses.filter((status) => status.enabled).map((status) => status.descriptor)
-  const songLink = (track: Track) => trackShareLink(track, sources)
   const [collectTrack, setCollectTrack] = useState<Track>()
   const [aggregateTrack, setAggregateTrack] = useState<Track>()
   const [collectGroup, setCollectGroup] = useState<Track[]>()
@@ -92,51 +93,69 @@ export function SongActionsProvider({
   const [deleteTrack, setDeleteTrack] = useState<Track>()
   const [deleting, setDeleting] = useState(false)
   const copying = useRef(false)
-  function run(
-    operation: () => void | Promise<unknown>,
-    notice?: string | ((result: unknown) => string | undefined)
-  ) {
-    void Promise.resolve()
-      .then(operation)
-      .then((result) => {
-        const message = typeof notice === 'function' ? notice(result) : notice
-        if (message) onNotice(message)
-      })
-      .catch((cause) => {
-        reportCaughtError('songActions.run', cause)
-        onError(cause)
-      })
-  }
-  async function copy(text: string) {
+  const callbacksRef = useRef({ onError, onNotice })
+  callbacksRef.current = { onError, onNotice }
+
+  const songLink = useCallback((item: Track) => {
+    const sources = getMusicSourcesSnapshot()
+      .statuses.filter((status) => status.enabled)
+      .map((status) => status.descriptor)
+    return trackShareLink(item, sources)
+  }, [])
+
+  const run = useCallback(
+    (
+      operation: () => void | Promise<unknown>,
+      notice?: string | ((result: unknown) => string | undefined)
+    ) => {
+      void Promise.resolve()
+        .then(operation)
+        .then((result) => {
+          const message = typeof notice === 'function' ? notice(result) : notice
+          if (message) callbacksRef.current.onNotice(message)
+        })
+        .catch((cause) => {
+          reportCaughtError('songActions.run', cause)
+          callbacksRef.current.onError(cause)
+        })
+    },
+    []
+  )
+
+  const copyText = useCallback(async (text: string) => {
     if (!text || copying.current) return
     copying.current = true
     try {
       await writeText(text)
-      onNotice('已复制到剪贴板。')
+      callbacksRef.current.onNotice('已复制到剪贴板。')
     } catch (cause) {
       reportCaughtError('app/src/components/music/song-actions.tsx', cause)
 
-      onError(cause)
+      callbacksRef.current.onError(cause)
     } finally {
       copying.current = false
     }
-  }
+  }, [])
+
+  const value = useMemo<SongActionsValue>(
+    () => ({
+      songLink,
+      collect: setCollectTrack,
+      collectAggregate: setAggregateTrack,
+      collectGroup: setCollectGroup,
+      details: setTrack,
+      edit: setEditTrack,
+      confirmDeleteLocal: setDeleteTrack,
+      run,
+      copy: (text) => {
+        void copyText(text)
+      }
+    }),
+    [songLink, run, copyText]
+  )
+
   return (
-    <SongActionsContext.Provider
-      value={{
-        songLink,
-        collect: setCollectTrack,
-        collectAggregate: setAggregateTrack,
-        collectGroup: setCollectGroup,
-        details: setTrack,
-        edit: setEditTrack,
-        confirmDeleteLocal: setDeleteTrack,
-        run,
-        copy: (text) => {
-          void copy(text)
-        }
-      }}
-    >
+    <SongActionsContext.Provider value={value}>
       {children}
       <AggregatePlaylistPicker
         track={aggregateTrack ?? collectTrack}

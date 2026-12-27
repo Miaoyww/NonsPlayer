@@ -460,7 +460,8 @@ test('unified playlist menu exposes owned derivation and shared actions for othe
     '@/features/account/account': {
       useAccount: () => ({
         profile: { userId: '42', reference: { source: 'netease', id: '42' } }
-      })
+      }),
+      useAccountProfile: () => ({ userId: '42', reference: { source: 'netease', id: '42' } })
     },
     '@/features/music/use-music-sources': { useMusicSources: () => ({ statuses: [] }) },
     '@/features/library/collection/collection-actions': {

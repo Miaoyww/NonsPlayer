@@ -39,8 +39,10 @@ function harness(writeText = async () => {}, { linked = null, onlineError } = {}
         }
       }
     },
-    '@/features/music/use-music-sources': {},
-    '@/features/music/use-music-sources': { useMusicSources: () => ({ statuses: [] }) },
+    '@/features/music/use-music-sources': {
+      getMusicSourcesSnapshot: () => ({ statuses: [] }),
+      useMusicSources: () => ({ statuses: [] })
+    },
     '@/features/music/share-links': { trackShareLink: () => '' },
     '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/components/music/loading': { TextSkeleton: 'div' },
@@ -51,6 +53,8 @@ function harness(writeText = async () => {}, { linked = null, onlineError } = {}
     react: {
       createContext: () => ({ Provider: 'Provider' }),
       useContext: () => ({}),
+      useCallback: (fn) => fn,
+      useMemo: (fn) => fn(),
       useState(initial) {
         const i = cursor++
         if (!(i in slots)) slots[i] = initial
