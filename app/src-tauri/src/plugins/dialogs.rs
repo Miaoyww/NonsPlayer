@@ -415,17 +415,17 @@ mod tests {
 
         assert_eq!(dialogs.current().unwrap().id, id1);
         assert!(dialogs.respond(id1, true));
-        assert_eq!(rx1.try_recv().unwrap(), true);
+        assert!(rx1.try_recv().unwrap());
         assert_eq!(dialogs.current().unwrap().id, id2);
 
         // Revoking alpha resolves remaining alpha dialogs with false and promotes beta.
         assert!(dialogs.revoke("alpha", 1));
-        assert_eq!(rx2.try_recv().unwrap(), false);
-        assert_eq!(rx3.try_recv().unwrap(), false);
+        assert!(!rx2.try_recv().unwrap());
+        assert!(!rx3.try_recv().unwrap());
         assert_eq!(dialogs.current().unwrap().id, id_beta);
 
         assert!(dialogs.respond(id_beta, false));
-        assert_eq!(rx_beta.try_recv().unwrap(), false);
+        assert!(!rx_beta.try_recv().unwrap());
         assert!(dialogs.current().is_none());
     }
 }

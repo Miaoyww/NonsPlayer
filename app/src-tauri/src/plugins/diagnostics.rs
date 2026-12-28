@@ -93,6 +93,7 @@ fn sanitize_message(raw: &str) -> String {
 }
 
 impl PluginDiagnostics {
+    #[allow(clippy::too_many_arguments)]
     pub fn record(
         &self,
         plugin_id: &str,
