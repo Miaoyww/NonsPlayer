@@ -38,6 +38,7 @@ import {
 import { SettingsSearch } from './settings-search'
 import { SettingsSearchDestination, type SettingsSearchTarget } from './settings-search-destination'
 import { DrawerSurface, useMotionPolicy } from '@/motion'
+import { version } from '../../../../package.json'
 
 export function SettingsDialog({
   onOpenPage,
@@ -259,6 +260,7 @@ export function SettingsDialog({
       </DialogTrigger>
       <WorkspaceDialogPopup
         title="设置"
+        titleSuffix={<span className="text-xs font-normal text-muted-foreground">v{version}</span>}
         description="个性化与全局设置"
         className="settings-dialog"
         navigationHeader={
@@ -380,32 +382,8 @@ export function SettingsDialog({
               <span>本地与缓存</span>
             </Button>
             <Button
-              variant={section === 'adapters' ? 'secondary' : 'ghost'}
-              className="justify-start gap-2.5 rounded-lg px-3"
-              aria-current={section === 'adapters' ? 'page' : undefined}
-              onClick={() => {
-                setSearchTarget(undefined)
-                setSection('adapters')
-              }}
-            >
-              <Blocks aria-hidden="true" />
-              <span>适配器设置</span>
-            </Button>
-            <Button
-              variant={section === 'plugins' ? 'secondary' : 'ghost'}
-              className="justify-start gap-2.5 rounded-lg px-3"
-              aria-current={section === 'plugins' ? 'page' : undefined}
-              onClick={() => {
-                setSearchTarget(undefined)
-                setSection('plugins')
-              }}
-            >
-              <LayoutGrid aria-hidden="true" />
-              <span>插件设置</span>
-            </Button>
-            <Button
               variant={section === 'about' ? 'secondary' : 'ghost'}
-              className="mt-auto justify-start gap-2.5 rounded-lg px-3"
+              className="justify-start gap-2.5 rounded-lg px-3"
               aria-current={section === 'about' ? 'page' : undefined}
               onClick={() => {
                 setSearchTarget(undefined)
@@ -416,6 +394,38 @@ export function SettingsDialog({
               <span>关于</span>
             </Button>
           </>
+        }
+        navigationFooter={
+          <nav aria-label="扩展" className="grid grid-cols-2 gap-1.5">
+            <Button
+              variant={section === 'adapters' ? 'secondary' : 'outline'}
+              className="min-w-0 justify-center gap-1.5 rounded-lg px-2"
+              aria-label="适配器设置"
+              title="适配器设置"
+              aria-current={section === 'adapters' ? 'page' : undefined}
+              onClick={() => {
+                setSearchTarget(undefined)
+                setSection('adapters')
+              }}
+            >
+              <Blocks aria-hidden="true" />
+              <span className="truncate">适配器</span>
+            </Button>
+            <Button
+              variant={section === 'plugins' ? 'secondary' : 'outline'}
+              className="min-w-0 justify-center gap-1.5 rounded-lg px-2"
+              aria-label="插件设置"
+              title="插件设置"
+              aria-current={section === 'plugins' ? 'page' : undefined}
+              onClick={() => {
+                setSearchTarget(undefined)
+                setSection('plugins')
+              }}
+            >
+              <LayoutGrid aria-hidden="true" />
+              <span className="truncate">插件</span>
+            </Button>
+          </nav>
         }
         contentLabel={
           section === 'nons-account'

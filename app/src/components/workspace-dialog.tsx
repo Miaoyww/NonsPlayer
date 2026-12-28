@@ -9,7 +9,6 @@ import {
   DialogTitle
 } from '@/components/animate-ui/components/base/dialog'
 import { cn } from '@/lib/utils'
-import { version } from '../../package.json'
 
 export function WorkspaceDialogShell({
   title,
@@ -52,9 +51,11 @@ export function WorkspaceDialogShell({
 
 export function WorkspaceDialogPopup({
   title,
+  titleSuffix,
   description,
   navigationHeader,
   navigation,
+  navigationFooter,
   contentLabel,
   contentKey,
   contentClassName,
@@ -62,9 +63,11 @@ export function WorkspaceDialogPopup({
   children
 }: {
   title: string
+  titleSuffix?: ReactNode
   description: string
   navigationHeader?: ReactNode
   navigation: ReactNode
+  navigationFooter?: ReactNode
   contentLabel: string
   contentKey?: string
   contentClassName?: string
@@ -76,9 +79,12 @@ export function WorkspaceDialogPopup({
       <div className="flex h-full min-h-0 w-full overflow-hidden">
         <aside className="flex w-44 shrink-0 flex-col bg-muted/50 sm:w-60">
           <div className="px-5 pb-4 pt-5">
-            <DialogTitle className="text-[26px] font-bold leading-none tracking-tight">
-              {title}
-            </DialogTitle>
+            <div className="flex items-baseline gap-2">
+              <DialogTitle className="text-[26px] font-bold leading-none tracking-tight">
+                {title}
+              </DialogTitle>
+              {titleSuffix}
+            </div>
             <DialogDescription className="mt-1.5 text-sm text-muted-foreground">
               {description}
             </DialogDescription>
@@ -91,10 +97,12 @@ export function WorkspaceDialogPopup({
           >
             {navigation}
           </nav>
-          <div className="flex flex-col gap-1 px-5 pb-5 pt-2">
-            <span className="text-sm font-semibold">Nons</span>
-            <span className="text-xs text-muted-foreground">Version {version}</span>
-          </div>
+          {navigationFooter && (
+            <>
+              <div className="mx-3 border-t border-border" role="separator" />
+              <div className="shrink-0 px-3 py-3">{navigationFooter}</div>
+            </>
+          )}
         </aside>
         <section
           key={contentKey}
