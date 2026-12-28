@@ -1,6 +1,28 @@
 import java.util.Properties
 import java.io.FileInputStream
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+abstract class RustlsPlatformVerifierVersion : ValueSource<String, RustlsPlatformVerifierVersion.Params> {
+    interface Params : ValueSourceParameters {
+        val lockFile: RegularFileProperty
+    }
+
+    companion object {
+        const val CRATE_NAME = "rustls-platform-verifier-android"
+    }
+
+    override fun obtain(): String {
+        val lockText = parameters.lockFile.get().asFile.readText()
+        val match = Regex(
+            """(?m)^\[\[package]]\s*\r?\nname\s*=\s*"${Regex.escape(CRATE_NAME)}"\s*\r?\nversion\s*=\s*"([^"]+)"""",
+        ).find(lockText)
+        return match?.groupValues?.get(1)
+            ?: throw IllegalStateException("$CRATE_NAME not found in Cargo.lock")
+    }
+}
 
 plugins {
     id("com.android.application")
@@ -93,7 +115,21 @@ rust {
     rootDirRel = "../../../"
 }
 
+val rustlsPlatformVerifierVersion = providers.of(RustlsPlatformVerifierVersion::class) {
+    parameters.lockFile.set(layout.projectDirectory.file("../../../Cargo.lock"))
+}
+
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.rustls" && requested.name == "rustls-platform-verifier") {
+            useVersion(rustlsPlatformVerifierVersion.get())
+            because("Must match rustls-platform-verifier-android in Cargo.lock")
+        }
+    }
+}
+
 dependencies {
+    implementation("org.rustls:rustls-platform-verifier")
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("androidx.media3:media3-datasource:1.11.1")
     implementation("androidx.webkit:webkit:1.14.0")

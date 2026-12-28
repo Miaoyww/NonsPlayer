@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 问题修复
+
+- 修复 Android 版启动后发起 HTTPS 请求时因 `rustls-platform-verifier` 未初始化导致闪退的问题。
+
 ## [1.16.1] - 2026-12-27
 
 ![NonsPlayer v1.16.1 歌单缓存与播放稳定性修复头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.16.1/docs/release-assets/header.png)

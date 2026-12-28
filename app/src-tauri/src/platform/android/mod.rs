@@ -3,6 +3,7 @@ pub(crate) mod credentials;
 mod favorites;
 pub(crate) mod playback;
 pub(crate) mod recognition;
+mod tls;
 pub(crate) mod updates;
 pub(crate) mod window_layout;
 use std::sync::OnceLock;

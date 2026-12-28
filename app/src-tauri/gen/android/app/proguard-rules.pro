@@ -19,3 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Called via JNI by rustls-platform-verifier.
+-keep,includedescriptorclasses class org.rustls.platformverifier.** { *; }

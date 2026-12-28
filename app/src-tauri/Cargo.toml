@@ -98,6 +98,8 @@ crossbeam-queue = "0.3.14"
 tauri-plugin-android-fs = { version = "=30.2.0", default-features = false }
 cpal = { version = "0.18.2", default-features = false, features = ["realtime"] }
 webpki-root-certs = "1"
+jni = "0.22"
+rustls-platform-verifier = "0.7"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 notify = "8"
