@@ -60,7 +60,7 @@ export function FloatingChromeSurface({
         zIndex: SURFACE_Z.floatingChrome,
         ...style,
         pointerEvents: visible ? 'auto' : 'none',
-        willChange: mode === 'off' ? undefined : 'transform, opacity'
+        willChange: mode === 'off' ? undefined : 'transform'
       }}
     >
       {children}
