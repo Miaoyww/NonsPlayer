@@ -74,6 +74,18 @@ export interface PluginLyrics {
   current(): Promise<PluginLyricsSnapshot>
   subscribe(callback: (snapshot: PluginLyricsSnapshot) => void): Promise<() => void>
 }
+export interface PluginDialogOptions {
+  title: string
+  message?: string
+  confirmText?: string
+  cancelText?: string
+  danger?: boolean
+}
+export interface PluginUi {
+  toast(text: string): Promise<void>
+  dialog(options: PluginDialogOptions): Promise<boolean>
+  openUrl(url: string): Promise<void>
+}
 /** Desktop capabilities explicitly authorized per plugin (window:manage is Windows-only). */
 export interface PluginProcessOptions {
   program: string

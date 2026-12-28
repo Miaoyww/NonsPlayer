@@ -9,6 +9,7 @@ mod clipboard;
 pub(crate) mod configuration;
 mod database;
 mod diagnostics;
+mod dialogs;
 mod files;
 mod http;
 mod install;
@@ -74,6 +75,7 @@ pub struct PluginManager {
     transfers: Arc<transfers::Transfers>,
     processes: Arc<processes::Processes>,
     ipc: Arc<ipc::Ipc>,
+    dialogs: Arc<dialogs::Dialogs>,
     windows: Arc<windows::Windows>,
     player: Arc<Player>,
     lyrics: Arc<crate::lyrics::LyricService>,
@@ -177,6 +179,7 @@ impl PluginManager {
             transfers: Arc::new(transfers::Transfers::default()),
             processes: Arc::new(processes::Processes::default()),
             ipc: Arc::new(ipc::Ipc::default()),
+            dialogs: Arc::new(dialogs::Dialogs::default()),
             windows: Arc::new(windows::Windows::default()),
             player,
             lyrics,
@@ -411,6 +414,7 @@ impl PluginManager {
     fn context(&self, manifest: &Manifest, generation: u64) -> Context {
         Context {
             id: manifest.id.clone(),
+            name: manifest.name.clone(),
             generation,
             permissions: manifest.permissions.iter().cloned().collect(),
             file_roots: manifest.file_roots.clone(),
@@ -421,6 +425,7 @@ impl PluginManager {
             transfers: self.transfers.clone(),
             processes: self.processes.clone(),
             ipc: self.ipc.clone(),
+            dialogs: self.dialogs.clone(),
             windows: self.windows.clone(),
             window_exports: manifest
                 .contributes
@@ -679,6 +684,9 @@ impl PluginManager {
                     self.files.close_instance(id, generation);
                     self.processes.revoke(id, generation);
                     self.ipc.revoke(id, generation);
+                    if self.dialogs.revoke(id, generation) {
+                        let _ = self.app.emit("plugin-dialog-changed", ());
+                    }
                     self.windows.revoke(id, generation);
                     self.lock()?
                         .get_mut(id)
@@ -711,6 +719,9 @@ impl PluginManager {
             self.files.close_instance(id, record.descriptor.generation);
             self.processes.revoke(id, record.descriptor.generation);
             self.ipc.revoke(id, record.descriptor.generation);
+            if self.dialogs.revoke(id, record.descriptor.generation) {
+                let _ = self.app.emit("plugin-dialog-changed", ());
+            }
             self.windows.revoke(id, record.descriptor.generation);
             self.configurations.unloaded(id);
             record.descriptor.loaded = false;
@@ -1129,6 +1140,7 @@ impl PluginManager {
                     .revoke(&record.context.id, record.context.generation);
                 self.ipc
                     .revoke(&record.context.id, record.context.generation);
+                self.dialogs.shutdown();
                 self.windows
                     .revoke(&record.context.id, record.context.generation);
             }
@@ -1152,7 +1164,7 @@ fn host_module(module: &str) -> AppResult<(Vec<u8>, &'static str)> {
     let (object, exports) = match module {
         "react.mjs" => ("react", "Children,Fragment,Profiler,StrictMode,Suspense,Component,PureComponent,createContext,createElement,cloneElement,isValidElement,forwardRef,memo,lazy,startTransition,useActionState,useCallback,useContext,useDebugValue,useDeferredValue,useEffect,useId,useImperativeHandle,useInsertionEffect,useLayoutEffect,useMemo,useOptimistic,useReducer,useRef,useState,useSyncExternalStore,useTransition,use,act,cache,version"),
         "jsx-runtime.mjs" => ("jsx", "Fragment,jsx,jsxs"),
-        "sdk.mjs" => ("sdk", "reportCaughtError,usePluginClipboard,usePluginHttp,useMusicSource,usePluginBackend,usePluginEvent,usePluginStorage,usePluginConfig,usePluginFiles,usePluginProcesses,usePluginIpc,usePluginRuntime,usePluginPlayerEvents,usePluginLyrics,usePluginWindows,usePluginNavigate,usePluginRoute,useFullscreenPlayerPanel,usePlayer,useTheme,useCoverSource,useSongPlayback,SongArtists,SongLikeButton,SongIdentity,DownloadedSongList,MusicPageHeader,Button,Progress,Input,Icon,Tabs,TabsList,TabsTab,TabsPanel,TabsPanels"),
+        "sdk.mjs" => ("sdk", "reportCaughtError,usePluginClipboard,usePluginHttp,useMusicSource,usePluginBackend,usePluginEvent,usePluginStorage,usePluginConfig,usePluginFiles,usePluginProcesses,usePluginIpc,usePluginRuntime,usePluginPlayerEvents,usePluginLyrics,usePluginUi,usePluginWindows,usePluginNavigate,usePluginRoute,useFullscreenPlayerPanel,usePlayer,useTheme,useCoverSource,useSongPlayback,SongArtists,SongLikeButton,SongIdentity,DownloadedSongList,MusicPageHeader,Button,Progress,Input,Icon,Tabs,TabsList,TabsTab,TabsPanel,TabsPanels"),
         _ => return Err("未知宿主桥接模块".into()),
     };
     Ok((format!("const host=globalThis.__NONS_PLUGIN_HOST__.{object};export default host;export const {{{exports}}}=host;").into_bytes(), "text/javascript"))
@@ -1242,6 +1254,23 @@ pub fn plugin_ready(
     manager: State<'_, Arc<PluginManager>>,
 ) -> AppResult<()> {
     manager.inner().ready(&id, generation)
+}
+#[tauri::command]
+pub fn plugin_dialog_current(
+    manager: State<'_, Arc<PluginManager>>,
+) -> Option<dialogs::PluginDialogView> {
+    manager.dialogs.current()
+}
+#[tauri::command]
+pub fn plugin_dialog_respond(
+    id: u64,
+    confirmed: bool,
+    manager: State<'_, Arc<PluginManager>>,
+) -> AppResult<()> {
+    if manager.dialogs.respond(id, confirmed) {
+        let _ = manager.app.emit("plugin-dialog-changed", ());
+    }
+    Ok(())
 }
 #[tauri::command]
 pub fn plugin_fault(

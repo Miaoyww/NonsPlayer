@@ -234,3 +234,90 @@ test('uniform music client preserves opaque references and separates library and
   scope.active = false
   assert.throws(() => client.getTrack(reference), /插件已禁用或卸载/)
 })
+
+test('ipc, runtime, ui, lyrics and songMenuHides enforce permissions and generation isolation', async () => {
+  const denied = harness([]).sdk
+  assert.throws(() => denied.usePluginIpc(), /ipc:connect/)
+  assert.throws(() => denied.usePluginLyrics(), /lyrics:read/)
+  assert.throws(() => denied.usePluginPlayerEvents(), /player:read/)
+
+  const calls = []
+  const listeners = new Map()
+  const { scope, sdk } = harness(['ipc:connect', 'player:read', 'lyrics:read'], {
+    listen: async (name, handler) => {
+      listeners.set(name, handler)
+      return () => listeners.delete(name)
+    },
+    nativeCall: async (command, args) => {
+      calls.push({ command, operation: args.operation, args: JSON.parse(args.args) })
+      return 'true'
+    }
+  })
+  const ipc = sdk.usePluginIpc()
+  await ipc.connect('discord-ipc-0')
+  await ipc.write(1, 'aGk=')
+  await ipc.read(1, { maxBytes: 1024, timeoutMs: 2000 })
+  await ipc.close(1)
+
+  const runtime = sdk.usePluginRuntime()
+  await runtime.info()
+
+  const ui = sdk.usePluginUi()
+  await ui.toast('已连接')
+  const ok = await ui.dialog({ title: '确认操作', danger: true })
+  assert.equal(ok, true)
+  await ui.openUrl('https://example.com')
+
+  const received = []
+  const stopPlayer = await sdk
+    .usePluginPlayerEvents()
+    .subscribePlayerChanged((event) => received.push(event))
+  listeners.get('plugin-player-changed')({
+    payload: { pluginId: 'other', generation: 7, payload: { status: 'ignored' } }
+  })
+  listeners.get('plugin-player-changed')({
+    payload: { pluginId: 'sample', generation: 7, payload: { status: 'playing' } }
+  })
+  assert.deepEqual(received, [{ status: 'playing' }])
+  stopPlayer()
+
+  await sdk.usePluginLyrics().current()
+  assert.deepEqual(
+    calls.map((c) => c.operation),
+    [
+      'ipc.connect',
+      'ipc.write',
+      'ipc.read',
+      'ipc.close',
+      'runtime.info',
+      'ui.toast',
+      'ui.dialog',
+      'ui.open-url',
+      'player.lyrics'
+    ]
+  )
+
+  const songMenuContext = load('../src/plugins/song-menu-context.ts', {
+    '@/features/music/references': { onlineReference: () => undefined }
+  })
+  const hidden = songMenuContext.hiddenSongMenuItems([
+    {
+      scope: {
+        active: true,
+        descriptor: { manifest: { contributes: { songMenuHides: ['download', 'share'] } } }
+      }
+    },
+    {
+      scope: {
+        active: false,
+        descriptor: { manifest: { contributes: { songMenuHides: ['play'] } } }
+      }
+    }
+  ])
+  assert.equal(hidden.has('download'), true)
+  assert.equal(hidden.has('share'), true)
+  assert.equal(hidden.has('play'), false)
+
+  scope.active = false
+  await assert.rejects(ui.toast('stale'))
+})

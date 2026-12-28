@@ -8,6 +8,18 @@ export function songMenuContributions(manifest: PluginManifest, track: Track) {
     (menu) => menu.target === 'song' && menu.source === (onlineReference(track)?.source ?? 'local')
   )
 }
+export function hiddenSongMenuItems(
+  loaded: Iterable<{ scope: { active: boolean; descriptor: { manifest: PluginManifest } } }>
+): Set<string> {
+  const hidden = new Set<string>()
+  for (const plugin of loaded) {
+    if (!plugin.scope.active) continue
+    for (const id of plugin.scope.descriptor.manifest.contributes.songMenuHides ?? []) {
+      hidden.add(id)
+    }
+  }
+  return hidden
+}
 export function publicMenuSong(track: Track) {
   const cover = coverOriginal(track.cover)
   return {

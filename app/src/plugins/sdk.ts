@@ -25,6 +25,7 @@ import type {
   PluginPlayerEvents,
   PluginProcesses,
   PluginRuntime,
+  PluginUi,
   PluginWindows
 } from '../../../packages/plugin-sdk/native'
 export type * from '../../../packages/plugin-sdk/native'
@@ -156,6 +157,18 @@ export function usePluginLyrics(): PluginLyrics {
       current: () => hostCall<PluginLyricsSnapshot>(scope, 'player.lyrics', {}),
       subscribe: (callback: (snapshot: PluginLyricsSnapshot) => void) =>
         subscribeScopedEvent(scope, 'lyrics:read', 'plugin-lyrics-changed', callback)
+    }),
+    [scope]
+  )
+}
+
+export function usePluginUi(): PluginUi {
+  const scope = useScope()
+  return useMemo<PluginUi>(
+    () => ({
+      toast: (text) => hostCall<void>(scope, 'ui.toast', { text }),
+      dialog: (options) => hostCall<boolean>(scope, 'ui.dialog', options),
+      openUrl: (url) => hostCall<void>(scope, 'ui.open-url', { url })
     }),
     [scope]
   )

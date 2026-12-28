@@ -17,6 +17,7 @@ use tauri::Emitter;
 #[derive(Clone)]
 pub struct Context {
     pub id: String,
+    pub name: String,
     pub generation: u64,
     pub permissions: HashSet<String>,
     pub file_roots: Vec<String>,
@@ -27,6 +28,7 @@ pub struct Context {
     pub transfers: Arc<super::transfers::Transfers>,
     pub processes: Arc<super::processes::Processes>,
     pub ipc: Arc<super::ipc::Ipc>,
+    pub dialogs: Arc<super::dialogs::Dialogs>,
     pub windows: Arc<super::windows::Windows>,
     pub window_exports: std::collections::BTreeMap<String, String>,
     pub active: Arc<AtomicBool>,
@@ -97,6 +99,9 @@ impl Context {
                     "pid": std::process::id(),
                 })
             }
+            "ui.toast" => self.dialogs.toast(self, &args)?,
+            "ui.dialog" => self.dialogs.dialog(self, &args).await?,
+            "ui.open-url" => self.dialogs.open_url(self, &args)?,
             op if op.starts_with("windows.") => {
                 self.check(Some("window:manage"))?;
                 self.windows.call(self, operation, &args).await?

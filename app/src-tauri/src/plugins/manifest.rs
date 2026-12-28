@@ -10,6 +10,21 @@ pub const PLUGIN_API_VERSION: &str = "3.1.0";
 pub const UI_API_VERSION: &str = "3.1.0";
 const FULLSCREEN_PLAYER_PANEL_SLOT: &str = "fullscreen.player.panel";
 const FULLSCREEN_PLAYER_ACTION_SLOT: &str = "fullscreen.player.actions";
+pub const SONG_MENU_HIDE_IDS: &[&str] = &[
+    "locate",
+    "play",
+    "next",
+    "download",
+    "like",
+    "add-to-playlist",
+    "open-folder",
+    "copy-path",
+    "edit-tags",
+    "details",
+    "delete-local",
+    "share",
+    "remove",
+];
 pub const PERMISSIONS: &[&str] = &[
     "clipboard:read",
     "secrets",
@@ -85,6 +100,8 @@ pub struct Contributions {
     pub menus: Vec<serde_json::Value>,
     #[serde(default)]
     pub context_menus: Vec<ContextMenu>,
+    #[serde(default, rename = "songMenuHides")]
+    pub song_menu_hides: Vec<String>,
     #[serde(default)]
     pub settings: Vec<serde_json::Value>,
     #[serde(default)]
@@ -227,6 +244,11 @@ impl Manifest {
         if !self.contributes.windows.is_empty() {
             authorization["windows"] = serde_json::json!(self.contributes.windows);
         }
+        if !self.contributes.song_menu_hides.is_empty() {
+            let mut hides = self.contributes.song_menu_hides.clone();
+            hides.sort();
+            authorization["songMenuHides"] = serde_json::json!(hides);
+        }
         authorization.to_string()
     }
     pub fn read(root: &Path) -> AppResult<Self> {
@@ -363,6 +385,20 @@ impl Manifest {
             safe_relative(path)?;
             if !path.ends_with(".json") {
                 return Err("配置声明必须是 JSON 文件".into());
+            }
+        }
+        if !c.song_menu_hides.is_empty() {
+            if !self.permissions.iter().any(|p| p == "ui") {
+                return Err("songMenuHides 须声明 ui 权限".into());
+            }
+            if c.song_menu_hides.len() > SONG_MENU_HIDE_IDS.len() {
+                return Err("songMenuHides 数量超过上限".into());
+            }
+            let mut seen_hides = HashSet::new();
+            for item in &c.song_menu_hides {
+                if !SONG_MENU_HIDE_IDS.contains(&item.as_str()) || !seen_hides.insert(item) {
+                    return Err("songMenuHides 包含未知或重复的菜单项标识".into());
+                }
             }
         }
         if (!c.views.is_empty()
@@ -511,6 +547,17 @@ mod tests {
 
         // processPrograms without process:spawn fails.
         manifest.permissions.retain(|p| p != "process:spawn");
+        assert!(manifest.validate().is_err());
+        manifest.process_programs.clear();
+
+        // songMenuHides requires ui permission, valid IDs, and enters authorization.
+        manifest.contributes.song_menu_hides = vec!["download".into(), "share".into()];
+        manifest.validate().unwrap();
+        assert_ne!(base, manifest.authorization());
+        manifest
+            .contributes
+            .song_menu_hides
+            .push("unknown-item".into());
         assert!(manifest.validate().is_err());
     }
     #[test]

@@ -27,6 +27,7 @@ export interface PluginManifest {
       icon?: string | null
       export: string
     }[]
+    songMenuHides?: string[]
   }
 }
 export interface PluginDescriptor {

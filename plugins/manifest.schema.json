@@ -218,6 +218,29 @@
             }
           }
         },
+        "songMenuHides": {
+          "type": "array",
+          "maxItems": 13,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "locate",
+              "play",
+              "next",
+              "download",
+              "like",
+              "add-to-playlist",
+              "open-folder",
+              "copy-path",
+              "edit-tags",
+              "details",
+              "delete-local",
+              "share",
+              "remove"
+            ]
+          },
+          "description": "启用插件时要隐藏的宿主自带歌曲右键菜单项，需要 ui 权限。"
+        },
         "settings": {
           "type": "array"
         },

@@ -4,9 +4,14 @@ import { Download, LayoutGrid } from 'lucide-react'
 import { usePlugins } from './host'
 import { checkScope } from './scope'
 import { createPluginClient, type PluginClient } from './sdk'
-import { songMenuContributions, publicMenuSong } from './song-menu-context'
+import { songMenuContributions, publicMenuSong, hiddenSongMenuItems } from './song-menu-context'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import type { Track } from '@/lib/player'
+
+export function useHiddenSongMenuItems() {
+  const { loaded } = usePlugins()
+  return hiddenSongMenuItems(loaded.values())
+}
 
 export function PluginSongMenuItems({
   track,

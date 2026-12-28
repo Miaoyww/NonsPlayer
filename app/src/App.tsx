@@ -8,6 +8,7 @@ import { MusicOptionsProvider } from '@/features/playback/now-playing/music-opti
 import { MusicNavigationProvider } from '@/features/workspace/music-navigation'
 import { useState } from 'react'
 import { PluginProvider, PluginSlot } from '@/plugins/host'
+import { PluginDialogHost } from '@/plugins/plugin-dialog-host'
 import { useAndroidWindowLayout } from '@/features/workspace/use-android-window-layout'
 import { AndroidMediaLyrics } from '@/features/lyrics/android-media-lyrics'
 import { isAndroid } from '@/lib/platform'
@@ -58,6 +59,7 @@ function App() {
     <MotionPolicyProvider>
       <UpdateProvider>
         <CloseBehaviorDialog />
+        <PluginDialogHost />
         {isAndroid() && <AndroidMediaLyrics />}
         <MusicOptionsProvider>
           <AggregateLibraryProvider>

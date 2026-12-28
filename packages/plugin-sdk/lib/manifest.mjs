@@ -131,6 +131,8 @@ function validateSemantics(manifest) {
   if (c.windows?.length && !manifest.permissions.includes('window:manage'))
     errors.push('contributes.windows 需要 window:manage 权限')
   if ((c.contextMenus?.length ?? 0) > 16) errors.push('contributes.contextMenus 最多 16 个')
+  if (c.songMenuHides?.length && !manifest.permissions.includes('ui'))
+    errors.push('contributes.songMenuHides 需要 ui 权限')
 
   const ids = new Set()
   for (const [kind, items] of [

@@ -50,6 +50,19 @@ test('validates explicit ipcChannels and processPrograms allowlists', async () =
     []
   )
   assert.match((await check((m) => (m.processPrograms = ['yt-dlp']))).join(), /process:spawn/)
+  assert.deepEqual(
+    await check((m) => {
+      m.contributes.songMenuHides = ['download', 'share']
+    }),
+    []
+  )
+  assert.ok(
+    (
+      await check((m) => {
+        m.contributes.songMenuHides = ['invalid-item']
+      })
+    ).length
+  )
 })
 
 test('template manifest passes validation', async () => {
