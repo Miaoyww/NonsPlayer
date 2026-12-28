@@ -730,6 +730,7 @@ button.now-playing-tag:focus-visible {
   inset: 0;
   z-index: -1;
   border-radius: inherit;
+  border: 0;
   pointer-events: none;
   transition: background-color 160ms;
 }
@@ -912,10 +913,11 @@ button.now-playing-tag:focus-visible {
   color: var(--foreground);
 }
 .persistent-playback .playback-timeline {
-  --slider-fill: #fff;
+  --slider-fill: color-mix(in oklch, var(--background) 72%, transparent);
 }
-.dark .persistent-playback .playback-timeline {
-  --slider-fill: #bdbdbd;
+.persistent-playback .playback-timeline [data-slot='slider-range'] {
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
 }
 .now-playing-transport [aria-pressed='true'] {
   color: var(--foreground);
