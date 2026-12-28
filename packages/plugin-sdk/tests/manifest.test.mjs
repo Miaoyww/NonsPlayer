@@ -19,9 +19,9 @@ function check(change) {
 }
 
 test('SDK, plugin API and UI API versions stay aligned', () => {
-  assert.equal(SDK_VERSION, '3.1.0')
-  assert.equal(PLUGIN_API_VERSION, '3.1.0')
-  assert.equal(UI_API_VERSION, '3.1.0')
+  assert.equal(SDK_VERSION, '3.2.0')
+  assert.equal(PLUGIN_API_VERSION, '3.2.0')
+  assert.equal(UI_API_VERSION, '3.2.0')
 })
 
 test('validates explicit ipcChannels and processPrograms allowlists', async () => {

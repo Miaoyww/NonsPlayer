@@ -275,7 +275,7 @@ export function DetailsAction() {
 
 ## 跨平台子进程、本地 IPC 与独立窗口
 
-插件 API / UI API 3.1.0 提供跨平台 `process:spawn`（强制显式白名单 `processPrograms`）、跨平台 `ipc:connect`（强制显式白名单 `ipcChannels`）、`lyrics:read`、全局播放与听歌上报事件、轻量提示/确认弹窗/外链、主动缓存失效、`runtime.info` 与歌曲菜单隐藏；`window:manage` 仅支持 Windows，其他平台明确返回不支持。权限及白名单范围变更须重新授权。它们不改变 WASM 执行限制，也不改变前端可信代码的边界。
+插件 API / UI API 3.2.0 提供跨平台 `process:spawn`（强制显式白名单 `processPrograms`）、跨平台 `ipc:connect`（强制显式白名单 `ipcChannels`）、`lyrics:read`、全局播放与听歌上报事件、轻量提示/确认弹窗/外链、主动缓存失效、`runtime.info` 与歌曲菜单隐藏；`window:manage` 仅支持 Windows，其他平台明确返回不支持。权限及白名单范围变更须重新授权。它们不改变 WASM 执行限制，也不改变前端可信代码的边界。
 
 `process:spawn` 为敏感权限，须同时在 Manifest 顶层声明非空的 `processPrograms` 白名单（最多 32 项）：支持纯程序名（查系统 `PATH`、Windows `PATHEXT` 及 macOS/Linux 常见安装目录）、相对插件安装目录路径、绝对路径、单层 `*` 通配，以及显式 `["*"]` 表示任意程序；纯程序名与路径规则互不交叉匹配。通过 `usePluginProcesses()` 或 `client.call` / WASM `host.call` 使用：
 

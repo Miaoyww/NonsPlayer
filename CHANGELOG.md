@@ -7,7 +7,7 @@
 ### 新功能
 
 - 播放设置新增「在线音频使用系统代理」开关（默认开启），关闭后在线音频流可直连播放。
-- 扩展插件系统能力至 API 3.1.0：支持跨平台受控本地 IPC（`ipc:connect` 与 `ipcChannels` 白名单）、跨平台子进程执行与显式程序白名单（`process:spawn` 与 `processPrograms`）、运行环境信息（`runtime.info`）、全局播放状态变化与听歌上报事件（`player-changed` / `now-playing` / `scrobble` / `play-ended`）、当前歌词读取与变化事件（`lyrics:read`）、插件轻量提示/串行确认弹窗/外部链接打开、歌曲右键菜单隐藏宿主自带项，以及音乐适配器与功能插件按路径主动失效缓存。
+- 扩展插件系统能力至 API 3.2.0：支持跨平台受控本地 IPC（`ipc:connect` 与 `ipcChannels` 白名单）、跨平台子进程执行与显式程序白名单（`process:spawn` 与 `processPrograms`）、运行环境信息（`runtime.info`）、全局播放状态变化与听歌上报事件（`player-changed` / `now-playing` / `scrobble` / `play-ended`）、当前歌词读取与变化事件（`lyrics:read`）、插件轻量提示/串行确认弹窗/外部链接打开、歌曲右键菜单隐藏宿主自带项，以及音乐适配器与功能插件按路径主动失效缓存。
 - 插件设置新增单插件「诊断日志」查看、复制与清空弹窗，商店新增可选的「后台自动更新」开关（覆盖功能插件与音乐适配器，默认关闭，权限扩大或适配器正在播放时自动跳过并保留手动确认）。
 
 ### 问题修复

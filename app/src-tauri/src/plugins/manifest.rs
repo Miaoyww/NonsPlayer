@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const PLUGIN_API_VERSION: &str = "3.1.0";
-pub const UI_API_VERSION: &str = "3.1.0";
+pub const PLUGIN_API_VERSION: &str = "3.2.0";
+pub const UI_API_VERSION: &str = "3.2.0";
 const FULLSCREEN_PLAYER_PANEL_SLOT: &str = "fullscreen.player.panel";
 const FULLSCREEN_PLAYER_ACTION_SLOT: &str = "fullscreen.player.actions";
 pub const SONG_MENU_HIDE_IDS: &[&str] = &[
