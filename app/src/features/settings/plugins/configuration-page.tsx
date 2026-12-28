@@ -137,7 +137,7 @@ export function PluginConfigurationPage({
           <ArrowLeft aria-hidden="true" />
           返回插件列表
         </Button>
-        <h2 className="text-xl font-bold">{plugin.manifest.name} · 配置</h2>
+        <h2 className="text-xl font-bold">{plugin.manifest.name}</h2>
         <p className="mt-2 text-sm text-muted-foreground">
           {generated ? '修改后自动保存。' : '管理插件配置与目录授权。'}
         </p>
