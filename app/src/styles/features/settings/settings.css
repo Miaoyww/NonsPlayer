@@ -154,3 +154,9 @@
   width: 160px;
   flex: 0 0 160px;
 }
+.settings-dialog aside nav {
+  scrollbar-width: none;
+}
+.settings-dialog aside nav::-webkit-scrollbar {
+  display: none;
+}
