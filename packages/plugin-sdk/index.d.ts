@@ -3,6 +3,8 @@ export type * from './native'
 export function usePluginProcesses(): import('./native').PluginProcesses
 export function usePluginIpc(): import('./native').PluginIpc
 export function usePluginRuntime(): import('./native').PluginRuntime
+export function usePluginPlayerEvents(): import('./native').PluginPlayerEvents
+export function usePluginLyrics(): import('./native').PluginLyrics
 export function usePluginWindows(): import('./native').PluginWindows
 export type PluginSong = import('./music').MusicTrack
 /** Records a recovered failure in the console and bounded, redacted local log. */

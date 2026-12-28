@@ -30,6 +30,7 @@ const permissionLabels: Record<string, string> = {
   'music:write': '敏感权限：更改当前账号的收藏、歌单和推荐',
   'player:read': '读取播放状态',
   'player:control': '控制播放',
+  'lyrics:read': '读取当前播放曲目的歌词及变化事件',
   'process:spawn': '敏感权限：启动白名单内的本机程序并管理其输入输出',
   'ipc:connect': '连接白名单内的本机应用通道（IPC）',
   'window:manage': '创建和管理插件独立窗口（含置顶、透明和鼠标穿透）',

@@ -17,6 +17,12 @@ import {
 import type { ConfigSnapshot } from './configuration-types'
 import type {
   PluginIpc,
+  PluginLyrics,
+  PluginLyricsSnapshot,
+  PluginListeningReport,
+  PluginNowPlaying,
+  PluginPlayerChanged,
+  PluginPlayerEvents,
   PluginProcesses,
   PluginRuntime,
   PluginWindows
@@ -85,6 +91,71 @@ export function usePluginRuntime(): PluginRuntime {
   return useMemo<PluginRuntime>(
     () => ({
       info: () => hostCall(scope, 'runtime.info', {})
+    }),
+    [scope]
+  )
+}
+
+async function subscribeScopedEvent<T>(
+  scope: Scope,
+  permission: string,
+  eventName: string,
+  callback: (payload: T) => void
+): Promise<() => void> {
+  checkScope(scope, permission)
+  let disposed = false
+  const unlisten = await listen<{ pluginId: string; generation: number; payload: T }>(
+    eventName,
+    ({ payload }) => {
+      if (
+        disposed ||
+        !scope.active ||
+        payload.pluginId !== scope.descriptor.manifest.id ||
+        payload.generation !== scope.descriptor.generation
+      )
+        return
+      callback(payload.payload)
+    }
+  )
+  if (!scope.active) {
+    unlisten()
+    checkScope(scope)
+  }
+  const cleanup = () => {
+    if (disposed) return
+    disposed = true
+    unlisten()
+    scope.cleanups?.delete(cleanup)
+  }
+  scope.cleanups ??= new Set()
+  scope.cleanups.add(cleanup)
+  return cleanup
+}
+
+export function usePluginPlayerEvents(): PluginPlayerEvents {
+  const scope = useScope('player:read')
+  return useMemo<PluginPlayerEvents>(
+    () => ({
+      subscribePlayerChanged: (callback: (event: PluginPlayerChanged) => void) =>
+        subscribeScopedEvent(scope, 'player:read', 'plugin-player-changed', callback),
+      subscribeNowPlaying: (callback: (event: PluginNowPlaying) => void) =>
+        subscribeScopedEvent(scope, 'player:read', 'plugin-now-playing', callback),
+      subscribeScrobble: (callback: (event: PluginListeningReport) => void) =>
+        subscribeScopedEvent(scope, 'player:read', 'plugin-scrobble', callback),
+      subscribePlayEnded: (callback: (event: PluginListeningReport) => void) =>
+        subscribeScopedEvent(scope, 'player:read', 'plugin-play-ended', callback)
+    }),
+    [scope]
+  )
+}
+
+export function usePluginLyrics(): PluginLyrics {
+  const scope = useScope('lyrics:read')
+  return useMemo<PluginLyrics>(
+    () => ({
+      current: () => hostCall<PluginLyricsSnapshot>(scope, 'player.lyrics', {}),
+      subscribe: (callback: (snapshot: PluginLyricsSnapshot) => void) =>
+        subscribeScopedEvent(scope, 'lyrics:read', 'plugin-lyrics-changed', callback)
     }),
     [scope]
   )

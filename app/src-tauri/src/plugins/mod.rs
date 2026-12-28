@@ -15,6 +15,7 @@ mod install;
 mod ipc;
 pub mod manifest;
 mod music;
+mod playback_events;
 #[cfg(feature = "plugin-probe")]
 pub mod probe;
 mod processes;
@@ -75,6 +76,8 @@ pub struct PluginManager {
     ipc: Arc<ipc::Ipc>,
     windows: Arc<windows::Windows>,
     player: Arc<Player>,
+    lyrics: Arc<crate::lyrics::LyricService>,
+    lyrics_state: Arc<playback_events::LyricsState>,
     app: tauri::AppHandle,
     records: Mutex<BTreeMap<String, Record>>,
     operations: tokio::sync::Mutex<()>,
@@ -147,6 +150,7 @@ impl PluginManager {
         data: &Path,
         music: Arc<crate::music::service::MusicService>,
         player: Arc<Player>,
+        lyrics: Arc<crate::lyrics::LyricService>,
         http: Arc<http::Http>,
         bundled_directory: Option<PathBuf>,
     ) -> AppResult<Arc<Self>> {
@@ -175,6 +179,8 @@ impl PluginManager {
             ipc: Arc::new(ipc::Ipc::default()),
             windows: Arc::new(windows::Windows::default()),
             player,
+            lyrics,
+            lyrics_state: Arc::new(playback_events::LyricsState::default()),
             app,
             records: Default::default(),
             operations: Default::default(),
@@ -317,6 +323,80 @@ impl PluginManager {
                     }
                 }
             });
+            let weak = Arc::downgrade(&manager);
+            let mut player_events = manager.player.subscribe_events();
+            tauri::async_runtime::spawn(async move {
+                let mut tracker = playback_events::PlaybackTracker::default();
+                let mut last_lyrics_key: Option<String> = None;
+                loop {
+                    match player_events.recv().await {
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                    let Some(manager) = weak.upgrade() else {
+                        break;
+                    };
+                    if manager.stopped.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let Ok(snapshot) = manager.player.snapshot() else {
+                        continue;
+                    };
+                    let dispatched = tracker.observe(&snapshot, playback_events::now_epoch_ms());
+                    for event in dispatched {
+                        manager.deliver_playback_event(event).await;
+                    }
+                    let current_track = snapshot.current().cloned();
+                    let next_key = current_track.as_ref().map(|t| t.key.clone());
+                    if next_key != last_lyrics_key {
+                        last_lyrics_key = next_key.clone();
+                        if manager.has_lyrics_subscribers() {
+                            match current_track {
+                                None => {
+                                    let payload = manager.lyrics_state.clear();
+                                    manager.deliver_lyrics_event(payload).await;
+                                }
+                                Some(track) => {
+                                    let manager = manager.clone();
+                                    tauri::async_runtime::spawn(async move {
+                                        let key = track.key.clone();
+                                        match manager
+                                            .lyrics_state
+                                            .fetch_for_track(track, &manager.lyrics)
+                                            .await
+                                        {
+                                            Ok(payload) => {
+                                                let still_current = manager
+                                                    .player
+                                                    .snapshot()
+                                                    .ok()
+                                                    .and_then(|s| {
+                                                        s.current().map(|t| t.key.clone())
+                                                    })
+                                                    .as_deref()
+                                                    == Some(key.as_str());
+                                                if still_current
+                                                    && !manager.stopped.load(Ordering::SeqCst)
+                                                {
+                                                    manager.deliver_lyrics_event(payload).await;
+                                                }
+                                            }
+                                            Err(error) => {
+                                                crate::infrastructure::diagnostics::warn(
+                                                    "plugins.lyrics.fetch",
+                                                    error,
+                                                );
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                        } else {
+                            let _ = manager.lyrics_state.clear();
+                        }
+                    }
+                }
+            });
             Ok(manager)
         }
     }
@@ -355,6 +435,8 @@ impl PluginManager {
             files: self.files.clone(),
             songs: self.songs.clone(),
             player: self.player.clone(),
+            lyrics: self.lyrics.clone(),
+            lyrics_state: self.lyrics_state.clone(),
             app: self.app.clone(),
             event_budget: Arc::new(Mutex::new((Instant::now(), 0))),
             diagnostic_budget: Arc::new(Mutex::new((Instant::now(), 0))),
@@ -807,6 +889,141 @@ impl PluginManager {
                 .send_replace(Some(ClipboardChange { text, targets }));
         }
     }
+    fn has_lyrics_subscribers(&self) -> bool {
+        self.lock().is_ok_and(|records| {
+            records
+                .values()
+                .any(|r| r.descriptor.loaded && r.context.permissions.contains("lyrics:read"))
+        })
+    }
+    pub fn notify_lyrics_updated(
+        self: &Arc<Self>,
+        track: crate::model::Track,
+        lyrics: crate::model::Lyrics,
+    ) {
+        if self.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        let is_current = self
+            .player
+            .snapshot()
+            .ok()
+            .and_then(|s| s.current().map(|t| t.key.clone()))
+            .as_deref()
+            == Some(track.key.as_str());
+        if !is_current {
+            return;
+        }
+        let payload = self.lyrics_state.update_for_track(&track, Some(lyrics));
+        if !self.has_lyrics_subscribers() {
+            return;
+        }
+        let manager = self.clone();
+        tauri::async_runtime::spawn(async move {
+            manager.deliver_lyrics_event(payload).await;
+        });
+    }
+    async fn deliver_playback_event(self: &Arc<Self>, event: playback_events::DispatchedEvent) {
+        let targets: Vec<(String, u64, bool)> = self
+            .lock()
+            .map(|records| {
+                records
+                    .values()
+                    .filter(|r| {
+                        r.descriptor.loaded && r.context.permissions.contains("player:read")
+                    })
+                    .map(|r| {
+                        (
+                            r.context.id.clone(),
+                            r.context.generation,
+                            r.runtime.is_some(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if targets.is_empty() {
+            return;
+        }
+        let payload = event.to_json();
+        let serialized = payload.to_string();
+        let frontend_event = event.frontend_event();
+        let backend_method = event.backend_method();
+        for (id, generation, has_backend) in targets {
+            if self.scoped(&id, generation).is_err() {
+                continue;
+            }
+            let _ = self
+                .app
+                .emit(
+                    frontend_event,
+                    serde_json::json!({"pluginId": id, "generation": generation, "payload": payload}),
+                )
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn("plugins.playback.emit", error);
+                });
+            if has_backend {
+                let _ = self
+                    .invoke(&id, generation, backend_method, &serialized)
+                    .await
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn("plugins.playback.invoke", error);
+                    });
+            }
+        }
+    }
+    async fn deliver_lyrics_event(
+        self: &Arc<Self>,
+        payload: playback_events::LyricsSnapshotPayload,
+    ) {
+        let targets: Vec<(String, u64, bool)> = self
+            .lock()
+            .map(|records| {
+                records
+                    .values()
+                    .filter(|r| {
+                        r.descriptor.loaded && r.context.permissions.contains("lyrics:read")
+                    })
+                    .map(|r| {
+                        (
+                            r.context.id.clone(),
+                            r.context.generation,
+                            r.runtime.is_some(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if targets.is_empty() {
+            return;
+        }
+        let Ok(json_value) = serde_json::to_value(&payload) else {
+            return;
+        };
+        let serialized = json_value.to_string();
+        for (id, generation, has_backend) in targets {
+            if self.scoped(&id, generation).is_err() {
+                continue;
+            }
+            let _ = self
+                .app
+                .emit(
+                    "plugin-lyrics-changed",
+                    serde_json::json!({"pluginId": id, "generation": generation, "payload": json_value}),
+                )
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn("plugins.lyrics.emit", error);
+                });
+            if has_backend {
+                let _ = self
+                    .invoke(&id, generation, "event:lyrics-changed", &serialized)
+                    .await
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn("plugins.lyrics.invoke", error);
+                    });
+            }
+        }
+    }
     async fn deliver_clipboard(self: &Arc<Self>, change: &ClipboardChange) {
         for (id, generation) in &change.targets {
             if self.scoped(id, *generation).is_err() {
@@ -935,7 +1152,7 @@ fn host_module(module: &str) -> AppResult<(Vec<u8>, &'static str)> {
     let (object, exports) = match module {
         "react.mjs" => ("react", "Children,Fragment,Profiler,StrictMode,Suspense,Component,PureComponent,createContext,createElement,cloneElement,isValidElement,forwardRef,memo,lazy,startTransition,useActionState,useCallback,useContext,useDebugValue,useDeferredValue,useEffect,useId,useImperativeHandle,useInsertionEffect,useLayoutEffect,useMemo,useOptimistic,useReducer,useRef,useState,useSyncExternalStore,useTransition,use,act,cache,version"),
         "jsx-runtime.mjs" => ("jsx", "Fragment,jsx,jsxs"),
-        "sdk.mjs" => ("sdk", "reportCaughtError,usePluginClipboard,usePluginHttp,useMusicSource,usePluginBackend,usePluginEvent,usePluginStorage,usePluginConfig,usePluginFiles,usePluginProcesses,usePluginIpc,usePluginRuntime,usePluginWindows,usePluginNavigate,usePluginRoute,useFullscreenPlayerPanel,usePlayer,useTheme,useCoverSource,useSongPlayback,SongArtists,SongLikeButton,SongIdentity,DownloadedSongList,MusicPageHeader,Button,Progress,Input,Icon,Tabs,TabsList,TabsTab,TabsPanel,TabsPanels"),
+        "sdk.mjs" => ("sdk", "reportCaughtError,usePluginClipboard,usePluginHttp,useMusicSource,usePluginBackend,usePluginEvent,usePluginStorage,usePluginConfig,usePluginFiles,usePluginProcesses,usePluginIpc,usePluginRuntime,usePluginPlayerEvents,usePluginLyrics,usePluginWindows,usePluginNavigate,usePluginRoute,useFullscreenPlayerPanel,usePlayer,useTheme,useCoverSource,useSongPlayback,SongArtists,SongLikeButton,SongIdentity,DownloadedSongList,MusicPageHeader,Button,Progress,Input,Icon,Tabs,TabsList,TabsTab,TabsPanel,TabsPanels"),
         _ => return Err("未知宿主桥接模块".into()),
     };
     Ok((format!("const host=globalThis.__NONS_PLUGIN_HOST__.{object};export default host;export const {{{exports}}}=host;").into_bytes(), "text/javascript"))

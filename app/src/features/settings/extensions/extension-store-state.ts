@@ -94,6 +94,7 @@ const permissionLabels: Record<string, string> = {
   credentials: '读取当前平台账号凭据',
   'process:spawn': '启动白名单内的本机程序并管理其输入输出',
   'ipc:connect': '连接白名单内的本机应用通道（IPC）',
+  'lyrics:read': '读取当前播放曲目的歌词及变化事件',
   'music:write': '更改当前账号的收藏、歌单和推荐',
   'files:selected': '访问用户选择的外部目录',
   system: '访问宿主系统能力',

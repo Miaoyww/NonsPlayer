@@ -19,6 +19,10 @@ pub(crate) fn app_notifier(app: tauri::AppHandle) -> LyricNotifier {
         ) {
             diagnostics::warn("lyrics.emit", error);
         }
+        if let Some(plugins) = tauri::Manager::try_state::<Arc<crate::plugins::PluginManager>>(&app)
+        {
+            plugins.notify_lyrics_updated(update.track, update.lyrics);
+        }
     })
 }
 

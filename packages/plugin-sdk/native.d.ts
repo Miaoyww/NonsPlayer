@@ -22,6 +22,58 @@ export interface PluginRuntimeInfo {
 export interface PluginRuntime {
   info(): Promise<PluginRuntimeInfo>
 }
+export interface PluginPublicTrack {
+  key: string
+  title: string
+  artist: string
+  artists: string[]
+  album: string
+  durationMs: number
+  cover: string
+  source: string
+  reference?: import('./music').EntityRef
+}
+export interface PluginPlayerChanged {
+  status: string
+  playing: boolean
+  positionMs: number
+  durationMs: number
+  updatedAt: number
+  revision: number
+  track: PluginPublicTrack | null
+}
+export interface PluginNowPlaying {
+  track: PluginPublicTrack
+  startedAt: string
+}
+export interface PluginListeningReport {
+  track: PluginPublicTrack
+  startedAt: string
+  playedMs: number
+}
+export interface PluginPlayerEvents {
+  subscribePlayerChanged(callback: (event: PluginPlayerChanged) => void): Promise<() => void>
+  subscribeNowPlaying(callback: (event: PluginNowPlaying) => void): Promise<() => void>
+  subscribeScrobble(callback: (event: PluginListeningReport) => void): Promise<() => void>
+  subscribePlayEnded(callback: (event: PluginListeningReport) => void): Promise<() => void>
+}
+export interface PluginLyricsData {
+  matchScore?: number
+  source: string
+  format: string
+  content: string
+  translation: string | null
+  romanization?: string | null
+}
+export interface PluginLyricsSnapshot {
+  track: PluginPublicTrack | null
+  loading: boolean
+  lyrics: PluginLyricsData | null
+}
+export interface PluginLyrics {
+  current(): Promise<PluginLyricsSnapshot>
+  subscribe(callback: (snapshot: PluginLyricsSnapshot) => void): Promise<() => void>
+}
 /** Desktop capabilities explicitly authorized per plugin (window:manage is Windows-only). */
 export interface PluginProcessOptions {
   program: string

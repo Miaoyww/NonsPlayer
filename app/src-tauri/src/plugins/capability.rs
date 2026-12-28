@@ -36,6 +36,8 @@ pub struct Context {
     pub files: Arc<super::files::Files>,
     pub songs: Arc<SongService>,
     pub player: Arc<Player>,
+    pub lyrics: Arc<crate::lyrics::LyricService>,
+    pub lyrics_state: Arc<super::playback_events::LyricsState>,
     pub app: tauri::AppHandle,
     pub event_budget: Arc<std::sync::Mutex<(Instant, usize)>>,
     pub diagnostic_budget: Arc<std::sync::Mutex<(Instant, usize)>>,
@@ -405,6 +407,14 @@ impl Context {
                 self.check(Some("player:read"))?;
                 let state = self.player.snapshot()?;
                 json!({"status":state.status,"positionMs":state.position_ms,"durationMs":state.duration_ms,"volume":state.volume,"track":state.current().map(|t| json!({"title":t.title,"artist":t.artist,"album":t.album,"durationMs":t.duration_ms,"cover":if t.cover.starts_with("http") { &*t.cover } else { "" }}))})
+            }
+            "player.lyrics" => {
+                self.check(Some("lyrics:read"))?;
+                let snapshot = self
+                    .lyrics_state
+                    .read_current(&self.player, &self.lyrics)
+                    .await?;
+                serde_json::to_value(snapshot).map_err(|e| e.to_string())?
             }
             "music.play-track" => {
                 self.check(Some("player:control"))?;

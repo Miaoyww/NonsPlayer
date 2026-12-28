@@ -20,6 +20,7 @@ pub const PERMISSIONS: &[&str] = &[
     "music:write",
     "player:read",
     "player:control",
+    "lyrics:read",
     "ui",
     "config",
     "files:data",

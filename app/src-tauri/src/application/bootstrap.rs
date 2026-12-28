@@ -293,6 +293,7 @@ pub fn run() {
                 &data,
                 music.clone(),
                 player.clone(),
+                lyrics.clone(),
                 http.clone(),
                 cfg!(all(debug_assertions, desktop))
                     .then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bundled-plugins")),
