@@ -537,7 +537,7 @@ test('React store renders bounded searchable list, index source, details and exp
       document.querySelector('[role="dialog"]').textContent,
       /读取账号凭据.*请仅信任可靠作者/
     )
-    await act(async () => document.querySelector('input[type=checkbox]').click())
+    await act(async () => document.querySelector('[role="dialog"] input[type=checkbox]').click())
     assert.equal(button('确认安装').disabled, false)
     await click('取消')
     assert.equal(calls.at(-1).command, 'extension_store_cancel')

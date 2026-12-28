@@ -107,10 +107,12 @@ impl Artifact {
     }
 }
 
+mod auto_update;
 mod catalog;
 mod download;
 mod review;
 mod store;
+pub(crate) use auto_update::AutoUpdateSummary;
 use catalog::*;
 use download::*;
 use review::*;
@@ -248,6 +250,7 @@ pub(crate) struct Index {
     source: Source,
     url: &'static str,
     generated_at: String,
+    auto_update: bool,
     plugins: Vec<Value>,
     adapters: Vec<Value>,
 }
@@ -290,12 +293,14 @@ pub(crate) struct ExtensionStore {
     store: Arc<Store>,
     plugins: Arc<PluginManager>,
     adapters: Arc<AdapterInstaller>,
+    player: Arc<crate::playback::player::Player>,
     http: Arc<Http>,
     bundled_directory: Option<PathBuf>,
     tickets: Mutex<Tickets>,
     prepare_slots: tokio::sync::Semaphore,
     requests: tokio::sync::Semaphore,
     install: tokio::sync::Mutex<()>,
+    auto_update_wake: Arc<tokio::sync::Notify>,
 }
 
 #[tauri::command]
@@ -343,4 +348,25 @@ pub(crate) fn extension_store_cancel(
     tickets.prune();
     tickets.0.remove(&token);
     Ok(())
+}
+#[tauri::command]
+pub(crate) fn extension_store_auto_update_get(
+    store: State<'_, Arc<ExtensionStore>>,
+) -> AppResult<bool> {
+    store.auto_update_enabled()
+}
+#[tauri::command]
+pub(crate) fn extension_store_auto_update_set(
+    enabled: bool,
+    store: State<'_, Arc<ExtensionStore>>,
+) -> AppResult<bool> {
+    require_desktop_installation()?;
+    store.set_auto_update(enabled)
+}
+#[tauri::command]
+pub(crate) async fn extension_store_auto_update_run(
+    store: State<'_, Arc<ExtensionStore>>,
+    app: tauri::AppHandle,
+) -> AppResult<AutoUpdateSummary> {
+    store.inner().clone().run_auto_update(&app).await
 }

@@ -36,6 +36,7 @@ export interface StoreIndex {
   source: StoreSource
   url: string
   generatedAt: string
+  autoUpdate?: boolean
   plugins: StoreEntry[]
   adapters: StoreEntry[]
 }

@@ -313,10 +313,12 @@ pub fn run() {
                 store.clone(),
                 plugin_manager.clone(),
                 adapter_installer.clone(),
+                player.clone(),
                 http.clone(),
                 component_directory.clone(),
             );
             extension_store.start_cleanup();
+            extension_store.start_auto_update(app.handle().clone());
             app.manage(extension_store);
             let component_packages = component_directory
                 .as_deref()

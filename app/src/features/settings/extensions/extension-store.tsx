@@ -120,7 +120,12 @@ export function ExtensionStore({
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(24)
+  const [autoUpdate, setAutoUpdate] = useState(false)
+  const [autoUpdateBusy, setAutoUpdateBusy] = useState(false)
   const noun = kind === 'plugin' ? '插件' : '适配器'
+  useEffect(() => {
+    if (typeof state.index?.autoUpdate === 'boolean') setAutoUpdate(state.index.autoUpdate)
+  }, [state.index?.autoUpdate])
   useEffect(() => {
     controller.activate()
     return () => controller.dispose()
@@ -243,6 +248,22 @@ export function ExtensionStore({
           </Select>
         </div>
       </div>
+      <label className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Checkbox
+          aria-label="扩展后台自动更新"
+          checked={autoUpdate}
+          disabled={disabled || autoUpdateBusy}
+          onCheckedChange={(checked) => {
+            const next = checked === true
+            setAutoUpdateBusy(true)
+            void nativeCall<boolean>('extension_store_auto_update_set', { enabled: next })
+              .then((saved) => setAutoUpdate(saved))
+              .catch((cause) => reportCaughtError('settings.extension-store.auto-update', cause))
+              .finally(() => setAutoUpdateBusy(false))
+          }}
+        />
+        <span>后台自动更新已安装的插件与适配器（仅在权限未扩大且空闲时生效）</span>
+      </label>
       <ErrorNotice error={state.error} />
       {state.error && !state.review && (
         <Button

@@ -5,6 +5,7 @@ impl ExtensionStore {
         store: Arc<Store>,
         plugins: Arc<PluginManager>,
         adapters: Arc<AdapterInstaller>,
+        player: Arc<crate::playback::player::Player>,
         http: Arc<Http>,
         bundled_directory: Option<PathBuf>,
     ) -> Arc<Self> {
@@ -13,11 +14,13 @@ impl ExtensionStore {
             store,
             plugins,
             adapters,
+            player,
             bundled_directory,
             tickets: Mutex::new(Tickets::default()),
             prepare_slots: tokio::sync::Semaphore::new(1),
             requests: tokio::sync::Semaphore::new(4),
             install: tokio::sync::Mutex::new(()),
+            auto_update_wake: Arc::new(tokio::sync::Notify::new()),
         })
     }
     pub(crate) fn cleanup(&self) {
@@ -143,6 +146,7 @@ impl ExtensionStore {
             source,
             url: source.url(),
             generated_at: catalog.generated_at,
+            auto_update: self.auto_update_enabled().unwrap_or(false),
             plugins: Vec::new(),
             adapters: Vec::new(),
         };
