@@ -34,6 +34,7 @@ pub enum Capability {
     LyricMatch,
     Mv,
     Download,
+    PlaybackReport,
 }
 
 /// Track read and playback resolution are mandatory, not optional capability groups.
@@ -412,6 +413,13 @@ pub trait MusicAdapter: Send + Sync {
         _request: &'a super::cover::CoverRequest,
         _context: &'a RequestContext,
     ) -> AdapterFuture<'a, super::cover::CoverResource> {
+        Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+    }
+    fn report_playback<'a>(
+        &'a self,
+        _request: &'a super::playback_report::PlaybackReportRequest,
+        _context: &'a RequestContext,
+    ) -> AdapterFuture<'a, ()> {
         Box::pin(async { Err(ErrorCode::Unsupported.into()) })
     }
 }

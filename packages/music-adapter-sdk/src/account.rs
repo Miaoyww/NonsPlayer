@@ -81,3 +81,10 @@ pub trait ProviderAccounts: Send + Sync {
     ) -> MusicResult<Option<OpaqueCredential>>;
     fn invalidate<'a>(&'a self, expected: SessionContext) -> super::adapter::AdapterFuture<'a, ()>;
 }
+
+/// Trusted native backend bridge for non-credential provider state (e.g. stable device ID).
+/// Credentials must never be stored here; use `ProviderAccounts` / `AccountManager`.
+pub trait ProviderState: Send + Sync {
+    fn get(&self, key: &str) -> MusicResult<Option<String>>;
+    fn set(&self, key: &str, value: &str) -> MusicResult<()>;
+}

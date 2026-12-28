@@ -8,6 +8,7 @@ pub mod identity;
 pub mod lyric;
 pub mod metadata;
 pub mod mv;
+pub mod playback_report;
 pub mod provider;
 pub mod queue;
 pub mod resource;
