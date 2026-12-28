@@ -75,6 +75,36 @@ function validateSemantics(manifest) {
     if (!manifest.permissions.includes('files:selected'))
       errors.push('fileRoots 需要 files:selected 权限')
   }
+  const hasIpc = manifest.permissions.includes('ipc:connect')
+  if (hasIpc && !manifest.ipcChannels?.length)
+    errors.push('声明 ipc:connect 权限时必须在 ipcChannels 中显式列出通道白名单')
+  if (manifest.ipcChannels?.length && !hasIpc) errors.push('ipcChannels 需要 ipc:connect 权限')
+  if ((manifest.ipcChannels?.length ?? 0) > 32) errors.push('ipcChannels 最多声明 32 项')
+  for (const channel of manifest.ipcChannels ?? []) {
+    if (
+      typeof channel !== 'string' ||
+      channel.length === 0 ||
+      Buffer.byteLength(channel) > 256 ||
+      !/^[A-Za-z0-9._\-/*]+$/.test(channel) ||
+      channel.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')
+    )
+      errors.push(`ipcChannels 包含无效通道模式：${channel}`)
+  }
+  const hasSpawn = manifest.permissions.includes('process:spawn')
+  if (hasSpawn && !manifest.processPrograms?.length)
+    errors.push('声明 process:spawn 权限时必须在 processPrograms 中显式列出程序白名单')
+  if (manifest.processPrograms?.length && !hasSpawn)
+    errors.push('processPrograms 需要 process:spawn 权限')
+  if ((manifest.processPrograms?.length ?? 0) > 32) errors.push('processPrograms 最多声明 32 项')
+  for (const program of manifest.processPrograms ?? []) {
+    if (
+      typeof program !== 'string' ||
+      program.trim().length === 0 ||
+      Buffer.byteLength(program) > 512 ||
+      /[\0"\r\n]/.test(program)
+    )
+      errors.push(`processPrograms 包含无效程序模式：${program}`)
+  }
   for (const [entry, extension] of [
     [manifest.backend, '.wasm'],
     [manifest.frontend, '.mjs']

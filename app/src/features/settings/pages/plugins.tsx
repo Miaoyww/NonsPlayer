@@ -30,7 +30,8 @@ const permissionLabels: Record<string, string> = {
   'music:write': '敏感权限：更改当前账号的收藏、歌单和推荐',
   'player:read': '读取播放状态',
   'player:control': '控制播放',
-  'process:spawn': '敏感权限：启动任意程序并管理其输入输出',
+  'process:spawn': '敏感权限：启动白名单内的本机程序并管理其输入输出',
+  'ipc:connect': '连接白名单内的本机应用通道（IPC）',
   'window:manage': '创建和管理插件独立窗口（含置顶、透明和鼠标穿透）',
   storage: '保存独立插件数据',
   ui: '运行受信任的界面代码',
@@ -460,7 +461,11 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                       >
                         {p === 'files:selected' && plugin.manifest.fileRoots?.includes('*')
                           ? '敏感权限：读写任意文件'
-                          : (permissionLabels[p] ?? p)}
+                          : p === 'process:spawn' && plugin.manifest.processPrograms?.length
+                            ? `${permissionLabels[p]}（${plugin.manifest.processPrograms.join('、')}）`
+                            : p === 'ipc:connect' && plugin.manifest.ipcChannels?.length
+                              ? `${permissionLabels[p]}（${plugin.manifest.ipcChannels.join('、')}）`
+                              : (permissionLabels[p] ?? p)}
                       </li>
                     ))}
                   </ul>
@@ -469,7 +474,10 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                       role="alert"
                       className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive"
                     >
-                      此插件可启动任意程序。程序拥有当前系统用户的文件和网络访问能力，不受插件目录和域名授权限制。停用插件或退出应用时结束其进程树。请仅授权你信任的插件。
+                      {plugin.manifest.processPrograms?.includes('*')
+                        ? '此插件的程序白名单包含 *，可启动任意本机程序。'
+                        : `此插件可启动白名单内的本机程序（${plugin.manifest.processPrograms?.join('、') ?? ''}）。`}
+                      程序拥有当前系统用户的文件和网络访问能力，不受插件目录和域名授权限制。停用插件或退出应用时结束其进程树。请仅授权你信任的插件。
                     </p>
                   )}
                   {plugin.manifest.permissions.includes('account:credentials') && (

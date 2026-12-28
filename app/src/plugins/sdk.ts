@@ -15,7 +15,12 @@ import {
   type Scope
 } from './scope'
 import type { ConfigSnapshot } from './configuration-types'
-import type { PluginProcesses, PluginWindows } from '../../../packages/plugin-sdk/native'
+import type {
+  PluginIpc,
+  PluginProcesses,
+  PluginRuntime,
+  PluginWindows
+} from '../../../packages/plugin-sdk/native'
 export type * from '../../../packages/plugin-sdk/native'
 export type { ConfigSnapshot } from './configuration-types'
 import { pluginPath, resolvePluginPath } from './types'
@@ -57,6 +62,29 @@ export function usePluginProcesses(): PluginProcesses {
       closeStdin: (id) => hostCall(scope, 'process.close-stdin', { id }),
       terminate: (id) => hostCall(scope, 'process.terminate', { id }),
       dispose: (id) => hostCall(scope, 'process.dispose', { id })
+    }),
+    [scope]
+  )
+}
+
+export function usePluginIpc(): PluginIpc {
+  const scope = useScope('ipc:connect')
+  return useMemo<PluginIpc>(
+    () => ({
+      connect: (name) => hostCall(scope, 'ipc.connect', { name }),
+      read: (id, options) => hostCall(scope, 'ipc.read', { id, ...options }),
+      write: (id, data) => hostCall(scope, 'ipc.write', { id, data }),
+      close: (id) => hostCall(scope, 'ipc.close', { id })
+    }),
+    [scope]
+  )
+}
+
+export function usePluginRuntime(): PluginRuntime {
+  const scope = useScope()
+  return useMemo<PluginRuntime>(
+    () => ({
+      info: () => hostCall(scope, 'runtime.info', {})
     }),
     [scope]
   )

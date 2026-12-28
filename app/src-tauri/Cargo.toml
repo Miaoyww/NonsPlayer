@@ -50,7 +50,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 hyper-util = { version = "0.1.21", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 http = "1"
 moka = { version = "0.12", features = ["future"] }
-tokio = { version = "1", features = ["sync", "time", "fs", "macros", "io-util"] }
+tokio = { version = "1", features = ["sync", "time", "fs", "macros", "io-util", "net"] }
 tokio-util = "0.7"
 rusqlite = { version = "0.38", features = ["bundled"] }
 lofty = "0.25"

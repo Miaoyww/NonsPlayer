@@ -1,6 +1,8 @@
 import type { ComponentType, ReactNode, ComponentProps } from 'react'
 export type * from './native'
 export function usePluginProcesses(): import('./native').PluginProcesses
+export function usePluginIpc(): import('./native').PluginIpc
+export function usePluginRuntime(): import('./native').PluginRuntime
 export function usePluginWindows(): import('./native').PluginWindows
 export type PluginSong = import('./music').MusicTrack
 /** Records a recovered failure in the console and bounded, redacted local log. */

@@ -20,9 +20,13 @@ pub struct Context {
     pub generation: u64,
     pub permissions: HashSet<String>,
     pub file_roots: Vec<String>,
+    pub ipc_channels: Vec<String>,
+    pub process_programs: Vec<String>,
+    pub plugin_dir: std::path::PathBuf,
     pub http: Arc<super::http::Http>,
     pub transfers: Arc<super::transfers::Transfers>,
     pub processes: Arc<super::processes::Processes>,
+    pub ipc: Arc<super::ipc::Ipc>,
     pub windows: Arc<super::windows::Windows>,
     pub window_exports: std::collections::BTreeMap<String, String>,
     pub active: Arc<AtomicBool>,
@@ -78,6 +82,18 @@ impl Context {
             op if op.starts_with("process.") => {
                 self.check(Some("process:spawn"))?;
                 self.processes.call(self, operation, &args).await?
+            }
+            op if op.starts_with("ipc.") => {
+                self.check(Some("ipc:connect"))?;
+                self.ipc.call(self, operation, &args).await?
+            }
+            "runtime.info" => {
+                self.check(None)?;
+                json!({
+                    "platform": std::env::consts::OS,
+                    "arch": std::env::consts::ARCH,
+                    "pid": std::process::id(),
+                })
             }
             op if op.starts_with("windows.") => {
                 self.check(Some("window:manage"))?;

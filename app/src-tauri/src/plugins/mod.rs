@@ -12,6 +12,7 @@ mod diagnostics;
 mod files;
 mod http;
 mod install;
+mod ipc;
 pub mod manifest;
 mod music;
 #[cfg(feature = "plugin-probe")]
@@ -71,6 +72,7 @@ pub struct PluginManager {
     http: Arc<http::Http>,
     transfers: Arc<transfers::Transfers>,
     processes: Arc<processes::Processes>,
+    ipc: Arc<ipc::Ipc>,
     windows: Arc<windows::Windows>,
     player: Arc<Player>,
     app: tauri::AppHandle,
@@ -170,6 +172,7 @@ impl PluginManager {
             http,
             transfers: Arc::new(transfers::Transfers::default()),
             processes: Arc::new(processes::Processes::default()),
+            ipc: Arc::new(ipc::Ipc::default()),
             windows: Arc::new(windows::Windows::default()),
             player,
             app,
@@ -331,9 +334,13 @@ impl PluginManager {
             generation,
             permissions: manifest.permissions.iter().cloned().collect(),
             file_roots: manifest.file_roots.clone(),
+            ipc_channels: manifest.ipc_channels.clone(),
+            process_programs: manifest.process_programs.clone(),
+            plugin_dir: self.root.join(&manifest.id),
             http: self.http.clone(),
             transfers: self.transfers.clone(),
             processes: self.processes.clone(),
+            ipc: self.ipc.clone(),
             windows: self.windows.clone(),
             window_exports: manifest
                 .contributes
@@ -564,11 +571,7 @@ impl PluginManager {
             .descriptor
             .manifest
             .clone();
-        if manifest.id != id
-            || manifest.authorization_permissions() != old.authorization_permissions()
-            || manifest.file_roots != old.file_roots
-            || manifest.version != old.version
-        {
+        if manifest.id != id || manifest.authorization() != old.authorization() {
             return Err("插件权限或版本已改变，请重新安装并授权".into());
         }
         if !self.database.enabled(id, &manifest.authorization())? {
@@ -593,6 +596,7 @@ impl PluginManager {
                     self.configurations.unloaded(id);
                     self.files.close_instance(id, generation);
                     self.processes.revoke(id, generation);
+                    self.ipc.revoke(id, generation);
                     self.windows.revoke(id, generation);
                     self.lock()?
                         .get_mut(id)
@@ -624,6 +628,7 @@ impl PluginManager {
             record.context.deactivate();
             self.files.close_instance(id, record.descriptor.generation);
             self.processes.revoke(id, record.descriptor.generation);
+            self.ipc.revoke(id, record.descriptor.generation);
             self.windows.revoke(id, record.descriptor.generation);
             self.configurations.unloaded(id);
             record.descriptor.loaded = false;
@@ -905,6 +910,8 @@ impl PluginManager {
                     .close_instance(&record.descriptor.manifest.id, record.descriptor.generation);
                 self.processes
                     .revoke(&record.context.id, record.context.generation);
+                self.ipc
+                    .revoke(&record.context.id, record.context.generation);
                 self.windows
                     .revoke(&record.context.id, record.context.generation);
             }
@@ -928,7 +935,7 @@ fn host_module(module: &str) -> AppResult<(Vec<u8>, &'static str)> {
     let (object, exports) = match module {
         "react.mjs" => ("react", "Children,Fragment,Profiler,StrictMode,Suspense,Component,PureComponent,createContext,createElement,cloneElement,isValidElement,forwardRef,memo,lazy,startTransition,useActionState,useCallback,useContext,useDebugValue,useDeferredValue,useEffect,useId,useImperativeHandle,useInsertionEffect,useLayoutEffect,useMemo,useOptimistic,useReducer,useRef,useState,useSyncExternalStore,useTransition,use,act,cache,version"),
         "jsx-runtime.mjs" => ("jsx", "Fragment,jsx,jsxs"),
-        "sdk.mjs" => ("sdk", "reportCaughtError,usePluginClipboard,usePluginHttp,useMusicSource,usePluginBackend,usePluginEvent,usePluginStorage,usePluginConfig,usePluginFiles,usePluginProcesses,usePluginWindows,usePluginNavigate,usePluginRoute,useFullscreenPlayerPanel,usePlayer,useTheme,useCoverSource,useSongPlayback,SongArtists,SongLikeButton,SongIdentity,DownloadedSongList,MusicPageHeader,Button,Progress,Input,Icon,Tabs,TabsList,TabsTab,TabsPanel,TabsPanels"),
+        "sdk.mjs" => ("sdk", "reportCaughtError,usePluginClipboard,usePluginHttp,useMusicSource,usePluginBackend,usePluginEvent,usePluginStorage,usePluginConfig,usePluginFiles,usePluginProcesses,usePluginIpc,usePluginRuntime,usePluginWindows,usePluginNavigate,usePluginRoute,useFullscreenPlayerPanel,usePlayer,useTheme,useCoverSource,useSongPlayback,SongArtists,SongLikeButton,SongIdentity,DownloadedSongList,MusicPageHeader,Button,Progress,Input,Icon,Tabs,TabsList,TabsTab,TabsPanel,TabsPanels"),
         _ => return Err("未知宿主桥接模块".into()),
     };
     Ok((format!("const host=globalThis.__NONS_PLUGIN_HOST__.{object};export default host;export const {{{exports}}}=host;").into_bytes(), "text/javascript"))

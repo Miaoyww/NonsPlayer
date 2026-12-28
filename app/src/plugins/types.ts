@@ -11,6 +11,8 @@ export interface PluginManifest {
   configuration?: string | null
   permissions: string[]
   fileRoots?: string[]
+  ipcChannels?: string[]
+  processPrograms?: string[]
   engines: { app: string; pluginApi: string; uiApi: string }
   contributes: {
     windows?: { id: string; export: string }[]

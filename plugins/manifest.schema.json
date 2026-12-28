@@ -68,6 +68,7 @@
           "secrets",
           "account:credentials",
           "process:spawn",
+          "ipc:connect",
           "window:manage"
         ]
       }
@@ -288,6 +289,32 @@
         "const": "*"
       },
       "description": "须声明 files:selected。* 允许读写任意文件，启用时显示敏感权限提示；省略时只允许用户授权的目录。"
+    },
+    "ipcChannels": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[A-Za-z0-9._\\-/*]+$"
+      },
+      "description": "声明 ipc:connect 权限时必填；允许连接的本机通道名称或单层 * 通配白名单。"
+    },
+    "processPrograms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512,
+        "pattern": "\\S"
+      },
+      "description": "声明 process:spawn 权限时必填；允许启动的程序名、相对插件目录路径、绝对路径或 * 通配白名单。"
     }
   },
   "$defs": {

@@ -21,7 +21,8 @@ pub(super) fn permission_label(kind: Kind, permission: &str) -> String {
         "music:write" => "敏感权限：更改当前账号的收藏、歌单和推荐",
         "player:read" => "读取播放状态",
         "player:control" => "控制播放",
-        "process:spawn" => "敏感权限：启动任意程序并管理其输入输出",
+        "process:spawn" => "敏感权限：启动白名单内的本机程序并管理其输入输出",
+        "ipc:connect" => "连接白名单内的本机应用通道（IPC）",
         "window:manage" => "创建和管理插件独立窗口（含置顶、透明和鼠标穿透）",
         "storage" => "保存独立插件数据",
         "ui" => "运行受信任的界面代码",
@@ -49,6 +50,22 @@ pub(super) fn plugin_review_warnings(manifest: &crate::plugins::manifest::Manife
         warnings.push(
             "敏感权限：外部目录授权范围为 *，获得授权后可读写、修改和删除其中任意文件".into(),
         );
+    }
+    if !manifest.ipc_channels.is_empty() {
+        warnings.push(format!(
+            "本地通道白名单：{}",
+            manifest.ipc_channels.join("、")
+        ));
+    }
+    if !manifest.process_programs.is_empty() {
+        if manifest.process_programs.iter().any(|p| p == "*") {
+            warnings.push("敏感权限：程序执行白名单包含 *，获得授权后可启动任意本机程序".into());
+        } else {
+            warnings.push(format!(
+                "敏感权限：允许启动的本机程序白名单为 {}",
+                manifest.process_programs.join("、")
+            ));
+        }
     }
     warnings
 }

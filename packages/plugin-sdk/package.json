@@ -3,8 +3,8 @@
   "version": "3.1.0",
   "description": "Nons 插件类型、WIT 契约、Manifest schema 与构建 CLI",
   "nons": {
-    "pluginApi": "3.0.0",
-    "uiApi": "3.0.0"
+    "pluginApi": "3.1.0",
+    "uiApi": "3.1.0"
   },
   "license": "GPL-3.0-only",
   "type": "module",

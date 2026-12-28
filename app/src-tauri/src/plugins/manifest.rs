@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const PLUGIN_API_VERSION: &str = "3.0.0";
-pub const UI_API_VERSION: &str = "3.0.0";
+pub const PLUGIN_API_VERSION: &str = "3.1.0";
+pub const UI_API_VERSION: &str = "3.1.0";
 const FULLSCREEN_PLAYER_PANEL_SLOT: &str = "fullscreen.player.panel";
 const FULLSCREEN_PLAYER_ACTION_SLOT: &str = "fullscreen.player.actions";
 pub const PERMISSIONS: &[&str] = &[
@@ -25,6 +25,7 @@ pub const PERMISSIONS: &[&str] = &[
     "files:data",
     "files:selected",
     "process:spawn",
+    "ipc:connect",
     "window:manage",
 ];
 
@@ -44,6 +45,10 @@ pub struct Manifest {
     pub permissions: Vec<String>,
     #[serde(default, rename = "fileRoots")]
     pub file_roots: Vec<String>,
+    #[serde(default, rename = "ipcChannels")]
+    pub ipc_channels: Vec<String>,
+    #[serde(default, rename = "processPrograms")]
+    pub process_programs: Vec<String>,
     pub engines: Engines,
     #[serde(default)]
     pub contributes: Contributions,
@@ -208,6 +213,16 @@ impl Manifest {
         if !self.file_roots.is_empty() {
             authorization["fileRoots"] = serde_json::json!(self.file_roots);
         }
+        if !self.ipc_channels.is_empty() {
+            let mut channels = self.ipc_channels.clone();
+            channels.sort();
+            authorization["ipcChannels"] = serde_json::json!(channels);
+        }
+        if !self.process_programs.is_empty() {
+            let mut programs = self.process_programs.clone();
+            programs.sort();
+            authorization["processPrograms"] = serde_json::json!(programs);
+        }
         if !self.contributes.windows.is_empty() {
             authorization["windows"] = serde_json::json!(self.contributes.windows);
         }
@@ -256,6 +271,40 @@ impl Manifest {
             && (self.file_roots != ["*"] || !self.permissions.iter().any(|p| p == "files:selected"))
         {
             return Err("fileRoots 当前仅支持 [\"*\"]，且须声明 files:selected".into());
+        }
+        let has_ipc = self.permissions.iter().any(|p| p == "ipc:connect");
+        if has_ipc && self.ipc_channels.is_empty() {
+            return Err("声明 ipc:connect 权限时必须在 ipcChannels 中显式列出通道白名单".into());
+        }
+        if !self.ipc_channels.is_empty() && !has_ipc {
+            return Err("ipcChannels 须同时声明 ipc:connect 权限".into());
+        }
+        if self.ipc_channels.len() > 32 {
+            return Err("ipcChannels 最多声明 32 项".into());
+        }
+        let mut seen_channels = HashSet::new();
+        for channel in &self.ipc_channels {
+            if !super::ipc::valid_channel_pattern(channel) || !seen_channels.insert(channel) {
+                return Err("ipcChannels 包含无效或重复的通道模式".into());
+            }
+        }
+        let has_spawn = self.permissions.iter().any(|p| p == "process:spawn");
+        if has_spawn && self.process_programs.is_empty() {
+            return Err(
+                "声明 process:spawn 权限时必须在 processPrograms 中显式列出程序白名单".into(),
+            );
+        }
+        if !self.process_programs.is_empty() && !has_spawn {
+            return Err("processPrograms 须同时声明 process:spawn 权限".into());
+        }
+        if self.process_programs.len() > 32 {
+            return Err("processPrograms 最多声明 32 项".into());
+        }
+        let mut seen_programs = HashSet::new();
+        for program in &self.process_programs {
+            if !super::processes::valid_program_pattern(program) || !seen_programs.insert(program) {
+                return Err("processPrograms 包含无效或重复的程序白名单模式".into());
+            }
         }
         if !valid_id(&self.id) || self.name.trim().is_empty() || self.name.len() > 128 {
             return Err("插件标识或名称无效".into());
@@ -423,6 +472,46 @@ impl Manifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ipc_and_process_permissions_require_explicit_allowlists_and_enter_authorization() {
+        let mut manifest: Manifest =
+            serde_json::from_str(include_str!("../../../../plugins/ui-fixture/manifest.json"))
+                .unwrap();
+        let base = manifest.authorization();
+
+        // ipc:connect requires non-empty valid ipcChannels.
+        manifest.permissions.push("ipc:connect".into());
+        assert!(manifest.validate().is_err());
+        manifest.ipc_channels = vec!["../escape".into()];
+        assert!(manifest.validate().is_err());
+        manifest.ipc_channels = vec!["discord-ipc-*".into(), "snap.discord/discord-ipc-*".into()];
+        manifest.validate().unwrap();
+        let with_ipc = manifest.authorization();
+        assert_ne!(base, with_ipc);
+        manifest.ipc_channels.push("example-lyrics".into());
+        assert_ne!(with_ipc, manifest.authorization());
+
+        // ipcChannels without ipc:connect fails.
+        manifest.permissions.retain(|p| p != "ipc:connect");
+        assert!(manifest.validate().is_err());
+        manifest.ipc_channels.clear();
+
+        // process:spawn requires explicit processPrograms.
+        manifest.permissions.push("process:spawn".into());
+        assert!(manifest.validate().is_err());
+        manifest.process_programs = vec!["   ".into()];
+        assert!(manifest.validate().is_err());
+        manifest.process_programs = vec!["yt-dlp".into(), "bin/helper-*".into()];
+        manifest.validate().unwrap();
+        let with_spawn = manifest.authorization();
+        assert_ne!(base, with_spawn);
+        manifest.process_programs = vec!["*".into()];
+        assert_ne!(with_spawn, manifest.authorization());
+
+        // processPrograms without process:spawn fails.
+        manifest.permissions.retain(|p| p != "process:spawn");
+        assert!(manifest.validate().is_err());
+    }
     #[test]
     fn windows_require_explicit_permission_and_authorization_covers_exports() {
         let mut manifest: Manifest =

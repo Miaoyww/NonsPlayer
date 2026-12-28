@@ -20,8 +20,36 @@ function check(change) {
 
 test('SDK, plugin API and UI API versions stay aligned', () => {
   assert.equal(SDK_VERSION, '3.1.0')
-  assert.equal(PLUGIN_API_VERSION, '3.0.0')
-  assert.equal(UI_API_VERSION, '3.0.0')
+  assert.equal(PLUGIN_API_VERSION, '3.1.0')
+  assert.equal(UI_API_VERSION, '3.1.0')
+})
+
+test('validates explicit ipcChannels and processPrograms allowlists', async () => {
+  assert.match((await check((m) => m.permissions.push('ipc:connect'))).join(), /ipcChannels/)
+  assert.deepEqual(
+    await check((m) => {
+      m.permissions.push('ipc:connect')
+      m.ipcChannels = ['discord-ipc-*', 'snap.discord/discord-ipc-*']
+    }),
+    []
+  )
+  assert.ok(
+    (
+      await check((m) => {
+        m.permissions.push('ipc:connect')
+        m.ipcChannels = ['../escape']
+      })
+    ).length
+  )
+  assert.match((await check((m) => m.permissions.push('process:spawn'))).join(), /processPrograms/)
+  assert.deepEqual(
+    await check((m) => {
+      m.permissions.push('process:spawn')
+      m.processPrograms = ['yt-dlp', 'bin/helper-*']
+    }),
+    []
+  )
+  assert.match((await check((m) => (m.processPrograms = ['yt-dlp']))).join(), /process:spawn/)
 })
 
 test('template manifest passes validation', async () => {

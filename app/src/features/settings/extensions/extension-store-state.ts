@@ -20,6 +20,8 @@ export interface StoreEntry {
   total_download_count?: number | null
   permissions?: readonly string[] | Record<string, unknown>
   fileRoots?: readonly string[]
+  ipcChannels?: readonly string[]
+  processPrograms?: readonly string[]
   compatible: boolean
   unavailableReason?: string
   installedVersion?: string
@@ -90,7 +92,8 @@ export function searchEntries(entries: readonly StoreEntry[], query: string) {
 const permissionLabels: Record<string, string> = {
   'account:credentials': '读取当前平台账号凭据',
   credentials: '读取当前平台账号凭据',
-  'process:spawn': '启动任意程序并管理其输入输出',
+  'process:spawn': '启动白名单内的本机程序并管理其输入输出',
+  'ipc:connect': '连接白名单内的本机应用通道（IPC）',
   'music:write': '更改当前账号的收藏、歌单和推荐',
   'files:selected': '访问用户选择的外部目录',
   system: '访问宿主系统能力',
@@ -114,6 +117,8 @@ export function permissionLines(entry: StoreEntry): string[] {
     )
   }
   if (entry.fileRoots?.length) lines.push(`文件范围：${entry.fileRoots.join('、')}`)
+  if (entry.ipcChannels?.length) lines.push(`本地通道白名单：${entry.ipcChannels.join('、')}`)
+  if (entry.processPrograms?.length) lines.push(`程序白名单：${entry.processPrograms.join('、')}`)
   return lines
 }
 

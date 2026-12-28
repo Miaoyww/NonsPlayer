@@ -1,4 +1,28 @@
-/** Windows-only capabilities, explicitly authorized per plugin. */
+/** Controlled cross-platform local IPC (Windows Named Pipes / Unix Domain Sockets). */
+export interface PluginIpcReadOptions {
+  maxBytes?: number
+  timeoutMs?: number
+}
+export interface PluginIpcReadResult {
+  /** Base64-encoded bytes read from the channel. */
+  data: string
+  eof: boolean
+}
+export interface PluginIpc {
+  connect(name: string): Promise<{ id: number }>
+  read(id: number, options?: PluginIpcReadOptions): Promise<PluginIpcReadResult>
+  write(id: number, data: string): Promise<{ bytes: number }>
+  close(id: number): Promise<void>
+}
+export interface PluginRuntimeInfo {
+  platform: 'windows' | 'macos' | 'linux' | 'android' | string
+  arch: string
+  pid: number
+}
+export interface PluginRuntime {
+  info(): Promise<PluginRuntimeInfo>
+}
+/** Desktop capabilities explicitly authorized per plugin (window:manage is Windows-only). */
 export interface PluginProcessOptions {
   program: string
   args?: string[]
