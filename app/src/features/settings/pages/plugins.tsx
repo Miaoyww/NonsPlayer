@@ -6,15 +6,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import {
-  ExternalLink,
-  FolderOpen,
-  Package,
-  RotateCw,
-  ScrollText,
-  Settings,
-  Trash2
-} from 'lucide-react'
+import { ExternalLink, FolderOpen, Package, ScrollText, Settings, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   ExtensionInstallPage,
@@ -382,18 +374,6 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                   </div>
                 </div>
                 <div className="ml-auto flex flex-wrap items-center gap-1">
-                  {plugin.enabled && (
-                    <Button
-                      disabled={busy}
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        void action(plugin.manifest.id, plugin.loaded ? 'unload' : 'load')
-                      }
-                    >
-                      {plugin.loaded ? '卸载运行实例' : '加载'}
-                    </Button>
-                  )}
                   <Button
                     variant="ghost"
                     size="icon-sm"
@@ -423,16 +403,6 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                     onClick={() => setConfiguring(plugin.manifest.id)}
                   >
                     <Settings aria-hidden="true" />
-                  </Button>
-                  <Button
-                    disabled={busy || !plugin.enabled}
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`重新加载 ${plugin.manifest.name}`}
-                    title="重新加载"
-                    onClick={() => void action(plugin.manifest.id, 'reload')}
-                  >
-                    <RotateCw aria-hidden="true" />
                   </Button>
                   <Button
                     disabled={busy}

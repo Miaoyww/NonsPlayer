@@ -229,12 +229,6 @@ test('adapter settings persist changes and guard package operations and drag lif
     assert.equal(requests[3].command, 'adapter_list')
     await act(async () => requests[3].resolve(status(false)))
     assert.equal(toggle().getAttribute('aria-checked'), 'false')
-    assert.equal(
-      [...document.querySelectorAll('button')].find(
-        (button) => button.getAttribute('aria-label') === '重新加载网易云音乐'
-      ).disabled,
-      true
-    )
     await act(async () => {
       changed()
       changed()
@@ -414,7 +408,6 @@ test('adapter settings persist changes and guard package operations and drag lif
         await click(button('已安装'))
         assert.equal(toggle().disabled, true)
         await click(toggle())
-        await click(document.querySelector('[aria-label="重新加载网易云音乐"]'))
         assert.equal(requests.length, count)
         assert.equal(pickers.length, 1)
         await act(async () => pickers[0].resolve('C:/adapters/picked.zip'))

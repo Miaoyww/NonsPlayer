@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { Blocks, ExternalLink, RefreshCw, RotateCw, Settings2, Trash2 } from 'lucide-react'
+import { Blocks, ExternalLink, RefreshCw, Settings2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -273,23 +273,16 @@ export function AdaptersPage() {
     }
   }, [previewPackage])
 
-  const run = async (row: AdapterRow, enabled?: boolean) => {
+  const run = async (row: AdapterRow, enabled: boolean) => {
     if (running.current || storeRunning.current) return
     running.current = true
     setBusy(true)
     setError(undefined)
     try {
-      await nativeCall(
-        row.provider
-          ? 'resource_provider_set_enabled'
-          : enabled === undefined
-            ? 'adapter_reload'
-            : 'adapter_set_enabled',
-        {
-          ...(row.provider ? { id: row.id } : { source: row.id }),
-          ...(enabled === undefined ? {} : { enabled })
-        }
-      )
+      await nativeCall(row.provider ? 'resource_provider_set_enabled' : 'adapter_set_enabled', {
+        ...(row.provider ? { id: row.id } : { source: row.id }),
+        enabled
+      })
       invalidateNativeCache()
       if (mounted.current) await refresh()
     } catch (cause) {
@@ -621,18 +614,6 @@ export function AdaptersPage() {
                         onClick={() => setSettingsSource(row.key)}
                       >
                         <Settings2 aria-hidden="true" />
-                      </Button>
-                    )}
-                    {!row.provider && (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`重新加载${row.name}`}
-                        title="重新加载"
-                        disabled={busy || loading || pending || !enabled}
-                        onClick={() => void run(row)}
-                      >
-                        <RotateCw aria-hidden="true" />
                       </Button>
                     )}
                     {installed && (
