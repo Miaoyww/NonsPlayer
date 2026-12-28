@@ -83,6 +83,7 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
         'Package',
         'RefreshCw',
         'RotateCw',
+        'ScrollText',
         'Search',
         'Settings',
         'Store',
@@ -106,6 +107,7 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
           onChange: (event) => onCheckedChange(event.target.checked)
         })
     },
+    '../plugins/diagnostics-dialog': { PluginDiagnosticsDialog: () => null },
     '@/plugins/host': { usePlugins: () => ({ plugins }) },
     '@/lib/player': {
       errorText: (error) => error.message,

@@ -6,7 +6,15 @@ import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { ExternalLink, FolderOpen, Package, RotateCw, Settings, Trash2 } from 'lucide-react'
+import {
+  ExternalLink,
+  FolderOpen,
+  Package,
+  RotateCw,
+  ScrollText,
+  Settings,
+  Trash2
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   ExtensionInstallPage,
@@ -18,6 +26,7 @@ import { errorText, nativeCall } from '@/lib/player'
 import { usePlugins } from '@/plugins/host'
 import type { PluginDescriptor, PluginManifest } from '@/plugins/types'
 import { PluginConfigurationPage } from '../plugins/configuration-page'
+import { PluginDiagnosticsDialog } from '../plugins/diagnostics-dialog'
 import { ExtensionStore } from '../extensions/extension-store'
 import { LocalPluginUpgrade } from '../extensions/local-plugin-upgrade'
 
@@ -58,6 +67,7 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
   const [removing, setRemoving] = useState<string>()
   const [keepData, setKeepData] = useState(true)
   const [configuring, setConfiguring] = useState<string | undefined>(initialPluginId)
+  const [diagnosticsPlugin, setDiagnosticsPlugin] = useState<{ id: string; name: string }>()
   useEffect(() => {
     if (initialPluginId) setConfiguring(initialPluginId)
   }, [initialPluginId])
@@ -242,6 +252,10 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
           })
         }
       />
+      <PluginDiagnosticsDialog
+        plugin={diagnosticsPlugin}
+        onClose={() => setDiagnosticsPlugin(undefined)}
+      />
       <ExtensionTabs
         noun="插件"
         value={tab}
@@ -380,6 +394,18 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                       {plugin.loaded ? '卸载运行实例' : '加载'}
                     </Button>
                   )}
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={busy}
+                    aria-label={`诊断日志 ${plugin.manifest.name}`}
+                    title="诊断日志"
+                    onClick={() =>
+                      setDiagnosticsPlugin({ id: plugin.manifest.id, name: plugin.manifest.name })
+                    }
+                  >
+                    <ScrollText aria-hidden="true" />
+                  </Button>
                   <Button
                     variant="ghost"
                     size="icon-sm"

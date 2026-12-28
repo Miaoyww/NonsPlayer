@@ -43,6 +43,7 @@ pub struct Context {
     pub app: tauri::AppHandle,
     pub event_budget: Arc<std::sync::Mutex<(Instant, usize)>>,
     pub diagnostic_budget: Arc<std::sync::Mutex<(Instant, usize)>>,
+    pub diagnostics: Arc<super::diagnostics::PluginDiagnostics>,
 }
 impl Context {
     async fn file_location(&self, args: Value) -> AppResult<Value> {
@@ -108,7 +109,12 @@ impl Context {
             }
             "diagnostic.report" => {
                 self.check(None)?;
-                super::diagnostics::report(&self.id, &self.diagnostic_budget, args)?;
+                super::diagnostics::report(
+                    &self.id,
+                    &self.diagnostic_budget,
+                    &self.diagnostics,
+                    args,
+                )?;
                 Value::Null
             }
             "files.pick-audio" => super::audio_files::pick(self, &args).await?,

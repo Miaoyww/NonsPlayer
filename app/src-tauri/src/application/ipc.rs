@@ -119,6 +119,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugins::plugin_fault,
             plugins::plugin_dialog_current,
             plugins::plugin_dialog_respond,
+            plugins::plugin_diagnostics_list,
+            plugins::plugin_diagnostics_clear,
             crate::downloads::downloads_add_many,
             crate::downloads::downloads_list,
             crate::downloads::downloads_cancel,

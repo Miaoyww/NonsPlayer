@@ -80,6 +80,7 @@ pub struct PluginManager {
     player: Arc<Player>,
     lyrics: Arc<crate::lyrics::LyricService>,
     lyrics_state: Arc<playback_events::LyricsState>,
+    diagnostics: Arc<diagnostics::PluginDiagnostics>,
     app: tauri::AppHandle,
     records: Mutex<BTreeMap<String, Record>>,
     operations: tokio::sync::Mutex<()>,
@@ -184,6 +185,7 @@ impl PluginManager {
             player,
             lyrics,
             lyrics_state: Arc::new(playback_events::LyricsState::default()),
+            diagnostics: Arc::new(diagnostics::PluginDiagnostics::default()),
             app,
             records: Default::default(),
             operations: Default::default(),
@@ -445,6 +447,7 @@ impl PluginManager {
             app: self.app.clone(),
             event_budget: Arc::new(Mutex::new((Instant::now(), 0))),
             diagnostic_budget: Arc::new(Mutex::new((Instant::now(), 0))),
+            diagnostics: self.diagnostics.clone(),
         }
     }
     pub fn discover(&self) -> AppResult<()> {
@@ -628,6 +631,9 @@ impl PluginManager {
                 .await
                 .map_err(|e| e.to_string())??;
                 self.configurations.register(id, None)?;
+                if !keep {
+                    let _ = self.diagnostics.clear(id);
+                }
                 self.lock()?.remove(id);
             }
             _ => return Err("未知插件操作".into()),
@@ -664,6 +670,7 @@ impl PluginManager {
         if !self.database.enabled(id, &manifest.authorization())? {
             return Err("插件权限范围已改变，请重新确认授权".into());
         }
+        let started = std::time::Instant::now();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst);
         self.configurations.register(id, configuration)?;
         self.configurations.loaded(id)?;
@@ -693,6 +700,15 @@ impl PluginManager {
                         .ok_or("插件未安装")?
                         .descriptor
                         .error = Some(error.clone());
+                    self.diagnostics.record(
+                        id,
+                        "lifecycle",
+                        "error",
+                        "load",
+                        Some(started.elapsed().as_millis() as u64),
+                        false,
+                        &error,
+                    );
                     self.notify();
                     return Err(error);
                 }
@@ -709,6 +725,16 @@ impl PluginManager {
         record.descriptor.loaded = true;
         record.descriptor.generation = generation;
         record.descriptor.error = None;
+        drop(records);
+        self.diagnostics.record(
+            id,
+            "lifecycle",
+            "info",
+            "load",
+            Some(started.elapsed().as_millis() as u64),
+            true,
+            "",
+        );
         Ok(())
     }
     async fn unload(&self, id: &str) -> AppResult<()> {
@@ -729,6 +755,8 @@ impl PluginManager {
             record.runtime.take()
         };
         self.notify();
+        self.diagnostics
+            .record(id, "lifecycle", "info", "unload", None, true, "");
         if let Some(runtime) = runtime {
             let _ = (tokio::time::timeout(Duration::from_secs(1), async {
                 runtime.lock().await.shutdown().await
@@ -783,13 +811,25 @@ impl PluginManager {
                 self.fault(id, generation, error)?;
             }
         }
+        let elapsed_ms = started.elapsed().as_millis() as u64;
         match result {
             Ok(value) => {
                 context.check(None)?;
+                self.diagnostics
+                    .record(id, "call", "info", method, Some(elapsed_ms), true, "");
                 Ok(value)
             }
             Err(error) => {
-                log::warn!(target: "nons::plugins", "operation=plugins.invoke stage=backend_call plugin={} generation={} method={} elapsed_ms={} reason={}", id, generation, crate::infrastructure::diagnostics::redact(method), started.elapsed().as_millis(), error);
+                log::warn!(target: "nons::plugins", "operation=plugins.invoke stage=backend_call plugin={} generation={} method={} elapsed_ms={} reason={}", id, generation, crate::infrastructure::diagnostics::redact(method), elapsed_ms, error);
+                self.diagnostics.record(
+                    id,
+                    "call",
+                    "warn",
+                    method,
+                    Some(elapsed_ms),
+                    false,
+                    &error,
+                );
                 Err(error)
             }
         }
@@ -810,6 +850,8 @@ impl PluginManager {
             record.runtime = None;
             record.ready = false;
         }
+        self.diagnostics
+            .record(id, "lifecycle", "error", "fault", None, false, error);
         self.lifecycle.send_replace(());
         self.sync_watcher()?;
         self.notify();
@@ -826,6 +868,10 @@ impl PluginManager {
             record.ready = true;
         }
         let result = self.sync_watcher();
+        if result.is_ok() {
+            self.diagnostics
+                .record(id, "lifecycle", "info", "ready", None, true, "");
+        }
         if let Err(error) = &result {
             self.fault(id, generation, error)?;
         }
@@ -1243,9 +1289,38 @@ pub async fn plugin_host_call(
 ) -> AppResult<String> {
     let context = manager.scoped(&id, generation)?;
     let started = std::time::Instant::now();
-    context.call(&operation, &args).await.inspect_err(|error| {
-        log::warn!(target: "nons::plugins", "operation=plugins.host_call stage=capability_call plugin={} generation={} capability={} elapsed_ms={} reason={}", id, generation, crate::infrastructure::diagnostics::redact(&operation), started.elapsed().as_millis(), error);
-    })
+    let result = context.call(&operation, &args).await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match &result {
+        Ok(_) => {
+            if operation != "diagnostic.report" {
+                manager.diagnostics.record(
+                    &id,
+                    "capability",
+                    "info",
+                    &operation,
+                    Some(elapsed_ms),
+                    true,
+                    "",
+                );
+            }
+        }
+        Err(error) => {
+            log::warn!(target: "nons::plugins", "operation=plugins.host_call stage=capability_call plugin={} generation={} capability={} elapsed_ms={} reason={}", id, generation, crate::infrastructure::diagnostics::redact(&operation), elapsed_ms, error);
+            if operation != "diagnostic.report" {
+                manager.diagnostics.record(
+                    &id,
+                    "capability",
+                    "warn",
+                    &operation,
+                    Some(elapsed_ms),
+                    false,
+                    error,
+                );
+            }
+        }
+    }
+    result
 }
 #[tauri::command]
 pub fn plugin_ready(
@@ -1254,6 +1329,26 @@ pub fn plugin_ready(
     manager: State<'_, Arc<PluginManager>>,
 ) -> AppResult<()> {
     manager.inner().ready(&id, generation)
+}
+#[tauri::command]
+pub fn plugin_diagnostics_list(
+    id: String,
+    manager: State<'_, Arc<PluginManager>>,
+) -> AppResult<Vec<diagnostics::PluginDiagnosticEntry>> {
+    if !manifest::valid_id(&id) {
+        return Err("插件 ID 无效".into());
+    }
+    manager.diagnostics.list(&id)
+}
+#[tauri::command]
+pub fn plugin_diagnostics_clear(
+    id: String,
+    manager: State<'_, Arc<PluginManager>>,
+) -> AppResult<()> {
+    if !manifest::valid_id(&id) {
+        return Err("插件 ID 无效".into());
+    }
+    manager.diagnostics.clear(&id)
 }
 #[tauri::command]
 pub fn plugin_dialog_current(
