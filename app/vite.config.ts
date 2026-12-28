@@ -5,6 +5,7 @@ import process from 'node:process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const host = process.env.TAURI_DEV_HOST
+const isAndroidBuild = process.env.NONS_PLATFORM === 'android'
 const root = fileURLToPath(new URL('.', import.meta.url))
 
 const telemetrySummaryPath = '/__dev/telemetry-summary'
@@ -131,7 +132,7 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       input: {
         main: resolve(root, 'index.html'),
-        desktopLyrics: resolve(root, 'desktop-lyrics.html'),
+        ...(isAndroidBuild ? {} : { desktopLyrics: resolve(root, 'desktop-lyrics.html') }),
         pluginWindow: resolve(root, 'plugin-window.html')
       }
     }

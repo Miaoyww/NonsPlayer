@@ -45,6 +45,7 @@ $nonsAndroidRustflags = (@(
     '-C link-arg=-Wl,-z,max-page-size=16384'
 ) | Where-Object { $_ }) -join ' '
 $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = $nonsAndroidRustflags
+$env:NONS_PLATFORM = 'android'
 $env:PATH = (Join-Path $JavaHome 'bin') + ';' + (Join-Path $env:ANDROID_HOME 'platform-tools') + ';' + $env:PATH
 Push-Location $nonsRoot
 try {

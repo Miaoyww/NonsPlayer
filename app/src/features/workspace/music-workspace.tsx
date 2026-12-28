@@ -268,6 +268,7 @@ export function MusicWorkspace({
   }, [onError])
 
   useEffect(() => {
+    if (isAndroid()) return
     void restoreDesktopLyrics().catch((cause) =>
       reportCaughtError('app/src/features/workspace/music-workspace.tsx', cause)
     )

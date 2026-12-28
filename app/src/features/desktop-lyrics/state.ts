@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState } from 'react'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ipc } from '@/lib/ipc'
+import { isAndroid } from '@/lib/platform'
 
 export interface DesktopLyricsState {
   enabled: boolean
@@ -21,7 +22,7 @@ interface DesktopLyricsHoverState {
 export function useDesktopLyricsState() {
   const [value, setValue] = useState(defaultDesktopLyricsState)
   useEffect(() => {
-    if (!isTauri()) return
+    if (!isTauri() || isAndroid()) return
     let disposed = false
     let unlisten: UnlistenFn | undefined
     void ipc
@@ -50,7 +51,7 @@ export function useDesktopLyricsHover() {
   const [hovered, setHovered] = useState(false)
   const revision = useRef(-1)
   useEffect(() => {
-    if (!isTauri()) return
+    if (!isTauri() || isAndroid()) return
     let disposed = false
     let unlisten: UnlistenFn | undefined
     const apply = (value: DesktopLyricsHoverState) => {
@@ -82,7 +83,7 @@ export function useDesktopLyricsHover() {
 }
 
 export async function restoreDesktopLyrics() {
-  if (!isTauri()) return
+  if (!isTauri() || isAndroid()) return
   const state = await ipc.desktopLyricsState()
   if (state.enabled) await ipc.desktopLyricsSetEnabled(true)
 }
