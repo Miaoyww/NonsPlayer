@@ -102,7 +102,7 @@ export function AdapterSettingsPage({
               返回适配器列表
             </Button>
           )}
-          <h2 className="text-xl font-bold">{name} · 设置</h2>
+          <h2 className="text-xl font-bold">{name}</h2>
           <p className="mt-2 text-sm text-muted-foreground">修改后自动保存，仅包含非敏感偏好。</p>
         </div>
       )}
