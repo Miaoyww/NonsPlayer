@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-28
+
+![NonsPlayer v1.17.0 插件能力扩展与播放稳定性更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.17.0/docs/release-assets/header.png)
+
+NonsPlayer 1.17.0 插件能力扩展与播放稳定性更新。本次 Release 提供 **Windows、Linux、macOS、Android** 构建附件：Windows 提供 x64 与 ARM64 的 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，macOS 提供 ARM64 与 x64 DMG，Android 提供 ARM64 APK。
+
 ### 新功能
 
 - 网易云适配器新增「上报听歌记录（实验性）」设置开关（默认关闭）：基于 Dawn/NCBL v3（`_plv` / `_pld`）向网易云尽力而为上报播放记录，包含播放来源上下文、实际音质、结束原因与稳定设备标识，单曲播放时长不足 1 秒时丢弃不上报，且不阻塞播放核心；不保证计入最近播放、排行或长期留存。
