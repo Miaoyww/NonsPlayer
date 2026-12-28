@@ -215,7 +215,8 @@ pub fn run() {
                         crate::infrastructure::diagnostics::warn("account_events.emit", error);
                     });
             }));
-            let (mut music, netease) = crate::music::bundled::service(accounts)?;
+            let (mut music, netease) =
+                crate::music::bundled::service_with_state(accounts, store.clone())?;
             let collections =
                 crate::music::collections::Collections::new(store.clone(), music.adapters.clone());
             let collection_events = app.handle().clone();
@@ -288,6 +289,16 @@ pub fn run() {
                 cover_runtime.clone(),
             )?);
             let startup_player = player.clone();
+            let window_focused = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            app.manage(window_focused.clone());
+            let (playback_tracking, plugin_playback_events) =
+                crate::playback::tracking::PlaybackTracking::start(
+                    &player,
+                    music.adapters.clone(),
+                    window_focused,
+                    cfg!(not(target_os = "android")),
+                );
+            app.manage(playback_tracking);
             let plugin_manager = plugins::PluginManager::new(
                 app.handle().clone(),
                 &data,
@@ -298,6 +309,9 @@ pub fn run() {
                 cfg!(all(debug_assertions, desktop))
                     .then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bundled-plugins")),
             )?;
+            if let Some(stream) = plugin_playback_events {
+                plugin_manager.attach_playback_events(stream);
+            }
             {
                 let app_handle = app.handle().clone();
                 let collections = music.collections.clone();
@@ -548,6 +562,8 @@ pub fn run() {
             #[cfg(desktop)]
             main_webview::stop(app);
             app.state::<Arc<plugins::PluginManager>>().stop();
+            app.state::<Arc<crate::playback::tracking::PlaybackTracking>>()
+                .shutdown();
             app.state::<Backend>().player.shutdown();
         }
     });

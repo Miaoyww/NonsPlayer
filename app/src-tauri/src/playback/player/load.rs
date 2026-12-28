@@ -29,8 +29,11 @@ impl Actor {
         let current_cache_quality = current_from_cache
             .then(|| next.resolved.quality.clone())
             .flatten();
+        let is_preview = next.resource.as_ref().is_some_and(|r| r.is_preview());
         self.state.actual_quality = next.resolved.quality;
         self.state.playback_source = next.source;
+        self.state.current_from_cache = current_from_cache;
+        self.state.is_preview = is_preview;
         self.refresh_local_playback().await;
         self.state.status = if self.desired_playing {
             PlaybackStatus::Playing
@@ -112,6 +115,8 @@ impl Actor {
         self.desired_playing = playing;
         self.current_from_cache = false;
         self.current_cache_quality = None;
+        self.state.current_from_cache = false;
+        self.state.is_preview = false;
         self.buffering_since = None;
         self.resolve(index, track, false).await;
         self.publish();

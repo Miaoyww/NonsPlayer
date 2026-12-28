@@ -70,7 +70,9 @@ read_track(EntityRef, RequestContext) -> MusicTrack
 resolve_playback(ResolveRequest, RequestContext) -> PlaybackResource
 ```
 
-返回异步 `Send` future，不依赖 WebUI 挂载，不在音频线程运行。`SourceDescriptor` 声明版本与可选能力组：搜索、浏览、账号、用户曲库、媒体库、收藏、收藏读取、歌单写入、推荐、私人 FM、歌词、歌词匹配、MV 和下载。声明能力表示适配器实现对应组；宿主仍按当前账号、实例和权限判断可用性。当前契约版本为 3，宿主继续接受仅使用公开封面 URL 的版本 2 适配器；当前拒绝其它未知版本，不套用功能插件的 `pluginApi` 版本。外部包 Manifest、WIT/ABI 与升级协商已接入，内部和外部共用语义与契约测试。
+返回异步 `Send` future，不依赖 WebUI 挂载，不在音频线程运行。`SourceDescriptor` 声明版本与可选能力组：搜索、浏览、账号、用户曲库、媒体库、收藏、收藏读取、歌单写入、推荐、私人 FM、歌词、歌词匹配、MV、下载和播放上报（`playbackReport`）。声明能力表示适配器实现对应组；宿主仍按当前账号、实例和权限判断可用性。当前契约版本为 3，宿主继续接受仅使用公开封面 URL 的版本 2 适配器；当前拒绝其它未知版本，不套用功能插件的 `pluginApi` 版本。外部包 Manifest、WIT/ABI 与升级协商已接入，内部和外部共用语义与契约测试。
+
+播放上报由共享的非阻塞追踪任务从播放状态广播派生，通过有界通道异步派发给 `AdapterManager::report_playback`（独立并发信号量、10 秒超时、不占用目录读取或播放解析许可、不自动重放），绝不阻塞播放 Actor 或音频线程。原生与外部适配器共用 `musicAdapterStateV1:<source>` 非凭据状态存储保存稳定设备标识等运行态数据，与账号凭据严格隔离。
 
 `OperationAvailability` 单独表达当前账号/曲目是否可执行及不可用错误码。缺少能力返回 `unsupported`；支持收藏但未登录返回 `unauthenticated`，不能把“平台支持”当作“当前可以操作”。平台特有能力作为可选扩展，不扩大基础接口。
 
@@ -164,6 +166,7 @@ URL 与请求头只供受控后端消费，不可序列化；`HttpAccess` 的 De
 | `music.resolve-resource`                                     | 请求封套，request 为 ResourceRequest                          | 后端 `WireResource`                         |
 | `music.search-resources`                                     | 请求封套，request 为 ResourceSearchRequest                    | 资源音源分页结果                            |
 | `music.resolve-cover`                                        | 请求封套，request 为 CoverRequest                             | 后端 `CoverResource`：url、headers          |
+| `music.report-playback`                                      | 请求封套，request 为 PlaybackReportRequest                    | `null`                                      |
 | `music.search-mvs`                                           | 请求封套                                                      | MV 候选列表                                 |
 | `music.resolve-mv`                                           | 请求封套                                                      | MV 资源                                     |
 | `music.lyric-match`                                          | 请求封套，request 为 MusicTrack                               | `LyricMatchSubject`                         |

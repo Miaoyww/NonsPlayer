@@ -298,15 +298,94 @@ impl ProviderAccounts for HostAccounts {
     }
 }
 
+struct HostState {
+    store: Arc<crate::storage::Store>,
+    adapters: Weak<AdapterManager>,
+    source: SourceId,
+    lock: std::sync::Mutex<()>,
+}
+
+impl ProviderState for HostState {
+    fn get(&self, key: &str) -> MusicResult<Option<String>> {
+        let adapters = self
+            .adapters
+            .upgrade()
+            .ok_or(ErrorCode::SourceUnavailable)?;
+        let _ = adapters.stamp(&self.source)?;
+        let _guard = self
+            .lock
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.native_state_read_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)?;
+        super::adapter_state::to_music_result(super::adapter_state::read(
+            &self.store,
+            &self.source,
+            key,
+        ))
+    }
+    fn set(&self, key: &str, value: &str) -> MusicResult<()> {
+        let adapters = self
+            .adapters
+            .upgrade()
+            .ok_or(ErrorCode::SourceUnavailable)?;
+        let _ = adapters.stamp(&self.source)?;
+        let _guard = self
+            .lock
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.native_state_write_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)?;
+        let source = self.source.clone();
+        super::adapter_state::to_music_result(super::adapter_state::write(
+            &self.store,
+            &self.source,
+            key,
+            value,
+            || {
+                adapters
+                    .stamp(&source)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            },
+        ))
+    }
+}
+
 pub(crate) fn service(
     accounts: Arc<AccountManager>,
 ) -> crate::model::AppResult<(MusicService, Arc<nons_adapter_netease::platform::Netease>)> {
+    service_inner(accounts, None)
+}
+
+pub(crate) fn service_with_state(
+    accounts: Arc<AccountManager>,
+    store: Arc<crate::storage::Store>,
+) -> crate::model::AppResult<(MusicService, Arc<nons_adapter_netease::platform::Netease>)> {
+    service_inner(accounts, Some(store))
+}
+
+fn service_inner(
+    accounts: Arc<AccountManager>,
+    store: Option<Arc<crate::storage::Store>>,
+) -> crate::model::AppResult<(MusicService, Arc<nons_adapter_netease::platform::Netease>)> {
     let adapters = Arc::new(AdapterManager::default());
     accounts.bind(&adapters);
+    let source = SourceId::try_from("netease".to_owned()).unwrap();
     let bridge = Arc::new(HostAccounts {
         accounts: accounts.clone(),
         adapters: Arc::downgrade(&adapters),
-        source: SourceId::try_from("netease".to_owned()).unwrap(),
+        source: source.clone(),
+    });
+    let state = store.map(|store| {
+        Arc::new(HostState {
+            store,
+            adapters: Arc::downgrade(&adapters),
+            source,
+            lock: std::sync::Mutex::new(()),
+        }) as Arc<dyn ProviderState>
     });
     let client = Arc::new(nons_adapter_netease::platform::Netease::with_accounts(
         bridge,
@@ -314,7 +393,10 @@ pub(crate) fn service(
     let session_client = client.clone();
     adapters
         .register(
-            Arc::new(nons_adapter_netease::NeteaseAdapter::new(client.clone())),
+            Arc::new(nons_adapter_netease::NeteaseAdapter::with_state(
+                client.clone(),
+                state,
+            )),
             Arc::new(move || nons_adapter_netease::session(&session_client)),
         )
         .map_err(|e| e.to_string())?;

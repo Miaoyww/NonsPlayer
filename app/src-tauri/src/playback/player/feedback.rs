@@ -29,6 +29,10 @@ impl Actor {
                         .as_ref()
                         .is_none_or(|r| r.check(p.generation).is_ok())
             }) {
+                self.state.last_end_reason =
+                    Some(nons_music_adapter_sdk::playback_report::PlaybackEndReason::Natural);
+                self.state.last_end_revision = self.state.revision;
+                self.state.last_error_code = None;
                 self.adopt_prepared(next, feedback.position_ms, feedback.duration_ms, false)
                     .await?;
             } else {
@@ -48,6 +52,10 @@ impl Actor {
                         .is_none_or(|r| r.check(p.generation).is_ok())
             }) {
                 let duration = next.resolved.track.duration_ms;
+                self.state.last_end_reason =
+                    Some(nons_music_adapter_sdk::playback_report::PlaybackEndReason::Natural);
+                self.state.last_end_revision = self.state.revision;
+                self.state.last_error_code = None;
                 self.adopt_prepared(next, 0, duration, true).await?;
             } else {
                 self.audio_engine.cancel_preload()?;
@@ -84,6 +92,10 @@ impl Actor {
             FeedbackKind::Buffering if self.desired_playing => Some(PlaybackStatus::Buffering),
             FeedbackKind::Ended => {
                 self.buffering_since = None;
+                self.state.last_end_reason =
+                    Some(nons_music_adapter_sdk::playback_report::PlaybackEndReason::Natural);
+                self.state.last_end_revision = self.state.revision;
+                self.state.last_error_code = None;
                 if self.desired_playing {
                     if let Some(index) = self.state.following(false) {
                         return self.load(index, true).await;

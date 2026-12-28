@@ -3,6 +3,7 @@ import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { TrackListSkeleton } from '@/components/music/loading'
 import { tracksForCollection } from '@/features/music/queries'
+import { collectionReference } from '@/features/music/references'
 import { CollectionContent } from '@/features/library/collection/collection-content'
 import { CollectionHeader } from '@/features/library/collection/collection-header'
 import { MusicPage } from '@/components/music/music-page'
@@ -147,7 +148,8 @@ export default function AlbumPage({
               onPlay={(index, tracks) => {
                 void nativeCall('play_queue', {
                   keys: tracks.map((track) => track.key),
-                  index
+                  index,
+                  origin: { kind: 'album', entity: collectionReference(collection) }
                 }).catch(onError)
               }}
               onAppend={(track) => {

@@ -171,7 +171,7 @@ export default function MobileMusicLibrary({
                   active: selection.active,
                   onToggle: () => (selection.active ? selection.exit() : selection.enter())
                 }}
-                onPlay={(index, tracks) => playPage(tracks, index)}
+                onPlay={(index, tracks) => playPage(tracks, index, { kind: 'liked' })}
                 onAppend={append}
                 removeLabel={collection.kind === 'playlist' ? '从歌单删除' : '从列表删除'}
                 onRemove={
@@ -357,7 +357,7 @@ export default function MobileMusicLibrary({
                 tracks={history.tracks}
                 busy={playing}
                 currentKey={currentKey}
-                onPlay={(index) => playPage(history.tracks, index)}
+                onPlay={(index) => playPage(history.tracks, index, { kind: 'history' })}
                 onAppend={append}
               />
             ) : (

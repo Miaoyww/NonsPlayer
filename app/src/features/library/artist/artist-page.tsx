@@ -111,7 +111,8 @@ export default function ArtistPage({
   function playSongs() {
     void nativeCall('play_queue', {
       keys: songs.items.map((track) => track.key),
-      index: collectionStartIndex(songs.items.length)
+      index: collectionStartIndex(songs.items.length),
+      origin: { kind: 'artist', entity: collectionReference(collection) }
     }).catch(onError)
   }
   const batchMenu = tab === 'songs' && (
@@ -262,7 +263,8 @@ export default function ArtistPage({
                   onPlay={(index, tracks) => {
                     void nativeCall('play_queue', {
                       keys: tracks.map((track) => track.key),
-                      index
+                      index,
+                      origin: { kind: 'artist', entity: collectionReference(collection) }
                     }).catch(onError)
                   }}
                   onAppend={(track) => {

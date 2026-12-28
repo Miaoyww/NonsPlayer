@@ -461,7 +461,7 @@ export default function Discovery({
       if (!tracks.length) throw new Error('今天还没有推荐歌曲，请稍后重试。')
       await nativeCall(next ? 'append_queue' : 'play_queue', {
         keys: tracks.map((track) => track.key),
-        ...(next ? {} : { index: 0 })
+        ...(next ? {} : { index: 0, origin: { kind: 'dailyRecommendation' } })
       })
       onNotice(next ? '已将每日推荐按顺序加入下一首播放。' : '已播放每日推荐并替换播放列表。')
     } catch (cause) {
@@ -589,7 +589,8 @@ export default function Discovery({
                   onPlay={(index, tracks) =>
                     void nativeCall('play_queue', {
                       keys: tracks.map((t) => t.key),
-                      index
+                      index,
+                      origin: { kind: 'dailyRecommendation' }
                     }).catch(onError)
                   }
                   onAppend={(track) =>

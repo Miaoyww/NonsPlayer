@@ -384,6 +384,12 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != "main" {
         return;
     }
+    if let WindowEvent::Focused(focused) = event {
+        if let Some(focus) = window.try_state::<std::sync::Arc<std::sync::atomic::AtomicBool>>() {
+            focus.store(*focused, Ordering::Release);
+        }
+        return;
+    }
     if matches!(
         event,
         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }

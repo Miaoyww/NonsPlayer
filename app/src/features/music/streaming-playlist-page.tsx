@@ -21,7 +21,7 @@ import {
   reportTracksFailed,
   reportTracksRequest
 } from '@/features/library/shared/library-diagnostics'
-import { onlineReference } from '@/features/music/references'
+import { collectionReference, onlineReference } from '@/features/music/references'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { ActionButton } from '@/components/music/action-button'
 import { BatchDownloadButton, BatchToolbar, useTrackBatch } from '@/components/music/batch-toolbar'
@@ -417,7 +417,8 @@ function StreamingPlaylistContent({ collection, onError, onNotice }: StreamingPl
           const start = Math.max(0, index - 999)
           void nativeCall('play_queue', {
             keys: items.slice(start, start + 1000).map((track) => track.key),
-            index: index - start
+            index: index - start,
+            origin: { kind: 'playlist', entity: collectionReference(collection) }
           }).catch(onError)
         }}
         onAppend={(track) => {

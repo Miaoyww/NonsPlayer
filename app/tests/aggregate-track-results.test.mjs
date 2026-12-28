@@ -157,8 +157,12 @@ test('aggregate source dialog retains members, supports keyboard dismissal and p
     assert.match(dialog.textContent, /原专辑 · 200s/)
     await act(async () => dialog.querySelector('[aria-label="播放 q:1"]').click())
     assert.deepEqual(
-      calls.map((call) => ({ ...call, keys: [...call.keys] })),
-      [{ command: 'play_queue', keys: ['q:1'], index: 0 }]
+      calls.map((call) => ({
+        ...call,
+        keys: [...call.keys],
+        origin: call.origin ? { ...call.origin } : call.origin
+      })),
+      [{ command: 'play_queue', keys: ['q:1'], index: 0, origin: { kind: 'search' } }]
     )
     await act(async () => dialog.querySelector('[aria-label="下一首 n:2"]').click())
     assert.deepEqual([...calls[1].keys], ['n:2'])

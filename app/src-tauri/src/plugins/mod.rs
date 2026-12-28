@@ -331,7 +331,6 @@ impl PluginManager {
             let weak = Arc::downgrade(&manager);
             let mut player_events = manager.player.subscribe_events();
             tauri::async_runtime::spawn(async move {
-                let mut tracker = playback_events::PlaybackTracker::default();
                 let mut last_lyrics_key: Option<String> = None;
                 loop {
                     match player_events.recv().await {
@@ -347,10 +346,6 @@ impl PluginManager {
                     let Ok(snapshot) = manager.player.snapshot() else {
                         continue;
                     };
-                    let dispatched = tracker.observe(&snapshot, playback_events::now_epoch_ms());
-                    for event in dispatched {
-                        manager.deliver_playback_event(event).await;
-                    }
                     let current_track = snapshot.current().cloned();
                     let next_key = current_track.as_ref().map(|t| t.key.clone());
                     if next_key != last_lyrics_key {
@@ -979,6 +974,23 @@ impl PluginManager {
         let manager = self.clone();
         tauri::async_runtime::spawn(async move {
             manager.deliver_lyrics_event(payload).await;
+        });
+    }
+    pub fn attach_playback_events(
+        self: &Arc<Self>,
+        mut stream: crate::playback::tracking::PluginEventStream,
+    ) {
+        let weak = Arc::downgrade(self);
+        tauri::async_runtime::spawn(async move {
+            while let Some(event) = stream.receiver.recv().await {
+                let Some(manager) = weak.upgrade() else {
+                    break;
+                };
+                if manager.stopped.load(Ordering::SeqCst) {
+                    break;
+                }
+                manager.deliver_playback_event(event).await;
+            }
         });
     }
     async fn deliver_playback_event(self: &Arc<Self>, event: playback_events::DispatchedEvent) {

@@ -60,7 +60,7 @@ impl Actor {
             .await;
         }
         match &command {
-            Command::Queue(queue, index)
+            Command::Queue(queue, index) | Command::QueueWithOrigin(queue, index, _)
                 if queue.is_empty() || queue.len() > 10000 || *index >= queue.len() =>
             {
                 return Err(AppError::InvalidInput(
@@ -192,7 +192,13 @@ impl Actor {
                 };
                 let refresh = cached_present && !has_cached_prefix && key.is_some();
                 if !initial.is_empty() {
-                    Box::pin(self.command_now(Command::Queue(initial, index))).await?;
+                    let origin = origin_for_collection(&entity);
+                    Box::pin(self.command_now(Command::QueueWithOrigin(
+                        initial,
+                        index,
+                        Some(origin),
+                    )))
+                    .await?;
                     if cached_ready {
                         let _ = reply.send(Ok(cached_more));
                         return Ok(());
@@ -344,7 +350,14 @@ impl Actor {
                             }
                         } else {
                             let index = collection_start_index(tracks.len(), self.state.shuffle);
-                            match Box::pin(self.command_now(Command::Queue(tracks, index))).await {
+                            let origin = origin_for_collection(&entity);
+                            match Box::pin(self.command_now(Command::QueueWithOrigin(
+                                tracks,
+                                index,
+                                Some(origin),
+                            )))
+                            .await
+                            {
                                 Ok(()) => Ok(more),
                                 Err(error) => Err(error.to_string()),
                             }
@@ -369,11 +382,20 @@ impl Actor {
                 });
             }
             Command::Queue(queue, index) => {
+                return Box::pin(self.command_now(Command::QueueWithOrigin(queue, index, None)))
+                    .await;
+            }
+            Command::QueueWithOrigin(queue, index, origin) => {
                 if queue.is_empty() || queue.len() > 10000 || index >= queue.len() {
                     return Err(AppError::InvalidInput(
                         "播放队列无效，最多支持 10000 首歌曲".into(),
                     ));
                 }
+                self.state.last_end_reason =
+                    Some(nons_music_adapter_sdk::playback_report::PlaybackEndReason::TrackSwitch);
+                self.state.last_end_revision = self.state.revision;
+                self.state.last_error_code = None;
+                self.state.playback_origin = origin;
                 self.state.private_fm_session = None;
                 self.selections.clear();
                 self.stream_overrides.clear();
@@ -398,7 +420,12 @@ impl Actor {
                 }
             }
             Command::FmQueue(queue) => {
-                Box::pin(self.command_now(Command::Queue(queue, 0))).await?;
+                let origin = nons_music_adapter_sdk::playback_report::PlaybackOrigin {
+                    kind: nons_music_adapter_sdk::playback_report::PlaybackOriginKind::PrivateFm,
+                    entity: None,
+                };
+                Box::pin(self.command_now(Command::QueueWithOrigin(queue, 0, Some(origin))))
+                    .await?;
                 self.state.shuffle = false;
                 self.state.shuffle_order = Arc::default();
                 self.state.repeat_mode = crate::model::RepeatMode::Off;
@@ -484,6 +511,11 @@ impl Actor {
                     .insert_next(tracks)
                     .map_err(AppError::InvalidInput)?;
                 if play_now {
+                    self.state.last_end_reason = Some(
+                        nons_music_adapter_sdk::playback_report::PlaybackEndReason::TrackSwitch,
+                    );
+                    self.state.last_end_revision = self.state.revision;
+                    self.state.last_error_code = None;
                     self.load(position, true)
                         .await
                         .map_err(AppError::Playback)?;
@@ -504,6 +536,11 @@ impl Actor {
                     Box::pin(self.command(Command::Clear)).await?;
                 } else if let Some(current) = self.state.index {
                     if removed_current || loading {
+                        self.state.last_end_reason = Some(
+                            nons_music_adapter_sdk::playback_report::PlaybackEndReason::TrackSwitch,
+                        );
+                        self.state.last_end_revision = self.state.revision;
+                        self.state.last_error_code = None;
                         self.load(current, self.desired_playing)
                             .await
                             .map_err(AppError::Playback)?;
@@ -619,7 +656,13 @@ impl Actor {
                     self.publish();
                 }
             }
-            Command::Jump(index) => self.load(index, true).await.map_err(AppError::Playback)?,
+            Command::Jump(index) => {
+                self.state.last_end_reason =
+                    Some(nons_music_adapter_sdk::playback_report::PlaybackEndReason::TrackSwitch);
+                self.state.last_end_revision = self.state.revision;
+                self.state.last_error_code = None;
+                self.load(index, true).await.map_err(AppError::Playback)?
+            }
             Command::JumpTrack { key, .. } => {
                 let index = self
                     .state
@@ -627,6 +670,10 @@ impl Actor {
                     .iter()
                     .position(|track| track.key == key)
                     .ok_or_else(|| AppError::TrackNotInQueue("歌曲不在播放队列中".into()))?;
+                self.state.last_end_reason =
+                    Some(nons_music_adapter_sdk::playback_report::PlaybackEndReason::TrackSwitch);
+                self.state.last_end_revision = self.state.revision;
+                self.state.last_error_code = None;
                 self.load(index, true).await.map_err(AppError::Playback)?;
             }
             Command::Repeat | Command::Shuffle => {
@@ -647,6 +694,11 @@ impl Actor {
             }
             Command::Next => {
                 if let Some(index) = self.state.following(true) {
+                    self.state.last_end_reason = Some(
+                        nons_music_adapter_sdk::playback_report::PlaybackEndReason::TrackSwitch,
+                    );
+                    self.state.last_end_revision = self.state.revision;
+                    self.state.last_error_code = None;
                     self.load(index, true).await.map_err(AppError::Playback)?;
                 }
             }
@@ -690,12 +742,17 @@ impl Actor {
             }
             Command::Stop | Command::Clear => {
                 let clear = matches!(command, Command::Clear);
+                self.state.last_end_reason =
+                    Some(nons_music_adapter_sdk::playback_report::PlaybackEndReason::UserStop);
+                self.state.last_end_revision = self.state.revision;
+                self.state.last_error_code = None;
                 self.cancel_jobs();
                 self.desired_playing = false;
                 self.audio_engine.stop().map_err(AppError::Playback)?;
                 if clear {
                     self.selections.clear();
                     self.stream_overrides.clear();
+                    self.state.playback_origin = None;
                     self.state.private_fm_session = None;
                     self.state.queue = Arc::default();
                     self.state.shuffle_order = Arc::default();
@@ -704,6 +761,8 @@ impl Actor {
                     self.state.actual_quality = None;
                     self.state.playback_source = None;
                     self.state.playback_mode = None;
+                    self.state.current_from_cache = false;
+                    self.state.is_preview = false;
                     self.state.local_playback_available = false;
                     self.state.local_playback_quality = None;
                     self.state.media_error = None;
@@ -819,6 +878,9 @@ impl Actor {
                                 cache_online && resolved.uri.starts_with("file:");
                             self.current_cache_quality =
                                 self.current_from_cache.then(|| effective_quality.clone());
+                            self.state.current_from_cache = self.current_from_cache;
+                            self.state.is_preview =
+                                resource.as_ref().is_some_and(|r| r.is_preview());
                             self.state.playback_mode = Some(
                                 if matches!(resolved.track.source, TrackSource::Local { .. }) {
                                     PlaybackMode::Local
@@ -905,5 +967,24 @@ impl Actor {
         self.audio_engine.configure(&state_snapshot)?;
         self.publish();
         Ok(())
+    }
+}
+
+fn origin_for_collection(
+    entity: &crate::music::identity::EntityRef,
+) -> nons_music_adapter_sdk::playback_report::PlaybackOrigin {
+    use crate::music::{
+        identity::EntityKind,
+        playback_report::{PlaybackOrigin, PlaybackOriginKind},
+    };
+    let kind = match entity.kind {
+        EntityKind::Playlist => PlaybackOriginKind::Playlist,
+        EntityKind::Album => PlaybackOriginKind::Album,
+        EntityKind::Artist => PlaybackOriginKind::Artist,
+        EntityKind::Track => PlaybackOriginKind::Direct,
+    };
+    PlaybackOrigin {
+        kind,
+        entity: Some(entity.clone()),
     }
 }

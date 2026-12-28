@@ -337,7 +337,8 @@ export default function RecognitionPage({ onError }: { onError: (cause: unknown)
       const start = Math.max(0, index - 999)
       void nativeCall('play_queue', {
         keys: tracks.slice(start, start + 1000).map((track) => track.key),
-        index: index - start
+        index: index - start,
+        origin: { kind: 'other' }
       }).catch(onError)
     },
     [onError]

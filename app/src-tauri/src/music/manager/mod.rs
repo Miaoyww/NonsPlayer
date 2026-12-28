@@ -20,6 +20,7 @@ mod media;
 mod playback;
 mod providers;
 mod registry;
+mod report;
 mod retry;
 #[cfg(test)]
 mod tests;
@@ -87,6 +88,7 @@ struct Entry {
     state_changed: watch::Sender<u64>,
     accounts: Semaphore,
     reads: Semaphore,
+    reports: Semaphore,
     login_challenges: Mutex<BTreeMap<String, (SessionContext, u64, Instant)>>,
     login_created: Mutex<Option<Instant>>,
     account_expired: Mutex<Option<SessionContext>>,
@@ -309,6 +311,12 @@ impl ResourceTicket {
     }
     pub(crate) fn quality(&self) -> &str {
         &self.resource.metadata.actual_quality
+    }
+    pub(crate) fn is_preview(&self) -> bool {
+        matches!(
+            self.resource.metadata.extent,
+            PlaybackExtent::Preview { .. }
+        )
     }
     pub(crate) fn headers(&self) -> &[(String, String)] {
         match &self.resource.access {

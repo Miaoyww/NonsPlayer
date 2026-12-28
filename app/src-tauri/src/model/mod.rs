@@ -80,6 +80,18 @@ pub struct PlayerSnapshot {
     pub local_playback_available: bool,
     #[serde(default, skip_deserializing)]
     pub local_playback_quality: Option<String>,
+    #[serde(default, skip_deserializing)]
+    pub current_from_cache: bool,
+    #[serde(default, skip_deserializing)]
+    pub is_preview: bool,
+    #[serde(default, skip_deserializing)]
+    pub playback_origin: Option<nons_music_adapter_sdk::playback_report::PlaybackOrigin>,
+    #[serde(default, skip_deserializing)]
+    pub last_end_reason: Option<nons_music_adapter_sdk::playback_report::PlaybackEndReason>,
+    #[serde(default, skip_deserializing)]
+    pub last_end_revision: u64,
+    #[serde(default, skip_deserializing)]
+    pub last_error_code: Option<String>,
     pub error: Option<String>,
     pub media_error: Option<String>,
 }
@@ -109,6 +121,12 @@ impl Default for PlayerSnapshot {
             playback_mode: None,
             local_playback_available: false,
             local_playback_quality: None,
+            current_from_cache: false,
+            is_preview: false,
+            playback_origin: None,
+            last_end_reason: None,
+            last_end_revision: 0,
+            last_error_code: None,
             error: None,
             media_error: None,
         }

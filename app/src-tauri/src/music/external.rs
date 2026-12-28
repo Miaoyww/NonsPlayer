@@ -644,6 +644,30 @@ impl MusicAdapter for ExternalAdapter {
             })
         })
     }
+    fn report_playback<'a>(
+        &'a self,
+        request: &'a super::playback_report::PlaybackReportRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, ()> {
+        Box::pin(async move {
+            if !self
+                .descriptor
+                .capabilities
+                .contains(&Capability::PlaybackReport)
+            {
+                return Err(ErrorCode::Unsupported.into());
+            }
+            request.validate(&self.descriptor.source)?;
+            let _: Option<serde_json::Value> = self
+                .invoke(
+                    "music.report-playback",
+                    &self.arguments(request, context)?,
+                    Some(context),
+                )
+                .await?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

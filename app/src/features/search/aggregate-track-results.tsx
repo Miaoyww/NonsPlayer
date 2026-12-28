@@ -34,7 +34,8 @@ export function AggregateTrackResults({
     const start = Math.max(0, index - 999)
     void nativeCall('play_queue', {
       keys: values.slice(start, start + 1000).map((track) => track.key),
-      index: index - start
+      index: index - start,
+      origin: { kind: 'search' }
     }).catch(onError)
   }
   const append = (track: Track) =>

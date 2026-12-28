@@ -341,8 +341,19 @@ export function useMusicLibraryController({
     }
   }
 
-  function playPage(tracks: Track[], index: number) {
-    void nativeCall('play_queue', { keys: tracks.map((track) => track.key), index }).catch(onError)
+  function playPage(
+    tracks: Track[],
+    index: number,
+    origin?: {
+      kind: 'liked' | 'history' | 'playlist'
+      entity?: ReturnType<typeof collectionReference>
+    }
+  ) {
+    void nativeCall('play_queue', {
+      keys: tracks.map((track) => track.key),
+      index,
+      origin
+    }).catch(onError)
   }
 
   function append(track: Track) {

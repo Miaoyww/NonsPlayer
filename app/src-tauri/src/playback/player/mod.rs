@@ -76,6 +76,11 @@ pub enum Command {
         reply: oneshot::Sender<AppResult<bool>>,
     },
     Queue(Vec<Track>, usize),
+    QueueWithOrigin(
+        Vec<Track>,
+        usize,
+        Option<nons_music_adapter_sdk::playback_report::PlaybackOrigin>,
+    ),
     RefreshTrack(Track),
     FmQueue(Vec<Track>),
     AppendFm {
@@ -534,6 +539,10 @@ impl Player {
     #[allow(dead_code)]
     pub(crate) fn subscribe_events(&self) -> broadcast::Receiver<PlayerEvent> {
         self.events.subscribe()
+    }
+
+    pub(in crate::playback) fn shared_snapshot(&self) -> Arc<RwLock<Publication>> {
+        Arc::clone(&self.snapshot)
     }
 
     #[allow(dead_code)]

@@ -99,13 +99,19 @@ pub(crate) fn remove_queue_track(
 pub(crate) async fn play_queue(
     keys: Vec<String>,
     index: usize,
+    origin: Option<nons_music_adapter_sdk::playback_report::PlaybackOrigin>,
     backend: State<'_, Backend>,
 ) -> AppResult<()> {
     if keys.is_empty() || keys.len() > 10000 || index >= keys.len() {
         return Err("播放队列无效".into());
     }
+    if let Some(origin) = &origin {
+        origin.validate().map_err(|e| e.to_string())?;
+    }
     let tracks = load_tracks_batch(backend.store.clone(), &backend.music.adapters, keys).await?;
-    backend.player.send(Command::Queue(tracks, index))
+    backend
+        .player
+        .send(Command::QueueWithOrigin(tracks, index, origin))
 }
 
 #[tauri::command]

@@ -176,7 +176,7 @@ export default function MusicLibrary({
                 currentKey={currentKey}
                 busy={playing}
                 selection={selection.active ? selection.selection : undefined}
-                onPlay={(index, tracks) => playPage(tracks, index)}
+                onPlay={(index, tracks) => playPage(tracks, index, { kind: 'liked' })}
                 onAppend={append}
                 removeLabel={collection.kind === 'playlist' ? '从歌单删除' : '从列表删除'}
                 onRemove={
@@ -354,7 +354,7 @@ export default function MusicLibrary({
                 tracks={history.tracks}
                 busy={playing}
                 currentKey={currentKey}
-                onPlay={(index) => playPage(history.tracks, index)}
+                onPlay={(index) => playPage(history.tracks, index, { kind: 'history' })}
                 onAppend={append}
               />
             ) : (

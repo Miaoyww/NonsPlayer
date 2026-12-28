@@ -436,11 +436,7 @@ impl HostHandler for Context {
     ) -> Pin<Box<dyn Future<Output = AppResult<Option<String>>> + Send + '_>> {
         Box::pin(async move {
             self.check()?;
-            if !self.services.permissions.state
-                || key.is_empty()
-                || key.len() > 64
-                || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            {
+            if !self.services.permissions.state || !crate::music::adapter_state::valid_key(&key) {
                 return Err("permissionDenied".into());
             }
             let services = self.services.clone();
@@ -452,26 +448,11 @@ impl HostHandler for Context {
                         crate::infrastructure::diagnostics::warn("adapter.state_read_lock", error);
                     })
                     .map_err(|_| "状态锁不可用")?;
-                let name = format!(
-                    "musicAdapterStateV1:{}",
-                    services.descriptor.source.as_str()
-                );
-                let map: std::collections::BTreeMap<String, String> = services
-                    .store
-                    .setting(&name)?
-                    .map(|s| {
-                        serde_json::from_str(&s)
-                            .inspect_err(|error| {
-                                crate::infrastructure::diagnostics::warn(
-                                    "adapter.state_read_decode",
-                                    error,
-                                );
-                            })
-                            .map_err(|_| String::from("适配器状态损坏"))
-                    })
-                    .transpose()?
-                    .unwrap_or_default();
-                Ok::<_, String>(map.get(&key).cloned())
+                crate::music::adapter_state::read(
+                    &services.store,
+                    &services.descriptor.source,
+                    &key,
+                )
             })
             .await
             .inspect_err(|error| {
@@ -490,10 +471,8 @@ impl HostHandler for Context {
         Box::pin(async move {
             let context = self.check()?;
             if !self.services.permissions.state
-                || key.is_empty()
-                || key.len() > 64
-                || value.len() > 8192
-                || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                || !crate::music::adapter_state::valid_key(&key)
+                || value.len() > crate::music::adapter_state::MAX_VALUE_BYTES
             {
                 return Err("permissionDenied".into());
             }
@@ -519,46 +498,13 @@ impl HostHandler for Context {
                         .check(&session, generation)
                         .map_err(|e| e.to_string())
                 };
-                check()?;
-                let name = format!(
-                    "musicAdapterStateV1:{}",
-                    services.descriptor.source.as_str()
-                );
-                let previous = services.store.setting(&name)?;
-                let mut map: std::collections::BTreeMap<String, String> = previous
-                    .clone()
-                    .map(|s| {
-                        serde_json::from_str(&s)
-                            .inspect_err(|error| {
-                                crate::infrastructure::diagnostics::warn(
-                                    "adapter.state_write_decode",
-                                    error,
-                                );
-                            })
-                            .map_err(|_| String::from("适配器状态损坏"))
-                    })
-                    .transpose()?
-                    .unwrap_or_default();
-                map.insert(key, value);
-                let value = serde_json::to_string(&map)
-                    .inspect_err(|error| {
-                        crate::infrastructure::diagnostics::warn(
-                            "adapter.state_write_encode",
-                            error,
-                        );
-                    })
-                    .map_err(|_| "状态编码失败")?;
-                if map.len() > 16 || value.len() > 65536 {
-                    return Err("适配器状态超过额度".into());
-                }
-                services.store.set_setting(&name, &value)?;
-                if let Err(error) = check() {
-                    services
-                        .store
-                        .set_setting(&name, previous.as_deref().unwrap_or("{}"))?;
-                    return Err(error);
-                }
-                Ok(())
+                crate::music::adapter_state::write(
+                    &services.store,
+                    &services.descriptor.source,
+                    &key,
+                    &value,
+                    check,
+                )
             })
             .await
             .inspect_err(|error| {
