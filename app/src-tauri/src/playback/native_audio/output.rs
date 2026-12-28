@@ -724,13 +724,13 @@ fn select_device(selected: Option<&str>) -> AppResult<(cpal::Device, Option<Stri
             .output_devices()
             .map_err(|error| format!("枚举音频设备失败：{error}"))?
             .find(|device| device.id().map(|id| id.to_string()).ok().as_deref() == Some(selected))
-            .ok_or_else(|| "所选音频输出设备不可用".into())?;
+            .ok_or_else(|| "所选音频输出设备不可用".to_owned())?;
         let id = device.id().ok().map(|id| id.to_string());
         Ok((device, id))
     } else {
         let device = host
             .default_output_device()
-            .ok_or_else(|| "没有可用的音频输出设备".into())?;
+            .ok_or_else(|| "没有可用的音频输出设备".to_owned())?;
         let id = device.id().ok().map(|id| id.to_string());
         Ok((device, id))
     }
