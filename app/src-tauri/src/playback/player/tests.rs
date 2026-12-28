@@ -184,7 +184,7 @@ fn command_backpressure_and_initialization_failure_have_distinct_errors() {
         cancel: CancellationToken::new(),
         done,
         task: Mutex::new(None),
-        device_monitor: Mutex::new(None),
+
         history: PlaybackHistory::start(Arc::new(
             Store::open(&directory.path().join("player.sqlite3")).unwrap(),
         )),
@@ -225,23 +225,32 @@ fn playback_options_restore_defaults_and_persist_independently() {
         serde_json::from_str::<PlaybackOptions>("{}").unwrap(),
         PlaybackOptions::default()
     );
+    assert!(PlaybackOptions::default().stream_use_system_proxy);
+    let legacy = serde_json::from_str::<PlaybackOptions>(
+        r#"{"fades":true,"crossfade":false,"taskbarCover":true,"autoplay":false}"#,
+    )
+    .unwrap();
+    assert!(legacy.stream_use_system_proxy);
     for autoplay in [false, true] {
         for fades in [false, true] {
             for crossfade in [false, true] {
-                let options = PlaybackOptions {
-                    fades,
-                    crossfade,
-                    autoplay,
-                    ..PlaybackOptions::default()
-                };
-                store
-                    .set_setting("playbackOptions", &serde_json::to_string(&options).unwrap())
-                    .unwrap();
-                let reopened = Store::open(&path).unwrap();
-                assert_eq!(
-                    stored_options(&reopened, PlaybackOptions::default()).unwrap(),
-                    options
-                );
+                for stream_use_system_proxy in [false, true] {
+                    let options = PlaybackOptions {
+                        fades,
+                        crossfade,
+                        autoplay,
+                        stream_use_system_proxy,
+                        ..PlaybackOptions::default()
+                    };
+                    store
+                        .set_setting("playbackOptions", &serde_json::to_string(&options).unwrap())
+                        .unwrap();
+                    let reopened = Store::open(&path).unwrap();
+                    assert_eq!(
+                        stored_options(&reopened, PlaybackOptions::default()).unwrap(),
+                        options
+                    );
+                }
             }
         }
     }

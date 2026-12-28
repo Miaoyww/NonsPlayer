@@ -2468,6 +2468,7 @@ export type PlaybackOptions_Deserialize = {
   crossfade?: boolean
   taskbarCover?: boolean
   autoplay?: boolean
+  streamUseSystemProxy?: boolean
 }
 
 export type PlaybackOptions_Serialize = {
@@ -2475,6 +2476,7 @@ export type PlaybackOptions_Serialize = {
   crossfade: boolean
   taskbarCover: boolean
   autoplay: boolean
+  streamUseSystemProxy: boolean
 }
 
 /**  Public playback attribution; access URLs and headers stay backend-only. */

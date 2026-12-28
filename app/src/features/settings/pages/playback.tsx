@@ -146,6 +146,18 @@ export function PlaybackPage() {
             onCheckedChange={(checked) => updatePlaybackOptions({ crossfade: checked })}
           />
         </SettingsCard>
+        <SettingsCard
+          searchId="stream-system-proxy"
+          title="在线音频使用系统代理"
+          description="关闭后在线音频流直连，避免代理节点抖动导致卡顿；新播放的歌曲生效。"
+        >
+          <Switch
+            aria-label="在线音频使用系统代理"
+            checked={state.playbackOptions.streamUseSystemProxy}
+            disabled={!isTauri() || savingOptions}
+            onCheckedChange={(checked) => updatePlaybackOptions({ streamUseSystemProxy: checked })}
+          />
+        </SettingsCard>
       </section>
       <section aria-labelledby="playback-song-actions-heading" className="flex flex-col gap-8">
         <h3 id="playback-song-actions-heading" className="text-base font-semibold">

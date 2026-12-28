@@ -76,6 +76,13 @@ impl Voice {
         !self.buffer.failed.load(Ordering::Acquire) && self.has_samples()
     }
 
+    pub(super) fn buffered_frames(&self) -> u64 {
+        let channels = self.buffer.channels.max(1) as u64;
+        let current_rem = self.current.samples.len().saturating_sub(self.offset) as u64;
+        let queued = self.buffer.buffered_samples.load(Ordering::Relaxed);
+        current_rem.saturating_add(queued) / channels
+    }
+
     fn frame(&mut self, output: &mut [f32]) -> bool {
         let active_epoch = self.buffer.seek_epoch.load(Ordering::Acquire);
         if self.offset < self.current.samples.len() && self.current.epoch != active_epoch {
@@ -85,6 +92,7 @@ impl Voice {
             let Some(next) = self.buffer.samples.pop() else {
                 return false;
             };
+            self.buffer.sub_buffered(next.samples.len() as u64);
             let previous = std::mem::replace(&mut self.current, next);
             self.buffer.recycle(previous);
             if self.current.epoch != active_epoch {
@@ -258,6 +266,7 @@ pub(super) struct Mixer {
     pub transition_started: bool,
     pub transition_finished: bool,
     pub buffering: bool,
+    pub rebuffer_ms: u32,
     pub playing: bool,
     pub fades: bool,
     pub crossfade_ms: u32,
@@ -301,6 +310,7 @@ impl Mixer {
             transition_started: false,
             transition_finished: false,
             buffering: false,
+            rebuffer_ms: 0,
             playing,
             fades,
             crossfade_ms,
@@ -312,6 +322,15 @@ impl Mixer {
         };
         mixer.publish_telemetry();
         mixer
+    }
+
+    pub fn with_rebuffer_ms(mut self, rebuffer_ms: u32) -> Self {
+        self.rebuffer_ms = rebuffer_ms;
+        self
+    }
+
+    fn rebuffer_frames(&self) -> u64 {
+        u64::from(self.current.buffer.rate) * u64::from(self.rebuffer_ms) / 1000
     }
 
     pub fn intent(&mut self, playing: bool, volume: f32) {
@@ -483,9 +502,19 @@ impl Mixer {
         }
         let mut incoming = [0.0; MAX_CHANNELS];
         let mut outgoing = [0.0; MAX_CHANNELS];
-        self.buffering = false;
+        let rebuffer_frames = self.rebuffer_frames();
+        let was_buffering = self.buffering;
+        let hold_for_rebuffer = was_buffering
+            && rebuffer_frames > 0
+            && !self.current.buffer.done.load(Ordering::Acquire)
+            && self.current.buffered_frames() < rebuffer_frames;
+        self.buffering = hold_for_rebuffer;
         for frame in data.chunks_exact_mut(channels) {
             if !self.playing && self.envelope.value == 0.0 {
+                frame.fill(T::EQUILIBRIUM);
+                continue;
+            }
+            if hold_for_rebuffer {
                 frame.fill(T::EQUILIBRIUM);
                 continue;
             }

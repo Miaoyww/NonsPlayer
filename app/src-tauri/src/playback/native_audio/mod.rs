@@ -1,6 +1,9 @@
 //! FFmpeg decoding and shared-mode device output, controlled by the playback actor.
 //!
 //! - Control plane interacts via lock-free atomics and `ArrayQueue` commands/telemetry.
+//! - HTTP streaming uses a shared `Http` client pool with bounded in-memory prefetching.
+//! - CPAL stream ownership, Windows COM (MTA), endpoint notifications, debounced hot-plug
+//!   handling, and device-only recovery live on the dedicated `OutputSink` thread.
 //! - Decode plane performs in-place `AudioReader::seek` + `Resampler::flush` without tearing
 //!   down the CPAL output stream or dropping the preloaded next track.
 //! - Decoder teardown (`thread.join()`) is offloaded to a dedicated `DecoderReaper` thread.
@@ -8,28 +11,31 @@
 mod buffer;
 mod decoder;
 mod default_device;
+mod http_stream;
 mod mixer;
+mod output;
 
+use crate::infrastructure::http::Http;
 use crate::model::{AppResult, PlayerSnapshot, ResolvedTrack};
-use cpal::{
-    traits::{DeviceTrait, HostTrait, StreamTrait},
-    FromSample, Sample, SampleFormat, SizedSample,
-};
+use cpal::{traits::DeviceTrait, FromSample, Sample, SampleFormat, SizedSample};
 use crossbeam_queue::ArrayQueue;
 use decoder::{Decoder, DecoderReaper};
+use http_stream::HttpStreamContext;
 use mixer::{Mixer, RtCommand, RtState, Voice};
+use output::{OutputEvent, OutputSink, SwitchOutcome};
 use std::{
     sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
 
-pub(crate) use default_device::OutputDeviceMonitor;
 #[cfg(windows)]
 pub(crate) use default_device::{default_output_device_id, ComScope};
+pub(crate) use output::output_devices;
 
 pub(crate) type Resource = Option<Arc<crate::music::manager::ResourceTicket>>;
 
 const CROSSFADE_MS: u32 = 3000;
+const REBUFFER_MS: u32 = 300;
 const OUTPUT_STALL_TIMEOUT: Duration = Duration::from_millis(1200);
 
 #[derive(Clone, serde::Serialize, specta::Type)]
@@ -51,7 +57,6 @@ pub(crate) enum FeedbackKind {
     TransitionEnd,
     HandoffReady,
     PreloadError,
-    DeviceDefault,
     OutputStalled,
     DeviceError,
 }
@@ -81,56 +86,24 @@ impl Drop for StreamMixerGuard {
     }
 }
 
+struct ActiveSource {
+    resolved: ResolvedTrack,
+    resource: Resource,
+    generation: u64,
+}
+
 struct Session {
-    stream: Option<cpal::Stream>,
     rt: Arc<RtState>,
-    mixer_return: Arc<ArrayQueue<Mixer>>,
-    /// Kept only when no CPAL stream is currently attached (e.g. unit tests or recovery).
+    /// Kept only when no CPAL stream is currently attached (e.g. unit tests).
+    #[cfg_attr(not(test), allow(dead_code))]
     detached_mixer: Option<Mixer>,
     decoders: Vec<(u64, Decoder)>,
     rate: u32,
     channels: usize,
     drained_at: Option<Instant>,
-    #[cfg(target_os = "android")]
-    running: bool,
-}
-
-#[cfg(target_os = "android")]
-impl Session {
-    fn set_running(&mut self, running: bool) {
-        if self.running == running {
-            return;
-        }
-        let Some(stream) = &self.stream else {
-            return;
-        };
-        let result = if running {
-            stream.play()
-        } else {
-            stream.pause()
-        };
-        match result {
-            Ok(()) => self.running = running,
-            Err(error) => crate::infrastructure::diagnostics::warn(
-                if running {
-                    "playback.audio.android_resume"
-                } else {
-                    "playback.audio.android_pause"
-                },
-                error,
-            ),
-        }
-    }
 }
 
 impl Session {
-    fn take_mixer(&mut self) -> Option<Mixer> {
-        self.stream.take();
-        self.detached_mixer
-            .take()
-            .or_else(|| self.mixer_return.pop())
-    }
-
     fn drain_retired(&mut self, reaper: &DecoderReaper) {
         for voice in self.rt.drain_retired() {
             voice.buffer.stop();
@@ -165,9 +138,7 @@ impl Session {
         for (_, decoder) in &self.decoders {
             decoder.buffer.stop();
         }
-        self.stream.take();
         self.detached_mixer.take();
-        while self.mixer_return.pop().is_some() {}
         for voice in self.rt.drain_retired() {
             voice.buffer.stop();
             drop(voice);
@@ -183,9 +154,7 @@ impl Drop for Session {
         for (_, decoder) in &self.decoders {
             decoder.buffer.stop();
         }
-        self.stream.take();
         self.detached_mixer.take();
-        while self.mixer_return.pop().is_some() {}
         for voice in self.rt.drain_retired() {
             voice.buffer.stop();
             drop(voice);
@@ -195,49 +164,88 @@ impl Drop for Session {
 
 pub(crate) struct AudioEngine {
     session: Option<Session>,
+    output: Option<OutputSink>,
+    http: Option<Arc<Http>>,
     reaper: DecoderReaper,
     device_id: Option<String>,
     fades: bool,
     crossfade_ms: u32,
+    use_system_proxy: bool,
     playing: bool,
     volume: f64,
     current_voice_id: Option<u64>,
     current_cue_start_ms: u64,
+    current_source: Option<ActiveSource>,
     next_voice_id: Option<u64>,
     next_cue_start_ms: u64,
+    next_source: Option<ActiveSource>,
     voice_id_seq: u64,
     last_status: Option<FeedbackKind>,
     last_progress: Instant,
     last_consumed: u64,
     last_consumed_at: Instant,
-    recovering_device: bool,
+    waiting_for_device: bool,
     #[cfg(test)]
     stream_opens: u64,
 }
 
 impl AudioEngine {
+    #[cfg(test)]
     pub fn new() -> AppResult<Self> {
-        Ok(Self {
+        Ok(Self::new_inner(None))
+    }
+
+    pub fn with_http(http: Arc<Http>) -> AppResult<Self> {
+        Ok(Self::new_inner(Some(http)))
+    }
+
+    fn new_inner(http: Option<Arc<Http>>) -> Self {
+        Self {
             session: None,
+            output: None,
+            http,
             reaper: DecoderReaper::start(),
             device_id: None,
             fades: false,
             crossfade_ms: 0,
+            use_system_proxy: true,
             playing: false,
             volume: 0.8,
             current_voice_id: None,
             current_cue_start_ms: 0,
+            current_source: None,
             next_voice_id: None,
             next_cue_start_ms: 0,
+            next_source: None,
             voice_id_seq: 1,
             last_status: None,
             last_progress: Instant::now(),
             last_consumed: 0,
             last_consumed_at: Instant::now(),
-            recovering_device: false,
+            waiting_for_device: false,
             #[cfg(test)]
             stream_opens: 0,
-        })
+        }
+    }
+
+    fn ensure_output(&mut self) -> &OutputSink {
+        self.output.get_or_insert_with(OutputSink::start)
+    }
+
+    fn http_context(&self) -> HttpStreamContext {
+        if let Some(http) = &self.http {
+            HttpStreamContext::new(http.clone(), self.use_system_proxy)
+        } else {
+            #[cfg(test)]
+            {
+                HttpStreamContext::fallback(self.use_system_proxy)
+            }
+            #[cfg(not(test))]
+            {
+                let http = Arc::new(Http::new().expect("audio HTTP client initialization"));
+                HttpStreamContext::new(http, self.use_system_proxy)
+            }
+        }
     }
 
     fn alloc_voice_id(&mut self) -> u64 {
@@ -255,31 +263,55 @@ impl AudioEngine {
     }
 
     pub fn configure(&mut self, state: &PlayerSnapshot) -> AppResult<bool> {
-        let previous = self.device_id.clone();
-        let changed = previous != state.device_id
-            || self
-                .session
-                .as_ref()
-                .is_some_and(|session| session.rt.output_failed.load(Ordering::Acquire));
-        if changed {
-            // Validate saved endpoint IDs even when nothing is playing.
-            let _ = select_device_and_config(state.device_id.as_deref())?;
-            self.device_id = state.device_id.clone();
-        }
         self.fades = state.playback_options.fades;
         self.crossfade_ms = if state.playback_options.crossfade {
             CROSSFADE_MS
         } else {
             0
         };
+        self.use_system_proxy = state.playback_options.stream_use_system_proxy;
         if let Some(session) = &self.session {
             session.rt.set_options(self.fades, self.crossfade_ms);
+        }
+        let changed = self.device_id != state.device_id;
+        if changed {
+            let outcome = self
+                .ensure_output()
+                .switch_device(state.device_id.clone())?;
+            self.device_id = state.device_id.clone();
+            self.waiting_for_device = false;
+            self.last_consumed_at = Instant::now();
+            if let SwitchOutcome::FormatChanged(format) = outcome {
+                let position_ms = self
+                    .session
+                    .as_ref()
+                    .map_or(0, |s| s.rt.current_position_ms.load(Ordering::Acquire));
+                self.reopen_for_format(format.rate, format.channels, position_ms)?;
+            }
         }
         Ok(changed)
     }
 
+    /// Switches output device by opening and validating the real CPAL stream on the
+    /// `OutputSink` thread once. Leaves the previous stream untouched on error.
+    pub fn switch_device(&mut self, device_id: Option<String>) -> AppResult<()> {
+        let outcome = self.ensure_output().switch_device(device_id.clone())?;
+        self.device_id = device_id;
+        self.waiting_for_device = false;
+        self.last_consumed_at = Instant::now();
+        if let SwitchOutcome::FormatChanged(format) = outcome {
+            let position_ms = self
+                .session
+                .as_ref()
+                .map_or(0, |s| s.rt.current_position_ms.load(Ordering::Acquire));
+            self.reopen_for_format(format.rate, format.channels, position_ms)?;
+        }
+        Ok(())
+    }
+
     pub fn cancel_preload(&mut self) -> AppResult<()> {
         let expected = self.next_voice_id.take();
+        self.next_source = None;
         if let Some(session) = &mut self.session {
             if let Some(expected_id) = expected {
                 let _ = session
@@ -314,14 +346,16 @@ impl AudioEngine {
                 .map_err(|error| error.to_string())?;
         }
         let voice_id = self.alloc_voice_id();
+        let http_context = self.http_context();
         let session = self.session.as_mut().ok_or("当前音频尚未启动")?;
         let decoder = Decoder::spawn_with_resource(
             resolved.clone(),
             session.rate,
             session.channels,
             0,
-            resource,
+            resource.clone(),
             generation,
+            http_context,
         )?;
         let start_ms = resolved.track.cue().map_or(0, |cue| cue.start_ms);
         let voice = Voice::new(voice_id, decoder.buffer.clone(), start_ms, start_ms);
@@ -336,6 +370,11 @@ impl AudioEngine {
         session.decoders.push((voice_id, decoder));
         self.next_voice_id = Some(voice_id);
         self.next_cue_start_ms = start_ms;
+        self.next_source = Some(ActiveSource {
+            resolved,
+            resource,
+            generation,
+        });
         Ok(voice_id)
     }
 
@@ -343,6 +382,7 @@ impl AudioEngine {
         let next_id = self.next_voice_id.take().ok_or("下一首音频尚未准备")?;
         self.current_voice_id = Some(next_id);
         self.current_cue_start_ms = self.next_cue_start_ms;
+        self.current_source = self.next_source.take();
         self.last_status = None;
         self.last_consumed = 0;
         self.last_consumed_at = Instant::now();
@@ -377,6 +417,7 @@ impl AudioEngine {
         }
         self.current_voice_id = Some(next_id);
         self.current_cue_start_ms = self.next_cue_start_ms;
+        self.current_source = self.next_source.take();
         self.last_status = None;
         self.last_progress = Instant::now();
         self.last_consumed = 0;
@@ -405,54 +446,30 @@ impl AudioEngine {
     }
 
     pub fn stop(&mut self) -> AppResult<()> {
+        if let Some(output) = &self.output {
+            output.close();
+        }
         if let Some(session) = self.session.take() {
             session.teardown_with(&self.reaper);
         }
         self.current_voice_id = None;
         self.current_cue_start_ms = 0;
+        self.current_source = None;
         self.next_voice_id = None;
         self.next_cue_start_ms = 0;
+        self.next_source = None;
         self.playing = false;
+        self.waiting_for_device = false;
         self.last_status = None;
         self.last_consumed = 0;
         self.last_consumed_at = Instant::now();
         Ok(())
     }
 
+    /// Requests a non-blocking rebind on the dedicated `OutputSink` thread.
     pub fn recover_output(&mut self) -> AppResult<()> {
-        let (device, supported) = select_device_and_config(self.device_id.as_deref())?;
-        #[cfg(target_os = "android")]
-        let playing = self.playing;
-        let session = self.session.as_mut().ok_or("当前音频尚未启动")?;
-        if supported.sample_rate() != session.rate
-            || supported.channels() as usize != session.channels
-        {
-            return Err("音频设备格式已变化".into());
-        }
-        let mixer = session.take_mixer().ok_or("音频混音状态不可用")?;
-        session.rt.output_failed.store(false, Ordering::Release);
-        let stream = build_stream(
-            &device,
-            &supported,
-            mixer,
-            session.mixer_return.clone(),
-            session.rt.clone(),
-        )?;
-        stream
-            .play()
-            .map_err(|error| format!("恢复音频输出失败：{error}"))?;
-        session.stream = Some(stream);
-        #[cfg(test)]
-        {
-            self.stream_opens += 1;
-        }
-        #[cfg(target_os = "android")]
-        if !playing {
-            session.set_running(false);
-        }
-        self.last_status = None;
-        self.last_consumed = 0;
         self.last_consumed_at = Instant::now();
+        self.ensure_output().request_rebind();
         Ok(())
     }
 
@@ -471,12 +488,12 @@ impl AudioEngine {
                 .check(generation)
                 .map_err(|error| error.to_string())?;
         }
-        self.recovering_device = false;
+        self.waiting_for_device = false;
         self.load_internal(resolved, resource, generation, position_ms, playing, volume)
     }
 
     /// Performs an in-place seek on the active decoder WITHOUT tearing down the CPAL
-    /// stream, reconnecting HTTP, or dropping the preloaded next track.
+    /// stream, reconnecting HTTP (when within buffer), or dropping the preloaded next track.
     pub fn seek(&mut self, position_ms: u64) -> AppResult<()> {
         let current_id = self.current_voice_id.ok_or("当前音频尚未启动")?;
         let target_ms = self.current_cue_start_ms.saturating_add(position_ms);
@@ -500,8 +517,14 @@ impl AudioEngine {
     }
 
     pub fn intent(&mut self, playing: bool, volume: f64) -> AppResult<()> {
+        let resuming = !self.playing && playing;
         self.playing = playing;
         self.volume = volume;
+        if resuming {
+            // Prevent a pause longer than OUTPUT_STALL_TIMEOUT from tripping a spurious stall
+            // on the first poll() before the audio callback advances `consumed`.
+            self.last_consumed_at = Instant::now();
+        }
         if let Some(session) = &mut self.session {
             session.rt.set_intent(playing, volume as f32);
             if let Some(mixer) = session.detached_mixer.as_mut() {
@@ -509,13 +532,135 @@ impl AudioEngine {
                 mixer.publish_telemetry();
             }
             session.drained_at = None;
-            #[cfg(target_os = "android")]
-            session.set_running(playing);
         }
         Ok(())
     }
 
+    fn drain_output_events(&mut self) -> Option<Feedback> {
+        let events = self.output.as_ref()?.events.clone();
+        while let Some(event) = events.pop() {
+            match event {
+                OutputEvent::Waiting => {
+                    self.waiting_for_device = true;
+                    self.last_consumed_at = Instant::now();
+                }
+                OutputEvent::Rebound => {
+                    self.waiting_for_device = false;
+                    self.last_consumed_at = Instant::now();
+                }
+                OutputEvent::FormatChanged {
+                    rate,
+                    channels,
+                    position_ms,
+                } => {
+                    self.waiting_for_device = false;
+                    let rel_ms = position_ms.saturating_sub(self.current_cue_start_ms);
+                    if let Err(error) = self.reopen_for_format(rate, channels, rel_ms) {
+                        return Some(Feedback {
+                            kind: FeedbackKind::DeviceError,
+                            position_ms,
+                            duration_ms: 0,
+                            error: Some(error),
+                            retryable: false,
+                            next_voice_id: None,
+                        });
+                    }
+                }
+                OutputEvent::DeviceUnavailable { error } => {
+                    self.waiting_for_device = false;
+                    let position_ms = self
+                        .session
+                        .as_ref()
+                        .map_or(0, |s| s.rt.current_position_ms.load(Ordering::Acquire));
+                    return Some(Feedback {
+                        kind: FeedbackKind::DeviceError,
+                        position_ms,
+                        duration_ms: 0,
+                        error: Some(error),
+                        retryable: false,
+                        next_voice_id: None,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    fn reopen_for_format(&mut self, rate: u32, channels: usize, position_ms: u64) -> AppResult<()> {
+        let Some(source) = self.current_source.as_ref() else {
+            return Ok(());
+        };
+        let resolved = source.resolved.clone();
+        let resource = source.resource.clone();
+        let generation = source.generation;
+        if let Some(resource) = &resource {
+            if resource.check(generation).is_err() {
+                return Err("音频资源已过期".into());
+            }
+        }
+        let playing = self.playing;
+        let volume = self.volume;
+        let device_id = self.device_id.clone();
+        let http_context = self.http_context();
+
+        if let Some(session) = self.session.take() {
+            session.teardown_with(&self.reaper);
+        }
+        self.next_voice_id = None;
+        self.next_cue_start_ms = 0;
+        self.next_source = None;
+
+        let voice_id = self.alloc_voice_id();
+        let cue_start_ms = resolved.track.cue().map_or(0, |cue| cue.start_ms);
+        let decoder = Decoder::spawn_with_resource(
+            resolved,
+            rate,
+            channels,
+            position_ms,
+            resource,
+            generation,
+            http_context,
+        )?;
+        let mixer = Mixer::new(
+            Voice::new(
+                voice_id,
+                decoder.buffer.clone(),
+                cue_start_ms.saturating_add(position_ms),
+                cue_start_ms,
+            ),
+            playing,
+            volume as f32,
+            self.fades,
+            self.crossfade_ms,
+        )
+        .with_rebuffer_ms(REBUFFER_MS);
+        let rt = mixer.rt.clone();
+        self.ensure_output().open(device_id, mixer, rt.clone())?;
+        self.session = Some(Session {
+            rt,
+            detached_mixer: None,
+            decoders: vec![(voice_id, decoder)],
+            rate,
+            channels,
+            drained_at: None,
+        });
+        #[cfg(test)]
+        {
+            self.stream_opens += 1;
+        }
+        self.current_voice_id = Some(voice_id);
+        self.current_cue_start_ms = cue_start_ms;
+        self.last_status = None;
+        self.last_consumed = 0;
+        self.last_consumed_at = Instant::now();
+        self.waiting_for_device = false;
+        Ok(())
+    }
+
     pub fn poll(&mut self) -> Option<Feedback> {
+        if let Some(feedback) = self.drain_output_events() {
+            return Some(feedback);
+        }
         let session = self.session.as_mut()?;
         session.drain_retired(&self.reaper);
         let rt = &session.rt;
@@ -542,19 +687,15 @@ impl AudioEngine {
         let current_failed = rt.current_failed.load(Ordering::Acquire);
         let playing = rt.playing.load(Ordering::Acquire);
 
+        if !playing || current_buffering || self.waiting_for_device {
+            self.last_consumed_at = Instant::now();
+        }
+
         let mut next_voice_id = None;
         let mut error = None;
         let mut retryable = false;
 
-        let kind = if rt.output_failed.load(Ordering::Acquire) {
-            if self.recovering_device {
-                error = Some("系统默认音频设备不可用".into());
-                FeedbackKind::DeviceError
-            } else {
-                self.recovering_device = true;
-                FeedbackKind::DeviceDefault
-            }
-        } else if transition_started && self.next_voice_id.is_some() {
+        let kind = if transition_started && self.next_voice_id.is_some() {
             next_voice_id = Some(current_id);
             FeedbackKind::Transition
         } else if transition_finished {
@@ -570,10 +711,12 @@ impl AudioEngine {
             retryable = rt.current_failed_retryable.load(Ordering::Acquire);
             FeedbackKind::Error
         } else if playing
+            && !self.waiting_for_device
             && !current_buffering
             && current_has_samples
             && self.last_consumed_at.elapsed() >= OUTPUT_STALL_TIMEOUT
         {
+            self.last_consumed_at = Instant::now();
             FeedbackKind::OutputStalled
         } else if playing && current_finished && !has_outgoing && next_ready && next_id != 0 {
             next_voice_id = Some(next_id);
@@ -587,7 +730,7 @@ impl AudioEngine {
         } else {
             let status = if !playing {
                 FeedbackKind::Paused
-            } else if current_buffering || consumed == 0 {
+            } else if self.waiting_for_device || current_buffering || consumed == 0 {
                 FeedbackKind::Buffering
             } else {
                 FeedbackKind::Playing
@@ -622,24 +765,28 @@ impl AudioEngine {
         playing: bool,
         volume: f64,
     ) -> AppResult<()> {
-        let (device, supported) = select_device_and_config(self.device_id.as_deref())?;
+        let device_id = self.device_id.clone();
+        let format = self.ensure_output().probe_format(device_id.clone())?;
         if let Some(session) = self.session.take() {
             session.teardown_with(&self.reaper);
         }
         self.next_voice_id = None;
         self.next_cue_start_ms = 0;
+        self.next_source = None;
 
         let voice_id = self.alloc_voice_id();
         let cue_start_ms = resolved.track.cue().map_or(0, |cue| cue.start_ms);
-        let rate = supported.sample_rate();
-        let channels = supported.channels() as usize;
+        let rate = format.rate;
+        let channels = format.channels;
+        let http_context = self.http_context();
         let decoder = Decoder::spawn_with_resource(
-            resolved,
+            resolved.clone(),
             rate,
             channels,
             position_ms,
-            resource,
+            resource.clone(),
             generation,
+            http_context,
         )?;
         let mixer = Mixer::new(
             Voice::new(
@@ -652,150 +799,45 @@ impl AudioEngine {
             volume as f32,
             self.fades,
             self.crossfade_ms,
-        );
+        )
+        .with_rebuffer_ms(REBUFFER_MS);
         let rt = mixer.rt.clone();
-        let mixer_return = Arc::new(ArrayQueue::new(1));
-        let stream = build_stream(&device, &supported, mixer, mixer_return.clone(), rt.clone())?;
-        stream
-            .play()
-            .map_err(|error| format!("启动音频输出失败：{error}"))?;
+        self.ensure_output().open(device_id, mixer, rt.clone())?;
         self.session = Some(Session {
-            stream: Some(stream),
             rt,
-            mixer_return,
             detached_mixer: None,
             decoders: vec![(voice_id, decoder)],
             rate,
             channels,
             drained_at: None,
-            #[cfg(target_os = "android")]
-            running: true,
         });
         #[cfg(test)]
         {
             self.stream_opens += 1;
         }
-        #[cfg(target_os = "android")]
-        if !playing {
-            if let Some(session) = &mut self.session {
-                session.set_running(false);
-            }
-        }
         self.current_voice_id = Some(voice_id);
         self.current_cue_start_ms = cue_start_ms;
+        self.current_source = Some(ActiveSource {
+            resolved,
+            resource,
+            generation,
+        });
         self.playing = playing;
         self.volume = volume;
         self.last_status = None;
         self.last_consumed = 0;
         self.last_consumed_at = Instant::now();
-        self.recovering_device = false;
+        self.waiting_for_device = false;
         Ok(())
     }
 
     pub fn shutdown(&mut self) {
         let _ = self.stop();
+        if let Some(mut output) = self.output.take() {
+            output.shutdown();
+        }
         self.reaper.shutdown();
     }
-}
-
-const DEVICE_CONFIG_RETRY_DELAYS_MS: [u64; 2] = [120, 240];
-
-fn select_device_and_config(
-    selected: Option<&str>,
-) -> AppResult<(cpal::Device, cpal::SupportedStreamConfig)> {
-    let mut attempt = 0usize;
-    loop {
-        let result = select_device(selected).and_then(|device| {
-            let supported = device.default_output_config().map_err(|error| {
-                crate::infrastructure::diagnostics::warn_error(
-                    "playback.audio.output_config",
-                    &error,
-                );
-                format!("读取音频设备配置失败：{error}")
-            })?;
-            if supported.channels() == 0
-                || supported.channels() > 32
-                || supported.sample_rate() == 0
-            {
-                return Err("不支持的音频设备配置".into());
-            }
-            Ok((device, supported))
-        });
-        match result {
-            Ok(pair) => return Ok(pair),
-            Err(error) => {
-                let Some(&delay_ms) = DEVICE_CONFIG_RETRY_DELAYS_MS.get(attempt) else {
-                    return Err(error);
-                };
-                attempt += 1;
-                log::warn!(
-                    target: "nons::audio",
-                    "operation=playback.audio.device_retry attempt={attempt} delay_ms={delay_ms} reason={error}"
-                );
-                std::thread::sleep(Duration::from_millis(delay_ms));
-            }
-        }
-    }
-}
-
-#[cfg(windows)]
-fn select_device(selected: Option<&str>) -> AppResult<cpal::Device> {
-    let host = cpal::default_host();
-    let default_id = match selected {
-        Some(_) => None,
-        None => Some(default_device::default_output_device_id()?),
-    };
-    let device = host
-        .output_devices()
-        .map_err(|error| format!("枚举音频设备失败：{error}"))?
-        .find(|device| {
-            let Ok(id) = device.id() else {
-                return false;
-            };
-            match (selected, &default_id) {
-                (Some(selected), _) => id.to_string() == selected,
-                (None, Some(default_id)) => id.id() == default_id,
-                (None, None) => false,
-            }
-        });
-    match (device, default_id) {
-        (Some(device), _) => Ok(device),
-        (None, Some(_)) => Err("没有可用的音频输出设备".into()),
-        (None, None) => Err("所选音频输出设备不可用".into()),
-    }
-}
-
-#[cfg(not(windows))]
-fn select_device(selected: Option<&str>) -> AppResult<cpal::Device> {
-    let host = cpal::default_host();
-    if let Some(selected) = selected {
-        host.output_devices()
-            .map_err(|error| format!("枚举音频设备失败：{error}"))?
-            .find(|device| device.id().map(|id| id.to_string()).ok().as_deref() == Some(selected))
-            .ok_or_else(|| "所选音频输出设备不可用".into())
-    } else {
-        host.default_output_device()
-            .ok_or_else(|| "没有可用的音频输出设备".into())
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-pub(crate) fn output_devices() -> AppResult<Vec<OutputDevice>> {
-    Ok(cpal::default_host()
-        .output_devices()
-        .map_err(|error| format!("枚举音频设备失败：{error}"))?
-        .filter_map(|device| {
-            Some(OutputDevice {
-                id: device.id().ok()?.to_string(),
-                name: device.description().ok()?.name().to_owned(),
-            })
-        })
-        .collect())
-}
-
-#[cfg(target_os = "android")]
-pub(crate) fn output_devices() -> AppResult<Vec<OutputDevice>> {
-    Ok(Vec::new())
 }
 
 fn build_stream(
@@ -804,11 +846,12 @@ fn build_stream(
     mixer: Mixer,
     return_slot: Arc<ArrayQueue<Mixer>>,
     rt: Arc<RtState>,
+    on_error: Arc<dyn Fn() + Send + Sync>,
 ) -> AppResult<cpal::Stream> {
     let config = supported.config();
     macro_rules! build {
         ($sample:ty) => {
-            build_typed::<$sample>(device, config, mixer, return_slot, rt)
+            build_typed::<$sample>(device, config, mixer, return_slot, rt, on_error)
         };
     }
     match supported.sample_format() {
@@ -833,6 +876,7 @@ fn build_typed<T: SizedSample + Sample + FromSample<f32>>(
     mixer: Mixer,
     return_slot: Arc<ArrayQueue<Mixer>>,
     rt: Arc<RtState>,
+    on_error: Arc<dyn Fn() + Send + Sync>,
 ) -> AppResult<cpal::Stream> {
     let rate = config.sample_rate;
     let channels = config.channels as usize;
@@ -869,6 +913,7 @@ fn build_typed<T: SizedSample + Sample + FromSample<f32>>(
                         | cpal::ErrorKind::DeviceChanged
                 ) {
                     error_rt.output_failed.store(true, Ordering::Release);
+                    on_error();
                 }
             },
             None,

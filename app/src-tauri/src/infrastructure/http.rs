@@ -285,6 +285,13 @@ impl Http {
             (false, false) => &self.direct_no_redirect,
         }
     }
+    pub(crate) fn stream_client(&self, url: &url::Url, use_system_proxy: bool) -> &reqwest::Client {
+        if use_system_proxy {
+            self.client_with_redirects(url, false)
+        } else {
+            &self.direct_no_redirect
+        }
+    }
     #[cfg(test)]
     pub(crate) fn for_test(client: reqwest::Client) -> Self {
         Self::for_test_with_redirect(client.clone(), client)

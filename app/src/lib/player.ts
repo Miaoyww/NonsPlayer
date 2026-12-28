@@ -70,6 +70,7 @@ export interface PlayerSnapshot {
     crossfade: boolean
     taskbarCover: boolean
     autoplay: boolean
+    streamUseSystemProxy: boolean
   }
   privateFmSession: number | null
   privateFmError?: string
@@ -112,7 +113,8 @@ const initialSnapshot: PlayerSnapshot = {
     fades: false,
     crossfade: false,
     taskbarCover: false,
-    autoplay: false
+    autoplay: false,
+    streamUseSystemProxy: true
   },
   privateFmSession: null,
   shuffle: false,

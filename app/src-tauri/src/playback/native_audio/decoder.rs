@@ -1,7 +1,10 @@
 use super::buffer::{Buffer, CHUNK_FRAMES};
+use super::http_stream::{
+    BufferedHttpAudioSource, HttpStreamContext, StreamError, StreamErrorSlot,
+};
 use super::Resource;
 use crate::model::{AppResult, ResolvedTrack};
-use ffmpeg_audio::{AudioReader, HttpAudioSource, ResampleOptions, Resampler, SeekMode};
+use ffmpeg_audio::{AudioReader, ResampleOptions, Resampler, SeekMode};
 use std::{
     fs::File,
     sync::{atomic::Ordering, mpsc, Arc, Mutex},
@@ -93,7 +96,15 @@ impl Decoder {
         channels: usize,
         position_ms: u64,
     ) -> AppResult<Self> {
-        Self::spawn_with_resource(resolved, rate, channels, position_ms, None, 0)
+        Self::spawn_with_resource(
+            resolved,
+            rate,
+            channels,
+            position_ms,
+            None,
+            0,
+            HttpStreamContext::fallback(true),
+        )
     }
 
     pub(super) fn spawn_with_resource(
@@ -103,6 +114,7 @@ impl Decoder {
         position_ms: u64,
         resource: Resource,
         generation: u64,
+        http_context: HttpStreamContext,
     ) -> AppResult<Self> {
         let cue = resolved.track.cue();
         let start_ms = cue
@@ -117,16 +129,36 @@ impl Decoder {
             .name("nons-ffmpeg".into())
             .spawn(move || {
                 let mut stats = DecodeStats::default();
+                let stream_error = StreamErrorSlot::default();
                 if let Err(error) = decode(
                     &resolved,
                     &resource,
                     generation,
+                    &http_context,
+                    &stream_error,
                     &shared,
                     start_ms,
                     end_ms,
                     &mut stats,
                 ) {
                     if !shared.stop.load(Ordering::Acquire) {
+                        let upstream = stream_error.take();
+                        let (error, retryable) = if let Some(upstream) = upstream {
+                            let online = resolved.decoded_audio.is_none()
+                                && matches!(
+                                    resolved.track.source,
+                                    crate::model::TrackSource::Online { .. }
+                                );
+                            (upstream.message, online && upstream.retryable)
+                        } else {
+                            let retryable = resolved.decoded_audio.is_none()
+                                && matches!(
+                                    resolved.track.source,
+                                    crate::model::TrackSource::Online { .. }
+                                )
+                                && is_retryable_playback_error(&error);
+                            (error, retryable)
+                        };
                         let source =
                             crate::infrastructure::diagnostics::field(resolved.track.source_id());
                         let track_id = match &resolved.track.source {
@@ -137,12 +169,6 @@ impl Decoder {
                             }
                             crate::model::TrackSource::Local { .. } => "local".into(),
                         };
-                        let retryable = resolved.decoded_audio.is_none()
-                            && matches!(
-                                resolved.track.source,
-                                crate::model::TrackSource::Online { .. }
-                            )
-                            && is_retryable_playback_error(&error);
                         let decoded_ms = stats
                             .decoded_samples
                             .saturating_mul(1000)
@@ -188,10 +214,13 @@ impl Drop for Decoder {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn decode(
     resolved: &ResolvedTrack,
     resource: &Resource,
     generation: u64,
+    http_context: &HttpStreamContext,
+    stream_error: &StreamErrorSlot,
     shared: &Arc<Buffer>,
     initial_start_ms: u64,
     end_ms: Option<u64>,
@@ -213,7 +242,14 @@ fn decode(
             .ok_or("打开缓存音频失败：路径无效")?;
         AudioReader::new(File::open(path).map_err(|error| format!("打开缓存音频失败：{error}"))?)
     } else {
-        AudioReader::new(open_http(resolved, resource, generation, shared)?)
+        AudioReader::new(open_http(
+            resolved,
+            resource,
+            generation,
+            http_context,
+            stream_error,
+            shared,
+        )?)
     }
     .map_err(|error| format!("解析音频失败：{error}"))?;
 
@@ -376,13 +412,15 @@ fn open_http(
     resolved: &ResolvedTrack,
     resource: &Resource,
     generation: u64,
+    http_context: &HttpStreamContext,
+    stream_error: &StreamErrorSlot,
     shared: &Arc<Buffer>,
-) -> AppResult<HttpAudioSource> {
+) -> AppResult<BufferedHttpAudioSource> {
     let headers: &[(String, String)] = resource.as_ref().map_or(&[], |ticket| ticket.headers());
     let urls = resource
         .as_ref()
         .map_or_else(|| vec![resolved.uri.as_str()], |ticket| ticket.urls());
-    let mut last_error = None;
+    let mut last_error: Option<StreamError> = None;
     for url in urls {
         let guard = resource.clone();
         let allow = move || {
@@ -390,15 +428,29 @@ fn open_http(
                 .as_ref()
                 .is_none_or(|ticket| ticket.check(generation).is_ok())
         };
-        match HttpAudioSource::new_with_request_options(url, &shared.cancel, headers, allow) {
+        match BufferedHttpAudioSource::open(
+            url,
+            headers,
+            shared.cancel.clone(),
+            allow,
+            http_context.clone(),
+            stream_error.clone(),
+        ) {
             Ok(source) => return Ok(source),
-            Err(error) => last_error = Some(error.to_string()),
+            Err(error) => {
+                last_error = Some(error);
+            }
         }
     }
-    Err(format!(
-        "打开在线音频失败：{}",
-        last_error.unwrap_or_else(|| "没有可用的音频地址".into())
-    ))
+    let error = last_error.unwrap_or_else(|| StreamError {
+        message: "没有可用的音频地址".into(),
+        retryable: false,
+    });
+    stream_error.set(
+        format!("打开在线音频失败：{}", error.message),
+        error.retryable,
+    );
+    Err(format!("打开在线音频失败：{}", error.message))
 }
 
 pub(super) fn is_retryable_playback_error(error: &str) -> bool {
@@ -478,9 +530,13 @@ fn push(shared: &Buffer, samples: &[f32], limit: u64, epoch: u64, base_ms: u64) 
         chunk.epoch = epoch;
         chunk.base_ms = base_ms;
         chunk.samples.extend_from_slice(slice);
+        let chunk_len = chunk.samples.len() as u64;
         loop {
             match shared.samples.push(chunk) {
-                Ok(()) => break,
+                Ok(()) => {
+                    shared.add_buffered(chunk_len);
+                    break;
+                }
                 Err(returned) => chunk = returned,
             }
             if shared.stop.load(Ordering::Acquire)

@@ -9,37 +9,13 @@ impl Actor {
         if !self.audio_engine.has_source() || self.current_job.is_some() {
             return Ok(());
         }
-        if feedback.kind == FeedbackKind::DeviceDefault {
-            self.state.position_ms =
-                crate::audio::track_position(self.state.current(), feedback.position_ms);
-            let result = self.select_device(None).await;
-            if let Err(error) = &result {
-                return self.stop_with_output_error(error.clone());
-            }
-            return result;
-        }
         if feedback.kind == FeedbackKind::OutputStalled {
             log::warn!(
                 target: "nons::playback",
                 "operation=playback_output_recover stage=stalled position_ms={}",
                 self.state.position_ms
             );
-            if let Err(error) = self.audio_engine.recover_output() {
-                log::warn!(
-                    target: "nons::playback",
-                    "operation=playback_output_recover stage=reinit_failed reason={}",
-                    crate::infrastructure::diagnostics::field(&error)
-                );
-                if let Some(index) = self.state.index {
-                    if let Err(error) = self
-                        .load_at_internal(index, self.desired_playing, self.state.position_ms, true)
-                        .await
-                    {
-                        self.state.error = Some(error);
-                        self.publish();
-                    }
-                }
-            }
+            let _ = self.audio_engine.recover_output();
             return Ok(());
         }
         if feedback.kind == FeedbackKind::Transition {

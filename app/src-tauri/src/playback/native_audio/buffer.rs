@@ -1,12 +1,12 @@
 use crossbeam_queue::ArrayQueue;
-use ffmpeg_audio::HttpCancelHandle;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Condvar, Mutex,
 };
+use tokio_util::sync::CancellationToken;
 
 pub(super) const CHUNK_FRAMES: usize = 1024;
-pub(super) const BUFFER_MS: usize = 2000;
+pub(super) const BUFFER_MS: usize = 3000;
 
 /// Pre-allocated PCM chunk tagged with its seek epoch and source timestamp.
 #[derive(Debug)]
@@ -29,6 +29,7 @@ impl Chunk {
 pub(super) struct Buffer {
     pub samples: ArrayQueue<Chunk>,
     recycled: ArrayQueue<Chunk>,
+    pub buffered_samples: AtomicU64,
     pub stop: AtomicBool,
     pub done: AtomicBool,
     pub failed: AtomicBool,
@@ -45,7 +46,7 @@ pub(super) struct Buffer {
     /// Wakeup signal for a parked decoder waiting for either a seek or stop.
     wake_lock: Mutex<()>,
     wake_cv: Condvar,
-    pub cancel: HttpCancelHandle,
+    pub cancel: CancellationToken,
     pub rate: u32,
     pub channels: usize,
 }
@@ -66,6 +67,7 @@ impl Buffer {
         Arc::new(Self {
             samples: ArrayQueue::new(capacity),
             recycled,
+            buffered_samples: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             done: AtomicBool::new(false),
             failed: AtomicBool::new(false),
@@ -77,7 +79,7 @@ impl Buffer {
             error: Mutex::new(None),
             wake_lock: Mutex::new(()),
             wake_cv: Condvar::new(),
-            cancel: HttpCancelHandle::new(),
+            cancel: CancellationToken::new(),
             rate,
             channels,
         })
@@ -101,6 +103,7 @@ impl Buffer {
     /// Discards any buffered chunks whose epoch does not match `active_epoch`.
     pub fn drain_stale(&self, active_epoch: u64) {
         while let Some(chunk) = self.samples.pop() {
+            self.sub_buffered(chunk.samples.len() as u64);
             if chunk.epoch == active_epoch {
                 // Should not happen in SPSC producer usage, but keep safe by recycling.
                 self.recycle(chunk);
@@ -108,6 +111,18 @@ impl Buffer {
                 self.recycle(chunk);
             }
         }
+    }
+
+    pub fn add_buffered(&self, count: u64) {
+        self.buffered_samples.fetch_add(count, Ordering::Relaxed);
+    }
+
+    pub fn sub_buffered(&self, count: u64) {
+        let _ =
+            self.buffered_samples
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                    Some(current.saturating_sub(count))
+                });
     }
 
     /// Parks the decoder thread after EOF until either a newer seek arrives or stop is set.

@@ -124,8 +124,6 @@ pub enum Command {
     Volume(f64),
     Theme(tauri::Theme),
     Device(Option<String>, oneshot::Sender<AppResult<()>>),
-    #[cfg_attr(not(windows), allow(dead_code))]
-    DefaultDeviceChanged,
     Options(PlaybackOptions, oneshot::Sender<AppResult<()>>),
     Resolved {
         generation: u64,
@@ -366,7 +364,6 @@ pub struct Player {
     cancel: CancellationToken,
     done: Arc<CompletionFlag>,
     task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
-    device_monitor: Mutex<Option<super::native_audio::OutputDeviceMonitor>>,
     history: Arc<PlaybackHistory>,
 }
 
@@ -382,6 +379,7 @@ impl Player {
     pub fn start(
         app: tauri::AppHandle,
         store: Arc<Store>,
+        http: Arc<crate::infrastructure::http::Http>,
         music: Arc<MusicService>,
         song_cache: Arc<crate::playback::song_cache::SongCache>,
         hwnd: isize,
@@ -426,7 +424,6 @@ impl Player {
 
         let history = PlaybackHistory::start(Arc::clone(&store));
         let (sender, receiver) = mpsc::channel(COMMAND_CAPACITY);
-        let device_monitor = super::native_audio::OutputDeviceMonitor::start(sender.clone());
         let media_cover_runtime = cover_runtime.clone();
         let thumbar = app
             .get_webview_window("main")
@@ -453,6 +450,7 @@ impl Player {
                 Actor::new(
                     init_app,
                     init_store,
+                    http,
                     music,
                     song_cache,
                     actor_history,
@@ -492,7 +490,6 @@ impl Player {
             cancel,
             done,
             task: Mutex::new(Some(task)),
-            device_monitor: Mutex::new(Some(device_monitor)),
             history,
         })
     }
@@ -642,14 +639,6 @@ impl Player {
     }
 
     pub fn shutdown(&self) {
-        if let Ok(mut monitor) = self.device_monitor.lock().inspect_err(|error| {
-            crate::infrastructure::diagnostics::warn(
-                "playback.shutdown.device_monitor_lock",
-                error,
-            );
-        }) {
-            monitor.take();
-        }
         self.cancel.cancel();
         let _ = self.sender.try_send(Command::Shutdown);
         self.done.wait_timeout(Duration::from_secs(3));

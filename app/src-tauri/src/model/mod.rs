@@ -23,13 +23,31 @@ pub enum PlaybackMode {
     Stream,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlaybackOptions {
     pub fades: bool,
     pub crossfade: bool,
     pub taskbar_cover: bool,
     pub autoplay: bool,
+    #[serde(default = "default_true")]
+    pub stream_use_system_proxy: bool,
+}
+
+impl Default for PlaybackOptions {
+    fn default() -> Self {
+        Self {
+            fades: false,
+            crossfade: false,
+            taskbar_cover: false,
+            autoplay: false,
+            stream_use_system_proxy: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

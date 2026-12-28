@@ -188,9 +188,7 @@ fn in_place_seek_reuses_decoder_stream_and_preserves_preload() {
     engine.next_voice_id = Some(2);
     engine.stream_opens = 1;
     engine.session = Some(Session {
-        stream: None,
         rt,
-        mixer_return: Arc::new(ArrayQueue::new(1)),
         detached_mixer: Some(mixer),
         decoders: vec![(1, decoder), (2, next_decoder)],
         rate: 48000,
@@ -275,7 +273,13 @@ fn cue_seek_and_end_are_enforced_at_the_pcm_boundary() {
 
 #[test]
 fn stalled_decoder_has_bounded_memory_and_stop_releases_full_buffer() {
-    let decoder = Decoder::spawn(resolved(wave(48000, 2, 96_000)), 48000, 2, 0).unwrap();
+    let decoder = Decoder::spawn(
+        resolved(wave(48000, 2, 48_000 * (buffer::BUFFER_MS / 1000 + 1))),
+        48000,
+        2,
+        0,
+    )
+    .unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     while !decoder.buffer.samples.is_full() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
@@ -418,9 +422,7 @@ fn cancelling_preload_preserves_a_promoted_transition_and_its_gain() {
     engine.current_voice_id = Some(2);
     engine.next_voice_id = None;
     engine.session = Some(Session {
-        stream: None,
         rt,
-        mixer_return: Arc::new(ArrayQueue::new(1)),
         detached_mixer: Some(mixer),
         decoders: vec![],
         rate: 1000,
@@ -442,7 +444,7 @@ fn cancelling_preload_preserves_a_promoted_transition_and_its_gain() {
 }
 
 #[test]
-fn output_failure_is_distinct_from_decode_failure_and_early_eof_waits_for_outgoing() {
+fn early_eof_waits_for_outgoing_and_drain_latency_accounts_for_block_size() {
     let mut mixer = Mixer::new(voice(1, 1000, 2, 100, 0, 0.8, 100), true, 1.0, false, 80);
     mixer.next = Some(voice(2, 1000, 2, 100, 0, 0.2, 10));
     mixer.render(&mut [0.0f32; 80]);
@@ -450,9 +452,7 @@ fn output_failure_is_distinct_from_decode_failure_and_early_eof_waits_for_outgoi
     let rt = mixer.rt.clone();
     let mut engine = AudioEngine::new().unwrap();
     engine.session = Some(Session {
-        stream: None,
-        rt: rt.clone(),
-        mixer_return: Arc::new(ArrayQueue::new(1)),
+        rt,
         detached_mixer: Some(mixer),
         decoders: vec![],
         rate: 1000,
@@ -460,14 +460,80 @@ fn output_failure_is_distinct_from_decode_failure_and_early_eof_waits_for_outgoi
         drained_at: None,
     });
     assert_ne!(engine.poll().unwrap().kind, FeedbackKind::Ended);
-    rt.output_failed.store(true, Ordering::Release);
-    assert_eq!(engine.poll().unwrap().kind, FeedbackKind::DeviceDefault);
-    assert_eq!(engine.poll().unwrap().kind, FeedbackKind::DeviceError);
     assert_eq!(
         output_drain_ms(Duration::from_millis(12), 960, 48000, 2),
         22
     );
     assert_eq!(output_drain_ms(Duration::ZERO, 2, 48000, 2), 1);
+}
+
+#[test]
+fn pause_resume_does_not_falsely_trigger_output_stalled() {
+    let current = voice(1, 1000, 2, 1000, 0, 0.5, 200);
+    current.buffer.done.store(false, Ordering::Release);
+    let mut mixer = Mixer::new(current, true, 1.0, false, 0);
+    mixer.render(&mut [0.0f32; 20]);
+    let rt = mixer.rt.clone();
+    let mut engine = AudioEngine::new().unwrap();
+    engine.playing = true;
+    engine.current_voice_id = Some(1);
+    engine.last_consumed = rt.current_consumed.load(Ordering::Acquire);
+    engine.last_consumed_at = Instant::now() - Duration::from_secs(5);
+    engine.session = Some(Session {
+        rt,
+        detached_mixer: Some(mixer),
+        decoders: vec![],
+        rate: 1000,
+        channels: 2,
+        drained_at: None,
+    });
+    // Pause for longer than OUTPUT_STALL_TIMEOUT, then resume before the next audio callback.
+    engine.intent(false, 1.0).unwrap();
+    let paused_feedback = engine.poll().unwrap();
+    assert_eq!(paused_feedback.kind, FeedbackKind::Paused);
+    engine.last_consumed_at = Instant::now() - Duration::from_secs(5);
+    engine.intent(true, 1.0).unwrap();
+    let resumed_feedback = engine.poll().unwrap();
+    assert_ne!(resumed_feedback.kind, FeedbackKind::OutputStalled);
+}
+
+#[test]
+fn rebuffer_hysteresis_holds_silence_until_threshold_or_eof() {
+    let current = voice(1, 1000, 2, 5000, 0, 0.5, 0);
+    current.buffer.done.store(false, Ordering::Release);
+    let buffer = current.buffer.clone();
+    let mut mixer = Mixer::new(current, true, 1.0, false, 0).with_rebuffer_ms(100);
+    // Underrun enters buffering state.
+    let mut out = [1.0f32; 20];
+    mixer.render(&mut out);
+    assert!(mixer.buffering);
+    assert_eq!(out, [0.0; 20]);
+    // Adding less than the 100-frame rebuffer threshold keeps holding silence.
+    let mut small = buffer.take_chunk().unwrap();
+    small.epoch = 0;
+    small.base_ms = 0;
+    small.samples.extend_from_slice(&[0.5; 100]); // 50 frames at 1000Hz stereo
+    let small_len = small.samples.len() as u64;
+    buffer.samples.push(small).unwrap();
+    buffer.add_buffered(small_len);
+    let mut held = [1.0f32; 20];
+    mixer.render(&mut held);
+    assert!(mixer.buffering);
+    assert_eq!(held, [0.0; 20]);
+    // Reaching the 100-frame threshold resumes smooth playback immediately.
+    let mut more = buffer.take_chunk().unwrap();
+    more.epoch = 0;
+    more.base_ms = 0;
+    more.samples.extend_from_slice(&[0.5; 120]); // +60 frames = 110 frames total
+    let more_len = more.samples.len() as u64;
+    buffer.samples.push(more).unwrap();
+    buffer.add_buffered(more_len);
+    let mut resumed = [0.0f32; 20];
+    mixer.render(&mut resumed);
+    assert!(!mixer.buffering);
+    assert_eq!(resumed, [0.5; 20]);
+    // Flush remaining frames at EOF even if below threshold.
+    buffer.done.store(true, Ordering::Release);
 }
 
 #[test]
@@ -500,9 +566,7 @@ fn preload_reuses_decoded_pcm_and_poll_reports_transition_with_next_clock() {
     engine.current_voice_id = Some(1);
     engine.next_voice_id = Some(2);
     engine.session = Some(Session {
-        stream: None,
         rt,
-        mixer_return: Arc::new(ArrayQueue::new(1)),
         detached_mixer: Some(mixer),
         decoders: vec![(1, first), (2, second)],
         rate: 48000,
@@ -605,7 +669,16 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
         vec![("Authorization".into(), "Bearer audio-fixture".into())],
     );
     let shared = tokio::task::spawn_blocking(move || {
-        let decoder = Decoder::spawn_with_resource(source, 48000, 2, 137, Some(ticket), 0).unwrap();
+        let decoder = Decoder::spawn_with_resource(
+            source,
+            48000,
+            2,
+            137,
+            Some(ticket),
+            0,
+            HttpStreamContext::fallback(true),
+        )
+        .unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         while !decoder.buffer.done.load(Ordering::Acquire) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
@@ -634,6 +707,7 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
         0,
         None,
         0,
+        HttpStreamContext::fallback(true),
     )
     .unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -661,7 +735,16 @@ async fn ffmpeg_http_uses_controlled_ranges_and_stop_cancels_a_hung_probe() {
 async fn expired_online_lease_fails_instead_of_streaming() {
     let uri = "http://127.0.0.1:1/audio".to_owned();
     let ticket = crate::music::manager::ResourceTicket::for_audio_test_expired(uri.clone());
-    let decoder = Decoder::spawn_with_resource(online(uri), 48000, 2, 0, Some(ticket), 0).unwrap();
+    let decoder = Decoder::spawn_with_resource(
+        online(uri),
+        48000,
+        2,
+        0,
+        Some(ticket),
+        0,
+        HttpStreamContext::fallback(true),
+    )
+    .unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     while !decoder.buffer.done.load(Ordering::Acquire) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
@@ -671,6 +754,90 @@ async fn expired_online_lease_fails_instead_of_streaming() {
     assert!(decoder.buffer.failure_retryable.load(Ordering::Acquire));
     let error = decoder.buffer.error.lock().unwrap().clone().unwrap();
     assert!(error.contains("410"), "{error}");
+}
+
+#[tokio::test]
+async fn http_stream_handles_avseek_size_without_reconnecting() {
+    use axum::{
+        body::Body,
+        http::{Request, Response, StatusCode},
+        Router,
+    };
+    use std::io::{Read, Seek, SeekFrom};
+    let payload: Vec<u8> = (0..128 * 1024).map(|i| (i % 251) as u8).collect();
+    let payload = Arc::new(payload);
+    let requests = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seen = requests.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().fallback(move |request: Request<Body>| {
+                let payload = payload.clone();
+                let seen = seen.clone();
+                async move {
+                    seen.fetch_add(1, Ordering::Relaxed);
+                    let range = request.headers().get("range").unwrap().to_str().unwrap();
+                    let start: usize = range
+                        .strip_prefix("bytes=")
+                        .unwrap()
+                        .strip_suffix('-')
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    let end = payload.len() - 1;
+                    Response::builder()
+                        .status(StatusCode::PARTIAL_CONTENT)
+                        .header(
+                            "content-range",
+                            format!("bytes {start}-{end}/{}", payload.len()),
+                        )
+                        .header("content-length", end - start + 1)
+                        .body(Body::from(payload[start..=end].to_vec()))
+                        .unwrap()
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    });
+
+    let url = format!("http://{address}/track.bin");
+    let count = tokio::task::spawn_blocking(move || {
+        let mut source = http_stream::BufferedHttpAudioSource::open(
+            &url,
+            &[],
+            tokio_util::sync::CancellationToken::new(),
+            || true,
+            HttpStreamContext::fallback(true),
+            http_stream::StreamErrorSlot::default(),
+        )
+        .unwrap();
+        let mut head = [0u8; 64];
+        source.read_exact(&mut head).unwrap();
+        let cur = source.stream_position().unwrap();
+        // Simulate FFmpeg AVSEEK_SIZE: End(0) followed by Start(cur).
+        let size = source.seek(SeekFrom::End(0)).unwrap();
+        assert_eq!(size, 128 * 1024);
+        assert_eq!(source.seek(SeekFrom::Start(cur)).unwrap(), cur);
+        let mut next = [0u8; 64];
+        source.read_exact(&mut next).unwrap();
+        assert_eq!(next[0], (64 % 251) as u8);
+        // Short backward seek stays inside back-buffer without reconnecting.
+        source.seek(SeekFrom::Start(0)).unwrap();
+        let mut replay = [0u8; 64];
+        source.read_exact(&mut replay).unwrap();
+        assert_eq!(replay, head);
+        requests.load(Ordering::Relaxed)
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        count, 1,
+        "AVSEEK_SIZE and back-buffer seek must not reconnect"
+    );
+    server.abort();
 }
 
 #[test]

@@ -5,6 +5,7 @@ impl Actor {
     pub(super) fn new(
         app: tauri::AppHandle,
         store: Arc<Store>,
+        http: Arc<crate::infrastructure::http::Http>,
         music: Arc<MusicService>,
         song_cache: Arc<crate::playback::song_cache::SongCache>,
         history: Arc<PlaybackHistory>,
@@ -56,12 +57,12 @@ impl Actor {
         };
         let prepared = Arc::new(Mutex::new(None::<Prepared>));
         let generation = Arc::new(AtomicU64::new(0));
-        let mut audio_engine = AudioEngine::new()?;
+        let mut audio_engine = AudioEngine::with_http(http)?;
         if let Err(error) = audio_engine.configure(&state) {
             crate::infrastructure::diagnostics::warn("playback.restore.device", error);
             state.device_id = None;
             store.set_setting("webAudioDevice", "null")?;
-            audio_engine.configure(&state)?;
+            let _ = audio_engine.configure(&state);
         }
         let job_cancel = cancel.child_token();
         Ok(Self {

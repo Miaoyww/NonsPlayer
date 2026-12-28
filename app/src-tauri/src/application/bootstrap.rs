@@ -281,6 +281,7 @@ pub fn run() {
             let player = Arc::new(Player::start(
                 app.handle().clone(),
                 store.clone(),
+                http.clone(),
                 music.clone(),
                 song_cache.clone(),
                 hwnd,

@@ -735,10 +735,6 @@ impl Actor {
                 let _ = reply.send(result.clone());
                 result.map_err(AppError::Playback)?;
             }
-            Command::DefaultDeviceChanged => self
-                .default_device_changed()
-                .await
-                .map_err(AppError::Playback)?,
             Command::Options(options, reply) => {
                 let result = self.apply_options(options).await;
                 let _ = reply.send(result.clone()).inspect_err(|_| {
@@ -906,10 +902,7 @@ impl Actor {
         .await?;
         self.state.playback_options = options;
         let state_snapshot = self.state.clone();
-        let changed = self.audio_engine.configure(&state_snapshot)?;
-        if changed {
-            self.reload_current_after_device_change().await?;
-        }
+        self.audio_engine.configure(&state_snapshot)?;
         self.publish();
         Ok(())
     }
