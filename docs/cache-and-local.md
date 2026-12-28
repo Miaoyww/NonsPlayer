@@ -28,7 +28,9 @@ Windows 便携包通过 EXE 同目录的 `portable.flag` 启用独立数据目�
 
 插件 React SDK 仍通过 `nativeCall` 调用 scoped IPC，封面沿用 `useCoverSource`／`runtime_cover`。方法调用、权限检查、生命周期、存储与插件列表不加入查询缓存：每次必须验证当前加载代次，不能由缓存绕过禁用或权限判断。
 
-子进程与独立窗口操作同样不进入查询缓存，每次验证插件权限和加载代次；进程输出仅保留有界内存缓冲，不写资源缓存。主 WebView 的后台释放开关作为宿主设置持久化，默认开启；释放主界面不撤销子进程或独立窗口，停用、重载、实例故障和退出时清理它们。
+子进程、本地 IPC、轻量确认弹窗与独立窗口操作同样不进入查询缓存，每次验证插件权限和加载代次；进程输出和单插件诊断日志（每插件最多 300 条 / 256KiB）仅保留有界内存缓冲，不写资源缓存。扩展商店后台自动更新开关以 `extensionStoreAutoUpdate` 保存在 SQLite settings（默认关闭），不属于资源缓存。主 WebView 的后台释放开关作为宿主设置持久化，默认开启；释放主界面不撤销子进程、本地 IPC、WASM 后台事件推送或独立窗口，停用、重载、实例故障和退出时清理它们。
+
+外部音乐适配器与具备 `music:metadata` 权限的功能插件均可通过 `cache.invalidate` 按逻辑路径前缀（`home`、`discover`、`library`、`favorites`、`search`、`playlist[/<id>]`、`album[/<id>]`、`artist[/<id>]`、`track[/<id>]`）主动失效对应在线来源的查询缓存、歌单缓存和插件单曲元数据缓存（通过 `music-cache-invalidated` 通知 WebUI `runtime-cache.ts` 同步失效）；本地曲库与账号凭据不受该操作影响，请求受每秒限速保护。
 
 `accounts.credential-read` 仅交付给显式授权 `account:credentials` 的活跃插件，按来源分块读取不透明凭据和账号／实例上下文，每块最多 4096 字节，不缓存、不写插件存储。下载类插件每次解析资源前读取，并在发布前核对账号代次；切换账号或退出后旧下载结果不得发布。`files.resolve/play/open-directory` 每次核对根目录授权与路径；已下载文件继续独立于播放缓存，列表复用宿主组件与封面缓存，不自动添加曲库目录。
 

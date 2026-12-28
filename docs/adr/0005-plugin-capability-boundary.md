@@ -6,7 +6,9 @@
 
 通用能力包含剪贴板、HTTP、文件、存储、配置与事件；播放器领域能力复用既有歌曲查询、播放状态、队列操作与音乐界面组件，并明确音乐来源。网易云服务沿用宿主账号和缓存，不另建播放核心或提前抽象多来源框架。
 
-Windows 功能插件可显式申请 `process:spawn` 启动并管理任意子进程，或申请 `window:manage` 创建声明的独立窗口。进程由宿主以 Job Object 接管，输入输出有界，停用或退出时终止进程树；被启动的原生程序拥有当前系统用户的文件与网络能力，不受插件文件与 HTTP 授权范围限制，启用确认须明确展示此边界。窗口由宿主绑定插件身份与加载代次管理，仅加载插件声明的本地 UI 入口，主 WebView 释放不关闭独立窗口。其他平台不开放这两项能力。接口与资源上限见插件开发文档。
+桌面功能插件可显式申请 `process:spawn` 启动并管理白名单内的本机子进程（须同时在 `processPrograms` 显式声明程序名、插件目录相对路径、绝对路径或 `*` 通配），或申请 `ipc:connect` 连接白名单内的本机应用通道（须同时在 `ipcChannels` 显式声明通道名称或单层 `*` 通配，Windows 对应命名管道，macOS/Linux 对应 Unix Domain Socket）；Windows 还可申请 `window:manage` 创建声明的独立窗口。子进程在 Windows 由 Job Object 接管、在 Unix 由独立进程组接管，输入输出有界，停用或退出时终止进程树；被启动的原生程序拥有当前系统用户的文件与网络能力，不受插件文件与 HTTP 授权范围限制，启用确认须明确展示白名单与边界。窗口由宿主绑定插件身份与加载代次管理，仅加载插件声明的本地 UI 入口，主 WebView 释放不关闭独立窗口。其他平台不开放 `window:manage`。接口与资源上限见插件开发文档。
+
+宿主还向功能插件提供只读环境信息（`runtime.info`）、轻量受控界面交互（`ui.toast`、`ui.dialog` 与仅允许 HTTP(S) 的 `ui.open-url`，固定标注插件来源）、`player:read` 权限下的全局播放状态变化与听歌上报事件（`event:player-changed`、`event:now-playing`、`event:scrobble`、`event:play-ended`）、`lyrics:read` 权限下的当前歌词快照与变化事件（`player.lyrics`、`event:lyrics-changed`）、`ui` 权限下的歌曲右键菜单自带项隐藏（`contributes.songMenuHides`），以及 `music:metadata` 权限下的主动缓存失效（`cache.invalidate`）。外部音乐适配器同样可通过 `cache.invalidate` 按逻辑路径前缀失效自身来源的查询与歌单缓存。
 
 每项能力统一检查插件身份、权限范围、加载代次、取消与资源限制。HTTP 与 WebSocket 默认可用，Manifest 不含网络权限或目标主机字段；目标不限主机、IP、端口和 URL 凭证，私网与回环地址同样可用。网络等待和正文大小默认不设限制，由调用方按需约束。启用确认提示插件可联网，并提示同时授权账户凭证时的 Cookie 泄露风险。通用 HTTP 不携带宿主账号凭据，默认跟随重定向，插件可显式关闭。剪贴板授权明确为文本读取，旧音乐链接权限不能自动升级为原文读取权限。
 

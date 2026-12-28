@@ -6,6 +6,8 @@ Nons 插件开发包：TypeScript 类型、WIT 契约、Manifest schema 与 `non
 
 HTTP 请求、传输与 WebSocket 默认可用，Manifest 不含网络权限或目标主机字段；网络时间和正文大小默认不限，由插件按需限制。
 
+API 3.1.0 额外提供跨平台受控本地 IPC（`ipc:connect` + 显式 `ipcChannels` 白名单、`usePluginIpc`）、跨平台子进程（`process:spawn` + 显式 `processPrograms` 白名单、`usePluginProcesses`）、只读环境信息（`usePluginRuntime`）、全局播放与听歌上报事件（`usePluginPlayerEvents`）、当前歌词读取与变化事件（`lyrics:read`、`usePluginLyrics`）、轻量提示/确认弹窗/外链（`usePluginUi`）、主动缓存失效（`usePluginCache`）以及隐藏宿主自带歌曲右键菜单项（`contributes.songMenuHides`）。
+
 `contributes.views` 支持 `main.overlay`、`fullscreen.player.panel` 与 `fullscreen.player.actions`。全屏面板页需声明 `label`，操作按钮可通过 `useFullscreenPlayerPanel(pageId)` 读取激活状态与显示名称，并切换到同一插件声明的面板页。每个全屏 slot 最多 8 项。
 
 ## 安装

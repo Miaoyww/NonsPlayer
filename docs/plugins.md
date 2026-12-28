@@ -52,7 +52,9 @@ cd my-plugin && pnpm install && pnpm build
 
 设置 → 插件与适配器共用“已安装／安装”标签页布局。已安装页默认显示全部插件，支持按名称、ID 或描述搜索，并按已加载／未加载／加载异常筛选，不展示权限标签或权限筛选；启用前仍完整展示权限并确认授权。安装页提供商店、目录或 ZIP 安装，也可直接拖入 ZIP。功能插件 ZIP 根必须直接包含 `manifest.json`，复制到 `<app_data>/plugins/<id>/` 后运行；首次安装保持关闭，可在已安装页启用。管理支持重新发现、加载、卸载运行实例、重新加载、停用和删除；删除默认保留配置、独立存储和专属数据目录，主动关闭保留选项后才清理。
 
-商店默认读取 `https://nons-plugn.miaoyww.top/index.json`，可在应用中切换到 `https://raw.githubusercontent.com/NonsPlayer/plugins/meta/index.json`；索引来源显示在界面并保存为设备设置。支持按名称、ID、描述或标签搜索、查看详情与手动检查更新。商店条目的 `authors` 与 `repository` 仅用于展示，宿主不校验，缺失时留空。安装包优先从索引中的 CDN 地址下载；失败时按条目的 `repository` 与 `release.tag` 降级至 GitHub Release 标准资源名，两种来源使用同一大小与 SHA-256 校验。宿主允许任意 HTTP(S) 索引跳转和安装包地址，限制大小并验证 SHA-256、包身份、版本与兼容性；确认安装时再次核对目录与产物，下载失败不修改已安装包。源码型适配器不提供安装或构建操作，随包条目显示“官方已随包安装”，其他条目显示“作者尚未完成，暂不可安装”。封禁、不可用或不兼容条目不能安装；弃用条目在确认时提示。没有后台自动安装更新。
+商店默认读取 `https://nons-plugn.miaoyww.top/index.json`，可在应用中切换到 `https://raw.githubusercontent.com/NonsPlayer/plugins/meta/index.json`；索引来源显示在界面并保存为设备设置。支持按名称、ID、描述或标签搜索、查看详情与手动检查更新。商店条目的 `authors` 与 `repository` 仅用于展示，宿主不校验，缺失时留空。安装包优先从索引中的 CDN 地址下载；失败时按条目的 `repository` 与 `release.tag` 降级至 GitHub Release 标准资源名，两种来源使用同一大小与 SHA-256 校验。宿主允许任意 HTTP(S) 索引跳转和安装包地址，限制大小并验证 SHA-256、包身份、版本与兼容性；确认安装时再次核对目录与产物，下载失败不修改已安装包。源码型适配器不提供安装或构建操作，随包条目显示“官方已随包安装”，其他条目显示“作者尚未完成，暂不可安装”。封禁、不可用或不兼容条目不能安装；弃用条目在确认时提示。商店提供可选的「后台自动更新」开关（默认关闭，持久化为 `extensionStoreAutoUpdate`）：开启后在桌面端启动延迟后及每 6 小时检查已安装的插件与音乐适配器更新，仅当权限与授权范围未扩大、未引入新前端代码、未被弃用且适配器未处于当前播放状态时静默升级；否则跳过并保留商店手动确认入口。
+
+每个插件在宿主内存中保留独立的诊断环形缓冲（每插件上限 300 条或 256KiB，连续相同记录合并计数），记录加载/卸载/故障生命周期、`diagnostic.report`、后端与 Host Capability 调用耗时及成败，不记录参数和返回值并对错误消息脱敏；在「设置 → 插件」卡片上可打开「诊断日志」查看、复制或清空当前运行期间的日志。
 
 商店卡片读取条目的 `total_download_count` 显示下载总量：小于 1000 时显示整数，达到 1000 后使用 `k`，四舍五入保留最多一位小数并省略末尾零；零值显示 `0`，缺失或无效统计显示“暂无统计”。悬浮提示及读屏标签提供完整数字。
 
@@ -98,16 +100,28 @@ HTTP 请求、传输与 WebSocket 默认可用，Manifest 不含网络权限或�
 
 WIT Host 的 `call(operation, args-json)` 返回 JSON 或业务错误，身份来自 Store，Guest 不能指定另一个 pluginId。当前操作：
 
-| 操作                     | 权限             | 行为                                                                                                                 |
-| ------------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `clipboard.read-text`    | `clipboard:read` | `{}` 读取当前剪贴板文本；变化通过 `event:clipboard-text` 的 `{text}` 交付后端                                        |
-| `http.request`           | 默认可用         | `{url,method?,headers?,body?,timeoutMs?,followRedirects?,responseType?}`；返回状态、响应头、正文、cookies 与最终地址 |
-| `music.read-track`       | `music:metadata` | `{reference: EntityRef}` 返回统一 `MusicTrack`，ID 是来源内不透明字符串                                              |
-| `events.emit`            | 活跃加载实例     | `{event,payload}` 发布自己的事件                                                                                     |
-| `storage.get/set/delete` | `storage`        | 操作自身的 JSON 键值空间                                                                                             |
-| `player.read`            | `player:read`    | 读取经过裁剪的播放状态，不提供本地文件路径                                                                           |
-| `player.control`         | `player:control` | pause、resume、next、previous、stop，进入既有播放命令队列                                                            |
-| `music.play-track`       | `player:control` | `{reference: EntityRef, mode: "now" 或 "next"}` 经统一曲目服务展开并交给播放核心                                     |
+| 操作                           | 权限             | 行为                                                                                                                  |
+| ------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `clipboard.read-text`          | `clipboard:read` | `{}` 读取当前剪贴板文本；变化通过 `event:clipboard-text` 的 `{text}` 交付后端                                         |
+| `http.request`                 | 默认可用         | `{url,method?,headers?,body?,timeoutMs?,followRedirects?,responseType?}`；返回状态、响应头、正文、cookies 与最终地址  |
+| `music.read-track`             | `music:metadata` | `{reference: EntityRef}` 返回统一 `MusicTrack`，ID 是来源内不透明字符串                                               |
+| `events.emit`                  | 活跃加载实例     | `{event,payload}` 发布自己的事件                                                                                      |
+| `storage.get/set/delete`       | `storage`        | 操作自身的 JSON 键值空间                                                                                              |
+| `player.read`                  | `player:read`    | 读取经过裁剪的播放状态，不提供本地文件路径                                                                            |
+| `player.lyrics`                | `lyrics:read`    | 读取当前播放曲目的公开歌词快照（`{track,loading,lyrics}`）                                                            |
+| `player.control`               | `player:control` | pause、resume、next、previous、stop，进入既有播放命令队列                                                             |
+| `music.play-track`             | `player:control` | `{reference: EntityRef, mode: "now" 或 "next"}` 经统一曲目服务展开并交给播放核心                                      |
+| `cache.invalidate`             | `music:metadata` | `{source?,paths?}` 失效共享单曲元数据缓存或按逻辑路径前缀失效指定在线来源的宿主及前端查询缓存（每秒最多 8 次）        |
+| `runtime.info`                 | 活跃加载实例     | `{}` 返回只读运行环境 `{platform,arch,pid}`                                                                           |
+| `ui.toast` / `ui.dialog`       | 活跃加载实例     | 显示带插件名称归属的短提示（最多 256 字符）或串行确认弹窗（每插件最多排 2 个、全局最多排 5 个，停用自动返回 `false`） |
+| `ui.open-url`                  | 活跃加载实例     | `{url}` 通过系统浏览器打开 `http://` 或 `https://` 链接                                                               |
+| `ipc.connect/read/write/close` | `ipc:connect`    | 连接 `ipcChannels` 白名单内的本地通道（Windows 命名管道 / Unix Socket），每插件最多 4 连接、单块上限 64KiB            |
+
+全局事件交付（WASM 后端不依赖主 WebView，主窗口隐藏释放后仍可持续接收）：
+
+- `player:read`：`event:player-changed`（换歌/播停/seek/停止，含 `updatedAt` 供接收方估算进度）、`event:now-playing`、`event:scrobble`（曲目 ≥30 秒且实际收听满一半或 4 分钟，不含 seek 跳过）、`event:play-ended`（本遍实际累计收听毫秒）；前端可通过 `usePluginPlayerEvents()` 订阅对应 scoped 事件。
+- `lyrics:read`：`event:lyrics-changed`（当前曲目歌词加载完成、切换或后台更新时触发）；前端可通过 `usePluginLyrics()` 读取与订阅。
+- 歌曲右键菜单隐藏：`contributes.songMenuHides`（需 `ui` 权限，纳入授权指纹）可声明隐藏宿主自带的歌曲右键菜单项（`locate`/`play`/`next`/`download`/`like`/`add-to-playlist`/`open-folder`/`copy-path`/`edit-tags`/`details`/`delete-local`/`share`/`remove`），仅在插件启用期间生效。
 
 `netease.get-song`、`music.get-song`、`netease.play-song`、`player.play-song` 已移除，不提供转发别名。配置与文件操作见 [插件配置开发](plugin-configuration.md)。
 
@@ -259,23 +273,23 @@ export function DetailsAction() {
 - 执行器不设每 Store 或进程级总预算：guest 可分配到整机可用内存，也可能长期占用执行，一次调用可能不返回。宿主、Wasmtime JIT 与 WebView 的占用同样不受限。当前没有独立 WASM worker 进程、签名或权限撤销后的 JS 强制终止；唯一恢复手段是停用插件、删除账号或结束进程。频繁 reload 的 ESM 模块记录可能留在 WebView，必要时重启应用。
 - Windows 已验收；macOS/Linux 原生构建、播放与剪贴板观察尚需对应环境验证，Linux 当前为 X11 后端。音频统一使用系统 WebView。
 
-## Windows 子进程与独立窗口
+## 跨平台子进程、本地 IPC 与独立窗口
 
-插件 API / UI API 3.0.0 提供 `process:spawn`、`window:manage` 和全屏播放器扩展 slot。`process:spawn` 与 `window:manage` 两项能力仅支持 Windows，其他平台明确返回不支持；权限扩大后须重新授权。它们不改变 WASM 执行限制，也不改变前端可信代码的边界。
+插件 API / UI API 3.1.0 提供跨平台 `process:spawn`（强制显式白名单 `processPrograms`）、跨平台 `ipc:connect`（强制显式白名单 `ipcChannels`）、`lyrics:read`、全局播放与听歌上报事件、轻量提示/确认弹窗/外链、主动缓存失效、`runtime.info` 与歌曲菜单隐藏；`window:manage` 仅支持 Windows，其他平台明确返回不支持。权限及白名单范围变更须重新授权。它们不改变 WASM 执行限制，也不改变前端可信代码的边界。
 
-`process:spawn` 为敏感权限：可启动当前系统用户能运行的任意程序，程序的文件访问不受插件目录限制，网络也不受宿主 HTTP 能力约束。通过 `usePluginProcesses()` 或 `client.call` / WASM `host.call` 使用：
+`process:spawn` 为敏感权限，须同时在 Manifest 顶层声明非空的 `processPrograms` 白名单（最多 32 项）：支持纯程序名（查系统 `PATH`、Windows `PATHEXT` 及 macOS/Linux 常见安装目录）、相对插件安装目录路径、绝对路径、单层 `*` 通配，以及显式 `["*"]` 表示任意程序；纯程序名与路径规则互不交叉匹配。通过 `usePluginProcesses()` 或 `client.call` / WASM `host.call` 使用：
 
-| 操作                  | 参数与结果                                                                                                                                                         |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `process.spawn`       | `{program,args?,cwd?}` → `{id,pid}`；程序与工作目录为绝对路径，参数最多 128 项；不自动调用 Shell，继承宿主环境，不显示控制台                                       |
-| `process.get`         | `{id}` → `{id,pid,state,exitCode}`；状态为 `running/exited/terminated`                                                                                             |
-| `process.read`        | `{id,stream:"stdout"或"stderr",cursor?,maxBytes?}` → `{data,cursor,nextCursor,total,dropped,eof,error}`；data 为 base64，默认及最多读取 16KiB，后续传回 nextCursor |
-| `process.write`       | `{id,data}` → `{queuedBytes}`；base64 输入最多 16KiB，仅确认入队，不保证程序已消费                                                                                 |
-| `process.close-stdin` | `{id}`；排空已排队输入后关闭标准输入                                                                                                                               |
-| `process.terminate`   | `{id}`；终止进程树，保留输出和状态                                                                                                                                 |
-| `process.dispose`     | `{id}`；终止进程树并释放记录                                                                                                                                       |
+| 操作                  | 参数与结果                                                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `process.spawn`       | `{program,args?,cwd?}` → `{id,pid}`；`program` 须命中 `processPrograms` 白名单，工作目录须为绝对路径，参数最多 128 项；不自动调用 Shell，继承宿主环境，不显示控制台 |
+| `process.get`         | `{id}` → `{id,pid,state,exitCode}`；状态为 `running/exited/terminated`                                                                                              |
+| `process.read`        | `{id,stream:"stdout"或"stderr",cursor?,maxBytes?}` → `{data,cursor,nextCursor,total,dropped,eof,error}`；data 为 base64，默认及最多读取 16KiB，后续传回 nextCursor  |
+| `process.write`       | `{id,data}` → `{queuedBytes}`；base64 输入最多 16KiB，仅确认入队，不保证程序已消费                                                                                  |
+| `process.close-stdin` | `{id}`；排空已排队输入后关闭标准输入                                                                                                                                |
+| `process.terminate`   | `{id}`；终止进程树，保留输出和状态                                                                                                                                  |
+| `process.dispose`     | `{id}`；终止进程树并释放记录                                                                                                                                        |
 
-每插件最多 4 条进程记录、全局 16 条，已退出记录需 dispose。stdout/stderr 各保留最新 256KiB，持续排空；省略 cursor 从最早保留位置读取，dropped 为累计丢弃字节数，实际 cursor 大于请求值表示旧输出已淘汰。标准输入最多排队 8 块，满时拒绝写入。Windows Job Object 在进程恢复执行前接管进程树；停用、卸载、重载、实例故障及应用退出均终止所属进程树。进程 ID 绑定插件与加载代次，主 WebView 释放不会终止进程。
+每插件最多 4 条进程记录、全局 16 条，已退出记录需 dispose。stdout/stderr 各保留最新 256KiB，持续排空；省略 cursor 从最早保留位置读取，dropped 为累计丢弃字节数，实际 cursor 大于请求值表示旧输出已淘汰。标准输入最多排队 8 块，满时拒绝写入。Windows 由 Job Object 在进程恢复执行前接管进程树，macOS/Linux 启动独立进程组并在终止时清理整个进程组；停用、卸载、重载、实例故障及应用退出均终止所属进程树。进程 ID 绑定插件与加载代次，主 WebView 释放不会终止进程。
 
 独立窗口需同时声明 `ui`、`window:manage`、frontend 和 `contributes.windows`，每项为 `{id,export}`，最多 4 项；窗口声明进入授权指纹。窗口只加载声明的 React 组件，不执行模块的 `activate`，不加载其他插件，不创建第二套音频播放端。Windows 窗口使用独立于主窗口的 WebView2 用户数据目录。窗口本身不使用工作区的 MusicPage shell。
 
