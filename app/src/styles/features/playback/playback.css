@@ -495,7 +495,7 @@ button.now-playing-tag:focus-visible {
   flex-shrink: 0;
 }
 .playback-like[aria-pressed='true'] {
-  color: #010101;
+  color: color-mix(in oklch, var(--foreground) 72%, var(--background));
 }
 .dark .playback-like[aria-pressed='true'] {
   color: var(--foreground);
@@ -705,12 +705,11 @@ button.now-playing-tag:focus-visible {
   }
 }
 .playback-capsule .capsule-play {
-  background: var(--foreground);
+  background: color-mix(in oklch, var(--foreground) 72%, var(--background));
   color: var(--background);
 }
 .playback-capsule .capsule-play:hover:not(:disabled) {
-  background: var(--foreground);
-  filter: brightness(1.08);
+  background: color-mix(in oklch, var(--foreground) 82%, var(--background));
 }
 .volume-percentage {
   font-size: 10px;
@@ -886,9 +885,30 @@ button.now-playing-tag:focus-visible {
   gap: 4px;
 }
 .persistent-playback .now-playing-toggle {
-  color: #010101;
+  color: color-mix(in oklch, var(--foreground) 72%, var(--background));
 }
 .dark .persistent-playback .now-playing-toggle {
+  color: var(--foreground);
+}
+.persistent-playback .now-playing-transport button:not(:disabled),
+.persistent-playback .persistent-options button:not(:disabled) {
+  color: color-mix(in oklch, var(--foreground) 72%, var(--background));
+}
+.persistent-playback .now-playing-transport button:not(:disabled):hover,
+.persistent-playback .persistent-options button:not(:disabled):hover {
+  color: color-mix(in oklch, var(--foreground) 88%, var(--background));
+}
+.dark .persistent-playback .now-playing-transport button:not(:disabled),
+.dark .persistent-playback .persistent-options button:not(:disabled) {
+  color: var(--foreground);
+}
+.playback-capsule button:not(.capsule-play):not(.capsule-title):not(:disabled) {
+  color: color-mix(in oklch, var(--foreground) 72%, var(--background));
+}
+.playback-capsule button:not(.capsule-play):not(.capsule-title):not(:disabled):hover {
+  color: color-mix(in oklch, var(--foreground) 88%, var(--background));
+}
+.dark .playback-capsule button:not(.capsule-play):not(.capsule-title):not(:disabled) {
   color: var(--foreground);
 }
 .persistent-playback .playback-timeline {
