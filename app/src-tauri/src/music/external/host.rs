@@ -61,6 +61,7 @@ pub(crate) struct Context {
     pub pending: Mutex<Option<(AccountRecord, OpaqueCredential)>>,
     login: bool,
     diagnostics: Mutex<(std::time::Instant, u32)>,
+    cache_invalidation_budget: Mutex<(std::time::Instant, u32)>,
 }
 impl Context {
     pub fn new(services: Arc<Services>, context: RequestContext, login: bool) -> Arc<Self> {
@@ -75,6 +76,7 @@ impl Context {
             pending: Mutex::new(None),
             login,
             diagnostics: Mutex::new((std::time::Instant::now(), 0)),
+            cache_invalidation_budget: Mutex::new((std::time::Instant::now(), 0)),
         })
     }
     pub fn deactivate(&self) {
@@ -150,6 +152,54 @@ impl HostHandler for Context {
     ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'a>> {
         Box::pin(async move {
             self.check()?;
+            if operation == "cache.invalidate" {
+                if args.len() > 8192 {
+                    return Err("invalidData".into());
+                }
+                let parsed: serde_json::Value = if args.trim().is_empty() {
+                    serde_json::json!({})
+                } else {
+                    serde_json::from_str(args)
+                        .inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "adapter.host_cache_invalidate_decode",
+                                error,
+                            );
+                        })
+                        .map_err(|_| "invalidData")?
+                };
+                if !parsed.is_object() {
+                    return Err("invalidData".into());
+                }
+                let Some(paths) =
+                    crate::music::events::parse_cache_invalidation_paths(parsed.get("paths"))?
+                else {
+                    return Ok("null".into());
+                };
+                {
+                    let mut budget = self
+                        .cache_invalidation_budget
+                        .lock()
+                        .inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "adapter.host_cache_invalidate_budget_lock",
+                                error,
+                            );
+                        })
+                        .map_err(|_| "internal")?;
+                    if budget.0.elapsed() >= std::time::Duration::from_secs(1) {
+                        *budget = (std::time::Instant::now(), 0);
+                    }
+                    if budget.1 >= 16 {
+                        return Err("rateLimited".into());
+                    }
+                    budget.1 += 1;
+                }
+                if let Some(manager) = self.services.adapters.upgrade() {
+                    manager.invalidate_source_cache(self.services.descriptor.source.clone(), paths);
+                }
+                return Ok("null".into());
+            }
             if operation != "diagnostic.report" || args.len() > 1024 {
                 return Err("permissionDenied".into());
             }

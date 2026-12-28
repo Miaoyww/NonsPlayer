@@ -23,6 +23,7 @@ import {
   invalidateNativeCache,
   invalidateAggregateCache,
   invalidateCollectionCache,
+  invalidateMusicSourceCache,
   invalidateMusicWriteCache,
   requestCache,
   requestKey
@@ -454,6 +455,25 @@ export async function connectPlayer(options: { observerOnly?: boolean } = {}): P
         )
           clearLibraryPreviews()
       })
+    )
+    listeners.push(
+      await listen<{ source: string; paths?: string[] }>(
+        'music-cache-invalidated',
+        ({ payload }) => {
+          invalidateMusicSourceCache(payload)
+          if (
+            !payload.paths?.length ||
+            payload.paths.some(
+              (p) =>
+                p === 'library' ||
+                p === 'favorites' ||
+                p === 'playlist' ||
+                p.startsWith('playlist/')
+            )
+          )
+            clearLibraryPreviews()
+        }
+      )
     )
     listeners.push(
       await listen('music-account-changed', () =>

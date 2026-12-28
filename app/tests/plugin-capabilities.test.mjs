@@ -321,3 +321,25 @@ test('ipc, runtime, ui, lyrics and songMenuHides enforce permissions and generat
   scope.active = false
   await assert.rejects(ui.toast('stale'))
 })
+
+test('plugin cache invalidation requires music:metadata and passes source/paths', async () => {
+  assert.throws(() => harness([]).sdk.usePluginCache(), /music:metadata/)
+  const calls = []
+  const { sdk } = harness(['music:metadata'], {
+    nativeCall: async (command, args) => {
+      calls.push({ command, operation: args.operation, args: JSON.parse(args.args) })
+      return 'null'
+    }
+  })
+  const cache = sdk.usePluginCache()
+  await cache.invalidate()
+  await cache.invalidate({ source: 'netease', paths: ['playlist/123', 'home'] })
+  assert.deepEqual(calls, [
+    { command: 'plugin_host_call', operation: 'cache.invalidate', args: {} },
+    {
+      command: 'plugin_host_call',
+      operation: 'cache.invalidate',
+      args: { source: 'netease', paths: ['playlist/123', 'home'] }
+    }
+  ])
+})

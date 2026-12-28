@@ -596,3 +596,106 @@ export function invalidateMusicWriteCache(change: MusicWriteCacheChange) {
     `music-write.${change.operation}`
   )
 }
+
+export interface MusicSourceCacheInvalidation {
+  source: string
+  paths?: readonly string[]
+}
+
+export function invalidateMusicSourceCache(change: MusicSourceCacheInvalidation) {
+  const paths = change.paths ?? []
+  const full = paths.length === 0
+  requestCache.invalidateMatching(
+    (_key, meta) => {
+      if (!meta) return false
+      if (meta.command === 'music_query') {
+        if (meta.source !== change.source) return false
+        if (full) return true
+        const op = meta.operation ?? ''
+        return paths.some((path) => {
+          const [root, id] = path.split('/', 2)
+          if (root === 'home' || root === 'discover') {
+            return [
+              'recommendedCollections',
+              'recommendedTracks',
+              'categories',
+              'collectionsByCategory',
+              'hotSearches'
+            ].includes(op)
+          }
+          if (root === 'library') {
+            return ['librarySummary', 'libraryCollections', 'libraryTracks', 'history'].includes(op)
+          }
+          if (root === 'favorites') {
+            return ['favorites', 'favoritesPage', 'favoritesTracks', 'librarySummary'].includes(op)
+          }
+          if (root === 'search') {
+            return op === 'search' || op === 'searchSuggestions'
+          }
+          if (root === 'playlist') {
+            if (!id) {
+              return (
+                op === 'libraryCollections' ||
+                ((op === 'tracks' || op === 'detail') && meta.entity?.kind === 'playlist')
+              )
+            }
+            return (
+              (op === 'tracks' || op === 'detail') &&
+              sameEntity(meta.entity, { source: change.source, id })
+            )
+          }
+          if (root === 'album') {
+            if (!id) {
+              return (
+                op === 'artistAlbums' ||
+                ((op === 'tracks' || op === 'detail') && meta.entity?.kind === 'album')
+              )
+            }
+            return (
+              (op === 'tracks' || op === 'detail') &&
+              sameEntity(meta.entity, { source: change.source, id })
+            )
+          }
+          if (root === 'artist') {
+            if (!id) {
+              return (
+                op === 'artistTracks' ||
+                op === 'artistAlbums' ||
+                (op === 'detail' && meta.entity?.kind === 'artist')
+              )
+            }
+            return (
+              (op === 'detail' || op === 'artistTracks' || op === 'artistAlbums') &&
+              sameEntity(meta.entity, { source: change.source, id })
+            )
+          }
+          if (root === 'track') {
+            if (!id) return op === 'detail' && meta.entity?.kind === 'track'
+            return op === 'detail' && sameEntity(meta.entity, { source: change.source, id })
+          }
+          return false
+        })
+      }
+      if (meta.presentationSource === change.source) {
+        if (full) return true
+        return paths.some((path) => {
+          const [root, id] = path.split('/', 2)
+          if (root === 'library' || root === 'favorites') return true
+          if (root === 'playlist' || root === 'album' || root === 'artist') {
+            if (!id) return true
+            return (
+              sameEntity(meta.presentationEntity, { source: change.source, id }) ||
+              meta.presentationEntities?.some((e) =>
+                sameEntity(e, { source: change.source, id })
+              ) === true
+            )
+          }
+          return false
+        })
+      }
+      return false
+    },
+    'event',
+    `music-cache-invalidated.${change.source}`
+  )
+}

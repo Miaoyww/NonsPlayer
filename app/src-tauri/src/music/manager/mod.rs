@@ -164,6 +164,8 @@ impl Entry {
             .is_some_and(|session| *session == (self.session)())
     }
 }
+type CacheInvalidator = Arc<dyn Fn(SourceId, Vec<String>) + Send + Sync>;
+
 #[derive(Default)]
 pub struct AdapterManager {
     providers: Mutex<BTreeMap<SourceId, Arc<providers::ProviderEntry>>>,
@@ -173,8 +175,28 @@ pub struct AdapterManager {
     resources: Mutex<BTreeMap<String, Weak<ResourceTicket>>>,
     configuration: Mutex<BTreeMap<SourceId, serde_json::Map<String, serde_json::Value>>>,
     preference_store: Mutex<Option<Arc<crate::storage::Store>>>,
+    cache_invalidator: Mutex<Option<CacheInvalidator>>,
     cover_handles: super::cover_handles::CoverHandleRegistry,
     next_handle: AtomicU64,
+}
+
+impl AdapterManager {
+    pub fn set_cache_invalidator(&self, handler: CacheInvalidator) {
+        if let Ok(mut guard) = self.cache_invalidator.lock() {
+            *guard = Some(handler);
+        }
+    }
+
+    pub fn invalidate_source_cache(&self, source: SourceId, paths: Vec<String>) {
+        let handler = self
+            .cache_invalidator
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        if let Some(handler) = handler {
+            handler(source, paths);
+        }
+    }
 }
 /// This ownership token is backend-only. Access is never serialized or logged.
 pub struct ResourceTicket {

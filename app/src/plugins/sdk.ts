@@ -16,6 +16,7 @@ import {
 } from './scope'
 import type { ConfigSnapshot } from './configuration-types'
 import type {
+  PluginCache,
   PluginIpc,
   PluginLyrics,
   PluginLyricsSnapshot,
@@ -157,6 +158,16 @@ export function usePluginLyrics(): PluginLyrics {
       current: () => hostCall<PluginLyricsSnapshot>(scope, 'player.lyrics', {}),
       subscribe: (callback: (snapshot: PluginLyricsSnapshot) => void) =>
         subscribeScopedEvent(scope, 'lyrics:read', 'plugin-lyrics-changed', callback)
+    }),
+    [scope]
+  )
+}
+
+export function usePluginCache(): PluginCache {
+  const scope = useScope('music:metadata')
+  return useMemo<PluginCache>(
+    () => ({
+      invalidate: (options) => hostCall<void>(scope, 'cache.invalidate', options ?? {})
     }),
     [scope]
   )

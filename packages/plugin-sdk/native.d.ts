@@ -86,6 +86,15 @@ export interface PluginUi {
   dialog(options: PluginDialogOptions): Promise<boolean>
   openUrl(url: string): Promise<void>
 }
+export interface PluginCacheInvalidateOptions {
+  /** Optional adapter source ID; omit to invalidate the shared plugin track metadata cache. */
+  source?: string
+  /** Optional logical paths (e.g. 'playlist/123', ['home', 'library']); omit for full source invalidation. */
+  paths?: string | string[]
+}
+export interface PluginCache {
+  invalidate(options?: PluginCacheInvalidateOptions): Promise<void>
+}
 /** Desktop capabilities explicitly authorized per plugin (window:manage is Windows-only). */
 export interface PluginProcessOptions {
   program: string

@@ -6,6 +6,7 @@ export function usePluginRuntime(): import('./native').PluginRuntime
 export function usePluginPlayerEvents(): import('./native').PluginPlayerEvents
 export function usePluginLyrics(): import('./native').PluginLyrics
 export function usePluginUi(): import('./native').PluginUi
+export function usePluginCache(): import('./native').PluginCache
 export function usePluginWindows(): import('./native').PluginWindows
 export type PluginSong = import('./music').MusicTrack
 /** Records a recovered failure in the console and bounded, redacted local log. */

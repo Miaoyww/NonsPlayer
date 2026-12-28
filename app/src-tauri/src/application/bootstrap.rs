@@ -298,6 +298,56 @@ pub fn run() {
                 cfg!(all(debug_assertions, desktop))
                     .then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bundled-plugins")),
             )?;
+            {
+                let app_handle = app.handle().clone();
+                let collections = music.collections.clone();
+                let plugins_for_cache = plugin_manager.clone();
+                music
+                    .adapters
+                    .set_cache_invalidator(Arc::new(move |source, paths| {
+                        crate::music::events::emit_cache_invalidation(
+                            &app_handle,
+                            &source,
+                            paths.clone(),
+                        );
+                        let plugins_ref = plugins_for_cache.clone();
+                        let collections_ref = collections.clone();
+                        tauri::async_runtime::spawn(async move {
+                            plugins_ref.clear_music_cache().await;
+                            if let Some(collections) = collections_ref {
+                                let full_playlists = paths.is_empty()
+                                    || paths.iter().any(|p| {
+                                        matches!(p.as_str(), "playlist" | "library" | "favorites")
+                                    });
+                                if full_playlists {
+                                    let _ = collections
+                                        .invalidate_source(source)
+                                        .await
+                                        .inspect_err(|error| {
+                                            crate::infrastructure::diagnostics::warn(
+                                                "cache_invalidate.collections.source",
+                                                error,
+                                            );
+                                        });
+                                } else {
+                                    for path in &paths {
+                                        if let Some(id) = path.strip_prefix("playlist/") {
+                                            let _ = collections
+                                                .invalidate_entity(source.clone(), id)
+                                                .await
+                                                .inspect_err(|error| {
+                                                    crate::infrastructure::diagnostics::warn(
+                                                        "cache_invalidate.collections.entity",
+                                                        error,
+                                                    );
+                                                });
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }));
+            }
             app.manage(plugin_manager.clone());
             let adapter_installer = crate::music::adapter_install::AdapterInstaller::new(
                 data.join("adapters"),

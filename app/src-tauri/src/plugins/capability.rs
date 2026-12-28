@@ -43,6 +43,7 @@ pub struct Context {
     pub app: tauri::AppHandle,
     pub event_budget: Arc<std::sync::Mutex<(Instant, usize)>>,
     pub diagnostic_budget: Arc<std::sync::Mutex<(Instant, usize)>>,
+    pub cache_budget: Arc<std::sync::Mutex<(Instant, usize)>>,
     pub diagnostics: Arc<super::diagnostics::PluginDiagnostics>,
 }
 impl Context {
@@ -296,6 +297,60 @@ impl Context {
                         .map_err(|e| e.to_string())?,
                 )
                 .map_err(|e| e.to_string())?
+            }
+            "cache.invalidate" => {
+                self.check(Some("music:metadata"))?;
+                {
+                    let mut budget = self
+                        .cache_budget
+                        .lock()
+                        .inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "plugins.cache.invalidate.lock_budget",
+                                error,
+                            );
+                        })
+                        .map_err(|_| "缓存失效限制不可用")?;
+                    if budget.0.elapsed() >= Duration::from_secs(1) {
+                        *budget = (Instant::now(), 0);
+                    }
+                    if budget.1 >= 8 {
+                        return Err("缓存失效请求过于频繁".into());
+                    }
+                    budget.1 += 1;
+                }
+                let Some(paths) =
+                    crate::music::events::parse_cache_invalidation_paths(args.get("paths"))
+                        .map_err(|_| "缓存失效路径无效")?
+                else {
+                    return Ok("null".into());
+                };
+                if let Some(raw_source) = args.get("source").filter(|v| !v.is_null()) {
+                    let source: crate::music::identity::SourceId =
+                        serde_json::from_value(raw_source.clone())
+                            .inspect_err(|error| {
+                                crate::infrastructure::diagnostics::warn(
+                                    "plugins.cache.invalidate.parse_source",
+                                    error,
+                                );
+                            })
+                            .map_err(|_| "音乐来源无效")?;
+                    if source.as_str() == "local" {
+                        return Err("不允许失效本地曲库缓存".into());
+                    }
+                    self.songs
+                        .music
+                        .adapters
+                        .stamp(&source)
+                        .map_err(|e| e.to_string())?;
+                    self.songs
+                        .music
+                        .adapters
+                        .invalidate_source_cache(source, paths);
+                } else {
+                    self.songs.invalidate();
+                }
+                Value::Null
             }
             "music.read-track" => {
                 self.check(Some("music:metadata"))?;
