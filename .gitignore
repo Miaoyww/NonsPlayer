@@ -23,9 +23,9 @@ dist
 dist-ssr
 __pycache__/
 app/src-tauri/bundled-plugins/*
-!app/src-tauri/bundled-plugins/.gitkeep
+!app/src-tauri/bundled-plugins/README.md
 app/src-tauri/bundled-adapters/*
-!app/src-tauri/bundled-adapters/.gitkeep
+!app/src-tauri/bundled-adapters/README.md
 plugins/*/backend/target/
 plugins/*/backend/src/bindings.rs
 *.local
