@@ -1,7 +1,7 @@
 use crate::model::AppResult;
 use rusqlite::{params, Connection};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 
 pub(super) fn run(connection: &mut Connection) -> AppResult<()> {
     connection
@@ -43,6 +43,9 @@ pub(super) fn run(connection: &mut Connection) -> AppResult<()> {
     }
     if version < 4 {
         migrate_to_v4(connection)?;
+    }
+    if version < 5 {
+        migrate_to_v5(connection)?;
     }
 
     crate::local_library::initialize_index(connection)?;
@@ -327,6 +330,28 @@ fn migrate_to_v4(connection: &mut Connection) -> AppResult<()> {
     let tx = connection.transaction().map_err(|e| e.to_string())?;
     ensure_waveform_cache(&tx)?;
     tx.pragma_update(None, "user_version", 4u32)
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn ensure_loudness_cache(tx: &rusqlite::Transaction<'_>) -> AppResult<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS loudness_cache (
+             key TEXT PRIMARY KEY,
+             value TEXT NOT NULL,
+             bytes INTEGER NOT NULL,
+             accessed INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS loudness_cache_accessed
+             ON loudness_cache(accessed);",
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn migrate_to_v5(connection: &mut Connection) -> AppResult<()> {
+    let tx = connection.transaction().map_err(|e| e.to_string())?;
+    ensure_loudness_cache(&tx)?;
+    tx.pragma_update(None, "user_version", 5u32)
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
 }

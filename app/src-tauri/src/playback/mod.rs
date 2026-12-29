@@ -2,6 +2,7 @@ pub(crate) mod audio;
 mod collection;
 pub(crate) mod commands;
 pub(crate) mod history;
+pub(crate) mod loudness;
 pub(crate) mod media;
 pub(crate) mod native_audio;
 pub(crate) mod player;

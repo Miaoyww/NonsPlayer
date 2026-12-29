@@ -130,6 +130,19 @@ pub enum Command {
     Theme(tauri::Theme),
     Device(Option<String>, oneshot::Sender<AppResult<()>>),
     Options(PlaybackOptions, oneshot::Sender<AppResult<()>>),
+    SetDspOptions(
+        crate::playback::native_audio::dsp::AudioDspOptions,
+        oneshot::Sender<AppResult<crate::playback::native_audio::dsp::AudioDspOptions>>,
+    ),
+    SetTransitionPlan(
+        crate::playback::native_audio::dsp::TransitionPlan,
+        oneshot::Sender<AppResult<crate::playback::native_audio::dsp::TransitionPlan>>,
+    ),
+    ClearTransitionPlan(oneshot::Sender<AppResult<()>>),
+    LoudnessReady {
+        key: String,
+        metadata: crate::playback::loudness::LoudnessMetadata,
+    },
     Resolved {
         generation: u64,
         index: usize,
@@ -294,6 +307,28 @@ fn should_autoplay_on_startup(state: &PlayerSnapshot) -> bool {
         && state.current().is_some()
 }
 
+fn stored_dsp_options(
+    store: &Store,
+) -> AppResult<crate::playback::native_audio::dsp::AudioDspOptions> {
+    Ok(match store.setting("audioDspOptions")? {
+        Some(value) => serde_json::from_str(&value)
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn(
+                    "playback.restore.decode_dsp_options",
+                    error,
+                );
+            })
+            .ok()
+            .filter(
+                |opts: &crate::playback::native_audio::dsp::AudioDspOptions| {
+                    opts.validate().is_ok()
+                },
+            )
+            .unwrap_or_default(),
+        None => Default::default(),
+    })
+}
+
 fn stored_options(store: &Store, fallback: PlaybackOptions) -> AppResult<PlaybackOptions> {
     Ok(match store.setting("playbackOptions")? {
         Some(value) => serde_json::from_str(&value)
@@ -361,6 +396,8 @@ impl CompletionFlag {
 pub struct Player {
     sender: mpsc::Sender<Command>,
     snapshot: Arc<RwLock<Publication>>,
+    dsp_options: Arc<RwLock<crate::playback::native_audio::dsp::AudioDspOptions>>,
+    transition_plan: Arc<RwLock<Option<crate::playback::native_audio::dsp::TransitionPlan>>>,
     events: broadcast::Sender<PlayerEvent>,
     #[allow(dead_code)]
     state_watch: watch::Sender<Arc<PlayerState>>,
@@ -372,6 +409,7 @@ pub struct Player {
     history: Arc<PlaybackHistory>,
 }
 
+#[derive(Clone)]
 struct Prepared {
     generation: u64,
     index: usize,
@@ -387,6 +425,7 @@ impl Player {
         http: Arc<crate::infrastructure::http::Http>,
         music: Arc<MusicService>,
         song_cache: Arc<crate::playback::song_cache::SongCache>,
+        loudness: Arc<crate::playback::loudness::LoudnessService>,
         hwnd: isize,
         cover_runtime: crate::infrastructure::covers::CoverRuntime,
     ) -> AppResult<Self> {
@@ -405,6 +444,9 @@ impl Player {
             .map(restore_player)
             .unwrap_or_default();
         restored.playback_options = stored_options(&store, restored.playback_options)?;
+        let initial_dsp = stored_dsp_options(&store)?;
+        let dsp_options = Arc::new(RwLock::new(initial_dsp.clone()));
+        let transition_plan = Arc::new(RwLock::new(None));
         restored.device_id = store
             .setting("webAudioDevice")?
             .and_then(|value| {
@@ -436,6 +478,9 @@ impl Player {
             .and_then(|window| ThumbarControls::new(&window, sender.clone(), cover_runtime));
 
         let shared = Arc::clone(&snapshot);
+        let actor_dsp = Arc::clone(&dsp_options);
+        let actor_transition = Arc::clone(&transition_plan);
+        let actor_loudness = Arc::clone(&loudness);
         let actor_sender = sender.clone();
         let actor_history = Arc::clone(&history);
         let actor_events = events.clone();
@@ -458,6 +503,10 @@ impl Player {
                     http,
                     music,
                     song_cache,
+                    actor_loudness,
+                    actor_dsp,
+                    actor_transition,
+                    initial_dsp,
                     actor_history,
                     init_shared,
                     init_sender,
@@ -489,6 +538,8 @@ impl Player {
         Ok(Self {
             sender,
             snapshot,
+            dsp_options,
+            transition_plan,
             events,
             state_watch,
             progress_watch,
@@ -605,6 +656,57 @@ impl Player {
             .map_err(|_| "保存播放设置失败".to_string())?
     }
 
+    pub fn dsp_options(&self) -> AppResult<crate::playback::native_audio::dsp::AudioDspOptions> {
+        self.dsp_options
+            .read()
+            .map(|guard| guard.clone())
+            .map_err(|_| "音频 DSP 设置不可用".into())
+    }
+
+    pub async fn set_dsp_options_async(
+        &self,
+        options: crate::playback::native_audio::dsp::AudioDspOptions,
+    ) -> AppResult<crate::playback::native_audio::dsp::AudioDspOptions> {
+        options.validate()?;
+        let (sender, receiver) = oneshot::channel();
+        self.send(Command::SetDspOptions(options, sender))?;
+        tokio::time::timeout(Duration::from_secs(3), receiver)
+            .await
+            .map_err(|_| "更新音频 DSP 设置超时".to_string())?
+            .map_err(|_| "更新音频 DSP 设置失败".to_string())?
+    }
+
+    pub fn transition_plan(
+        &self,
+    ) -> AppResult<Option<crate::playback::native_audio::dsp::TransitionPlan>> {
+        self.transition_plan
+            .read()
+            .map(|guard| guard.clone())
+            .map_err(|_| "过渡计划状态不可用".into())
+    }
+
+    pub async fn set_transition_plan_async(
+        &self,
+        plan: crate::playback::native_audio::dsp::TransitionPlan,
+    ) -> AppResult<crate::playback::native_audio::dsp::TransitionPlan> {
+        plan.validate()?;
+        let (sender, receiver) = oneshot::channel();
+        self.send(Command::SetTransitionPlan(plan, sender))?;
+        tokio::time::timeout(Duration::from_secs(3), receiver)
+            .await
+            .map_err(|_| "设置过渡计划超时".to_string())?
+            .map_err(|_| "设置过渡计划失败".to_string())?
+    }
+
+    pub async fn clear_transition_plan_async(&self) -> AppResult<()> {
+        let (sender, receiver) = oneshot::channel();
+        self.send(Command::ClearTransitionPlan(sender))?;
+        tokio::time::timeout(Duration::from_secs(3), receiver)
+            .await
+            .map_err(|_| "清除过渡计划超时".to_string())?
+            .map_err(|_| "清除过渡计划失败".to_string())?
+    }
+
     pub async fn output_devices_async(&self) -> AppResult<Vec<OutputDevice>> {
         // Output device enumeration is stateless and must never wait behind the playback actor
         // command queue or SQLite writes.
@@ -690,6 +792,10 @@ struct Actor {
     history: Arc<PlaybackHistory>,
     music: Arc<MusicService>,
     song_cache: Arc<crate::playback::song_cache::SongCache>,
+    loudness: Arc<crate::playback::loudness::LoudnessService>,
+    dsp_options: Arc<RwLock<crate::playback::native_audio::dsp::AudioDspOptions>>,
+    transition_plan: Arc<RwLock<Option<crate::playback::native_audio::dsp::TransitionPlan>>>,
+    current_dsp: crate::playback::native_audio::dsp::AudioDspOptions,
     shared: Arc<RwLock<Publication>>,
     sender: mpsc::Sender<Command>,
     events: broadcast::Sender<PlayerEvent>,

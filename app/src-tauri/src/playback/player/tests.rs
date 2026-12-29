@@ -178,6 +178,8 @@ fn command_backpressure_and_initialization_failure_have_distinct_errors() {
     let player = Player {
         sender,
         snapshot: Arc::new(RwLock::new(Publication::new(PlayerSnapshot::default()))),
+        dsp_options: Arc::new(RwLock::new(Default::default())),
+        transition_plan: Arc::new(RwLock::new(None)),
         events,
         state_watch,
         progress_watch,

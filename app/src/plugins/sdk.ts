@@ -16,8 +16,15 @@ import {
 } from './scope'
 import type { ConfigSnapshot } from './configuration-types'
 import type {
+  PluginAudioAnalysis,
+  PluginAudioAnalysisChunk,
+  PluginAudioAnalysisOpenOptions,
+  PluginAudioAnalysisSession,
+  PluginAudioDspOptions,
   PluginCache,
+  PluginDspSnapshot,
   PluginIpc,
+  PluginLoudnessMetadata,
   PluginLyrics,
   PluginLyricsSnapshot,
   PluginListeningReport,
@@ -35,6 +42,7 @@ import type {
   PluginQueueOptions,
   PluginQueuePage,
   PluginRuntime,
+  PluginTransitionPlan,
   PluginUi,
   PluginWaveformOptions,
   PluginWaveformResult,
@@ -174,6 +182,22 @@ export function usePluginPlayback(): PluginPlayback {
       devices: () => hostCall<PluginOutputDevices>(scope, 'player.devices', {}),
       waveform: (options?: PluginWaveformOptions) =>
         hostCall<PluginWaveformResult>(scope, 'player.waveform', options ?? {}),
+      dsp: () => hostCall<PluginDspSnapshot>(scope, 'player.dsp', {}),
+      setDsp: (options: PluginAudioDspOptions) => {
+        checkScope(scope, 'player:control')
+        return hostCall<PluginAudioDspOptions>(scope, 'player.set-dsp', options)
+      },
+      loudness: (key?: string) =>
+        hostCall<PluginLoudnessMetadata>(scope, 'player.loudness', key ? { key } : {}),
+      transition: () => hostCall<PluginTransitionPlan | null>(scope, 'player.transition', {}),
+      setTransition: (plan: PluginTransitionPlan) => {
+        checkScope(scope, 'player:control')
+        return hostCall<PluginTransitionPlan>(scope, 'player.set-transition', plan)
+      },
+      clearTransition: () => {
+        checkScope(scope, 'player:control')
+        return hostCall<void>(scope, 'player.clear-transition', {})
+      },
       control: (action: PluginPlayerControlAction) => {
         checkScope(scope, 'player:control')
         return hostCall<void>(scope, 'player.control', action)
@@ -191,6 +215,20 @@ export function usePluginPlayback(): PluginPlayback {
         checkScope(scope, 'music:metadata')
         return hostCall<void>(scope, 'music.play-queue', options)
       }
+    }),
+    [scope]
+  )
+}
+
+export function usePluginAudioAnalysis(): PluginAudioAnalysis {
+  const scope = useScope('audio:analyze')
+  return useMemo<PluginAudioAnalysis>(
+    () => ({
+      open: (options?: PluginAudioAnalysisOpenOptions) =>
+        hostCall<PluginAudioAnalysisSession>(scope, 'audio.open-analysis', options ?? {}),
+      read: (id: number, maxBytes?: number) =>
+        hostCall<PluginAudioAnalysisChunk>(scope, 'audio.read-analysis', { id, maxBytes }),
+      close: (id: number) => hostCall<void>(scope, 'audio.close-analysis', { id })
     }),
     [scope]
   )

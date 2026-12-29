@@ -93,6 +93,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 jxl-oxide = { version = "0.12", default-features = false, features = ["image"] }
 ffmpeg_audio = { git = "https://github.com/Miaoyww/ffmpeg-audio.git", branch = "main", default-features = false, features = ["http", "tracing"] }
 crossbeam-queue = "0.3.14"
+ebur128 = "0.1.11"
+biquad = "0.6.0"
 
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-android-fs = { version = "=30.2.0", default-features = false }

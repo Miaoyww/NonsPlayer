@@ -27,11 +27,18 @@ fn default_true() -> bool {
     true
 }
 
+fn default_crossfade_ms() -> u32 {
+    3000
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlaybackOptions {
     pub fades: bool,
     pub crossfade: bool,
+    #[serde(default = "default_crossfade_ms")]
+    pub crossfade_ms: u32,
+    pub crossfade_curve: crate::playback::native_audio::dsp::CrossfadeCurve,
     pub taskbar_cover: bool,
     pub autoplay: bool,
     #[serde(default = "default_true")]
@@ -43,6 +50,8 @@ impl Default for PlaybackOptions {
         Self {
             fades: false,
             crossfade: false,
+            crossfade_ms: default_crossfade_ms(),
+            crossfade_curve: crate::playback::native_audio::dsp::CrossfadeCurve::EqualPower,
             taskbar_cover: false,
             autoplay: false,
             stream_use_system_proxy: true,

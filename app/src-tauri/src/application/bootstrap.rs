@@ -283,12 +283,17 @@ pub fn run() {
                 store.clone(),
                 song_cache.clone(),
             ));
+            let loudness = Arc::new(crate::playback::loudness::LoudnessService::new(
+                store.clone(),
+                song_cache.clone(),
+            ));
             let player = Arc::new(Player::start(
                 app.handle().clone(),
                 store.clone(),
                 http.clone(),
                 music.clone(),
                 song_cache.clone(),
+                loudness.clone(),
                 hwnd,
                 cover_runtime.clone(),
             )?);
@@ -303,12 +308,20 @@ pub fn run() {
                     cfg!(not(target_os = "android")),
                 );
             app.manage(playback_tracking);
+            let audio_analysis = Arc::new(plugins::AudioAnalysis::new(
+                store.clone(),
+                song_cache.clone(),
+                music.clone(),
+                http.clone(),
+            ));
             let plugin_manager = plugins::PluginManager::new(
                 app.handle().clone(),
                 &data,
                 music.clone(),
                 player.clone(),
                 waveforms.clone(),
+                loudness.clone(),
+                audio_analysis,
                 lyrics.clone(),
                 http.clone(),
                 cfg!(all(debug_assertions, desktop))

@@ -31,6 +31,7 @@ const permissionLabels: Record<string, string> = {
   'music:write': '敏感权限：更改当前账号的收藏、歌单和推荐',
   'player:read': '读取播放状态',
   'player:control': '控制播放',
+  'audio:analyze': '敏感权限：读取当前或队列曲目的离线音频分析流（可能触发在线下载）',
   'lyrics:read': '读取当前播放曲目的歌词及变化事件',
   'process:spawn': '敏感权限：启动白名单内的本机程序并管理其输入输出',
   'ipc:connect': '连接白名单内的本机应用通道（IPC）',
@@ -450,6 +451,7 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                         className={
                           p === 'account:credentials' ||
                           p === 'process:spawn' ||
+                          p === 'audio:analyze' ||
                           p === 'music:write' ||
                           (p === 'files:selected' && plugin.manifest.fileRoots?.includes('*'))
                             ? 'font-semibold text-destructive'
@@ -475,6 +477,14 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                         ? '此插件的程序白名单包含 *，可启动任意本机程序。'
                         : `此插件可启动白名单内的本机程序（${plugin.manifest.processPrograms?.join('、') ?? ''}）。`}
                       程序拥有当前系统用户的文件和网络访问能力，不受插件目录和域名授权限制。停用插件或退出应用时结束其进程树。请仅授权你信任的插件。
+                    </p>
+                  )}
+                  {plugin.manifest.permissions.includes('audio:analyze') && (
+                    <p
+                      role="alert"
+                      className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive"
+                    >
+                      此插件可读取当前或队列曲目的解码音频采样（不含本地路径与播放地址）。对未缓存在线曲目发起分析时，可能产生额外的网络下载与流量消耗。
                     </p>
                   )}
                   {plugin.manifest.permissions.includes('account:credentials') && (

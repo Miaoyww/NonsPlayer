@@ -8,6 +8,10 @@ impl Actor {
         http: Arc<crate::infrastructure::http::Http>,
         music: Arc<MusicService>,
         song_cache: Arc<crate::playback::song_cache::SongCache>,
+        loudness: Arc<crate::playback::loudness::LoudnessService>,
+        dsp_options: Arc<RwLock<crate::playback::native_audio::dsp::AudioDspOptions>>,
+        transition_plan: Arc<RwLock<Option<crate::playback::native_audio::dsp::TransitionPlan>>>,
+        current_dsp: crate::playback::native_audio::dsp::AudioDspOptions,
         history: Arc<PlaybackHistory>,
         shared: Arc<RwLock<Publication>>,
         sender: mpsc::Sender<Command>,
@@ -58,6 +62,7 @@ impl Actor {
         let prepared = Arc::new(Mutex::new(None::<Prepared>));
         let generation = Arc::new(AtomicU64::new(0));
         let mut audio_engine = AudioEngine::with_http(http)?;
+        audio_engine.set_dsp_options(current_dsp.clone());
         if let Err(error) = audio_engine.configure(&state) {
             crate::infrastructure::diagnostics::warn("playback.restore.device", error);
             state.device_id = None;
@@ -74,6 +79,10 @@ impl Actor {
             history,
             music,
             song_cache,
+            loudness,
+            dsp_options,
+            transition_plan,
+            current_dsp,
             shared,
             sender,
             events,

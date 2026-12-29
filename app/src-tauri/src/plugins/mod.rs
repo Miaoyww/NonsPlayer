@@ -1,4 +1,6 @@
 mod assets;
+mod audio_analysis;
+pub use audio_analysis::AudioAnalysis;
 mod audio_files;
 mod capability;
 #[cfg(desktop)]
@@ -75,10 +77,12 @@ pub struct PluginManager {
     transfers: Arc<transfers::Transfers>,
     processes: Arc<processes::Processes>,
     ipc: Arc<ipc::Ipc>,
+    audio_analysis: Arc<audio_analysis::AudioAnalysis>,
     dialogs: Arc<dialogs::Dialogs>,
     windows: Arc<windows::Windows>,
     player: Arc<Player>,
     waveforms: Arc<crate::playback::waveform::WaveformService>,
+    loudness: Arc<crate::playback::loudness::LoudnessService>,
     lyrics: Arc<crate::lyrics::LyricService>,
     lyrics_state: Arc<playback_events::LyricsState>,
     diagnostics: Arc<diagnostics::PluginDiagnostics>,
@@ -156,6 +160,8 @@ impl PluginManager {
         music: Arc<crate::music::service::MusicService>,
         player: Arc<Player>,
         waveforms: Arc<crate::playback::waveform::WaveformService>,
+        loudness: Arc<crate::playback::loudness::LoudnessService>,
+        audio_analysis: Arc<audio_analysis::AudioAnalysis>,
         lyrics: Arc<crate::lyrics::LyricService>,
         http: Arc<http::Http>,
         bundled_directory: Option<PathBuf>,
@@ -183,10 +189,12 @@ impl PluginManager {
             transfers: Arc::new(transfers::Transfers::default()),
             processes: Arc::new(processes::Processes::default()),
             ipc: Arc::new(ipc::Ipc::default()),
+            audio_analysis,
             dialogs: Arc::new(dialogs::Dialogs::default()),
             windows: Arc::new(windows::Windows::default()),
             player,
             waveforms,
+            loudness,
             lyrics,
             lyrics_state: Arc::new(playback_events::LyricsState::default()),
             diagnostics: Arc::new(diagnostics::PluginDiagnostics::default()),
@@ -426,6 +434,7 @@ impl PluginManager {
             transfers: self.transfers.clone(),
             processes: self.processes.clone(),
             ipc: self.ipc.clone(),
+            audio_analysis: self.audio_analysis.clone(),
             dialogs: self.dialogs.clone(),
             windows: self.windows.clone(),
             window_exports: manifest
@@ -442,6 +451,7 @@ impl PluginManager {
             songs: self.songs.clone(),
             player: self.player.clone(),
             waveforms: self.waveforms.clone(),
+            loudness: self.loudness.clone(),
             lyrics: self.lyrics.clone(),
             lyrics_state: self.lyrics_state.clone(),
             app: self.app.clone(),
@@ -692,6 +702,7 @@ impl PluginManager {
                     self.files.close_instance(id, generation);
                     self.processes.revoke(id, generation);
                     self.ipc.revoke(id, generation);
+                    self.audio_analysis.revoke(id, generation);
                     if self.dialogs.revoke(id, generation) {
                         let _ = self.app.emit("plugin-dialog-changed", ());
                     }
@@ -746,6 +757,7 @@ impl PluginManager {
             self.files.close_instance(id, record.descriptor.generation);
             self.processes.revoke(id, record.descriptor.generation);
             self.ipc.revoke(id, record.descriptor.generation);
+            self.audio_analysis.revoke(id, record.descriptor.generation);
             if self.dialogs.revoke(id, record.descriptor.generation) {
                 let _ = self.app.emit("plugin-dialog-changed", ());
             }
@@ -844,6 +856,8 @@ impl PluginManager {
             record.context.deactivate();
             self.files.close_instance(id, generation);
             self.processes.revoke(id, generation);
+            self.ipc.revoke(id, generation);
+            self.audio_analysis.revoke(id, generation);
             self.windows.revoke(id, generation);
             self.configurations.unloaded(id);
             record.descriptor.loaded = false;
@@ -1312,6 +1326,7 @@ impl PluginManager {
         }) {
             *engine = None;
         }
+        self.audio_analysis.revoke_all();
         self.clipboard_sender.send_replace(None);
     }
 }
@@ -1319,7 +1334,7 @@ fn host_module(module: &str) -> AppResult<(Vec<u8>, &'static str)> {
     let (object, exports) = match module {
         "react.mjs" => ("react", "Children,Fragment,Profiler,StrictMode,Suspense,Component,PureComponent,createContext,createElement,cloneElement,isValidElement,forwardRef,memo,lazy,startTransition,useActionState,useCallback,useContext,useDebugValue,useDeferredValue,useEffect,useId,useImperativeHandle,useInsertionEffect,useLayoutEffect,useMemo,useOptimistic,useReducer,useRef,useState,useSyncExternalStore,useTransition,use,act,cache,version"),
         "jsx-runtime.mjs" => ("jsx", "Fragment,jsx,jsxs"),
-        "sdk.mjs" => ("sdk", "reportCaughtError,usePluginClipboard,usePluginHttp,useMusicSource,usePluginCache,usePluginBackend,usePluginEvent,usePluginStorage,usePluginConfig,usePluginFiles,usePluginProcesses,usePluginIpc,usePluginRuntime,usePluginPlayerEvents,usePluginPlayback,usePluginLyrics,usePluginUi,usePluginWindows,usePluginNavigate,usePluginRoute,useFullscreenPlayerPanel,usePlayer,useTheme,useCoverSource,useSongPlayback,SongArtists,SongLikeButton,SongIdentity,DownloadedSongList,MusicPageHeader,Button,Progress,Input,Icon,Tabs,TabsList,TabsTab,TabsPanel,TabsPanels"),
+        "sdk.mjs" => ("sdk", "reportCaughtError,usePluginClipboard,usePluginHttp,useMusicSource,usePluginCache,usePluginBackend,usePluginEvent,usePluginStorage,usePluginConfig,usePluginFiles,usePluginProcesses,usePluginIpc,usePluginAudioAnalysis,usePluginRuntime,usePluginPlayerEvents,usePluginPlayback,usePluginLyrics,usePluginUi,usePluginWindows,usePluginNavigate,usePluginRoute,useFullscreenPlayerPanel,usePlayer,useTheme,useCoverSource,useSongPlayback,SongArtists,SongLikeButton,SongIdentity,DownloadedSongList,MusicPageHeader,Button,Progress,Input,Icon,Tabs,TabsList,TabsTab,TabsPanel,TabsPanels"),
         _ => return Err("未知宿主桥接模块".into()),
     };
     Ok((format!("const host=globalThis.__NONS_PLUGIN_HOST__.{object};export default host;export const {{{exports}}}=host;").into_bytes(), "text/javascript"))

@@ -102,6 +102,17 @@ impl Actor {
                 | Command::SetPlaybackMode { .. }
         ) {
             self.cancel_preload()?;
+            self.clear_transition_state();
+        } else if matches!(
+            &command,
+            Command::Stop
+                | Command::Clear
+                | Command::Queue(_, _)
+                | Command::QueueWithOrigin(_, _, _)
+                | Command::Jump(_)
+                | Command::JumpTrack { .. }
+        ) {
+            self.clear_transition_state();
         }
         self.command_now(command).await
     }
@@ -773,7 +784,10 @@ impl Actor {
                 self.state.error = None;
                 self.publish();
             }
-            Command::Seek(ms) => self.seek(ms)?,
+            Command::Seek(ms) => {
+                self.clear_transition_state();
+                self.seek(ms)?;
+            }
             Command::Volume(value) => {
                 if !value.is_finite() || !(0.0..=1.0).contains(&value) {
                     return Err(AppError::InvalidInput("音量必须介于 0 和 1".into()));
@@ -804,6 +818,46 @@ impl Actor {
                 });
                 result.map_err(AppError::Playback)?;
             }
+            Command::SetDspOptions(options, reply) => {
+                let result = self.apply_dsp_options(options).await;
+                let _ = reply.send(result.clone()).inspect_err(|_| {
+                    crate::infrastructure::diagnostics::warn(
+                        "playback.dsp.reply",
+                        "dsp reply receiver dropped",
+                    );
+                });
+                result.map(|_| ()).map_err(AppError::Playback)?;
+            }
+            Command::SetTransitionPlan(plan, reply) => {
+                let result = self.apply_transition_plan(plan).await;
+                let _ = reply.send(result.clone()).inspect_err(|_| {
+                    crate::infrastructure::diagnostics::warn(
+                        "playback.transition.reply",
+                        "transition reply receiver dropped",
+                    );
+                });
+                result.map(|_| ()).map_err(AppError::Playback)?;
+            }
+            Command::ClearTransitionPlan(reply) => {
+                self.clear_transition_state();
+                let _ = reply.send(Ok(()));
+                return Ok(());
+            }
+            Command::LoudnessReady { key, metadata } => {
+                let gain = metadata.effective_gain(self.current_dsp.loudness);
+                if self.state.current().is_some_and(|t| t.key == key) {
+                    self.audio_engine.set_current_loudness_gain(gain);
+                }
+                if self
+                    .state
+                    .following(false)
+                    .and_then(|i| self.state.queue.get(i))
+                    .is_some_and(|t| t.key == key)
+                {
+                    self.audio_engine.set_next_loudness_gain(gain);
+                }
+                return Ok(());
+            }
             Command::Resolved {
                 generation,
                 index,
@@ -833,8 +887,29 @@ impl Actor {
                         {
                             return Ok(());
                         }
+                        let cue_offset_ms = self
+                            .transition_plan
+                            .read()
+                            .ok()
+                            .and_then(|g| {
+                                g.as_ref()
+                                    .filter(|p| p.next_key == resolved.track.key)
+                                    .map(|p| p.cue_ms)
+                            })
+                            .unwrap_or(0);
+                        let next_gain = self.initial_loudness_gain(&resolved.track);
+                        self.audio_engine.set_next_loudness_gain(next_gain);
+                        self.schedule_loudness_scan(
+                            resolved.track.clone(),
+                            resolved.quality.clone(),
+                        );
                         self.audio_engine
-                            .prepare(resolved.clone(), resource.clone(), generation)
+                            .prepare_with_cue(
+                                resolved.clone(),
+                                resource.clone(),
+                                generation,
+                                cue_offset_ms,
+                            )
                             .map_err(AppError::Playback)?;
                         *self
                             .prepared
@@ -892,6 +967,12 @@ impl Actor {
                             self.state.playback_source = source;
                             self.publish();
 
+                            let initial_gain = self.initial_loudness_gain(&cache_track);
+                            self.audio_engine.set_current_loudness_gain(initial_gain);
+                            self.schedule_loudness_scan(
+                                cache_track.clone(),
+                                Some(effective_quality.clone()),
+                            );
                             if let Err(error) = self.audio_engine.load(
                                 resolved,
                                 resource,
@@ -957,6 +1038,10 @@ impl Actor {
     }
 
     pub(super) async fn apply_options(&mut self, options: PlaybackOptions) -> AppResult<()> {
+        let mut options = options;
+        options.crossfade_ms = options
+            .crossfade_ms
+            .clamp(0, crate::playback::native_audio::dsp::MAX_CROSSFADE_MS);
         let encoded = serde_json::to_string(&options).map_err(|e| e.to_string())?;
         store_blocking(self.store.clone(), move |store| {
             store.set_setting("playbackOptions", &encoded)
@@ -967,6 +1052,131 @@ impl Actor {
         self.audio_engine.configure(&state_snapshot)?;
         self.publish();
         Ok(())
+    }
+
+    fn initial_loudness_gain(&self, track: &Track) -> f32 {
+        if self.current_dsp.loudness.mode == crate::playback::native_audio::dsp::LoudnessMode::Off {
+            return 1.0;
+        }
+        self.loudness
+            .cached_for_track(&track.key)
+            .map_or(1.0, |meta| meta.effective_gain(self.current_dsp.loudness))
+    }
+
+    fn schedule_loudness_scan(&self, track: Track, quality: Option<String>) {
+        if self.current_dsp.loudness.mode == crate::playback::native_audio::dsp::LoudnessMode::Off {
+            return;
+        }
+        if self
+            .loudness
+            .cached_for_track(&track.key)
+            .is_some_and(|m| m.status == crate::playback::loudness::LoudnessStatus::Ready)
+        {
+            return;
+        }
+        let loudness = self.loudness.clone();
+        let sender = self.sender.clone();
+        let cancel = self.job_cancel.clone();
+        let key = track.key.clone();
+        tauri::async_runtime::spawn(async move {
+            match loudness.resolve_and_measure(track, quality, cancel).await {
+                Ok(metadata)
+                    if metadata.status == crate::playback::loudness::LoudnessStatus::Ready =>
+                {
+                    let _ = sender.try_send(Command::LoudnessReady { key, metadata });
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    crate::infrastructure::diagnostics::warn("playback.loudness.scan", error);
+                }
+            }
+        });
+    }
+
+    async fn apply_dsp_options(
+        &mut self,
+        options: crate::playback::native_audio::dsp::AudioDspOptions,
+    ) -> AppResult<crate::playback::native_audio::dsp::AudioDspOptions> {
+        options.validate()?;
+        let encoded = serde_json::to_string(&options).map_err(|e| e.to_string())?;
+        store_blocking(self.store.clone(), move |store| {
+            store.set_setting("audioDspOptions", &encoded)
+        })
+        .await?;
+        self.current_dsp = options.clone();
+        if let Ok(mut guard) = self.dsp_options.write() {
+            *guard = options.clone();
+        }
+        self.audio_engine.set_dsp_options(options.clone());
+        if let Some(track) = self.state.current().cloned() {
+            let gain = self.initial_loudness_gain(&track);
+            self.audio_engine.set_current_loudness_gain(gain);
+            self.schedule_loudness_scan(track, self.state.actual_quality.clone());
+        }
+        if let Some(next) = self
+            .state
+            .following(false)
+            .and_then(|i| self.state.queue.get(i))
+            .cloned()
+        {
+            let gain = self.initial_loudness_gain(&next);
+            self.audio_engine.set_next_loudness_gain(gain);
+            self.schedule_loudness_scan(next, None);
+        }
+        Ok(options)
+    }
+
+    fn clear_transition_state(&mut self) {
+        if let Ok(mut guard) = self.transition_plan.write() {
+            *guard = None;
+        }
+        self.audio_engine.clear_transition_plan();
+    }
+
+    async fn apply_transition_plan(
+        &mut self,
+        plan: crate::playback::native_audio::dsp::TransitionPlan,
+    ) -> AppResult<crate::playback::native_audio::dsp::TransitionPlan> {
+        plan.validate()?;
+        let current_revision = self
+            .shared
+            .read()
+            .map_err(|_| "播放队列版本不可用".to_string())?
+            .queue_version();
+        if plan.queue_revision != current_revision {
+            return Err("播放队列已变化，请重新同步".into());
+        }
+        let Some(current) = self.state.current() else {
+            return Err("当前没有正在播放的曲目".into());
+        };
+        if current.key != plan.current_key {
+            return Err("当前播放曲目与过渡计划不匹配".into());
+        }
+        let next_track = self
+            .state
+            .following(false)
+            .and_then(|i| self.state.queue.get(i))
+            .ok_or("当前没有下一首曲目")?;
+        if next_track.key != plan.next_key {
+            return Err("下一首曲目与过渡计划不匹配".into());
+        }
+        let maybe_prepared = self.prepared.lock().ok().and_then(|g| g.clone());
+        if let Some(prepared) = maybe_prepared.filter(|p| p.resolved.track.key == plan.next_key) {
+            if plan.cue_ms > 0 {
+                self.audio_engine.prepare_with_cue(
+                    prepared.resolved.clone(),
+                    prepared.resource.clone(),
+                    prepared.generation,
+                    plan.cue_ms,
+                )?;
+            }
+            self.audio_engine.set_transition_plan(&plan)?;
+            if let Ok(mut guard) = self.transition_plan.write() {
+                *guard = Some(plan.clone());
+            }
+            return Ok(plan);
+        }
+        Err("下一首音频尚未预加载完成，无法应用过渡计划".into())
     }
 }
 

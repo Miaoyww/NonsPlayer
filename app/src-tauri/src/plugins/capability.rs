@@ -28,6 +28,7 @@ pub struct Context {
     pub transfers: Arc<super::transfers::Transfers>,
     pub processes: Arc<super::processes::Processes>,
     pub ipc: Arc<super::ipc::Ipc>,
+    pub audio_analysis: Arc<super::audio_analysis::AudioAnalysis>,
     pub dialogs: Arc<super::dialogs::Dialogs>,
     pub windows: Arc<super::windows::Windows>,
     pub window_exports: std::collections::BTreeMap<String, String>,
@@ -39,6 +40,7 @@ pub struct Context {
     pub songs: Arc<SongService>,
     pub player: Arc<Player>,
     pub waveforms: Arc<crate::playback::waveform::WaveformService>,
+    pub loudness: Arc<crate::playback::loudness::LoudnessService>,
     pub lyrics: Arc<crate::lyrics::LyricService>,
     pub lyrics_state: Arc<super::playback_events::LyricsState>,
     pub app: tauri::AppHandle,
@@ -93,6 +95,10 @@ impl Context {
             op if op.starts_with("ipc.") => {
                 self.check(Some("ipc:connect"))?;
                 self.ipc.call(self, operation, &args).await?
+            }
+            op if op.starts_with("audio.") => {
+                self.check(Some("audio:analyze"))?;
+                self.audio_analysis.call(self, operation, &args).await?
             }
             "runtime.info" => {
                 self.check(None)?;
@@ -515,6 +521,70 @@ impl Context {
                 self.check(Some("player:control"))?;
                 serde_json::to_value(next).map_err(|e| e.to_string())?
             }
+            "player.dsp" => {
+                self.check(Some("player:read"))?;
+                let options = self.player.dsp_options()?;
+                json!({
+                    "options": options,
+                    "graphicEq10FreqsHz": crate::playback::native_audio::dsp::GRAPHIC_EQ_10_FREQS_HZ,
+                    "graphicEq10Q": crate::playback::native_audio::dsp::GRAPHIC_EQ_10_Q,
+                })
+            }
+            "player.set-dsp" => {
+                self.check(Some("player:control"))?;
+                let options: crate::playback::native_audio::dsp::AudioDspOptions =
+                    serde_json::from_value(args.clone()).map_err(|_| "音频 DSP 参数无效")?;
+                let saved = self.player.set_dsp_options_async(options).await?;
+                self.check(Some("player:control"))?;
+                serde_json::to_value(saved).map_err(|e| e.to_string())?
+            }
+            "player.loudness" => {
+                self.check(Some("player:read"))?;
+                let bootstrap = self.player.bootstrap()?;
+                let track = match args.get("key") {
+                    None | Some(Value::Null) => bootstrap
+                        .state
+                        .index
+                        .and_then(|i| bootstrap.queue.queue.get(i))
+                        .cloned(),
+                    Some(Value::String(k)) if !k.trim().is_empty() && k.len() <= 512 => {
+                        let found = bootstrap.queue.queue.iter().find(|t| t.key == *k).cloned();
+                        if found.is_none() {
+                            return Err("只能读取当前播放队列中曲目的响度信息".into());
+                        }
+                        found
+                    }
+                    Some(_) => return Err("曲目标识无效".into()),
+                };
+                let result = match track {
+                    Some(track) => {
+                        self.loudness
+                            .resolve_and_measure(track, None, self.cancel.clone())
+                            .await?
+                    }
+                    None => crate::playback::loudness::LoudnessMetadata::unavailable(String::new()),
+                };
+                self.check(Some("player:read"))?;
+                serde_json::to_value(result).map_err(|e| e.to_string())?
+            }
+            "player.transition" => {
+                self.check(Some("player:read"))?;
+                let plan = self.player.transition_plan()?;
+                serde_json::to_value(plan).map_err(|e| e.to_string())?
+            }
+            "player.set-transition" => {
+                self.check(Some("player:control"))?;
+                let plan: crate::playback::native_audio::dsp::TransitionPlan =
+                    serde_json::from_value(args.clone()).map_err(|_| "过渡计划参数无效")?;
+                let applied = self.player.set_transition_plan_async(plan).await?;
+                self.check(Some("player:control"))?;
+                serde_json::to_value(applied).map_err(|e| e.to_string())?
+            }
+            "player.clear-transition" => {
+                self.check(Some("player:control"))?;
+                self.player.clear_transition_plan_async().await?;
+                Value::Null
+            }
             "player.waveform" => {
                 self.check(Some("player:read"))?;
                 let quality = match args.get("quality") {
@@ -771,15 +841,45 @@ fn apply_playback_options_patch(
 ) -> AppResult<crate::model::PlaybackOptions> {
     let object = args.as_object().ok_or("播放选项参数必须为对象")?;
     for (key, value) in object {
-        let flag = value
-            .as_bool()
-            .ok_or_else(|| format!("播放选项 {key} 必须为布尔值"))?;
         match key.as_str() {
-            "fades" => current.fades = flag,
-            "crossfade" => current.crossfade = flag,
-            "taskbarCover" => current.taskbar_cover = flag,
-            "autoplay" => current.autoplay = flag,
-            "streamUseSystemProxy" => current.stream_use_system_proxy = flag,
+            "fades" => {
+                current.fades = value.as_bool().ok_or("播放选项 fades 必须为布尔值")?;
+            }
+            "crossfade" => {
+                current.crossfade = value.as_bool().ok_or("播放选项 crossfade 必须为布尔值")?;
+            }
+            "crossfadeMs" => {
+                let ms = value
+                    .as_u64()
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or("播放选项 crossfadeMs 必须为非负整数")?;
+                if ms > crate::playback::native_audio::dsp::MAX_CROSSFADE_MS {
+                    return Err(format!(
+                        "crossfadeMs 不能超过 {}",
+                        crate::playback::native_audio::dsp::MAX_CROSSFADE_MS
+                    ));
+                }
+                current.crossfade_ms = ms;
+            }
+            "crossfadeCurve" => {
+                let curve: crate::playback::native_audio::dsp::CrossfadeCurve =
+                    serde_json::from_value(value.clone())
+                        .map_err(|_| "crossfadeCurve 无效，应为 linear / equalPower / sCurve")?;
+                current.crossfade_curve = curve;
+            }
+            "taskbarCover" => {
+                current.taskbar_cover = value
+                    .as_bool()
+                    .ok_or("播放选项 taskbarCover 必须为布尔值")?;
+            }
+            "autoplay" => {
+                current.autoplay = value.as_bool().ok_or("播放选项 autoplay 必须为布尔值")?;
+            }
+            "streamUseSystemProxy" => {
+                current.stream_use_system_proxy = value
+                    .as_bool()
+                    .ok_or("播放选项 streamUseSystemProxy 必须为布尔值")?;
+            }
             _ => return Err(format!("不支持的播放选项：{key}")),
         }
     }

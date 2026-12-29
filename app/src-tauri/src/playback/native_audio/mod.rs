@@ -11,6 +11,7 @@
 mod buffer;
 mod decoder;
 mod default_device;
+pub(crate) mod dsp;
 mod http_stream;
 mod mixer;
 mod output;
@@ -20,8 +21,9 @@ use crate::model::{AppResult, PlayerSnapshot, ResolvedTrack};
 use cpal::{traits::DeviceTrait, FromSample, Sample, SampleFormat, SizedSample};
 use crossbeam_queue::ArrayQueue;
 use decoder::{Decoder, DecoderReaper};
+use dsp::{AudioDspOptions, CrossfadeCurve, DspSnapshot, TransitionPlan};
 use http_stream::HttpStreamContext;
-use mixer::{Mixer, RtCommand, RtState, Voice};
+use mixer::{Mixer, RtCommand, RtState, RtTransitionPlan, Voice};
 use output::{OutputEvent, OutputSink, SwitchOutcome};
 use std::{
     sync::{atomic::Ordering, Arc},
@@ -34,7 +36,6 @@ pub(crate) use output::output_devices;
 
 pub(crate) type Resource = Option<Arc<crate::music::manager::ResourceTicket>>;
 
-const CROSSFADE_MS: u32 = 3000;
 const REBUFFER_MS: u32 = 300;
 const OUTPUT_STALL_TIMEOUT: Duration = Duration::from_millis(1200);
 
@@ -105,6 +106,8 @@ struct Session {
 
 impl Session {
     fn drain_retired(&mut self, reaper: &DecoderReaper) {
+        self.rt.drain_retired_dsp();
+        self.rt.drain_retired_transition();
         for voice in self.rt.drain_retired() {
             voice.buffer.stop();
             drop(voice);
@@ -170,6 +173,10 @@ pub(crate) struct AudioEngine {
     device_id: Option<String>,
     fades: bool,
     crossfade_ms: u32,
+    crossfade_curve: CrossfadeCurve,
+    dsp_options: AudioDspOptions,
+    current_loudness_gain: f32,
+    next_loudness_gain: f32,
     use_system_proxy: bool,
     playing: bool,
     volume: f64,
@@ -208,6 +215,10 @@ impl AudioEngine {
             device_id: None,
             fades: false,
             crossfade_ms: 0,
+            crossfade_curve: CrossfadeCurve::EqualPower,
+            dsp_options: AudioDspOptions::default(),
+            current_loudness_gain: 1.0,
+            next_loudness_gain: 1.0,
             use_system_proxy: true,
             playing: false,
             volume: 0.8,
@@ -265,13 +276,18 @@ impl AudioEngine {
     pub fn configure(&mut self, state: &PlayerSnapshot) -> AppResult<bool> {
         self.fades = state.playback_options.fades;
         self.crossfade_ms = if state.playback_options.crossfade {
-            CROSSFADE_MS
+            state
+                .playback_options
+                .crossfade_ms
+                .clamp(0, dsp::MAX_CROSSFADE_MS)
         } else {
             0
         };
+        self.crossfade_curve = state.playback_options.crossfade_curve;
         self.use_system_proxy = state.playback_options.stream_use_system_proxy;
         if let Some(session) = &self.session {
             session.rt.set_options(self.fades, self.crossfade_ms);
+            session.rt.set_crossfade_curve(self.crossfade_curve);
         }
         let changed = self.device_id != state.device_id;
         if changed {
@@ -330,11 +346,98 @@ impl AudioEngine {
         Ok(())
     }
 
+    pub fn set_dsp_options(&mut self, options: AudioDspOptions) {
+        self.dsp_options = options.clone();
+        if let Some(session) = &mut self.session {
+            let snapshot = Box::new(DspSnapshot::from_options(&options));
+            let _ = session.rt.push_command(RtCommand::SetDsp(snapshot));
+            if let Some(mixer) = session.detached_mixer.as_mut() {
+                mixer.apply_pending();
+            }
+            session.rt.drain_retired_dsp();
+        }
+    }
+
+    pub fn set_current_loudness_gain(&mut self, gain: f32) {
+        self.current_loudness_gain = gain;
+        if let (Some(voice_id), Some(session)) = (self.current_voice_id, self.session.as_mut()) {
+            let _ = session
+                .rt
+                .push_command(RtCommand::SetVoiceGain { voice_id, gain });
+            if let Some(mixer) = session.detached_mixer.as_mut() {
+                mixer.apply_pending();
+            }
+        }
+    }
+
+    pub fn set_next_loudness_gain(&mut self, gain: f32) {
+        self.next_loudness_gain = gain;
+        if let (Some(voice_id), Some(session)) = (self.next_voice_id, self.session.as_mut()) {
+            let _ = session
+                .rt
+                .push_command(RtCommand::SetVoiceGain { voice_id, gain });
+            if let Some(mixer) = session.detached_mixer.as_mut() {
+                mixer.apply_pending();
+            }
+        }
+    }
+
+    pub fn set_transition_plan(&mut self, plan: &TransitionPlan) -> AppResult<()> {
+        let (Some(current_id), Some(next_id)) = (self.current_voice_id, self.next_voice_id) else {
+            return Err("当前没有可用于过渡的下一首预加载音源".into());
+        };
+        let Some(session) = self.session.as_mut() else {
+            return Err("当前音频尚未启动".into());
+        };
+        let rt_plan = Box::new(RtTransitionPlan {
+            current_id,
+            next_id,
+            target_ms: plan.target_ms,
+            overlap_ms: plan.overlap_ms,
+            curve: plan.curve,
+            out_gain: dsp::db_to_linear(plan.out_gain_db),
+            in_gain: dsp::db_to_linear(plan.in_gain_db),
+            out_eq: plan.out_eq,
+            in_eq: plan.in_eq,
+        });
+        session
+            .rt
+            .push_command(RtCommand::SetTransition(rt_plan))
+            .map_err(|_| "音频过渡队列已满")?;
+        if let Some(mixer) = session.detached_mixer.as_mut() {
+            mixer.apply_pending();
+        }
+        session.rt.drain_retired_transition();
+        Ok(())
+    }
+
+    pub fn clear_transition_plan(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            let _ = session.rt.push_command(RtCommand::ClearTransition);
+            if let Some(mixer) = session.detached_mixer.as_mut() {
+                mixer.apply_pending();
+            }
+            session.rt.drain_retired_transition();
+        }
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub fn prepare(
         &mut self,
         resolved: ResolvedTrack,
         resource: Resource,
         generation: u64,
+    ) -> AppResult<u64> {
+        self.prepare_with_cue(resolved, resource, generation, 0)
+    }
+
+    pub fn prepare_with_cue(
+        &mut self,
+        resolved: ResolvedTrack,
+        resource: Resource,
+        generation: u64,
+        cue_offset_ms: u64,
     ) -> AppResult<u64> {
         self.cancel_preload()?;
         if !self.ready_to_prepare() {
@@ -352,13 +455,19 @@ impl AudioEngine {
             resolved.clone(),
             session.rate,
             session.channels,
-            0,
+            cue_offset_ms,
             resource.clone(),
             generation,
             http_context,
         )?;
-        let start_ms = resolved.track.cue().map_or(0, |cue| cue.start_ms);
-        let voice = Voice::new(voice_id, decoder.buffer.clone(), start_ms, start_ms);
+        let cue_start_ms = resolved.track.cue().map_or(0, |cue| cue.start_ms);
+        let voice = Voice::with_gain(
+            voice_id,
+            decoder.buffer.clone(),
+            cue_start_ms.saturating_add(cue_offset_ms),
+            cue_start_ms,
+            self.next_loudness_gain,
+        );
         if session.rt.push_command(RtCommand::SetNext(voice)).is_err() {
             self.reaper.reap(decoder);
             return Err("音频过渡队列已满".into());
@@ -369,7 +478,7 @@ impl AudioEngine {
         }
         session.decoders.push((voice_id, decoder));
         self.next_voice_id = Some(voice_id);
-        self.next_cue_start_ms = start_ms;
+        self.next_cue_start_ms = cue_start_ms;
         self.next_source = Some(ActiveSource {
             resolved,
             resource,
@@ -622,11 +731,12 @@ impl AudioEngine {
             http_context,
         )?;
         let mixer = Mixer::new(
-            Voice::new(
+            Voice::with_gain(
                 voice_id,
                 decoder.buffer.clone(),
                 cue_start_ms.saturating_add(position_ms),
                 cue_start_ms,
+                self.current_loudness_gain,
             ),
             playing,
             volume as f32,
@@ -635,6 +745,10 @@ impl AudioEngine {
         )
         .with_rebuffer_ms(REBUFFER_MS);
         let rt = mixer.rt.clone();
+        rt.set_crossfade_curve(self.crossfade_curve);
+        let _ = rt.push_command(RtCommand::SetDsp(Box::new(DspSnapshot::from_options(
+            &self.dsp_options,
+        ))));
         self.ensure_output().open(device_id, mixer, rt.clone())?;
         self.session = Some(Session {
             rt,
@@ -789,11 +903,12 @@ impl AudioEngine {
             http_context,
         )?;
         let mixer = Mixer::new(
-            Voice::new(
+            Voice::with_gain(
                 voice_id,
                 decoder.buffer.clone(),
                 cue_start_ms.saturating_add(position_ms),
                 cue_start_ms,
+                self.current_loudness_gain,
             ),
             playing,
             volume as f32,
@@ -802,6 +917,10 @@ impl AudioEngine {
         )
         .with_rebuffer_ms(REBUFFER_MS);
         let rt = mixer.rt.clone();
+        rt.set_crossfade_curve(self.crossfade_curve);
+        let _ = rt.push_command(RtCommand::SetDsp(Box::new(DspSnapshot::from_options(
+            &self.dsp_options,
+        ))));
         self.ensure_output().open(device_id, mixer, rt.clone())?;
         self.session = Some(Session {
             rt,

@@ -5,15 +5,46 @@
 //! and scalar transport parameters/telemetry flow through atomics.
 
 use super::buffer::{Buffer, Chunk};
+use super::dsp::{CrossfadeCurve, DspSnapshot, MasterDspChain, TransitionEq, TransitionEqEnvelope};
 use crossbeam_queue::ArrayQueue;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering},
     Arc,
 };
 
 const MAX_CHANNELS: usize = 32;
 const RT_COMMAND_CAPACITY: usize = 64;
 const RT_RETIRED_CAPACITY: usize = 16;
+const RT_RETIRED_DSP_CAPACITY: usize = 8;
+const RT_RETIRED_TRANSITION_CAPACITY: usize = 4;
+
+fn curve_to_u8(curve: CrossfadeCurve) -> u8 {
+    match curve {
+        CrossfadeCurve::Linear => 0,
+        CrossfadeCurve::EqualPower => 1,
+        CrossfadeCurve::SCurve => 2,
+    }
+}
+
+fn curve_from_u8(value: u8) -> CrossfadeCurve {
+    match value {
+        0 => CrossfadeCurve::Linear,
+        2 => CrossfadeCurve::SCurve,
+        _ => CrossfadeCurve::EqualPower,
+    }
+}
+
+pub(super) struct RtTransitionPlan {
+    pub current_id: u64,
+    pub next_id: u64,
+    pub target_ms: u64,
+    pub overlap_ms: u64,
+    pub curve: CrossfadeCurve,
+    pub out_gain: f32,
+    pub in_gain: f32,
+    pub out_eq: Option<TransitionEqEnvelope>,
+    pub in_eq: Option<TransitionEqEnvelope>,
+}
 
 pub(super) struct Voice {
     pub id: u64,
@@ -24,10 +55,26 @@ pub(super) struct Voice {
     consumed_in_epoch: u64,
     current: Chunk,
     offset: usize,
+    loudness: Ramp,
 }
 
 impl Voice {
     pub fn new(id: u64, buffer: Arc<Buffer>, start_ms: u64, cue_start_ms: u64) -> Self {
+        Self::with_gain(id, buffer, start_ms, cue_start_ms, 1.0)
+    }
+
+    pub fn with_gain(
+        id: u64,
+        buffer: Arc<Buffer>,
+        start_ms: u64,
+        cue_start_ms: u64,
+        gain: f32,
+    ) -> Self {
+        let initial = if gain.is_finite() && gain > 0.0 {
+            gain.clamp(0.0, 16.0)
+        } else {
+            1.0
+        };
         Self {
             id,
             buffer,
@@ -37,6 +84,19 @@ impl Voice {
             consumed_in_epoch: 0,
             current: Chunk::empty(),
             offset: 0,
+            loudness: Ramp::new(initial),
+        }
+    }
+
+    pub fn set_loudness_gain(&mut self, gain: f32) {
+        let target = if gain.is_finite() && gain > 0.0 {
+            gain.clamp(0.0, 16.0)
+        } else {
+            1.0
+        };
+        if (self.loudness.target - target).abs() > 1e-5 {
+            let frames = u64::from(self.buffer.rate.max(8_000)) * 15 / 1000;
+            self.loudness.to(target, frames);
         }
     }
 
@@ -124,18 +184,25 @@ pub(super) enum RtCommand {
     PromoteAtEnd { expected_id: u64 },
     RetireOutgoing,
     NotifySeek { target_ms: u64 },
+    SetDsp(Box<DspSnapshot>),
+    SetVoiceGain { voice_id: u64, gain: f32 },
+    SetTransition(Box<RtTransitionPlan>),
+    ClearTransition,
 }
 
 /// Lock-free atomic state + queues shared between the playback Actor and the CPAL callback.
 pub(super) struct RtState {
     pub commands: ArrayQueue<RtCommand>,
     pub retired: ArrayQueue<Voice>,
+    pub retired_dsp: ArrayQueue<Box<DspSnapshot>>,
+    pub retired_transition: ArrayQueue<Box<RtTransitionPlan>>,
 
     // Control plane -> RT plane
     pub playing: AtomicBool,
     pub volume_bits: AtomicU32,
     pub fades: AtomicBool,
     pub crossfade_ms: AtomicU32,
+    pub crossfade_curve: AtomicU8,
     pub output_failed: AtomicBool,
     pub latency_ms: AtomicU64,
 
@@ -171,10 +238,13 @@ impl RtState {
         Arc::new(Self {
             commands: ArrayQueue::new(RT_COMMAND_CAPACITY),
             retired: ArrayQueue::new(RT_RETIRED_CAPACITY),
+            retired_dsp: ArrayQueue::new(RT_RETIRED_DSP_CAPACITY),
+            retired_transition: ArrayQueue::new(RT_RETIRED_TRANSITION_CAPACITY),
             playing: AtomicBool::new(playing),
             volume_bits: AtomicU32::new(volume.to_bits()),
             fades: AtomicBool::new(fades),
             crossfade_ms: AtomicU32::new(crossfade_ms),
+            crossfade_curve: AtomicU8::new(curve_to_u8(CrossfadeCurve::Linear)),
             output_failed: AtomicBool::new(false),
             latency_ms: AtomicU64::new(100),
             current_id: AtomicU64::new(current_id),
@@ -204,6 +274,19 @@ impl RtState {
     pub fn set_options(&self, fades: bool, crossfade_ms: u32) {
         self.fades.store(fades, Ordering::Release);
         self.crossfade_ms.store(crossfade_ms, Ordering::Release);
+    }
+
+    pub fn set_crossfade_curve(&self, curve: CrossfadeCurve) {
+        self.crossfade_curve
+            .store(curve_to_u8(curve), Ordering::Release);
+    }
+
+    pub fn drain_retired_dsp(&self) {
+        while self.retired_dsp.pop().is_some() {}
+    }
+
+    pub fn drain_retired_transition(&self) {
+        while self.retired_transition.pop().is_some() {}
     }
 
     pub fn volume(&self) -> f32 {
@@ -270,6 +353,14 @@ pub(super) struct Mixer {
     pub playing: bool,
     pub fades: bool,
     pub crossfade_ms: u32,
+    pub crossfade_curve: CrossfadeCurve,
+    active_curve: CrossfadeCurve,
+    active_out_gain: f32,
+    active_in_gain: f32,
+    transition_plan: Option<Box<RtTransitionPlan>>,
+    dsp: MasterDspChain,
+    out_eq: TransitionEq,
+    in_eq: TransitionEq,
     envelope: Ramp,
     volume: Ramp,
     fade_frame: u64,
@@ -299,10 +390,12 @@ impl Mixer {
         crossfade_ms: u32,
         rt: Arc<RtState>,
     ) -> Self {
+        let rate = current.buffer.rate;
         let mut envelope = Ramp::new(if playing && !fades { 1.0 } else { 0.0 });
         if playing && fades {
-            envelope.to(1.0, u64::from(current.buffer.rate) / 5);
+            envelope.to(1.0, u64::from(rate) / 5);
         }
+        let curve = curve_from_u8(rt.crossfade_curve.load(Ordering::Acquire));
         let mixer = Self {
             current,
             next: None,
@@ -314,6 +407,14 @@ impl Mixer {
             playing,
             fades,
             crossfade_ms,
+            crossfade_curve: curve,
+            active_curve: curve,
+            active_out_gain: 1.0,
+            active_in_gain: 1.0,
+            transition_plan: None,
+            dsp: MasterDspChain::new(rate),
+            out_eq: TransitionEq::inactive(rate),
+            in_eq: TransitionEq::inactive(rate),
             envelope,
             volume: Ramp::new(volume),
             fade_frame: 0,
@@ -385,6 +486,7 @@ impl Mixer {
         let volume = self.rt.volume();
         let fades = self.rt.fades.load(Ordering::Acquire);
         let crossfade_ms = self.rt.crossfade_ms.load(Ordering::Acquire);
+        self.crossfade_curve = curve_from_u8(self.rt.crossfade_curve.load(Ordering::Acquire));
         self.configure(fades, crossfade_ms);
         self.intent(playing, volume);
 
@@ -407,6 +509,8 @@ impl Mixer {
                         }
                         self.transition_started = false;
                         self.transition_finished = false;
+                        self.out_eq.clear();
+                        self.in_eq.clear();
                     }
                 }
                 RtCommand::PromoteAtEnd { expected_id } => {
@@ -418,17 +522,48 @@ impl Mixer {
                     }
                     self.transition_started = false;
                     self.transition_finished = false;
+                    self.out_eq.clear();
+                    self.in_eq.clear();
                 }
                 RtCommand::NotifySeek { target_ms } => {
                     if let Some(outgoing) = self.outgoing.take() {
                         self.retire_voice(outgoing);
                     }
+                    if let Some(old_plan) = self.transition_plan.take() {
+                        let _ = self.rt.retired_transition.push(old_plan);
+                    }
                     self.transition_started = false;
                     self.transition_finished = false;
+                    self.out_eq.clear();
+                    self.in_eq.clear();
                     self.current.offset = self.current.current.samples.len();
                     self.current.base_ms = target_ms;
                     self.current.consumed_in_epoch = 0;
                     self.buffering = false;
+                }
+                RtCommand::SetDsp(snapshot) => {
+                    self.dsp.set_sample_rate(self.current.buffer.rate);
+                    self.dsp.apply_snapshot(&snapshot);
+                    let _ = self.rt.retired_dsp.push(snapshot);
+                }
+                RtCommand::SetVoiceGain { voice_id, gain } => {
+                    if self.current.id == voice_id {
+                        self.current.set_loudness_gain(gain);
+                    } else if let Some(next) = self.next.as_mut().filter(|v| v.id == voice_id) {
+                        next.set_loudness_gain(gain);
+                    } else if let Some(out) = self.outgoing.as_mut().filter(|v| v.id == voice_id) {
+                        out.set_loudness_gain(gain);
+                    }
+                }
+                RtCommand::SetTransition(plan) => {
+                    if let Some(old) = self.transition_plan.replace(plan) {
+                        let _ = self.rt.retired_transition.push(old);
+                    }
+                }
+                RtCommand::ClearTransition => {
+                    if let Some(old) = self.transition_plan.take() {
+                        let _ = self.rt.retired_transition.push(old);
+                    }
                 }
             }
         }
@@ -502,6 +637,7 @@ impl Mixer {
         }
         let mut incoming = [0.0; MAX_CHANNELS];
         let mut outgoing = [0.0; MAX_CHANNELS];
+        let mut mix_frame = [0.0; MAX_CHANNELS];
         let rebuffer_frames = self.rebuffer_frames();
         let was_buffering = self.buffering;
         let hold_for_rebuffer = was_buffering
@@ -518,33 +654,70 @@ impl Mixer {
                 frame.fill(T::EQUILIBRIUM);
                 continue;
             }
-            let remaining = self.current.duration_ms().saturating_sub(
-                self.current
-                    .position_ms()
-                    .saturating_sub(self.current.cue_start_ms),
-            );
-            let crossfade_ms = self.next.as_ref().map_or(0, |next| {
-                let duration = next.duration_ms();
-                if duration > 0 {
-                    u64::from(self.crossfade_ms).min(duration)
-                } else {
-                    u64::from(self.crossfade_ms)
-                }
-            });
-            if crossfade_ms > 0
-                && self.playing
-                && self.outgoing.is_none()
-                && self.current.duration_ms() > 0
-                && remaining <= crossfade_ms
-                && self.next.as_ref().is_some_and(Voice::ready)
-            {
-                if let Some(next) = self.next.take() {
+            let current_pos_ms = self
+                .current
+                .position_ms()
+                .saturating_sub(self.current.cue_start_ms);
+            let remaining = self.current.duration_ms().saturating_sub(current_pos_ms);
+            let planned_trigger = self
+                .transition_plan
+                .as_ref()
+                .filter(|plan| {
+                    self.playing
+                        && self.outgoing.is_none()
+                        && plan.current_id == self.current.id
+                        && self
+                            .next
+                            .as_ref()
+                            .is_some_and(|n| n.id == plan.next_id && n.ready())
+                        && current_pos_ms >= plan.target_ms
+                })
+                .is_some();
+            if planned_trigger {
+                if let (Some(plan), Some(next)) = (self.transition_plan.take(), self.next.take()) {
+                    let rate = self.current.buffer.rate;
                     self.outgoing = Some(std::mem::replace(&mut self.current, next));
-                    self.fade_frames =
-                        remaining.min(crossfade_ms) * u64::from(self.current.buffer.rate) / 1000;
+                    self.fade_frames = plan.overlap_ms * u64::from(rate) / 1000;
                     self.fade_frame = 0;
+                    self.active_curve = plan.curve;
+                    self.active_out_gain = plan.out_gain;
+                    self.active_in_gain = plan.in_gain;
+                    self.out_eq.arm(rate, false, plan.out_eq);
+                    self.in_eq.arm(rate, true, plan.in_eq);
                     self.transition_started = true;
                     self.transition_finished = self.fade_frames == 0;
+                    let _ = self.rt.retired_transition.push(plan);
+                }
+            } else {
+                let crossfade_ms = self.next.as_ref().map_or(0, |next| {
+                    let duration = next.duration_ms();
+                    if duration > 0 {
+                        u64::from(self.crossfade_ms).min(duration)
+                    } else {
+                        u64::from(self.crossfade_ms)
+                    }
+                });
+                if crossfade_ms > 0
+                    && self.playing
+                    && self.outgoing.is_none()
+                    && self.current.duration_ms() > 0
+                    && remaining <= crossfade_ms
+                    && self.next.as_ref().is_some_and(Voice::ready)
+                {
+                    if let Some(next) = self.next.take() {
+                        self.outgoing = Some(std::mem::replace(&mut self.current, next));
+                        self.fade_frames = remaining.min(crossfade_ms)
+                            * u64::from(self.current.buffer.rate)
+                            / 1000;
+                        self.fade_frame = 0;
+                        self.active_curve = self.crossfade_curve;
+                        self.active_out_gain = 1.0;
+                        self.active_in_gain = 1.0;
+                        self.out_eq.clear();
+                        self.in_eq.clear();
+                        self.transition_started = true;
+                        self.transition_finished = self.fade_frames == 0;
+                    }
                 }
             }
             incoming[..channels].fill(0.0);
@@ -552,6 +725,7 @@ impl Mixer {
             if !consumed && !self.current.finished() {
                 self.buffering = true;
             }
+            let incoming_loudness = self.current.loudness.next();
             let envelope = if consumed || !self.playing {
                 self.envelope.next()
             } else {
@@ -563,17 +737,39 @@ impl Mixer {
             let mut outgoing_consumed = false;
             if !self.transition_finished {
                 if let Some(outgoing_voice) = self.outgoing.as_mut() {
+                    let mut progress = self.fade_frame as f32 / self.fade_frames.max(1) as f32;
                     // Freeze both voices when incoming PCM stalls, preserving the transition clock.
                     if consumed || self.current.finished() {
                         outgoing[..channels].fill(0.0);
                         outgoing_consumed = outgoing_voice.frame(&mut outgoing[..channels]);
+                        let outgoing_loudness = outgoing_voice.loudness.next();
+                        for sample in &mut outgoing[..channels] {
+                            *sample *= outgoing_loudness * self.active_out_gain;
+                        }
+                        self.out_eq
+                            .process_frame(&mut outgoing[..channels], progress);
                         self.fade_frame += 1;
+                        progress = self.fade_frame as f32 / self.fade_frames.max(1) as f32;
                     }
-                    incoming_gain = self.fade_frame as f32 / self.fade_frames.max(1) as f32;
-                    outgoing_gain = 1.0 - incoming_gain;
+                    if consumed {
+                        for sample in &mut incoming[..channels] {
+                            *sample *= incoming_loudness * self.active_in_gain;
+                        }
+                        self.in_eq
+                            .process_frame(&mut incoming[..channels], progress);
+                    }
+                    let (out_curve, in_curve) = self.active_curve.gains(progress);
+                    outgoing_gain = out_curve;
+                    incoming_gain = in_curve;
                     if self.fade_frame >= self.fade_frames {
                         self.transition_finished = true;
+                        self.out_eq.clear();
+                        self.in_eq.clear();
                     }
+                }
+            } else if consumed {
+                for sample in &mut incoming[..channels] {
+                    *sample *= incoming_loudness;
                 }
             }
             for channel in 0..channels {
@@ -582,7 +778,11 @@ impl Mixer {
                 } else {
                     0.0
                 };
-                frame[channel] = T::from_sample((sample * gain).clamp(-1.0, 1.0));
+                mix_frame[channel] = sample * gain;
+            }
+            self.dsp.process_frame(&mut mix_frame[..channels]);
+            for channel in 0..channels {
+                frame[channel] = T::from_sample(mix_frame[channel].clamp(-1.0, 1.0));
             }
         }
         let tail = data.len() / channels * channels;

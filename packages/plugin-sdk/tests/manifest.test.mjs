@@ -19,9 +19,18 @@ function check(change) {
 }
 
 test('SDK, plugin API and UI API versions stay aligned', () => {
-  assert.equal(SDK_VERSION, '3.3.0')
-  assert.equal(PLUGIN_API_VERSION, '3.3.0')
-  assert.equal(UI_API_VERSION, '3.3.0')
+  assert.equal(SDK_VERSION, '3.4.0')
+  assert.equal(PLUGIN_API_VERSION, '3.4.0')
+  assert.equal(UI_API_VERSION, '3.4.0')
+})
+
+test('accepts audio:analyze permission', async () => {
+  assert.deepEqual(
+    await check((m) => {
+      m.permissions.push('audio:analyze')
+    }),
+    []
+  )
 })
 
 test('validates explicit ipcChannels and processPrograms allowlists', async () => {

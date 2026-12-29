@@ -53,9 +53,69 @@ export interface PluginListeningReport {
 }
 export type PluginRepeatMode = 'off' | 'all' | 'one'
 export type PluginPlaybackMode = 'local' | 'stream'
+export type PluginCrossfadeCurve = 'linear' | 'equalPower' | 'sCurve'
+export type PluginLoudnessMode = 'off' | 'track' | 'album'
+export type PluginFilterKind =
+  'peak' | 'lowShelf' | 'highShelf' | 'lowPass' | 'highPass' | 'bandPass' | 'notch'
+export interface PluginLoudnessOptions {
+  mode: PluginLoudnessMode
+  targetLufs: number
+  preampDb: number
+  preventClipping: boolean
+}
+export interface PluginFilterBand {
+  enabled: boolean
+  kind: PluginFilterKind
+  freqHz: number
+  q: number
+  gainDb: number
+}
+export interface PluginAudioDspOptions {
+  enabled: boolean
+  bands: PluginFilterBand[]
+  limiterEnabled: boolean
+  limiterCeilingDb: number
+  loudness: PluginLoudnessOptions
+}
+export interface PluginDspSnapshot {
+  options: PluginAudioDspOptions
+  graphicEq10FreqsHz: number[]
+  graphicEq10Q: number
+}
+export interface PluginLoudnessMetadata {
+  key: string
+  status: 'ready' | 'unavailable'
+  source: 'tag' | 'ebur128' | 'none'
+  lufs: number | null
+  truePeakDb: number | null
+  replayGainDb: number | null
+  albumGainDb: number | null
+  trackPeak: number | null
+  albumPeak: number | null
+}
+export interface PluginTransitionEqEnvelope {
+  lowCutDb: number
+  midCutDb: number
+  highCutDb: number
+}
+export interface PluginTransitionPlan {
+  queueRevision: number
+  currentKey: string
+  nextKey: string
+  targetMs: number
+  cueMs: number
+  overlapMs: number
+  curve?: PluginCrossfadeCurve
+  outGainDb?: number
+  inGainDb?: number
+  outEq?: PluginTransitionEqEnvelope | null
+  inEq?: PluginTransitionEqEnvelope | null
+}
 export interface PluginPlaybackOptions {
   fades: boolean
   crossfade: boolean
+  crossfadeMs: number
+  crossfadeCurve: PluginCrossfadeCurve
   taskbarCover: boolean
   autoplay: boolean
   streamUseSystemProxy: boolean
@@ -144,10 +204,47 @@ export interface PluginPlayback {
   queue(options?: PluginQueueOptions): Promise<PluginQueuePage>
   devices(): Promise<PluginOutputDevices>
   waveform(options?: PluginWaveformOptions): Promise<PluginWaveformResult>
+  dsp(): Promise<PluginDspSnapshot>
+  setDsp(options: PluginAudioDspOptions): Promise<PluginAudioDspOptions>
+  loudness(key?: string): Promise<PluginLoudnessMetadata>
+  transition(): Promise<PluginTransitionPlan | null>
+  setTransition(plan: PluginTransitionPlan): Promise<PluginTransitionPlan>
+  clearTransition(): Promise<void>
   control(action: PluginPlayerControlAction): Promise<void>
   setDevice(deviceId: string | null): Promise<{ deviceId: string | null }>
   setOptions(patch: Partial<PluginPlaybackOptions>): Promise<PluginPlaybackOptions>
   playQueue(options: PluginPlayQueueOptions): Promise<void>
+}
+export type PluginAnalysisFormat = 'f32' | 'i16'
+export interface PluginAudioAnalysisOpenOptions {
+  key?: string
+  sampleRate?: 16000 | 22050 | 44100 | 48000
+  channels?: 1 | 2
+  format?: PluginAnalysisFormat
+  startMs?: number
+  endMs?: number
+  quality?: string
+}
+export interface PluginAudioAnalysisSession {
+  id: number
+  key: string
+  sampleRate: number
+  channels: number
+  format: PluginAnalysisFormat
+  durationMs: number
+  source: 'local' | 'cache' | 'stream'
+}
+export interface PluginAudioAnalysisChunk {
+  id: number
+  /** Base64-encoded little-endian PCM frames. */
+  data: string
+  frames: number
+  eof: boolean
+}
+export interface PluginAudioAnalysis {
+  open(options?: PluginAudioAnalysisOpenOptions): Promise<PluginAudioAnalysisSession>
+  read(id: number, maxBytes?: number): Promise<PluginAudioAnalysisChunk>
+  close(id: number): Promise<void>
 }
 export interface PluginPlayerEvents {
   subscribePlayerChanged(callback: (event: PluginPlayerChanged) => void): Promise<() => void>

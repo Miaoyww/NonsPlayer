@@ -5,6 +5,7 @@ export function usePluginIpc(): import('./native').PluginIpc
 export function usePluginRuntime(): import('./native').PluginRuntime
 export function usePluginPlayerEvents(): import('./native').PluginPlayerEvents
 export function usePluginPlayback(): import('./native').PluginPlayback
+export function usePluginAudioAnalysis(): import('./native').PluginAudioAnalysis
 export function usePluginLyrics(): import('./native').PluginLyrics
 export function usePluginUi(): import('./native').PluginUi
 export function usePluginCache(): import('./native').PluginCache
