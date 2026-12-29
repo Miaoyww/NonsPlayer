@@ -1,6 +1,6 @@
 # 插件开发与使用
 
-Nons 在现有播放器上增量提供 `Manifest + WASM Backend + React Frontend + Contributions`。网易云由默认随包的独立原生适配器提供，功能插件调用统一音乐服务，不接管来源注册或播放核心。灵动岛与转换插件在各自独立仓库维护，通过插件管理安装；应用内下载由桌面原生功能提供。功能插件仅桌面端提供，Android 不提供插件能力，见 [ADR 0011](adr/0011-no-mobile-plugins.md)。
+Nons 在现有播放器上增量提供 `Manifest + WASM/QuickJS Backend + React Frontend + Contributions`。网易云由默认随包的独立原生适配器提供，功能插件调用统一音乐服务，不接管来源注册或播放核心。灵动岛与转换插件在各自独立仓库维护，通过插件管理安装；应用内下载由桌面原生功能提供。功能插件仅桌面端提供，Android 不提供插件能力，见 [ADR 0011](adr/0011-no-mobile-plugins.md)。
 
 ## 架构与文件
 
@@ -282,15 +282,17 @@ export function DetailsAction() {
 
 ## 边界与资源预算
 
-- WASM：不限制线性内存、memory 数量、fuel、执行期限或 JSON 大小；Engine 每 10 毫秒递增 epoch，让 guest 计算回到异步执行器，避免死循环独占线程。Host HTTP／WebSocket 默认不设等待时限和正文大小限制，调用方可设置期限与传输大小；异步等待可取消。最多同时加载 4 个 WASM 插件，单实例最多 16 个待处理请求。
-- IPC／事件／存储单值最多 64KiB；事件最多 32 次／秒；插件存储不设总量或 key 长度上限；安装最多 1024 文件、64MiB 解压总量，UI／资源单文件 8MiB（WASM 后端不设大小上限）。
+- WASM / QuickJS 后端：不限制线性内存、memory 数量、fuel、执行期限或 JSON 大小；WASM Engine 每 10 毫秒递增 epoch，QuickJS 设 2 MiB 栈上限与取消中断钩子。Host HTTP／WebSocket 默认不设等待时限和正文大小限制，调用方可设置期限与传输大小；异步等待可取消。最多同时加载 4 个带后端插件（WASM 与 QuickJS 共享），单实例最多 16 个待处理请求。
+- IPC／事件／存储单值最多 64KiB；事件最多 32 次／秒；插件存储不设总量或 key 长度上限；安装最多 1024 文件、64MiB 解压总量，UI／资源单文件 8MiB（`.wasm` 与 `.js` 后端不设单独 8MiB 上限）。
 - SDK、元数据和资源都校验加载代次。trap／超时／资源耗尽撤销该实例，普通 Guest 业务错误保留实例。原播放队列及音频线程不承担插件执行。
 - `plugin://` 服务只允许活跃插件的前端入口、assets 和合成 Host 模块；规范化路径、拒绝链接／junction、单资源最多 8 MiB，按文件扩展名推断 Web MIME（未知类型回退 `application/octet-stream`）。静态资源支持 GET、HEAD 和单区间 Range，以供浏览器媒体加载与定位；无效区间返回 416，多区间回退完整响应。响应设置 `no-store` 和有限 CORS，不开放通用 filesystem scope。
 - React 前端是受信任代码，与主 UI 共享并常驻主 WebView，以支持 WebAudio 和系统媒体控制；前端插件的下载、计时器与页面状态也会继续运行。SDK 身份、存储、事件和路径约束不等于防恶意 JS 沙箱；它仍可能直接操作 DOM、调用其他可见宿主接口或自行创建副作用。单个模块的 JS／浏览器 ESM 缓存无法强制回收，主线程循环也不能由 WASM 的 epoch 让出终止。只安装可信前端。
 - 执行器不设每 Store 或进程级总预算：guest 可分配到整机可用内存，也可能长期占用执行，一次调用可能不返回。宿主、Wasmtime JIT 与 WebView 的占用同样不受限。当前没有独立 WASM worker 进程、签名或权限撤销后的 JS 强制终止；唯一恢复手段是停用插件、删除账号或结束进程。频繁 reload 的 ESM 模块记录可能留在 WebView，必要时重启应用。
 - Windows 已验收；macOS/Linux 原生构建、播放与剪贴板观察尚需对应环境验证，Linux 当前为 X11 后端。音频统一使用系统 WebView。
 
-## 跨平台子进程、本地 IPC 与独立窗口
+## 跨平台子进程、本地 IPC、独立窗口与 QuickJS 后端
+
+插件 API / UI API 3.5.0 开放原生 QuickJS 插件后端：`manifest.backend` 按后缀同时接受 `.wasm` 与单文件非 ESM `.js`；JS 后端以常驻模式运行（定时器跨 `call` 存活、卸载时自动清理；普通抛错视为业务错误不卸载插件，仅非法 JSON/栈溢出/中断/运行时崩溃标记 faulted），可通过 `nonsHost.call` 调用全部插件能力、直接调用二进制 `nonsHost.httpRequest` 及预置标准 Web API（含 `fetch`、`URL`、`crypto`、`performance.now`、`AbortController` 等）。开发辅助库与测试 Harness 随 `@nonsplayer/plugin-sdk` 3.5.0 提供（`@nonsplayer/plugin-sdk/backend`、`@nonsplayer/plugin-sdk/testing`、`nons-plugin create --backend js`），完整运行时规范见 [QuickJS 适配器与插件后端规范](quickjs-runtime.md)。
 
 插件 API / UI API 3.4.0 提供跨平台 `process:spawn`（强制显式白名单 `processPrograms`）、跨平台 `ipc:connect`（强制显式白名单 `ipcChannels`）、`audio:analyze`（敏感权限，受控离线音频分析流）、`lyrics:read`、全局播放/队列变化与听歌上报事件、完整播放控制与队列/设备/选项/波形/响度/DSP/过渡计划（`usePluginPlayback`）、轻量提示/确认弹窗/外链、主动缓存失效、`runtime.info` 与歌曲菜单隐藏；`window:manage` 仅支持 Windows，其他平台明确返回不支持。权限及白名单范围变更须重新授权。它们不改变 WASM 执行限制，也不改变前端可信代码的边界。
 

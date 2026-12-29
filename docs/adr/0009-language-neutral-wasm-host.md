@@ -1,6 +1,6 @@
-# 外部适配器采用 WASM Component / 原生 QuickJS 与通用 Host
+# 外部适配器与插件后端采用 WASM Component / 原生 QuickJS 与通用 Host
 
-状态：已接受。外部音乐适配器支持 Rust 编译的 WebAssembly Component（`adapter.component.wasm`）与宿主内置原生 QuickJS-NG（`rquickjs`）执行器（`adapter.js`），桌面功能插件后端继续面向 WASM Component。WASM 路径共享单一 `wasmtime::Engine`，按权限开放最小受控 WASI 子集（时钟、安全随机数、基础 IO 与 stderr sink，不开放文件系统、网络、进程或环境）；原生 QuickJS 路径通过 `globalThis.nonsHost` 复用同一 `HostHandler` 能力边界与权限门禁，并提供基于 Tokio 的 `setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`/`nonsHost.sleep` 与 `TextEncoder`/`TextDecoder`，同样不开放文件系统、进程、环境或裸网络。前端 React 插件继续通过 `@nonsplayer/plugin-sdk` 正常开发与运行。
+状态：已接受。外部音乐适配器支持 Rust 编译的 WebAssembly Component（`adapter.component.wasm`）与宿主内置原生 QuickJS-NG（`rquickjs`）执行器（`adapter.js`）；桌面功能插件后端同样支持 WASM Component（`.wasm`）与原生 QuickJS 单文件脚本（`.js`）。WASM 路径共享单一 `wasmtime::Engine`，默认开放最小受控 WASI 子集（时钟、64 KiB 安全随机数、基础 IO 与 stderr sink，不开放文件系统、网络、进程或环境）；原生 QuickJS 路径通过 `globalThis.nonsHost` 复用同一 `HostHandler` 能力边界与权限门禁，并预置标准 Web/WinterCG 轻量核心子集（`fetch`/`Headers`/`Request`/`Response`、`URL`/`URLSearchParams`、`TextEncoder`/`TextDecoder`、`AbortController`/`AbortSignal`、`atob`/`btoa`、`queueMicrotask`、`performance.now`、`crypto.getRandomValues`/`randomUUID` 与 Tokio 定时器），不开放文件系统、进程、环境、裸网络或 Node 专属 `Buffer`。完整规范见 [QuickJS 适配器与插件后端规范](../quickjs-runtime.md)。前端 React 插件继续通过 `@nonsplayer/plugin-sdk` 正常开发与运行。
 
 ## 背景与决定
 
