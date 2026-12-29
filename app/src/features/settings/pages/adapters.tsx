@@ -382,7 +382,7 @@ export function AdaptersPage() {
       description: descriptor.description,
       provider: true,
       capabilities: ['resolve', ...(descriptor.searchPlatforms.length ? ['search'] : [])],
-      settings: undefined,
+      settings: status.settings,
       platforms: descriptor.platforms
     }))
   ]

@@ -111,9 +111,6 @@ pub(crate) fn prepare_components(
         {
             return Err("连接方式需要账号能力".into());
         }
-        if package.settings.is_some() && package.resource_provider.is_some() {
-            return Err("音源适配器不支持设置声明".into());
-        }
         prepared.push(PreparedComponent { directory, package });
     }
     for item in &prepared {
@@ -128,7 +125,7 @@ pub(crate) fn prepare_components(
         }
         if let Some(descriptor) = &item.package.resource_provider {
             adapters
-                .begin_resource_loading(descriptor.clone())
+                .begin_resource_loading(descriptor.clone(), item.package.settings.clone())
                 .map_err(|e| e.to_string())?;
         }
     }
@@ -170,6 +167,7 @@ pub(crate) async fn load_components(
                     &directory.join("adapter.component.wasm"),
                     descriptor.clone(),
                     services,
+                    package.settings,
                 )
                 .await
                 .map_err(|e| e.to_string())?;

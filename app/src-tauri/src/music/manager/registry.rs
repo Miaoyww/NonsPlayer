@@ -16,7 +16,7 @@ impl AdapterManager {
             values.remove(source);
         }
     }
-    fn initial_configuration(
+    pub(super) fn initial_configuration(
         &self,
         source: &SourceId,
         settings: Option<&super::super::settings::AdapterSettingsDefinition>,
@@ -84,6 +84,18 @@ impl AdapterManager {
             .cloned();
         if let Some(entry) = entry {
             entry.adapter.configure(values)?;
+        }
+        let provider = self
+            .providers
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("music.configure_providers_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)?
+            .get(source)
+            .cloned();
+        if let Some(provider) = provider {
+            provider.adapter.configure(values)?;
         }
         self.configuration
             .lock()

@@ -5,6 +5,7 @@ import { listen } from '@tauri-apps/api/event'
 import { errorText, nativeCall, type Track } from '@/lib/player'
 import type { SearchSource } from '@/features/search/aggregate-query'
 import type { SourceStatus } from './source-store'
+import type { AdapterSettingsDefinition } from './types'
 
 export interface ResourceProviderStatus {
   descriptor: {
@@ -15,6 +16,7 @@ export interface ResourceProviderStatus {
     searchPlatforms: string[]
     contractVersion: number
   }
+  settings?: AdapterSettingsDefinition
   enabled: boolean
   loading?: boolean
   loadError?: string | null

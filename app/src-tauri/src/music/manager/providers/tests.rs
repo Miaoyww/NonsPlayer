@@ -343,7 +343,7 @@ fn provider_loading_failure_and_disabled_registration_do_not_create_a_catalog_so
     let manager = AdapterManager::default();
     let audio = audio(false, false, false);
     manager
-        .begin_resource_loading(audio.descriptor.clone())
+        .begin_resource_loading(audio.descriptor.clone(), None)
         .unwrap();
     assert!(manager.resource_provider_statuses().unwrap()[0].loading);
     manager.resource_loading_failed(&id("audio-test"), "compile failed");

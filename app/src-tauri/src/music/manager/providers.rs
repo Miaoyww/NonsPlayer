@@ -62,6 +62,8 @@ impl ProviderLease {
 #[serde(rename_all = "camelCase")]
 pub struct ResourceProviderStatus {
     pub descriptor: ResourceProviderDescriptor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<super::super::settings::AdapterSettingsDefinition>,
     pub enabled: bool,
     pub loading: bool,
     pub load_error: Option<String>,
@@ -168,8 +170,12 @@ impl AdapterManager {
     pub(crate) fn begin_resource_loading(
         &self,
         descriptor: ResourceProviderDescriptor,
+        settings: Option<super::super::settings::AdapterSettingsDefinition>,
     ) -> MusicResult<()> {
         descriptor.validate()?;
+        if let Some(settings) = &settings {
+            settings.validate()?;
+        }
         self.provider_loading
             .lock()
             .map_err(|_| ErrorCode::Internal)?
@@ -177,6 +183,7 @@ impl AdapterManager {
                 descriptor.id.clone(),
                 ResourceProviderStatus {
                     descriptor,
+                    settings,
                     enabled: false,
                     loading: true,
                     load_error: None,
@@ -204,7 +211,15 @@ impl AdapterManager {
         enabled: bool,
     ) -> MusicResult<()> {
         adapter.descriptor().validate()?;
+        if let Some(settings) = adapter.settings() {
+            super::super::settings::compile_definition(settings)
+                .map_err(|_| ErrorCode::InvalidData)?;
+        }
         let id = adapter.descriptor().id.clone();
+        let configured = self.initial_configuration(&id, adapter.settings().as_ref())?;
+        if let Some(values) = configured {
+            adapter.configure(&values)?;
+        }
         let entries = self.entries.lock().map_err(|_| ErrorCode::Internal)?;
         let mut providers = self.providers.lock().map_err(|_| ErrorCode::Internal)?;
         if entries.contains_key(&id) || providers.contains_key(&id) || providers.len() >= 16 {
@@ -231,7 +246,15 @@ impl AdapterManager {
         enabled: bool,
     ) -> MusicResult<()> {
         adapter.descriptor().validate()?;
+        if let Some(settings) = adapter.settings() {
+            super::super::settings::compile_definition(settings)
+                .map_err(|_| ErrorCode::InvalidData)?;
+        }
         let id = adapter.descriptor().id.clone();
+        let configured = self.initial_configuration(&id, adapter.settings().as_ref())?;
+        if let Some(values) = configured {
+            adapter.configure(&values)?;
+        }
         let mut providers = self.providers.lock().map_err(|_| ErrorCode::Internal)?;
         if !providers.contains_key(&id) {
             drop(providers);
@@ -282,6 +305,7 @@ impl AdapterManager {
             .values()
             .map(|entry| ResourceProviderStatus {
                 descriptor: entry.adapter.descriptor().clone(),
+                settings: entry.adapter.settings(),
                 enabled: entry.lifecycle.snapshot().enabled,
                 loading: false,
                 load_error: None,

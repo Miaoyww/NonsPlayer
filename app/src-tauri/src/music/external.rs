@@ -342,6 +342,19 @@ impl ExternalAdapter {
             .map_err(|_| ErrorCode::InvalidData.into())
     }
 
+    fn set_configuration(
+        &self,
+        values: &serde_json::Map<String, serde_json::Value>,
+    ) -> MusicResult<()> {
+        *self
+            .configuration
+            .write()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.configuration_lock", error);
+            })
+            .map_err(|_| ErrorCode::Internal)? = values.clone();
+        Ok(())
+    }
     fn wire_resource(&self, wire: WireResource, operation: &str) -> MusicResult<PlaybackResource> {
         let mut urls =
             std::iter::once(wire.url.as_str()).chain(wire.backup_urls.iter().map(String::as_str));
@@ -381,9 +394,10 @@ impl ResourceComponent {
         path: &Path,
         descriptor: super::provider::ResourceProviderDescriptor,
         services: Arc<host::Services>,
+        settings: Option<super::settings::AdapterSettingsDefinition>,
     ) -> MusicResult<Self> {
         descriptor.validate()?;
-        if services.permissions.credentials || services.permissions.state {
+        if services.permissions.credentials {
             return Err(ErrorCode::PermissionDenied.into());
         }
         let runtime = ExternalAdapter::load_inner(
@@ -391,7 +405,7 @@ impl ResourceComponent {
             services.descriptor.clone(),
             Some(services),
             Some(&descriptor),
-            None,
+            settings,
             vec![],
         )
         .await?;
@@ -405,6 +419,12 @@ impl super::provider::ResourceProvider for ResourceComponent {
     fn descriptor(&self) -> &super::provider::ResourceProviderDescriptor {
         &self.descriptor
     }
+    fn configure(&self, values: &serde_json::Map<String, serde_json::Value>) -> MusicResult<()> {
+        self.runtime.set_configuration(values)
+    }
+    fn settings(&self) -> Option<super::settings::AdapterSettingsDefinition> {
+        self.runtime.settings.clone()
+    }
     fn resolve<'a>(
         &'a self,
         request: &'a super::provider::ResourceRequest,
@@ -416,7 +436,7 @@ impl super::provider::ResourceProvider for ResourceComponent {
                 .runtime
                 .invoke(
                     "music.resolve-resource",
-                    &ExternalAdapter::encode_arguments(&serde_json::Map::new(), request, context)?,
+                    &self.runtime.arguments(request, context)?,
                     Some(context),
                 )
                 .await?;
@@ -434,7 +454,7 @@ impl super::provider::ResourceProvider for ResourceComponent {
             self.runtime
                 .invoke(
                     "music.search-resources",
-                    &ExternalAdapter::encode_arguments(&serde_json::Map::new(), request, context)?,
+                    &self.runtime.arguments(request, context)?,
                     Some(context),
                 )
                 .await
@@ -496,14 +516,7 @@ impl MusicAdapter for ExternalAdapter {
         &self.descriptor
     }
     fn configure(&self, values: &serde_json::Map<String, serde_json::Value>) -> MusicResult<()> {
-        *self
-            .configuration
-            .write()
-            .inspect_err(|error| {
-                crate::infrastructure::diagnostics::warn("adapter.configuration_lock", error);
-            })
-            .map_err(|_| ErrorCode::Internal)? = values.clone();
-        Ok(())
+        self.set_configuration(values)
     }
     fn settings(&self) -> Option<super::settings::AdapterSettingsDefinition> {
         self.settings.clone()

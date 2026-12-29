@@ -228,6 +228,7 @@ async fn gdstudio_component_live_resource() {
         &package.join("dist/adapter.component.wasm"),
         descriptor.clone(),
         services,
+        None,
     )
     .await
     .unwrap();

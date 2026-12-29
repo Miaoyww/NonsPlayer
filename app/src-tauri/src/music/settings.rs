@@ -99,6 +99,17 @@ impl AdapterSettings {
                 }
             }
         }
+        for status in settings
+            .adapters
+            .resource_provider_statuses()
+            .map_err(|e| e.to_string())?
+        {
+            if status.settings.is_some() {
+                if let Err(error) = settings.restore_preferences(&status.descriptor.id) {
+                    crate::infrastructure::diagnostics::warn("adapter.preferences_startup", error);
+                }
+            }
+        }
         Ok(settings)
     }
     fn key(source: &SourceId) -> String {
@@ -124,12 +135,22 @@ impl AdapterSettings {
         &self,
         source: &SourceId,
     ) -> AppResult<super::super::plugins::configuration::Compiled> {
-        let status = self
+        let settings = if let Some(status) = self
             .list()?
             .into_iter()
             .find(|status| &status.descriptor.source == source)
-            .ok_or("音乐来源不存在")?;
-        let settings = status.settings.ok_or("适配器未声明设置")?;
+        {
+            status.settings
+        } else {
+            self.adapters
+                .resource_provider_statuses()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|status| &status.descriptor.id == source)
+                .ok_or("音乐来源不存在")?
+                .settings
+        };
+        let settings = settings.ok_or("适配器未声明设置")?;
         compile_definition(settings)
     }
     fn stored(&self, source: &SourceId) -> AppResult<StoredPreferences> {
@@ -581,6 +602,98 @@ mod tests {
             .unwrap();
         assert_eq!(
             late_adapter.configured.lock().unwrap().as_ref().unwrap()["serverLyrics"],
+            json!(true)
+        );
+    }
+
+    struct PreferenceResourceProvider {
+        descriptor: nons_music_adapter_sdk::provider::ResourceProviderDescriptor,
+        definition: AdapterSettingsDefinition,
+        configured: Mutex<Option<Map<String, Value>>>,
+    }
+    impl nons_music_adapter_sdk::provider::ResourceProvider for PreferenceResourceProvider {
+        fn descriptor(&self) -> &nons_music_adapter_sdk::provider::ResourceProviderDescriptor {
+            &self.descriptor
+        }
+        fn settings(&self) -> Option<AdapterSettingsDefinition> {
+            Some(self.definition.clone())
+        }
+        fn configure(&self, values: &Map<String, Value>) -> MusicResult<()> {
+            *self.configured.lock().unwrap() = Some(values.clone());
+            Ok(())
+        }
+        fn resolve<'a>(
+            &'a self,
+            _: &'a nons_music_adapter_sdk::provider::ResourceRequest,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, PlaybackResource> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+    }
+    #[test]
+    fn resource_provider_preferences_are_revisioned_applied_and_restored() {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            Arc::new(Store::open(&directory.path().join("provider-settings.sqlite3")).unwrap());
+        let id = SourceId::try_from("custom-audio".to_owned()).unwrap();
+        let definition = preference_definition();
+        let provider = Arc::new(PreferenceResourceProvider {
+            descriptor: nons_music_adapter_sdk::provider::ResourceProviderDescriptor {
+                id: id.clone(),
+                display_name: "Custom Audio".into(),
+                description: None,
+                contract_version: nons_music_adapter_sdk::CONTRACT_VERSION,
+                platforms: [source()].into(),
+                search_platforms: Default::default(),
+            },
+            definition: definition.clone(),
+            configured: Mutex::new(None),
+        });
+        let manager = Arc::new(AdapterManager::default());
+        manager
+            .register_resource_provider(provider.clone())
+            .unwrap();
+        let settings = AdapterSettings::new(store.clone(), manager.clone()).unwrap();
+        let initial = settings.preference_snapshot(&id).unwrap();
+        assert_eq!(initial.revision, 0);
+        assert_eq!(initial.values["serverLyrics"], json!(false));
+        assert_eq!(
+            provider.configured.lock().unwrap().as_ref().unwrap()["serverLyrics"],
+            json!(false)
+        );
+        let mut patch = Map::new();
+        patch.insert("serverLyrics".into(), json!(true));
+        let changed = settings
+            .change_preferences(&id, 0, Some(patch.clone()), None)
+            .unwrap();
+        assert_eq!(changed.revision, 1);
+        assert_eq!(
+            provider.configured.lock().unwrap().as_ref().unwrap()["serverLyrics"],
+            json!(true)
+        );
+        assert!(settings
+            .change_preferences(&id, 0, Some(patch), None)
+            .is_err());
+
+        let late_manager = Arc::new(AdapterManager::default());
+        AdapterSettings::new(store, late_manager.clone()).unwrap();
+        let late_provider = Arc::new(PreferenceResourceProvider {
+            descriptor: nons_music_adapter_sdk::provider::ResourceProviderDescriptor {
+                id,
+                display_name: "Late Custom Audio".into(),
+                description: None,
+                contract_version: nons_music_adapter_sdk::CONTRACT_VERSION,
+                platforms: [source()].into(),
+                search_platforms: Default::default(),
+            },
+            definition,
+            configured: Mutex::new(None),
+        });
+        late_manager
+            .register_resource_provider(late_provider.clone())
+            .unwrap();
+        assert_eq!(
+            late_provider.configured.lock().unwrap().as_ref().unwrap()["serverLyrics"],
             json!(true)
         );
     }

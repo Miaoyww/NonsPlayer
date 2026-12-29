@@ -104,6 +104,12 @@ impl ResourceSearchRequest {
 
 pub trait ResourceProvider: Send + Sync {
     fn descriptor(&self) -> &ResourceProviderDescriptor;
+    fn configure(&self, _values: &serde_json::Map<String, serde_json::Value>) -> MusicResult<()> {
+        Ok(())
+    }
+    fn settings(&self) -> Option<crate::settings::AdapterSettingsDefinition> {
+        None
+    }
     fn revoke(&self) {}
     fn resolve<'a>(
         &'a self,

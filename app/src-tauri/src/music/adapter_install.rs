@@ -173,7 +173,7 @@ impl AdapterInstaller {
                         .and_then(|descriptor| {
                             self.music
                                 .adapters
-                                .begin_resource_loading(descriptor)
+                                .begin_resource_loading(descriptor, info.package.settings.clone())
                                 .map_err(|error| error.to_string())
                         })
                 };
@@ -617,10 +617,14 @@ impl AdapterInstaller {
                 package.permissions.clone(),
                 host_identity,
             )?);
-            let adapter =
-                ResourceComponent::load(&component_path(directory)?, descriptor.clone(), services)
-                    .await
-                    .map_err(|e| e.to_string())?;
+            let adapter = ResourceComponent::load(
+                &component_path(directory)?,
+                descriptor.clone(),
+                services,
+                package.settings.clone(),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
             let enabled = self
                 .store
                 .setting(&format!(
@@ -798,9 +802,6 @@ fn read_package_manifest(directory: &Path) -> AppResult<Package> {
         (Some(_), None) | (None, Some(_)) => (),
         _ => return Err("适配器必须声明一种描述".into()),
     }
-    if package.settings.is_some() && package.resource_provider.is_some() {
-        return Err("音源适配器不支持设置声明".into());
-    }
     Ok(package)
 }
 
@@ -827,8 +828,8 @@ fn read_package(directory: &Path) -> AppResult<PackageWithPath> {
         (Some(d), None) => d.validate().map_err(|e| e.to_string())?,
         (None, Some(d)) => {
             d.validate().map_err(|e| e.to_string())?;
-            if package.permissions.credentials || package.permissions.state {
-                return Err("音源适配器不能申请账号或状态权限".into());
+            if package.permissions.credentials {
+                return Err("音源适配器不能申请账号权限".into());
             }
         }
         _ => return Err("适配器必须声明一种描述".into()),
@@ -1049,6 +1050,44 @@ mod tests {
         .unwrap();
         fs::write(package.join("dist/adapter.component.wasm"), b"component").unwrap();
         assert!(read_package(&package).is_ok());
+    }
+
+    #[test]
+    fn resource_provider_allows_settings_and_state_but_rejects_credentials() {
+        let root = tempfile::tempdir().unwrap();
+        let package = root.path().join("adapter");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("adapter.component.wasm"), b"component").unwrap();
+        let mut manifest = serde_json::json!({
+            "version": "1.0.0",
+            "resourceProvider": {
+                "id": "fixture",
+                "displayName": "Fixture",
+                "contractVersion": crate::music::CONTRACT_VERSION,
+                "platforms": ["netease"],
+                "searchPlatforms": []
+            },
+            "settings": {
+                "version": 1,
+                "fields": [{
+                    "key": "prefer-lossless",
+                    "title": "优先无损",
+                    "schema": { "type": "boolean" },
+                    "default": true,
+                    "editor": { "kind": "switch" }
+                }]
+            },
+            "permissions": {
+                "system": false,
+                "state": true,
+                "credentials": false
+            }
+        });
+        fs::write(package.join("manifest.json"), manifest.to_string()).unwrap();
+        assert!(read_package(&package).is_ok());
+        manifest["permissions"]["credentials"] = true.into();
+        fs::write(package.join("manifest.json"), manifest.to_string()).unwrap();
+        assert!(read_package(&package).is_err());
     }
 
     #[test]
