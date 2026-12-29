@@ -832,13 +832,16 @@ button.now-playing-tag:focus-visible {
   left: 50%;
   transform: translateX(-50%);
   z-index: 20;
-  width: calc(100% - var(--music-page-inline, clamp(32px, 8vw, 160px)) * 2);
+  width: min(
+    calc(100% - 32px),
+    calc(100% - var(--music-page-inline, clamp(32px, 8vw, 160px)) * 2 + 64px)
+  );
 }
 .persistent-playback-blocks {
   --playback-block-height: 64px;
   --playback-block-radius: 18px;
   display: grid;
-  grid-template-columns: minmax(190px, 320px) auto minmax(160px, 1fr) auto;
+  grid-template-columns: minmax(176px, 236px) auto minmax(180px, 1fr) auto;
   align-items: center;
   gap: 10px;
 }
@@ -1132,7 +1135,7 @@ button.now-playing-tag:focus-visible {
 }
 @media (max-width: 1080px) {
   .persistent-playback-blocks {
-    grid-template-columns: minmax(112px, 180px) auto minmax(100px, 1fr) auto;
+    grid-template-columns: minmax(140px, 196px) auto minmax(120px, 1fr) auto;
     gap: 8px;
   }
   .persistent-block {
