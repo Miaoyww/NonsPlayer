@@ -10,29 +10,33 @@ export type WaveformResult = {
 }
 
 /**
- * Stretches a track's normalized peak distribution (0..1) so compressed modern masters
- * still display clear dynamic contrast between quiet passages and loud peaks.
+ * Stretches active (non-silent) loudness buckets so heavily compressed tracks with
+ * silent intros/outros still show clear musical phrasing instead of a flat brick wall.
  */
 export function enhancePeakContrast(values: readonly number[]): number[] {
   if (values.length === 0) return []
-  const sorted = [...values].sort((a, b) => a - b)
-  const low = sorted[Math.floor((sorted.length - 1) * 0.06)] ?? 0
-  const high = sorted[Math.ceil((sorted.length - 1) * 0.98)] ?? 0
+  const active = values.filter((v) => v >= 0.05).sort((a, b) => a - b)
+  if (active.length === 0) return new Array<number>(values.length).fill(0)
+
+  const low = active[Math.floor((active.length - 1) * 0.1)] ?? 0
+  const high = active[Math.ceil((active.length - 1) * 0.98)] ?? 0
   if (high < 0.01) return new Array<number>(values.length).fill(0)
 
-  const span = Math.max(high - low, 0.08)
-  const floor = Math.max(0, high - span * 1.05)
-  const effectiveLow = Math.min(low, floor) * 0.85
-  const effectiveSpan = Math.max(high - effectiveLow, 0.08)
+  const span = Math.max(high - low, 0.12)
+  const effectiveLow = Math.max(0, high - span * 1.25)
+  const effectiveSpan = Math.max(high - effectiveLow, 0.12)
 
   return values.map((value) => {
     if (value <= 0) return 0
+    if (effectiveLow > 0 && value < effectiveLow) {
+      return (value / effectiveLow) * 0.06
+    }
     const stretched = Math.max(0, Math.min(1, (value - effectiveLow) / effectiveSpan))
-    return Math.pow(stretched, 1.65)
+    return Math.pow(stretched, 1.25)
   })
 }
 
-/** Resamples raw quantized peak buckets (0..255) into contrast-enhanced bar values (0..1). */
+/** Resamples raw quantized loudness buckets (0..255) into contrast-enhanced bar values (0..1). */
 export function resamplePeaks(peaks: readonly number[], targetBars: number): number[] {
   if (targetBars <= 0) return []
   if (peaks.length === 0) return new Array<number>(targetBars).fill(0)
@@ -42,12 +46,11 @@ export function resamplePeaks(peaks: readonly number[], targetBars: number): num
     const end = ((i + 1) * peaks.length) / targetBars
     const lo = Math.floor(start)
     const hi = Math.min(peaks.length, Math.max(lo + 1, Math.ceil(end)))
-    let peak = 0
+    let sum = 0
     for (let j = lo; j < hi; j += 1) {
-      const value = peaks[j] ?? 0
-      if (value > peak) peak = value
+      sum += peaks[j] ?? 0
     }
-    out[i] = Math.max(0, Math.min(1, peak / 255))
+    out[i] = Math.max(0, Math.min(1, sum / (hi - lo) / 255))
   }
   return enhancePeakContrast(out)
 }

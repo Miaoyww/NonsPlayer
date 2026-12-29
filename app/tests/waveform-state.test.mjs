@@ -16,21 +16,23 @@ test('resamplePeaks returns zeros for empty input', () => {
   assert.deepEqual(resamplePeaks([100, 200], 0), [])
 })
 
-test('resamplePeaks preserves peaks and expands dynamic contrast', () => {
-  const input = [0, 255, 128, 0]
+test('resamplePeaks preserves loudness contour and expands dynamic contrast', () => {
+  const input = [255, 255, 128, 128]
   const out = resamplePeaks(input, 2)
   assert.equal(out.length, 2)
   assert.equal(out[0], 1)
-  assert.ok(out[1] > 0 && out[1] < 0.35)
+  assert.ok(out[1] > 0.05 && out[1] < 0.25)
 })
 
-test('enhancePeakContrast stretches compressed tracks while keeping silence flat', () => {
+test('enhancePeakContrast ignores silent intro/outro when stretching compressed tracks', () => {
   assert.deepEqual(enhancePeakContrast([0, 0, 0, 0]), [0, 0, 0, 0])
-  const compressed = [0.6, 0.62, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0]
-  const stretched = enhancePeakContrast(compressed)
-  assert.ok(stretched[0] > 0.05 && stretched[0] < 0.2)
-  assert.ok(stretched[stretched.length - 1] >= 0.95)
-  assert.ok(stretched[stretched.length - 1] - stretched[0] > 0.8)
+  const brickwalledWithSilence = [0, 0, 0.85, 0.86, 0.88, 0.9, 0.92, 0.95, 0.98, 1.0, 0, 0]
+  const stretched = enhancePeakContrast(brickwalledWithSilence)
+  assert.equal(stretched[0], 0)
+  assert.equal(stretched[stretched.length - 1], 0)
+  assert.ok(stretched[2] > 0.05 && stretched[2] < 0.25)
+  assert.ok(stretched[9] >= 0.95)
+  assert.ok(stretched[9] - stretched[2] > 0.7)
 })
 
 test('interpolateBarHeight collapses from old height to baseline', () => {

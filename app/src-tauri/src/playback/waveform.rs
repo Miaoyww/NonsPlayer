@@ -25,7 +25,7 @@ pub(crate) const MAX_CACHE_ENTRIES: i64 = 4096;
 const ANALYSIS_SAMPLE_RATE: u32 = 4000;
 const SILENCE_THRESHOLD: f32 = 1e-4;
 const MAX_UNKNOWN_CHUNKS: usize = 8192;
-const CACHE_VERSION: &str = "v1";
+const CACHE_VERSION: &str = "v2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename = "WaveformStatus", rename_all = "camelCase")]
@@ -559,15 +559,16 @@ fn extract_peaks_from_file(
 
 enum PeakAccumulator {
     Fixed {
-        buckets: [f32; BUCKET_COUNT],
+        sum_sq: [f64; BUCKET_COUNT],
+        counts: [u64; BUCKET_COUNT],
         total_samples: u64,
         seen: u64,
     },
     Dynamic {
-        chunks: Vec<f32>,
-        chunk_max: f32,
-        chunk_count: usize,
-        chunk_size: usize,
+        chunks: Vec<(f64, u64)>,
+        chunk_sum_sq: f64,
+        chunk_count: u64,
+        chunk_size: u64,
     },
 }
 
@@ -575,13 +576,14 @@ impl PeakAccumulator {
     fn new(expected_samples: Option<u64>) -> Self {
         match expected_samples.filter(|&n| n >= BUCKET_COUNT as u64) {
             Some(total_samples) => Self::Fixed {
-                buckets: [0.0; BUCKET_COUNT],
+                sum_sq: [0.0; BUCKET_COUNT],
+                counts: [0; BUCKET_COUNT],
                 total_samples,
                 seen: 0,
             },
             None => Self::Dynamic {
                 chunks: Vec::with_capacity(BUCKET_COUNT * 2),
-                chunk_max: 0.0,
+                chunk_sum_sq: 0.0,
                 chunk_count: 0,
                 chunk_size: 256,
             },
@@ -591,44 +593,45 @@ impl PeakAccumulator {
     fn push(&mut self, samples: &[f32]) {
         match self {
             Self::Fixed {
-                buckets,
+                sum_sq,
+                counts,
                 total_samples,
                 seen,
             } => {
                 let total = (*total_samples).max(1) as u128;
                 for &sample in samples {
-                    let abs = sample.abs();
-                    if abs.is_finite() {
-                        let idx = ((*seen as u128 * BUCKET_COUNT as u128) / total)
-                            .min((BUCKET_COUNT - 1) as u128)
-                            as usize;
-                        if abs > buckets[idx] {
-                            buckets[idx] = abs;
-                        }
+                    let idx = ((*seen as u128 * BUCKET_COUNT as u128) / total)
+                        .min((BUCKET_COUNT - 1) as u128) as usize;
+                    if sample.is_finite() {
+                        let s = f64::from(sample);
+                        sum_sq[idx] += s * s;
+                        counts[idx] += 1;
                     }
                     *seen += 1;
                 }
             }
             Self::Dynamic {
                 chunks,
-                chunk_max,
+                chunk_sum_sq,
                 chunk_count,
                 chunk_size,
             } => {
                 for &sample in samples {
-                    let abs = sample.abs();
-                    if abs.is_finite() && abs > *chunk_max {
-                        *chunk_max = abs;
+                    if sample.is_finite() {
+                        let s = f64::from(sample);
+                        *chunk_sum_sq += s * s;
                     }
                     *chunk_count += 1;
                     if *chunk_count >= *chunk_size {
-                        chunks.push(*chunk_max);
-                        *chunk_max = 0.0;
+                        chunks.push((*chunk_sum_sq, *chunk_count));
+                        *chunk_sum_sq = 0.0;
                         *chunk_count = 0;
                         if chunks.len() >= MAX_UNKNOWN_CHUNKS {
                             let mut folded = Vec::with_capacity(chunks.len() / 2);
                             for pair in chunks.chunks(2) {
-                                folded.push(pair.iter().copied().fold(0.0f32, f32::max));
+                                let sq: f64 = pair.iter().map(|&(s, _)| s).sum();
+                                let cnt: u64 = pair.iter().map(|&(_, c)| c).sum();
+                                folded.push((sq, cnt));
                             }
                             *chunks = folded;
                             *chunk_size = chunk_size.saturating_mul(2);
@@ -641,24 +644,34 @@ impl PeakAccumulator {
 
     fn finish(self) -> Vec<u8> {
         let raw: Vec<f32> = match self {
-            Self::Fixed { buckets, .. } => buckets.to_vec(),
+            Self::Fixed { sum_sq, counts, .. } => sum_sq
+                .iter()
+                .zip(counts.iter())
+                .map(|(&sq, &cnt)| {
+                    if cnt == 0 {
+                        0.0
+                    } else {
+                        (sq / cnt as f64).sqrt() as f32
+                    }
+                })
+                .collect(),
             Self::Dynamic {
                 mut chunks,
-                chunk_max,
+                chunk_sum_sq,
                 chunk_count,
                 ..
             } => {
                 if chunk_count > 0 {
-                    chunks.push(chunk_max);
+                    chunks.push((chunk_sum_sq, chunk_count));
                 }
-                resample_max(&chunks, BUCKET_COUNT)
+                resample_rms(&chunks, BUCKET_COUNT)
             }
         };
         normalize_peaks(&raw)
     }
 }
 
-fn resample_max(input: &[f32], target_len: usize) -> Vec<f32> {
+fn resample_rms(input: &[(f64, u64)], target_len: usize) -> Vec<f32> {
     if input.is_empty() || target_len == 0 {
         return vec![0.0; target_len];
     }
@@ -668,7 +681,13 @@ fn resample_max(input: &[f32], target_len: usize) -> Vec<f32> {
         let end = ((i + 1) * input.len() / target_len)
             .max(start + 1)
             .min(input.len());
-        *slot = input[start..end].iter().copied().fold(0.0f32, f32::max);
+        let sq: f64 = input[start..end].iter().map(|&(s, _)| s).sum();
+        let cnt: u64 = input[start..end].iter().map(|&(_, c)| c).sum();
+        *slot = if cnt == 0 {
+            0.0
+        } else {
+            (sq / cnt as f64).sqrt() as f32
+        };
     }
     out
 }
@@ -719,15 +738,21 @@ mod tests {
     }
 
     #[test]
-    fn fixed_accumulator_buckets_track_peak_position() {
-        let total = (BUCKET_COUNT * 10) as u64;
+    fn fixed_accumulator_buckets_track_rms_loudness_without_transient_brickwall() {
+        let bucket_len = 100usize;
+        let total = (BUCKET_COUNT * bucket_len) as u64;
         let mut acc = PeakAccumulator::new(Some(total));
         let mut samples = vec![0.1f32; total as usize];
-        samples[total as usize - 1] = 0.8;
+        // A single 1.0 transient in a quiet bucket must not brickwall it to chorus height.
+        samples[0] = 1.0;
+        // Sustained loud section in the final bucket.
+        for s in &mut samples[(BUCKET_COUNT - 1) * bucket_len..] {
+            *s = 0.6;
+        }
         acc.push(&samples);
         let peaks = acc.finish();
         assert_eq!(peaks.len(), BUCKET_COUNT);
         assert_eq!(peaks[BUCKET_COUNT - 1], 255);
-        assert!(peaks[0] < 40);
+        assert!(peaks[0] < 90);
     }
 }
