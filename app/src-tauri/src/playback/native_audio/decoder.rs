@@ -12,6 +12,144 @@ use std::{
     time::Duration,
 };
 
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SourceAudioFormat {
+    pub rate: u32,
+    pub channels: usize,
+}
+
+/// A decoder thread that has already opened its underlying file/HTTP `AudioReader`
+/// and probed `source_format`, parked waiting for the negotiated output `(rate, channels)`.
+pub(crate) struct PendingDecoder {
+    pub source_format: SourceAudioFormat,
+    resolved: ResolvedTrack,
+    cancel: CancellationToken,
+    target_tx: Option<mpsc::SyncSender<(Arc<Buffer>, u64)>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl PendingDecoder {
+    /// Opens the media header once on a dedicated decoder thread and reports its native
+    /// sample rate and channel count before any output stream is opened.
+    pub(crate) fn open(
+        resolved: ResolvedTrack,
+        resource: Resource,
+        generation: u64,
+        http_context: HttpStreamContext,
+        external_cancel: CancellationToken,
+    ) -> AppResult<Self> {
+        let cancel = external_cancel.child_token();
+        let thread_cancel = cancel.clone();
+        let (header_tx, header_rx) = mpsc::sync_channel::<AppResult<SourceAudioFormat>>(1);
+        let (target_tx, target_rx) = mpsc::sync_channel::<(Arc<Buffer>, u64)>(1);
+        let thread_resolved = resolved.clone();
+        let thread = thread::Builder::new()
+            .name("nons-ffmpeg".into())
+            .spawn(move || {
+                let mut stats = DecodeStats::default();
+                let stream_error = StreamErrorSlot::default();
+                let reader = match open_reader(
+                    &thread_resolved,
+                    &resource,
+                    generation,
+                    &http_context,
+                    &stream_error,
+                    &thread_cancel,
+                ) {
+                    Ok(reader) => reader,
+                    Err(error) => {
+                        let msg = stream_error.take().map_or(error, |s| s.message);
+                        let _ = header_tx.send(Err(msg));
+                        return;
+                    }
+                };
+                let info = reader.source_info();
+                let source_rate = u32::try_from(info.sample_rate).unwrap_or(48_000).max(8_000);
+                let source_channels = usize::try_from(info.channels).unwrap_or(2).clamp(1, 32);
+                if header_tx
+                    .send(Ok(SourceAudioFormat {
+                        rate: source_rate,
+                        channels: source_channels,
+                    }))
+                    .is_err()
+                {
+                    return;
+                }
+                let Ok((shared, start_ms)) = target_rx.recv() else {
+                    return;
+                };
+                let cue = thread_resolved.track.cue();
+                let end_ms = cue.map(|c| c.end_ms);
+                let res = decode_with_reader(reader, &shared, start_ms, end_ms, &mut stats);
+                finish_decode_result(
+                    res,
+                    &thread_resolved,
+                    &resource,
+                    &stream_error,
+                    &shared,
+                    start_ms,
+                    &stats,
+                );
+            })
+            .map_err(|error| format!("启动音频解码失败：{error}"))?;
+
+        match header_rx.recv() {
+            Ok(Ok(source_format)) => Ok(Self {
+                source_format,
+                resolved,
+                cancel,
+                target_tx: Some(target_tx),
+                thread: Some(thread),
+            }),
+            Ok(Err(error)) => {
+                cancel.cancel();
+                let _ = thread.join();
+                Err(error)
+            }
+            Err(_) => {
+                cancel.cancel();
+                let _ = thread.join();
+                Err("读取音频格式信息中断".into())
+            }
+        }
+    }
+
+    /// Binds the already-open reader to the negotiated output format and starts decoding.
+    pub(super) fn activate(
+        mut self,
+        rate: u32,
+        channels: usize,
+        position_ms: u64,
+    ) -> AppResult<Decoder> {
+        let cue = self.resolved.track.cue();
+        let start_ms = cue.map_or(0, |c| c.start_ms).saturating_add(position_ms);
+        let duration_ms = crate::audio::track_duration(
+            Some(&self.resolved.track),
+            self.resolved.track.duration_ms,
+        );
+        let buffer =
+            Buffer::new_with_cancel(rate, channels, duration_ms, start_ms, self.cancel.clone());
+        let tx = self.target_tx.take().ok_or("音频解码器状态无效")?;
+        if tx.send((buffer.clone(), start_ms)).is_err() {
+            return Err("音频解码线程已退出".into());
+        }
+        let thread = self.thread.take();
+        Ok(Decoder { buffer, thread })
+    }
+}
+
+impl Drop for PendingDecoder {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        self.target_tx.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// Background thread that tears down stopped `Decoder` instances (`thread.join()`)
 /// so `stop()` / `load()` / `retire()` never stall the playback Actor.
 pub(super) struct DecoderReaper {
@@ -130,7 +268,7 @@ impl Decoder {
             .spawn(move || {
                 let mut stats = DecodeStats::default();
                 let stream_error = StreamErrorSlot::default();
-                if let Err(error) = decode(
+                let res = decode(
                     &resolved,
                     &resource,
                     generation,
@@ -140,57 +278,16 @@ impl Decoder {
                     start_ms,
                     end_ms,
                     &mut stats,
-                ) {
-                    if !shared.stop.load(Ordering::Acquire) {
-                        let upstream = stream_error.take();
-                        let (error, retryable) = if let Some(upstream) = upstream {
-                            let online = resolved.decoded_audio.is_none()
-                                && matches!(
-                                    resolved.track.source,
-                                    crate::model::TrackSource::Online { .. }
-                                );
-                            (upstream.message, online && upstream.retryable)
-                        } else {
-                            let retryable = resolved.decoded_audio.is_none()
-                                && matches!(
-                                    resolved.track.source,
-                                    crate::model::TrackSource::Online { .. }
-                                )
-                                && is_retryable_playback_error(&error);
-                            (error, retryable)
-                        };
-                        let source =
-                            crate::infrastructure::diagnostics::field(resolved.track.source_id());
-                        let track_id = match &resolved.track.source {
-                            crate::model::TrackSource::Online { track } => {
-                                crate::infrastructure::diagnostics::field(
-                                    track.reference.id.as_str(),
-                                )
-                            }
-                            crate::model::TrackSource::Local { .. } => "local".into(),
-                        };
-                        let decoded_ms = stats
-                            .decoded_samples
-                            .saturating_mul(1000)
-                            .checked_div(stats.source_rate)
-                            .unwrap_or(0);
-                        let resource_age_ms =
-                            resource.as_ref().map_or(0, |resource| resource.age_ms());
-                        crate::infrastructure::diagnostics::warn(
-                            "playback.decoder",
-                            format_args!(
-                                "source={source} track_id={track_id} position_ms={start_ms} decoded_samples={} decoded_ms={decoded_ms} source_rate={} declared_end_ms={} resource_age_ms={resource_age_ms} retryable={retryable} {error}",
-                                stats.decoded_samples,
-                                stats.source_rate,
-                                stats
-                                    .declared_end_ms
-                                    .map_or_else(|| "-".to_owned(), |value| value.to_string()),
-                            ),
-                        );
-                        shared.fail(error, retryable);
-                    }
-                }
-                shared.done.store(true, Ordering::Release);
+                );
+                finish_decode_result(
+                    res,
+                    &resolved,
+                    &resource,
+                    &stream_error,
+                    &shared,
+                    start_ms,
+                    &stats,
+                );
             })
             .map_err(|error| format!("启动音频解码失败：{error}"))?;
         Ok(Self {
@@ -205,6 +302,64 @@ impl Decoder {
     }
 }
 
+fn finish_decode_result(
+    res: AppResult<()>,
+    resolved: &ResolvedTrack,
+    resource: &Resource,
+    stream_error: &StreamErrorSlot,
+    shared: &Arc<Buffer>,
+    start_ms: u64,
+    stats: &DecodeStats,
+) {
+    if let Err(error) = res {
+        if !shared.stop.load(Ordering::Acquire) {
+            let upstream = stream_error.take();
+            let (error, retryable) = if let Some(upstream) = upstream {
+                let online = resolved.decoded_audio.is_none()
+                    && matches!(
+                        resolved.track.source,
+                        crate::model::TrackSource::Online { .. }
+                    );
+                (upstream.message, online && upstream.retryable)
+            } else {
+                let retryable = resolved.decoded_audio.is_none()
+                    && matches!(
+                        resolved.track.source,
+                        crate::model::TrackSource::Online { .. }
+                    )
+                    && is_retryable_playback_error(&error);
+                (error, retryable)
+            };
+            let source = crate::infrastructure::diagnostics::field(resolved.track.source_id());
+            let track_id = match &resolved.track.source {
+                crate::model::TrackSource::Online { track } => {
+                    crate::infrastructure::diagnostics::field(track.reference.id.as_str())
+                }
+                crate::model::TrackSource::Local { .. } => "local".into(),
+            };
+            let decoded_ms = stats
+                .decoded_samples
+                .saturating_mul(1000)
+                .checked_div(stats.source_rate)
+                .unwrap_or(0);
+            let resource_age_ms = resource.as_ref().map_or(0, |resource| resource.age_ms());
+            crate::infrastructure::diagnostics::warn(
+                "playback.decoder",
+                format_args!(
+                    "source={source} track_id={track_id} position_ms={start_ms} decoded_samples={} decoded_ms={decoded_ms} source_rate={} declared_end_ms={} resource_age_ms={resource_age_ms} retryable={retryable} {error}",
+                    stats.decoded_samples,
+                    stats.source_rate,
+                    stats
+                        .declared_end_ms
+                        .map_or_else(|| "-".to_owned(), |value| value.to_string()),
+                ),
+            );
+            shared.fail(error, retryable);
+        }
+    }
+    shared.done.store(true, Ordering::Release);
+}
+
 impl Drop for Decoder {
     fn drop(&mut self) {
         self.buffer.stop();
@@ -214,19 +369,15 @@ impl Drop for Decoder {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn decode(
+fn open_reader(
     resolved: &ResolvedTrack,
     resource: &Resource,
     generation: u64,
     http_context: &HttpStreamContext,
     stream_error: &StreamErrorSlot,
-    shared: &Arc<Buffer>,
-    initial_start_ms: u64,
-    end_ms: Option<u64>,
-    stats: &mut DecodeStats,
-) -> AppResult<()> {
-    let mut reader = if let Some(file) = &resolved.decoded_audio {
+    cancel: &CancellationToken,
+) -> AppResult<AudioReader> {
+    if let Some(file) = &resolved.decoded_audio {
         AudioReader::new(
             File::open(file.path()).map_err(|error| format!("打开本地音频失败：{error}"))?,
         )
@@ -248,11 +399,42 @@ fn decode(
             generation,
             http_context,
             stream_error,
-            shared,
+            cancel,
         )?)
     }
-    .map_err(|error| format!("解析音频失败：{error}"))?;
+    .map_err(|error| format!("解析音频失败：{error}"))
+}
 
+#[allow(clippy::too_many_arguments)]
+fn decode(
+    resolved: &ResolvedTrack,
+    resource: &Resource,
+    generation: u64,
+    http_context: &HttpStreamContext,
+    stream_error: &StreamErrorSlot,
+    shared: &Arc<Buffer>,
+    initial_start_ms: u64,
+    end_ms: Option<u64>,
+    stats: &mut DecodeStats,
+) -> AppResult<()> {
+    let reader = open_reader(
+        resolved,
+        resource,
+        generation,
+        http_context,
+        stream_error,
+        &shared.cancel,
+    )?;
+    decode_with_reader(reader, shared, initial_start_ms, end_ms, stats)
+}
+
+fn decode_with_reader(
+    mut reader: AudioReader,
+    shared: &Arc<Buffer>,
+    initial_start_ms: u64,
+    end_ms: Option<u64>,
+    stats: &mut DecodeStats,
+) -> AppResult<()> {
     if end_ms.is_none() {
         if let Some(duration) = reader.duration() {
             shared.duration_ms.store(
@@ -414,7 +596,7 @@ fn open_http(
     generation: u64,
     http_context: &HttpStreamContext,
     stream_error: &StreamErrorSlot,
-    shared: &Arc<Buffer>,
+    cancel: &CancellationToken,
 ) -> AppResult<BufferedHttpAudioSource> {
     let headers: &[(String, String)] = resource.as_ref().map_or(&[], |ticket| ticket.headers());
     let urls = resource
@@ -431,7 +613,7 @@ fn open_http(
         match BufferedHttpAudioSource::open(
             url,
             headers,
-            shared.cancel.clone(),
+            cancel.clone(),
             allow,
             http_context.clone(),
             stream_error.clone(),

@@ -116,6 +116,7 @@ pub enum Command {
         key: String,
     },
     Pause,
+    PauseAndRelease(oneshot::Sender<AppResult<()>>),
     Toggle,
     Resume,
     Stop,
@@ -153,6 +154,7 @@ pub enum Command {
         key: String,
         quality: String,
         result: Box<AppResult<crate::music::service::ResolvedPlayback>>,
+        pending: Option<crate::playback::native_audio::PendingDecoder>,
         next: bool,
     },
     Shutdown,
@@ -637,6 +639,15 @@ impl Player {
                 crate::infrastructure::diagnostics::warn("playback.bootstrap.read", error);
             })
             .map_err(|_| "播放状态不可用".into())
+    }
+
+    pub async fn pause_and_release_async(&self) -> AppResult<()> {
+        let (sender, receiver) = oneshot::channel();
+        self.send(Command::PauseAndRelease(sender))?;
+        tokio::time::timeout(Duration::from_secs(3), receiver)
+            .await
+            .map_err(|_| "释放音频设备超时".to_string())?
+            .map_err(|_| "释放音频设备失败".to_string())?
     }
 
     pub async fn set_device_async(&self, id: Option<String>) -> AppResult<()> {

@@ -31,6 +31,26 @@ fn default_crossfade_ms() -> u32 {
     3000
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AudioOutputMode {
+    #[default]
+    Shared,
+    WasapiExclusive,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioOutputStatus {
+    pub mode: AudioOutputMode,
+    pub sample_rate: Option<u32>,
+    pub channels: Option<u16>,
+    pub bit_depth: Option<u16>,
+    pub sample_format: Option<String>,
+    pub fallback_reason: Option<String>,
+    pub fallback_seq: u64,
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlaybackOptions {
@@ -43,6 +63,7 @@ pub struct PlaybackOptions {
     pub autoplay: bool,
     #[serde(default = "default_true")]
     pub stream_use_system_proxy: bool,
+    pub exclusive_mode: bool,
 }
 
 impl Default for PlaybackOptions {
@@ -55,6 +76,7 @@ impl Default for PlaybackOptions {
             taskbar_cover: false,
             autoplay: false,
             stream_use_system_proxy: true,
+            exclusive_mode: false,
         }
     }
 }
@@ -80,6 +102,8 @@ pub struct PlayerSnapshot {
     pub duration_ms: u64,
     pub volume: f64,
     pub device_id: Option<String>,
+    #[serde(default, skip_deserializing)]
+    pub output_status: AudioOutputStatus,
     pub actual_quality: Option<String>,
     #[serde(default, skip_deserializing)]
     pub playback_source: Option<nons_music_adapter_sdk::provider::PlaybackSource>,
@@ -125,6 +149,7 @@ impl Default for PlayerSnapshot {
                 0.8
             },
             device_id: None,
+            output_status: AudioOutputStatus::default(),
             actual_quality: None,
             playback_source: None,
             playback_mode: None,

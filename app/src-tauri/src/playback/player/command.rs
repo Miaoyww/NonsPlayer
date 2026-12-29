@@ -726,6 +726,19 @@ impl Actor {
                 self.state.status = PlaybackStatus::Paused;
                 self.publish();
             }
+            Command::PauseAndRelease(reply) => {
+                let was_playing =
+                    self.desired_playing || self.state.status == PlaybackStatus::Playing;
+                self.desired_playing = false;
+                let res = self.audio_engine.intent(false, self.state.volume);
+                self.audio_engine.release_exclusive_now();
+                if was_playing {
+                    self.state.status = PlaybackStatus::Paused;
+                    self.publish();
+                }
+                let _ = reply.send(res);
+                return Ok(());
+            }
             Command::Resume => {
                 if self.state.current().is_some() {
                     if matches!(
@@ -747,6 +760,11 @@ impl Actor {
                         self.audio_engine
                             .intent(true, self.state.volume)
                             .map_err(AppError::Playback)?;
+                        let next_status = self.audio_engine.output_status();
+                        if self.state.output_status != next_status {
+                            self.state.output_status = next_status;
+                            self.publish();
+                        }
                         return Ok(());
                     }
                 }
@@ -879,6 +897,7 @@ impl Actor {
                 key,
                 quality,
                 result,
+                pending,
                 next,
             } => {
                 if generation != self.generation.load(Ordering::Acquire) {
@@ -927,14 +946,20 @@ impl Actor {
                             resolved.track.clone(),
                             resolved.quality.clone(),
                         );
-                        self.audio_engine
-                            .prepare_with_cue(
+                        let prepared_voice = self
+                            .audio_engine
+                            .prepare_pending_with_cue(
                                 resolved.clone(),
                                 resource.clone(),
                                 generation,
                                 cue_offset_ms,
+                                pending,
                             )
                             .map_err(AppError::Playback)?;
+                        if prepared_voice.is_none() {
+                            self.next_attempts = 3;
+                            return Ok(());
+                        }
                         *self
                             .prepared
                             .lock()
@@ -1007,18 +1032,21 @@ impl Actor {
                                 cache_track.clone(),
                                 Some(effective_quality.clone()),
                             );
-                            if let Err(error) = self.audio_engine.load(
+                            if let Err(error) = self.audio_engine.load_with_pending(
                                 resolved,
                                 resource,
                                 generation,
                                 self.state.position_ms,
                                 self.desired_playing,
                                 self.state.volume,
+                                pending,
                             ) {
                                 self.stop_with_output_error(error)
                                     .map_err(AppError::Playback)?;
                                 return Ok(());
                             }
+                            self.state.output_status = self.audio_engine.output_status();
+                            self.publish();
                             if cache_online {
                                 if let Some(ticket) = cache_ticket {
                                     self.schedule_song_cache(
@@ -1084,6 +1112,7 @@ impl Actor {
         self.state.playback_options = options;
         let state_snapshot = self.state.clone();
         self.audio_engine.configure(&state_snapshot)?;
+        self.state.output_status = self.audio_engine.output_status();
         self.publish();
         Ok(())
     }

@@ -69,6 +69,7 @@ impl Actor {
             store.set_setting("webAudioDevice", "null")?;
             let _ = audio_engine.configure(&state);
         }
+        state.output_status = audio_engine.output_status();
         let job_cancel = cancel.child_token();
         Ok(Self {
             audio_engine,

@@ -156,6 +156,8 @@ impl Actor {
                 .map_or(0, |(_, attempt)| *attempt)
         };
         let attempt = if next { self.next_attempts } else { retry + 1 };
+        let exclusive_probe = self.audio_engine.is_exclusive_enabled();
+        let probe_http_context = exclusive_probe.then(|| self.audio_engine.http_context());
         let sender = self.sender.clone();
         let cancel = self.job_cancel.child_token();
         let (quality, downgrade) = store_blocking(self.store.clone(), |store| {
@@ -308,6 +310,40 @@ impl Actor {
                     })
                 }
             };
+            let mut pending_decoder = None;
+            let result = match result {
+                Ok((resolved, resource, source)) => {
+                    if let Some(http_context) = probe_http_context {
+                        let probe_resolved = resolved.clone();
+                        let probe_resource = resource.clone();
+                        let probe_cancel = cancel.child_token();
+                        let join = tokio::task::spawn_blocking(move || {
+                            crate::playback::native_audio::PendingDecoder::open(
+                                probe_resolved,
+                                probe_resource,
+                                generation,
+                                http_context,
+                                probe_cancel,
+                            )
+                        });
+                        let probed = tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => return,
+                            res = join => res.map_err(|e| format!("音频格式探测任务失败：{e}")).and_then(|r| r),
+                        };
+                        match probed {
+                            Ok(pending) => {
+                                pending_decoder = Some(pending);
+                                Ok((resolved, resource, source))
+                            }
+                            Err(error) => Err(error),
+                        }
+                    } else {
+                        Ok((resolved, resource, source))
+                    }
+                }
+                Err(error) => Err(error),
+            };
             match &result {
                 Ok(_) => {
                     log::info!(
@@ -333,6 +369,7 @@ impl Actor {
                     key,
                     quality,
                     result: Box::new(result),
+                    pending: pending_decoder,
                     next,
                 }) => {
                     if let Err(error) = res {

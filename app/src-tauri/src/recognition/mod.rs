@@ -209,10 +209,10 @@ async fn start_recognition(
         .snapshot()
         .map(|snapshot| snapshot.status == PlaybackStatus::Playing)
         .unwrap_or(false);
-    if was_playing {
-        if let Err(error) = player.send(Command::Pause) {
-            crate::infrastructure::diagnostics::warn("recognition.playback.pause", error);
-        }
+    // Always synchronously pause and release any active WASAPI exclusive handle
+    // before opening the Windows WASAPI loopback capture stream.
+    if let Err(error) = player.pause_and_release_async().await {
+        crate::infrastructure::diagnostics::warn("recognition.playback.pause_release", error);
     }
     let _guard = PlaybackGuard {
         player: player.clone(),

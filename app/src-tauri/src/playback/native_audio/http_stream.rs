@@ -60,7 +60,7 @@ impl StreamErrorSlot {
 }
 
 #[derive(Clone)]
-pub(super) struct HttpStreamContext {
+pub(crate) struct HttpStreamContext {
     pub http: Arc<Http>,
     pub runtime: tokio::runtime::Handle,
     pub use_system_proxy: bool,

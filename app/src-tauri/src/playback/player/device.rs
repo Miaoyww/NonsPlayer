@@ -20,6 +20,7 @@ impl Actor {
         })
         .await?;
         self.state.device_id = id;
+        self.state.output_status = self.audio_engine.output_status();
         self.publish();
         Ok(())
     }

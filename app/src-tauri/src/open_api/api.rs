@@ -671,6 +671,7 @@ mod tests {
                 status: PlaybackStatus::Paused,
                 volume: 0.7,
                 device_id: Some("private-device".into()),
+                output_status: Default::default(),
                 actual_quality: Some("lossless".into()),
                 playback_source: None,
                 playback_mode: None,

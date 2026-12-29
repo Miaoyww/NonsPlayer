@@ -53,6 +53,22 @@ pub(super) struct Buffer {
 
 impl Buffer {
     pub fn new(rate: u32, channels: usize, duration_ms: u64, start_ms: u64) -> Arc<Self> {
+        Self::new_with_cancel(
+            rate,
+            channels,
+            duration_ms,
+            start_ms,
+            CancellationToken::new(),
+        )
+    }
+
+    pub fn new_with_cancel(
+        rate: u32,
+        channels: usize,
+        duration_ms: u64,
+        start_ms: u64,
+        cancel: CancellationToken,
+    ) -> Arc<Self> {
         let capacity = (rate as usize * BUFFER_MS / 1000)
             .div_ceil(CHUNK_FRAMES)
             .max(2);
@@ -79,7 +95,7 @@ impl Buffer {
             error: Mutex::new(None),
             wake_lock: Mutex::new(()),
             wake_cv: Condvar::new(),
-            cancel: CancellationToken::new(),
+            cancel,
             rate,
             channels,
         })

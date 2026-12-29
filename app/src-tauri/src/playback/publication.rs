@@ -4,7 +4,8 @@
 //! and `queue_version` (wire: `queueRevision`). Track identity changes use `play_instance_id`
 //! alongside the wire `revision` field.
 use crate::model::{
-    PlaybackMode, PlaybackOptions, PlaybackStatus, PlayerSnapshot, Progress, RepeatMode, Track,
+    AudioOutputStatus, PlaybackMode, PlaybackOptions, PlaybackStatus, PlayerSnapshot, Progress,
+    RepeatMode, Track,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -23,6 +24,7 @@ pub struct PlayerState {
     pub status: PlaybackStatus,
     pub volume: f64,
     pub device_id: Option<String>,
+    pub output_status: AudioOutputStatus,
     pub actual_quality: Option<String>,
     #[serde(skip_deserializing)]
     pub playback_source: Option<crate::music::manager::PlaybackSource>,
@@ -105,6 +107,7 @@ impl Publication {
                 status: s.status,
                 volume: s.volume,
                 device_id: s.device_id.clone(),
+                output_status: s.output_status.clone(),
                 actual_quality: s.actual_quality.clone(),
                 playback_source: s.playback_source.clone(),
                 playback_mode: s.playback_mode,

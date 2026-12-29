@@ -1,16 +1,20 @@
-//! Dedicated OS thread owning the CPAL output stream, COM apartment (MTA on Windows),
-//! endpoint notifications, debounced hot-plug handling, and device-only recovery.
+//! Dedicated OS thread owning the audio output stream (CPAL shared or Windows WASAPI exclusive),
+//! COM apartment (MTA on Windows), endpoint notifications, debounced hot-plug handling, and
+//! device-only recovery.
 //!
 //! Keeping all COM/device/stream teardown off Tokio workers guarantees:
 //! - Zero STA/MTA mixing on Tokio threads.
 //! - Zero `std::thread::sleep` or `Stream::drop` stalls in the playback actor.
-//! - Transient Bluetooth profile switches enter a recoverable waiting state instead of
-//!   stopping playback with a fatal error or overwriting the user's saved device.
+//! - Transient Bluetooth profile switches or exclusive preemptions enter a recoverable path
+//!   instead of stopping playback with a fatal error or overwriting the user's saved settings.
 
+#[cfg(windows)]
+use super::wasapi_exclusive::ExclusiveStream;
 use super::{
-    build_stream, default_device::EndpointWatcher, mixer::Mixer, mixer::RtState, OutputDevice,
+    build_stream, decoder::SourceAudioFormat, default_device::EndpointWatcher, mixer::Mixer,
+    mixer::RtState, OutputDevice,
 };
-use crate::model::AppResult;
+use crate::model::{AppResult, AudioOutputMode, AudioOutputStatus};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_queue::ArrayQueue;
 use std::{
@@ -22,6 +26,8 @@ use std::{
 const ENDPOINT_DEBOUNCE: Duration = Duration::from_millis(300);
 const SWITCH_RETRY_DELAYS_MS: [u64; 2] = [120, 240];
 const RECOVERY_RETRY_DELAYS_MS: [u64; 4] = [150, 300, 600, 1200];
+#[cfg(windows)]
+const EXCLUSIVE_RECOVERY_RETRY_DELAYS_MS: [u64; 2] = [150, 300];
 
 #[derive(Clone, Debug)]
 pub(super) enum OutputEvent {
@@ -34,37 +40,78 @@ pub(super) enum OutputEvent {
         rate: u32,
         channels: usize,
         position_ms: u64,
+        status: AudioOutputStatus,
     },
     /// An explicitly pinned device remained unavailable after recovery retries.
     DeviceUnavailable { error: String },
+    /// Active output mode/format or exclusive fallback status changed.
+    StatusChanged(AudioOutputStatus),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OutputFormat {
     pub rate: u32,
     pub channels: usize,
+    pub status: AudioOutputStatus,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum OpenOutcome {
+    Opened(OutputFormat),
+    /// Exclusive open fell back to shared mode whose rate/channels differ from the prepared mixer.
+    FallbackFormatChanged(OutputFormat),
 }
 
 #[derive(Clone, Debug)]
 pub(super) enum SwitchOutcome {
-    Unchanged,
-    Rebound,
+    Unchanged(AudioOutputStatus),
+    Rebound(AudioOutputStatus),
     FormatChanged(OutputFormat),
+}
+
+#[allow(dead_code)]
+enum OutputStream {
+    Shared(cpal::Stream),
+    #[cfg(windows)]
+    WasapiExclusive(ExclusiveStream),
+}
+
+impl OutputStream {
+    fn is_exclusive(&self) -> bool {
+        match self {
+            Self::Shared(_) => false,
+            #[cfg(windows)]
+            Self::WasapiExclusive(_) => true,
+        }
+    }
 }
 
 enum Signal {
     ProbeFormat {
         device_id: Option<String>,
+        exclusive: bool,
+        preferred_source: Option<SourceAudioFormat>,
         reply: mpsc::Sender<AppResult<OutputFormat>>,
     },
     Open {
         device_id: Option<String>,
+        exclusive: bool,
+        preferred_source: Option<SourceAudioFormat>,
         mixer: Mixer,
         rt: Arc<RtState>,
-        reply: mpsc::Sender<AppResult<OutputFormat>>,
+        reply: mpsc::Sender<AppResult<OpenOutcome>>,
     },
     SwitchDevice {
         device_id: Option<String>,
+        exclusive: bool,
+        preferred_source: Option<SourceAudioFormat>,
+        reply: mpsc::Sender<AppResult<SwitchOutcome>>,
+    },
+    SuspendExclusive {
+        reply: mpsc::Sender<bool>,
+    },
+    ResumeExclusive {
+        preferred_source: Option<SourceAudioFormat>,
         reply: mpsc::Sender<AppResult<SwitchOutcome>>,
     },
     Rebind,
@@ -77,13 +124,14 @@ enum Signal {
 }
 
 struct ActiveStream {
-    stream: Option<cpal::Stream>,
+    stream: Option<OutputStream>,
     rt: Arc<RtState>,
     mixer_return: Arc<ArrayQueue<Mixer>>,
     detached_mixer: Option<Mixer>,
     rate: u32,
     channels: usize,
     endpoint_id: Option<String>,
+    status: AudioOutputStatus,
 }
 
 impl ActiveStream {
@@ -103,18 +151,76 @@ impl ActiveStream {
         self.detached_mixer.take();
         while self.mixer_return.pop().is_some() {}
     }
+
+    fn is_exclusive_active(&self) -> bool {
+        self.stream.as_ref().is_some_and(OutputStream::is_exclusive)
+    }
+}
+
+fn cpal_format_meta(supported: &cpal::SupportedStreamConfig) -> (Option<u16>, Option<String>) {
+    use cpal::SampleFormat;
+    match supported.sample_format() {
+        SampleFormat::I8 | SampleFormat::U8 => (Some(8), Some("8-bit".into())),
+        SampleFormat::I16 | SampleFormat::U16 => (Some(16), Some("16-bit".into())),
+        SampleFormat::I24 | SampleFormat::U24 => (Some(24), Some("24-bit".into())),
+        SampleFormat::I32 | SampleFormat::U32 => (Some(32), Some("32-bit".into())),
+        SampleFormat::F32 => (Some(32), Some("32-bit float".into())),
+        SampleFormat::F64 => (Some(64), Some("64-bit float".into())),
+        SampleFormat::I64 | SampleFormat::U64 => (Some(64), Some("64-bit".into())),
+        _ => (None, None),
+    }
+}
+
+fn shared_status(
+    supported: &cpal::SupportedStreamConfig,
+    fallback_reason: Option<String>,
+    fallback_seq: u64,
+) -> AudioOutputStatus {
+    let (bit_depth, sample_format) = cpal_format_meta(supported);
+    AudioOutputStatus {
+        mode: AudioOutputMode::Shared,
+        sample_rate: Some(supported.sample_rate()),
+        channels: Some(supported.channels()),
+        bit_depth,
+        sample_format,
+        fallback_reason,
+        fallback_seq,
+    }
+}
+
+#[cfg(windows)]
+fn exclusive_status(
+    format: super::wasapi_exclusive::ExclusiveFormat,
+    fallback_seq: u64,
+) -> AudioOutputStatus {
+    AudioOutputStatus {
+        mode: AudioOutputMode::WasapiExclusive,
+        sample_rate: Some(format.rate),
+        channels: Some(format.channels as u16),
+        bit_depth: Some(format.sample_format.bit_depth()),
+        sample_format: Some(format.sample_format.label().into()),
+        fallback_reason: None,
+        fallback_seq,
+    }
 }
 
 struct SinkRuntime {
     active: Option<ActiveStream>,
     target_device_id: Option<String>,
+    exclusive_requested: bool,
+    preferred_source: Option<SourceAudioFormat>,
+    suspended_exclusive: bool,
     events: Arc<ArrayQueue<OutputEvent>>,
     signal_tx: mpsc::Sender<Signal>,
     debounce_until: Option<Instant>,
     retry_attempt: usize,
+    #[cfg(windows)]
+    exclusive_retry_attempt: usize,
     retry_at: Option<Instant>,
     waiting_reported: bool,
     unavailable_reported: bool,
+    fallback_seq: u64,
+    last_status: AudioOutputStatus,
     #[cfg(windows)]
     enumerator: Option<windows::Win32::Media::Audio::IMMDeviceEnumerator>,
 }
@@ -124,13 +230,20 @@ impl SinkRuntime {
         Self {
             active: None,
             target_device_id: None,
+            exclusive_requested: false,
+            preferred_source: None,
+            suspended_exclusive: false,
             events,
             signal_tx,
             debounce_until: None,
             retry_attempt: 0,
+            #[cfg(windows)]
+            exclusive_retry_attempt: 0,
             retry_at: None,
             waiting_reported: false,
             unavailable_reported: false,
+            fallback_seq: 0,
+            last_status: AudioOutputStatus::default(),
             #[cfg(windows)]
             enumerator: super::default_device::create_enumerator().ok(),
         }
@@ -140,8 +253,19 @@ impl SinkRuntime {
         let _ = self.events.push(event);
     }
 
+    fn publish_status(&mut self, status: AudioOutputStatus) {
+        if self.last_status != status {
+            self.last_status = status.clone();
+            self.emit(OutputEvent::StatusChanged(status));
+        }
+    }
+
     fn clear_recovery(&mut self) {
         self.retry_attempt = 0;
+        #[cfg(windows)]
+        {
+            self.exclusive_retry_attempt = 0;
+        }
         self.retry_at = None;
         self.waiting_reported = false;
         self.unavailable_reported = false;
@@ -171,177 +295,616 @@ impl SinkRuntime {
         }
     }
 
-    fn handle_probe(&mut self, device_id: Option<String>) -> AppResult<OutputFormat> {
+    fn effective_exclusive(&self, requested: bool) -> bool {
+        cfg!(windows) && requested
+    }
+
+    fn handle_probe(
+        &mut self,
+        device_id: Option<String>,
+        exclusive: bool,
+        preferred_source: Option<SourceAudioFormat>,
+    ) -> AppResult<OutputFormat> {
+        #[cfg(windows)]
+        if self.effective_exclusive(exclusive) {
+            let source = preferred_source.unwrap_or(SourceAudioFormat {
+                rate: 48_000,
+                channels: 2,
+            });
+            match ExclusiveStream::probe(device_id.as_deref(), source.rate, source.channels) {
+                Ok((format, _)) => {
+                    return Ok(OutputFormat {
+                        rate: format.rate,
+                        channels: format.channels,
+                        status: exclusive_status(format, self.fallback_seq),
+                    });
+                }
+                Err(error) => {
+                    log::warn!(
+                        target: "nons::audio",
+                        "operation=playback.wasapi_exclusive.probe_fallback reason={}",
+                        error.message
+                    );
+                    let (_, supported, _) =
+                        select_device_and_config(device_id.as_deref(), &SWITCH_RETRY_DELAYS_MS)?;
+                    return Ok(OutputFormat {
+                        rate: supported.sample_rate(),
+                        channels: supported.channels() as usize,
+                        status: shared_status(&supported, Some(error.message), self.fallback_seq),
+                    });
+                }
+            }
+        }
+        let _ = (exclusive, preferred_source);
         let (_, supported, _) =
             select_device_and_config(device_id.as_deref(), &SWITCH_RETRY_DELAYS_MS)?;
         Ok(OutputFormat {
             rate: supported.sample_rate(),
             channels: supported.channels() as usize,
+            status: shared_status(&supported, None, self.fallback_seq),
         })
     }
 
-    fn handle_open(
+    fn open_shared_stream(
         &mut self,
-        device_id: Option<String>,
+        device_id: Option<&str>,
+        delays_ms: &[u64],
         mixer: Mixer,
+        mixer_return: Arc<ArrayQueue<Mixer>>,
         rt: Arc<RtState>,
-    ) -> AppResult<OutputFormat> {
-        if let Some(old) = self.active.take() {
-            old.into_dropped();
-        }
-        self.target_device_id = device_id.clone();
-        self.clear_recovery();
-        self.debounce_until = None;
-
-        let (device, supported, endpoint_id) =
-            select_device_and_config(device_id.as_deref(), &SWITCH_RETRY_DELAYS_MS)?;
+        fallback_reason: Option<String>,
+        increment_fallback: bool,
+    ) -> AppResult<(OutputStream, OutputFormat, Option<String>)> {
+        let (device, supported, endpoint_id) = select_device_and_config(device_id, delays_ms)?;
         let rate = supported.sample_rate();
         let channels = supported.channels() as usize;
-        let mixer_return = Arc::new(ArrayQueue::new(1));
         rt.output_failed.store(false, Ordering::Release);
         let stream = build_stream(
             &device,
             &supported,
             mixer,
-            mixer_return.clone(),
-            rt.clone(),
+            mixer_return,
+            rt,
             self.stream_error_callback(),
         )?;
         stream
             .play()
             .map_err(|error| format!("启动音频输出失败：{error}"))?;
+        if increment_fallback && fallback_reason.is_some() {
+            self.fallback_seq = self.fallback_seq.saturating_add(1);
+        }
+        let status = shared_status(&supported, fallback_reason, self.fallback_seq);
+        Ok((
+            OutputStream::Shared(stream),
+            OutputFormat {
+                rate,
+                channels,
+                status,
+            },
+            endpoint_id,
+        ))
+    }
+
+    fn handle_open(
+        &mut self,
+        device_id: Option<String>,
+        exclusive: bool,
+        preferred_source: Option<SourceAudioFormat>,
+        mixer: Mixer,
+        rt: Arc<RtState>,
+    ) -> AppResult<OpenOutcome> {
+        if let Some(old) = self.active.take() {
+            old.into_dropped();
+        }
+        self.target_device_id = device_id.clone();
+        self.exclusive_requested = self.effective_exclusive(exclusive);
+        self.preferred_source = preferred_source;
+        self.suspended_exclusive = false;
+        self.clear_recovery();
+        self.debounce_until = None;
+
+        let expected_rate = mixer.current_rate();
+        let expected_channels = mixer.current_channels();
+        let mixer_return = Arc::new(ArrayQueue::new(1));
+        rt.output_failed.store(false, Ordering::Release);
+
+        #[cfg(windows)]
+        if self.exclusive_requested {
+            let source = preferred_source.unwrap_or(SourceAudioFormat {
+                rate: expected_rate,
+                channels: expected_channels,
+            });
+            match ExclusiveStream::open(
+                device_id.as_deref(),
+                source.rate,
+                source.channels,
+                mixer,
+                mixer_return.clone(),
+                rt.clone(),
+                self.stream_error_callback(),
+            ) {
+                Ok(stream) => {
+                    let fmt = stream.format();
+                    let endpoint_id = stream.endpoint_id();
+                    let status = exclusive_status(fmt, self.fallback_seq);
+                    log::info!(
+                        target: "nons::audio",
+                        "operation=playback.wasapi_exclusive.opened rate={} ch={} bits={} timing={:?}",
+                        fmt.rate,
+                        fmt.channels,
+                        fmt.sample_format.bit_depth(),
+                        stream.timing()
+                    );
+                    if fmt.rate != expected_rate || fmt.channels != expected_channels {
+                        drop(stream);
+                        while mixer_return.pop().is_some() {}
+                        return Ok(OpenOutcome::FallbackFormatChanged(OutputFormat {
+                            rate: fmt.rate,
+                            channels: fmt.channels,
+                            status,
+                        }));
+                    }
+                    self.active = Some(ActiveStream {
+                        stream: Some(OutputStream::WasapiExclusive(stream)),
+                        rt,
+                        mixer_return,
+                        detached_mixer: None,
+                        rate: fmt.rate,
+                        channels: fmt.channels,
+                        endpoint_id,
+                        status: status.clone(),
+                    });
+                    self.publish_status(status.clone());
+                    return Ok(OpenOutcome::Opened(OutputFormat {
+                        rate: fmt.rate,
+                        channels: fmt.channels,
+                        status,
+                    }));
+                }
+                Err(error) => {
+                    log::warn!(
+                        target: "nons::audio",
+                        "operation=playback.wasapi_exclusive.open_fallback reason={} device_unavailable={}",
+                        error.message,
+                        error.device_unavailable
+                    );
+                    let Some(recovered_mixer) = mixer_return.pop() else {
+                        return Err(error.message);
+                    };
+                    // Probe shared config first to ensure rate/channels match the prepared mixer.
+                    let (_, supported, _) =
+                        select_device_and_config(device_id.as_deref(), &SWITCH_RETRY_DELAYS_MS)?;
+                    if supported.sample_rate() != expected_rate
+                        || supported.channels() as usize != expected_channels
+                    {
+                        drop(recovered_mixer);
+                        self.fallback_seq = self.fallback_seq.saturating_add(1);
+                        let status =
+                            shared_status(&supported, Some(error.message), self.fallback_seq);
+                        self.publish_status(status.clone());
+                        return Ok(OpenOutcome::FallbackFormatChanged(OutputFormat {
+                            rate: supported.sample_rate(),
+                            channels: supported.channels() as usize,
+                            status,
+                        }));
+                    }
+                    let (stream, fmt, endpoint_id) = self.open_shared_stream(
+                        device_id.as_deref(),
+                        &SWITCH_RETRY_DELAYS_MS,
+                        recovered_mixer,
+                        mixer_return.clone(),
+                        rt.clone(),
+                        Some(error.message),
+                        true,
+                    )?;
+                    self.active = Some(ActiveStream {
+                        stream: Some(stream),
+                        rt,
+                        mixer_return,
+                        detached_mixer: None,
+                        rate: fmt.rate,
+                        channels: fmt.channels,
+                        endpoint_id,
+                        status: fmt.status.clone(),
+                    });
+                    self.publish_status(fmt.status.clone());
+                    return Ok(OpenOutcome::Opened(fmt));
+                }
+            }
+        }
+
+        let (stream, fmt, endpoint_id) = self.open_shared_stream(
+            device_id.as_deref(),
+            &SWITCH_RETRY_DELAYS_MS,
+            mixer,
+            mixer_return.clone(),
+            rt.clone(),
+            None,
+            false,
+        )?;
         self.active = Some(ActiveStream {
             stream: Some(stream),
             rt,
             mixer_return,
             detached_mixer: None,
-            rate,
-            channels,
+            rate: fmt.rate,
+            channels: fmt.channels,
             endpoint_id,
+            status: fmt.status.clone(),
         });
-        Ok(OutputFormat { rate, channels })
+        self.publish_status(fmt.status.clone());
+        Ok(OpenOutcome::Opened(fmt))
     }
 
-    fn handle_switch(&mut self, device_id: Option<String>) -> AppResult<SwitchOutcome> {
-        let (device, supported, endpoint_id) =
-            select_device_and_config(device_id.as_deref(), &SWITCH_RETRY_DELAYS_MS)?;
-        let new_rate = supported.sample_rate();
-        let new_channels = supported.channels() as usize;
-        let on_error = self.stream_error_callback();
+    fn handle_switch(
+        &mut self,
+        device_id: Option<String>,
+        exclusive: bool,
+        preferred_source: Option<SourceAudioFormat>,
+    ) -> AppResult<SwitchOutcome> {
+        let exclusive = self.effective_exclusive(exclusive);
+        let source_for_probe = preferred_source.or(self.preferred_source);
+        let probed = self.handle_probe(device_id.clone(), exclusive, source_for_probe)?;
 
         let Some(active) = self.active.as_mut() else {
             self.target_device_id = device_id;
+            self.exclusive_requested = exclusive;
+            self.preferred_source = source_for_probe;
+            self.suspended_exclusive = false;
             self.clear_recovery();
             self.debounce_until = None;
-            return Ok(SwitchOutcome::Unchanged);
+            let status = if exclusive && probed.status.fallback_reason.is_some() {
+                self.fallback_seq = self.fallback_seq.saturating_add(1);
+                AudioOutputStatus {
+                    fallback_seq: self.fallback_seq,
+                    ..probed.status
+                }
+            } else {
+                probed.status
+            };
+            self.publish_status(status.clone());
+            return Ok(SwitchOutcome::Unchanged(status));
         };
 
         let same_target = self.target_device_id == device_id;
-        let same_endpoint = endpoint_id.is_some() && active.endpoint_id == endpoint_id;
+        let same_mode = self.exclusive_requested == exclusive
+            && (!exclusive || active.is_exclusive_active() || self.suspended_exclusive);
         let output_failed = active.rt.output_failed.load(Ordering::Acquire);
-        if same_target && same_endpoint && active.stream.is_some() && !output_failed {
-            return Ok(SwitchOutcome::Unchanged);
+        if same_target
+            && same_mode
+            && (active.stream.is_some() || self.suspended_exclusive)
+            && !output_failed
+        {
+            return Ok(SwitchOutcome::Unchanged(active.status.clone()));
         }
 
-        if new_rate != active.rate || new_channels != active.channels {
+        if probed.rate != active.rate || probed.channels != active.channels {
             self.target_device_id = device_id;
+            self.exclusive_requested = exclusive;
+            self.preferred_source = source_for_probe;
+            self.suspended_exclusive = false;
             self.clear_recovery();
             self.debounce_until = None;
-            // Tear down the old stream; caller will re-open with a matching decoder & mixer.
             if let Some(old) = self.active.take() {
                 old.into_dropped();
             }
-            return Ok(SwitchOutcome::FormatChanged(OutputFormat {
-                rate: new_rate,
-                channels: new_channels,
-            }));
+            return Ok(SwitchOutcome::FormatChanged(probed));
+        }
+
+        // If exclusive stream is currently suspended (paused), update config without grabbing device.
+        if self.suspended_exclusive && exclusive {
+            self.target_device_id = device_id;
+            self.exclusive_requested = true;
+            self.preferred_source = source_for_probe;
+            self.clear_recovery();
+            self.debounce_until = None;
+            return Ok(SwitchOutcome::Unchanged(probed.status));
         }
 
         let Some(mixer) = active.take_mixer() else {
             return Err("音频混音状态不可用".into());
         };
-        active.rt.output_failed.store(false, Ordering::Release);
-        match build_stream(
-            &device,
-            &supported,
+        let active_rate = active.rate;
+        let active_channels = active.channels;
+        let mixer_return = active.mixer_return.clone();
+        let rt = active.rt.clone();
+        let prev_device_id = self.target_device_id.clone();
+        let prev_exclusive = self.exclusive_requested;
+        self.suspended_exclusive = false;
+
+        match self.open_matching_stream(
+            device_id.as_deref(),
+            exclusive,
+            source_for_probe,
+            active_rate,
+            active_channels,
             mixer,
-            active.mixer_return.clone(),
-            active.rt.clone(),
-            on_error,
-        )
-        .and_then(|stream| {
-            stream
-                .play()
-                .map_err(|error| format!("启动音频输出失败：{error}"))
-                .map(|()| stream)
-        }) {
-            Ok(stream) => {
-                active.stream = Some(stream);
-                active.endpoint_id = endpoint_id;
+            mixer_return.clone(),
+            rt,
+        ) {
+            Ok((stream, status, endpoint_id)) => {
+                if let Some(active) = self.active.as_mut() {
+                    active.stream = Some(stream);
+                    active.endpoint_id = endpoint_id;
+                    active.status = status.clone();
+                }
                 self.target_device_id = device_id;
+                self.exclusive_requested = exclusive;
+                self.preferred_source = source_for_probe;
                 self.clear_recovery();
                 self.debounce_until = None;
-                Ok(SwitchOutcome::Rebound)
+                self.publish_status(status.clone());
+                Ok(SwitchOutcome::Rebound(status))
             }
-            Err(error) => {
-                // Keep the mixer detached and try to restore the previous device ONLY if it was different.
-                let previous_id = self.target_device_id.clone();
-                if let Some(recovered) = active.mixer_return.pop() {
-                    active.detached_mixer = Some(recovered);
+            Err(SwitchOpenError::FormatChanged(fmt)) => {
+                if let Some(old) = self.active.take() {
+                    old.into_dropped();
                 }
-                if previous_id != device_id {
-                    self.try_restore_active(&previous_id);
+                self.target_device_id = device_id;
+                self.exclusive_requested = exclusive;
+                self.preferred_source = source_for_probe;
+                self.clear_recovery();
+                self.debounce_until = None;
+                Ok(SwitchOutcome::FormatChanged(fmt))
+            }
+            Err(SwitchOpenError::Failed(error)) => {
+                if let Some(active) = self.active.as_mut() {
+                    if let Some(recovered) = active.mixer_return.pop() {
+                        active.detached_mixer = Some(recovered);
+                    }
+                }
+                if prev_device_id != device_id || prev_exclusive != exclusive {
+                    self.try_restore_active(&prev_device_id, prev_exclusive);
                 }
                 Err(error)
             }
         }
     }
 
-    fn try_restore_active(&mut self, device_id: &Option<String>) {
-        let on_error = self.stream_error_callback();
+    #[allow(clippy::too_many_arguments)]
+    fn open_matching_stream(
+        &mut self,
+        device_id: Option<&str>,
+        exclusive: bool,
+        preferred_source: Option<SourceAudioFormat>,
+        expected_rate: u32,
+        expected_channels: usize,
+        mixer: Mixer,
+        mixer_return: Arc<ArrayQueue<Mixer>>,
+        rt: Arc<RtState>,
+    ) -> Result<(OutputStream, AudioOutputStatus, Option<String>), SwitchOpenError> {
+        rt.output_failed.store(false, Ordering::Release);
+        #[cfg(windows)]
+        if self.effective_exclusive(exclusive) {
+            let source = preferred_source.unwrap_or(SourceAudioFormat {
+                rate: expected_rate,
+                channels: expected_channels,
+            });
+            match ExclusiveStream::open(
+                device_id,
+                source.rate,
+                source.channels,
+                mixer,
+                mixer_return.clone(),
+                rt.clone(),
+                self.stream_error_callback(),
+            ) {
+                Ok(stream) => {
+                    let fmt = stream.format();
+                    let endpoint_id = stream.endpoint_id();
+                    let status = exclusive_status(fmt, self.fallback_seq);
+                    if fmt.rate != expected_rate || fmt.channels != expected_channels {
+                        drop(stream);
+                        return Err(SwitchOpenError::FormatChanged(OutputFormat {
+                            rate: fmt.rate,
+                            channels: fmt.channels,
+                            status,
+                        }));
+                    }
+                    return Ok((OutputStream::WasapiExclusive(stream), status, endpoint_id));
+                }
+                Err(error) => {
+                    log::warn!(
+                        target: "nons::audio",
+                        "operation=playback.wasapi_exclusive.switch_fallback reason={}",
+                        error.message
+                    );
+                    let Some(recovered_mixer) = mixer_return.pop() else {
+                        return Err(SwitchOpenError::Failed(error.message));
+                    };
+                    let (_, supported, _) =
+                        select_device_and_config(device_id, &SWITCH_RETRY_DELAYS_MS)
+                            .map_err(SwitchOpenError::Failed)?;
+                    if supported.sample_rate() != expected_rate
+                        || supported.channels() as usize != expected_channels
+                    {
+                        drop(recovered_mixer);
+                        self.fallback_seq = self.fallback_seq.saturating_add(1);
+                        let status =
+                            shared_status(&supported, Some(error.message), self.fallback_seq);
+                        self.publish_status(status.clone());
+                        return Err(SwitchOpenError::FormatChanged(OutputFormat {
+                            rate: supported.sample_rate(),
+                            channels: supported.channels() as usize,
+                            status,
+                        }));
+                    }
+                    let (stream, fmt, endpoint_id) = self
+                        .open_shared_stream(
+                            device_id,
+                            &SWITCH_RETRY_DELAYS_MS,
+                            recovered_mixer,
+                            mixer_return,
+                            rt,
+                            Some(error.message),
+                            true,
+                        )
+                        .map_err(SwitchOpenError::Failed)?;
+                    return Ok((stream, fmt.status, endpoint_id));
+                }
+            }
+        }
+        let _ = (exclusive, preferred_source);
+        let (_, supported, _) = select_device_and_config(device_id, &SWITCH_RETRY_DELAYS_MS)
+            .map_err(SwitchOpenError::Failed)?;
+        if supported.sample_rate() != expected_rate
+            || supported.channels() as usize != expected_channels
+        {
+            let _ = mixer_return.push(mixer);
+            return Err(SwitchOpenError::FormatChanged(OutputFormat {
+                rate: supported.sample_rate(),
+                channels: supported.channels() as usize,
+                status: shared_status(&supported, None, self.fallback_seq),
+            }));
+        }
+        let (stream, fmt, endpoint_id) = self
+            .open_shared_stream(
+                device_id,
+                &SWITCH_RETRY_DELAYS_MS,
+                mixer,
+                mixer_return,
+                rt,
+                None,
+                false,
+            )
+            .map_err(SwitchOpenError::Failed)?;
+        Ok((stream, fmt.status, endpoint_id))
+    }
+
+    fn handle_suspend_exclusive(&mut self) -> bool {
+        let Some(active) = self.active.as_mut() else {
+            return false;
+        };
+        if !active.is_exclusive_active() {
+            return false;
+        }
+        if let Some(mixer) = active.take_mixer() {
+            active.detached_mixer = Some(mixer);
+        }
+        self.suspended_exclusive = true;
+        self.debounce_until = None;
+        self.clear_recovery();
+        log::info!(
+            target: "nons::audio",
+            "operation=playback.wasapi_exclusive.suspended"
+        );
+        true
+    }
+
+    fn handle_resume_exclusive(
+        &mut self,
+        preferred_source: Option<SourceAudioFormat>,
+    ) -> AppResult<SwitchOutcome> {
+        if let Some(src) = preferred_source {
+            self.preferred_source = Some(src);
+        }
+        if !self.suspended_exclusive {
+            let status = self
+                .active
+                .as_ref()
+                .map_or_else(|| self.last_status.clone(), |a| a.status.clone());
+            return Ok(SwitchOutcome::Unchanged(status));
+        }
+        self.suspended_exclusive = false;
+        let Some(active) = self.active.as_mut() else {
+            return Ok(SwitchOutcome::Unchanged(self.last_status.clone()));
+        };
+        let Some(mixer) = active.take_mixer() else {
+            return Err("音频混音状态不可用".into());
+        };
+        let rate = active.rate;
+        let channels = active.channels;
+        let mixer_return = active.mixer_return.clone();
+        let rt = active.rt.clone();
+        let device_id = self.target_device_id.clone();
+        let exclusive = self.exclusive_requested;
+        let source = self.preferred_source;
+
+        match self.open_matching_stream(
+            device_id.as_deref(),
+            exclusive,
+            source,
+            rate,
+            channels,
+            mixer,
+            mixer_return,
+            rt,
+        ) {
+            Ok((stream, status, endpoint_id)) => {
+                if let Some(active) = self.active.as_mut() {
+                    active.stream = Some(stream);
+                    active.endpoint_id = endpoint_id;
+                    active.status = status.clone();
+                }
+                self.clear_recovery();
+                self.publish_status(status.clone());
+                Ok(SwitchOutcome::Rebound(status))
+            }
+            Err(SwitchOpenError::FormatChanged(fmt)) => {
+                if let Some(old) = self.active.take() {
+                    old.into_dropped();
+                }
+                self.clear_recovery();
+                Ok(SwitchOutcome::FormatChanged(fmt))
+            }
+            Err(SwitchOpenError::Failed(error)) => {
+                if let Some(active) = self.active.as_mut() {
+                    if let Some(recovered) = active.mixer_return.pop() {
+                        active.detached_mixer = Some(recovered);
+                    }
+                }
+                self.schedule_recovery_retry(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    fn try_restore_active(&mut self, device_id: &Option<String>, exclusive: bool) {
         let Some(active) = self.active.as_mut() else {
             return;
         };
-        let Ok((device, supported, endpoint_id)) =
-            select_device_and_config(device_id.as_deref(), &[])
-        else {
-            return;
-        };
-        if supported.sample_rate() != active.rate
-            || supported.channels() as usize != active.channels
-        {
-            return;
-        }
         let Some(mixer) = active.take_mixer() else {
             return;
         };
-        active.rt.output_failed.store(false, Ordering::Release);
-        if let Ok(stream) = build_stream(
-            &device,
-            &supported,
+        let rate = active.rate;
+        let channels = active.channels;
+        let mixer_return = active.mixer_return.clone();
+        let rt = active.rt.clone();
+        let source = self.preferred_source;
+        if let Ok((stream, status, endpoint_id)) = self.open_matching_stream(
+            device_id.as_deref(),
+            exclusive,
+            source,
+            rate,
+            channels,
             mixer,
-            active.mixer_return.clone(),
-            active.rt.clone(),
-            on_error,
+            mixer_return,
+            rt,
         ) {
-            if stream.play().is_ok() {
+            if let Some(active) = self.active.as_mut() {
                 active.stream = Some(stream);
                 active.endpoint_id = endpoint_id;
-                return;
+                active.status = status.clone();
             }
+            self.publish_status(status);
+            return;
         }
-        if let Some(recovered) = active.mixer_return.pop() {
-            active.detached_mixer = Some(recovered);
+        if let Some(active) = self.active.as_mut() {
+            if let Some(recovered) = active.mixer_return.pop() {
+                active.detached_mixer = Some(recovered);
+            }
         }
     }
 
     fn handle_rebind(&mut self, force_endpoint_check: bool) {
+        if self.suspended_exclusive {
+            return;
+        }
         let Some(active) = self.active.as_ref() else {
             self.clear_recovery();
             return;
         };
         if force_endpoint_check && self.target_device_id.is_some() {
-            // Pinned device ignores system default changes unless its own stream failed.
             if !active.rt.output_failed.load(Ordering::Acquire) && active.stream.is_some() {
                 return;
             }
@@ -358,8 +921,113 @@ impl SinkRuntime {
         }
 
         let target = self.target_device_id.clone();
-        let on_error = self.stream_error_callback();
-        let result = select_device_and_config(target.as_deref(), &[]);
+
+        #[cfg(windows)]
+        if self.exclusive_requested {
+            let source = self.preferred_source.unwrap_or(SourceAudioFormat {
+                rate: active.rate,
+                channels: active.channels,
+            });
+            let active_rate = active.rate;
+            let active_channels = active.channels;
+            let position_ms = active.current_position_ms();
+            let Some(active_mut) = self.active.as_mut() else {
+                return;
+            };
+            let Some(mixer) = active_mut.take_mixer() else {
+                return;
+            };
+            let mixer_return = active_mut.mixer_return.clone();
+            let rt = active_mut.rt.clone();
+            rt.output_failed.store(false, Ordering::Release);
+
+            match ExclusiveStream::open(
+                target.as_deref(),
+                source.rate,
+                source.channels,
+                mixer,
+                mixer_return.clone(),
+                rt.clone(),
+                self.stream_error_callback(),
+            ) {
+                Ok(stream) => {
+                    let fmt = stream.format();
+                    let endpoint_id = stream.endpoint_id();
+                    let status = exclusive_status(fmt, self.fallback_seq);
+                    if fmt.rate != active_rate || fmt.channels != active_channels {
+                        drop(stream);
+                        if let Some(old) = self.active.take() {
+                            old.into_dropped();
+                        }
+                        self.clear_recovery();
+                        self.publish_status(status.clone());
+                        self.emit(OutputEvent::FormatChanged {
+                            rate: fmt.rate,
+                            channels: fmt.channels,
+                            position_ms,
+                            status,
+                        });
+                        return;
+                    }
+                    if let Some(active) = self.active.as_mut() {
+                        active.stream = Some(OutputStream::WasapiExclusive(stream));
+                        active.endpoint_id = endpoint_id;
+                        active.status = status.clone();
+                    }
+                    self.clear_recovery();
+                    self.publish_status(status);
+                    self.emit(OutputEvent::Rebound);
+                    return;
+                }
+                Err(error) => {
+                    if let Some(active) = self.active.as_mut() {
+                        if let Some(recovered) = active.mixer_return.pop() {
+                            active.detached_mixer = Some(recovered);
+                        }
+                    }
+                    if error.device_unavailable {
+                        self.schedule_recovery_retry(error.message);
+                        return;
+                    }
+                    // Retry exclusive up to 2 short backoffs before falling back to shared mode.
+                    if let Some(&delay_ms) =
+                        EXCLUSIVE_RECOVERY_RETRY_DELAYS_MS.get(self.exclusive_retry_attempt)
+                    {
+                        self.exclusive_retry_attempt += 1;
+                        self.retry_at = Some(Instant::now() + Duration::from_millis(delay_ms));
+                        log::warn!(
+                            target: "nons::audio",
+                            "operation=playback.wasapi_exclusive.recovery_retry attempt={} delay_ms={delay_ms} reason={}",
+                            self.exclusive_retry_attempt,
+                            error.message
+                        );
+                        if !self.waiting_reported {
+                            self.waiting_reported = true;
+                            self.emit(OutputEvent::Waiting);
+                        }
+                        return;
+                    }
+                    log::warn!(
+                        target: "nons::audio",
+                        "operation=playback.wasapi_exclusive.recovery_fallback_shared reason={}",
+                        error.message
+                    );
+                    self.rebind_shared(target.as_deref(), Some(error.message), true);
+                    return;
+                }
+            }
+        }
+
+        self.rebind_shared(target.as_deref(), None, false);
+    }
+
+    fn rebind_shared(
+        &mut self,
+        target: Option<&str>,
+        fallback_reason: Option<String>,
+        increment_fallback: bool,
+    ) {
+        let result = select_device_and_config(target, &[]);
         match result {
             Ok((device, supported, endpoint_id)) => {
                 let new_rate = supported.sample_rate();
@@ -372,11 +1040,17 @@ impl SinkRuntime {
                     if let Some(old) = self.active.take() {
                         old.into_dropped();
                     }
+                    if increment_fallback && fallback_reason.is_some() {
+                        self.fallback_seq = self.fallback_seq.saturating_add(1);
+                    }
+                    let status = shared_status(&supported, fallback_reason, self.fallback_seq);
                     self.clear_recovery();
+                    self.publish_status(status.clone());
                     self.emit(OutputEvent::FormatChanged {
                         rate: new_rate,
                         channels: new_channels,
                         position_ms,
+                        status,
                     });
                     return;
                 }
@@ -384,13 +1058,15 @@ impl SinkRuntime {
                     return;
                 };
                 active.rt.output_failed.store(false, Ordering::Release);
+                let mixer_return = active.mixer_return.clone();
+                let rt = active.rt.clone();
                 match build_stream(
                     &device,
                     &supported,
                     mixer,
-                    active.mixer_return.clone(),
-                    active.rt.clone(),
-                    on_error,
+                    mixer_return,
+                    rt,
+                    self.stream_error_callback(),
                 )
                 .and_then(|stream| {
                     stream
@@ -399,14 +1075,24 @@ impl SinkRuntime {
                         .map(|()| stream)
                 }) {
                     Ok(stream) => {
-                        active.stream = Some(stream);
-                        active.endpoint_id = endpoint_id;
+                        if increment_fallback && fallback_reason.is_some() {
+                            self.fallback_seq = self.fallback_seq.saturating_add(1);
+                        }
+                        let status = shared_status(&supported, fallback_reason, self.fallback_seq);
+                        if let Some(active) = self.active.as_mut() {
+                            active.stream = Some(OutputStream::Shared(stream));
+                            active.endpoint_id = endpoint_id;
+                            active.status = status.clone();
+                        }
                         self.clear_recovery();
+                        self.publish_status(status);
                         self.emit(OutputEvent::Rebound);
                     }
                     Err(error) => {
-                        if let Some(recovered) = active.mixer_return.pop() {
-                            active.detached_mixer = Some(recovered);
+                        if let Some(active) = self.active.as_mut() {
+                            if let Some(recovered) = active.mixer_return.pop() {
+                                active.detached_mixer = Some(recovered);
+                            }
                         }
                         self.schedule_recovery_retry(error);
                     }
@@ -441,7 +1127,6 @@ impl SinkRuntime {
         }
         self.retry_at = None;
         if self.target_device_id.is_none() {
-            // Stay in recoverable waiting state: the next EndpointChanged notification will rebind.
             if !self.waiting_reported {
                 self.waiting_reported = true;
                 self.emit(OutputEvent::Waiting);
@@ -451,7 +1136,6 @@ impl SinkRuntime {
                 "operation=playback.audio.output_waiting reason={error}"
             );
         } else if !self.unavailable_reported {
-            // Report unavailability without overwriting the user's saved webAudioDevice setting.
             self.unavailable_reported = true;
             log::warn!(
                 target: "nons::audio",
@@ -463,6 +1147,7 @@ impl SinkRuntime {
 
     fn handle_close(&mut self) {
         self.clear_recovery();
+        self.suspended_exclusive = false;
         self.debounce_until = None;
         if let Some(old) = self.active.take() {
             old.into_dropped();
@@ -475,6 +1160,11 @@ impl SinkRuntime {
             let _ = tx.send(Signal::StreamError);
         })
     }
+}
+
+enum SwitchOpenError {
+    FormatChanged(OutputFormat),
+    Failed(String),
 }
 
 pub(super) struct OutputSink {
@@ -503,10 +1193,20 @@ impl OutputSink {
         }
     }
 
-    pub fn probe_format(&self, device_id: Option<String>) -> AppResult<OutputFormat> {
+    pub fn probe_format(
+        &self,
+        device_id: Option<String>,
+        exclusive: bool,
+        preferred_source: Option<SourceAudioFormat>,
+    ) -> AppResult<OutputFormat> {
         let (reply, rx) = mpsc::channel();
         self.sender
-            .send(Signal::ProbeFormat { device_id, reply })
+            .send(Signal::ProbeFormat {
+                device_id,
+                exclusive,
+                preferred_source,
+                reply,
+            })
             .map_err(|_| "音频输出线程不可用".to_string())?;
         rx.recv().map_err(|_| "读取音频设备配置失败".to_string())?
     }
@@ -514,13 +1214,17 @@ impl OutputSink {
     pub fn open(
         &self,
         device_id: Option<String>,
+        exclusive: bool,
+        preferred_source: Option<SourceAudioFormat>,
         mixer: Mixer,
         rt: Arc<RtState>,
-    ) -> AppResult<OutputFormat> {
+    ) -> AppResult<OpenOutcome> {
         let (reply, rx) = mpsc::channel();
         self.sender
             .send(Signal::Open {
                 device_id,
+                exclusive,
+                preferred_source,
                 mixer,
                 rt,
                 reply,
@@ -529,12 +1233,45 @@ impl OutputSink {
         rx.recv().map_err(|_| "打开音频输出失败".to_string())?
     }
 
-    pub fn switch_device(&self, device_id: Option<String>) -> AppResult<SwitchOutcome> {
+    pub fn switch_device(
+        &self,
+        device_id: Option<String>,
+        exclusive: bool,
+        preferred_source: Option<SourceAudioFormat>,
+    ) -> AppResult<SwitchOutcome> {
         let (reply, rx) = mpsc::channel();
         self.sender
-            .send(Signal::SwitchDevice { device_id, reply })
+            .send(Signal::SwitchDevice {
+                device_id,
+                exclusive,
+                preferred_source,
+                reply,
+            })
             .map_err(|_| "音频输出线程不可用".to_string())?;
         rx.recv().map_err(|_| "切换音频输出设备失败".to_string())?
+    }
+
+    pub fn suspend_exclusive(&self) -> bool {
+        let (reply, rx) = mpsc::channel();
+        if self.sender.send(Signal::SuspendExclusive { reply }).is_ok() {
+            rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+        } else {
+            false
+        }
+    }
+
+    pub fn resume_exclusive(
+        &self,
+        preferred_source: Option<SourceAudioFormat>,
+    ) -> AppResult<SwitchOutcome> {
+        let (reply, rx) = mpsc::channel();
+        self.sender
+            .send(Signal::ResumeExclusive {
+                preferred_source,
+                reply,
+            })
+            .map_err(|_| "音频输出线程不可用".to_string())?;
+        rx.recv().map_err(|_| "恢复音频独占输出失败".to_string())?
     }
 
     pub fn request_rebind(&self) {
@@ -595,22 +1332,53 @@ fn run_sink(
 
         if let Some(signal) = signal {
             match signal {
-                Signal::ProbeFormat { device_id, reply } => {
-                    let _ = reply.send(sink.handle_probe(device_id));
+                Signal::ProbeFormat {
+                    device_id,
+                    exclusive,
+                    preferred_source,
+                    reply,
+                } => {
+                    let _ = reply.send(sink.handle_probe(device_id, exclusive, preferred_source));
                 }
                 Signal::Open {
                     device_id,
+                    exclusive,
+                    preferred_source,
                     mixer,
                     rt,
                     reply,
                 } => {
-                    let _ = reply.send(sink.handle_open(device_id, mixer, rt));
+                    let _ = reply.send(sink.handle_open(
+                        device_id,
+                        exclusive,
+                        preferred_source,
+                        mixer,
+                        rt,
+                    ));
                 }
-                Signal::SwitchDevice { device_id, reply } => {
-                    let _ = reply.send(sink.handle_switch(device_id));
+                Signal::SwitchDevice {
+                    device_id,
+                    exclusive,
+                    preferred_source,
+                    reply,
+                } => {
+                    let _ = reply.send(sink.handle_switch(device_id, exclusive, preferred_source));
+                }
+                Signal::SuspendExclusive { reply } => {
+                    let _ = reply.send(sink.handle_suspend_exclusive());
+                }
+                Signal::ResumeExclusive {
+                    preferred_source,
+                    reply,
+                } => {
+                    let _ = reply.send(sink.handle_resume_exclusive(preferred_source));
                 }
                 Signal::Rebind => {
                     sink.retry_attempt = 0;
+                    #[cfg(windows)]
+                    {
+                        sink.exclusive_retry_attempt = 0;
+                    }
                     sink.retry_at = None;
                     sink.handle_rebind(false);
                 }
@@ -619,9 +1387,12 @@ fn run_sink(
                     let _ = reply.send(());
                 }
                 Signal::EndpointChanged => {
-                    // Debounce bursty Bluetooth A2DP/HFP state transitions.
                     sink.debounce_until = Some(Instant::now() + ENDPOINT_DEBOUNCE);
                     sink.retry_attempt = 0;
+                    #[cfg(windows)]
+                    {
+                        sink.exclusive_retry_attempt = 0;
+                    }
                 }
                 Signal::StreamError => {
                     sink.retry_attempt = 0;

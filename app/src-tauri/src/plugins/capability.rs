@@ -1089,6 +1089,7 @@ mod tests {
                 status: PlaybackStatus::Playing,
                 volume: 0.7,
                 device_id: None,
+                output_status: Default::default(),
                 actual_quality: None,
                 playback_source: None,
                 playback_mode: None,

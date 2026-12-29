@@ -223,6 +223,7 @@ pub(super) struct RtState {
     pub has_outgoing: AtomicBool,
     pub transition_started: AtomicBool,
     pub transition_finished: AtomicBool,
+    pub envelope_silent: AtomicBool,
 }
 
 impl RtState {
@@ -263,6 +264,7 @@ impl RtState {
             has_outgoing: AtomicBool::new(false),
             transition_started: AtomicBool::new(false),
             transition_finished: AtomicBool::new(false),
+            envelope_silent: AtomicBool::new(!playing),
         })
     }
 
@@ -428,6 +430,14 @@ impl Mixer {
     pub fn with_rebuffer_ms(mut self, rebuffer_ms: u32) -> Self {
         self.rebuffer_ms = rebuffer_ms;
         self
+    }
+
+    pub fn current_rate(&self) -> u32 {
+        self.current.buffer.rate
+    }
+
+    pub fn current_channels(&self) -> usize {
+        self.current.buffer.channels
     }
 
     fn rebuffer_frames(&self) -> u64 {
@@ -624,6 +634,10 @@ impl Mixer {
             .store(self.transition_started, Ordering::Release);
         rt.transition_finished
             .store(self.transition_finished, Ordering::Release);
+        rt.envelope_silent.store(
+            !self.playing && self.envelope.value == 0.0,
+            Ordering::Release,
+        );
     }
 
     /// 100% lock-free, allocation-free, panic-free real-time render callback body.

@@ -6,6 +6,15 @@ impl Actor {
         feedback: super::super::native_audio::Feedback,
     ) -> AppResult<()> {
         use super::super::native_audio::FeedbackKind;
+        if feedback.kind == FeedbackKind::OutputStatus {
+            if let Some(status) = feedback.output_status {
+                if self.state.output_status != status {
+                    self.state.output_status = status;
+                    self.publish();
+                }
+            }
+            return Ok(());
+        }
         if !self.audio_engine.has_source() || self.current_job.is_some() {
             return Ok(());
         }
