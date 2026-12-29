@@ -2866,6 +2866,7 @@ export type ResourceProviderStatus =
 
 export type ResourceProviderStatus_Deserialize = {
   descriptor: ResourceProviderDescriptor_Deserialize
+  settings?: AdapterSettingsDefinition_Deserialize | null
   enabled: boolean
   loading: boolean
   loadError?: string | null
@@ -2873,6 +2874,7 @@ export type ResourceProviderStatus_Deserialize = {
 
 export type ResourceProviderStatus_Serialize = {
   descriptor: ResourceProviderDescriptor_Serialize
+  settings?: AdapterSettingsDefinition_Serialize
   enabled: boolean
   loading: boolean
   loadError: string | null
