@@ -363,6 +363,12 @@ impl AdapterManager {
                 valid
             });
             if challenges.len() >= 4 && !challenges.contains_key(key) {
+                log::warn!(
+                    target: "nons::adapter",
+                    "source={} operation=music.connection_challenges reason=capacity_limit active={}",
+                    source.as_str(),
+                    challenges.len()
+                );
                 entry.adapter.cancel_login(key);
                 return Err(ErrorCode::RateLimited.into());
             }

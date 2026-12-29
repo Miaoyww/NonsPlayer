@@ -14,12 +14,12 @@ use std::{
 pub(super) struct Sessions {
     slots: Mutex<HashMap<String, Arc<Slot>>>,
 }
-struct Slot {
+pub(super) struct Slot {
     runtime: tokio::sync::Mutex<Runtime>,
     host: Arc<host::Context>,
     template: RequestContext,
     expires: Instant,
-    closed: AtomicBool,
+    pub(super) closed: AtomicBool,
 }
 impl Slot {
     fn close(&self) {
@@ -45,6 +45,20 @@ impl Sessions {
             }
         }
     }
+    pub(super) fn cancel_if_same(&self, key: &str, slot: &Arc<Slot>) {
+        if let Ok(mut slots) = (self.slots.lock()).inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("adapter.login_cancel_lock", error);
+        }) {
+            if slots
+                .get(key)
+                .is_some_and(|current| Arc::ptr_eq(current, slot))
+            {
+                if let Some(removed) = slots.remove(key) {
+                    removed.close();
+                }
+            }
+        }
+    }
     pub fn revoke(&self) {
         if let Ok(mut slots) = (self.slots.lock()).inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("adapter.login_revoke_lock", error);
@@ -55,7 +69,7 @@ impl Sessions {
             slots.clear();
         }
     }
-    fn get(&self, key: &str) -> MusicResult<Arc<Slot>> {
+    pub(super) fn get(&self, key: &str) -> MusicResult<Arc<Slot>> {
         self.slots
             .lock()
             .inspect_err(|error| {
@@ -66,17 +80,37 @@ impl Sessions {
             .cloned()
             .ok_or_else(|| ErrorCode::StaleContext.into())
     }
-    fn insert(self: &Arc<Self>, key: String, slot: Slot) -> MusicResult<()> {
+    fn insert(self: &Arc<Self>, source: &str, key: String, slot: Slot) -> MusicResult<()> {
         let slot = Arc::new(slot);
-        {
+        let replaced = {
             let mut slots = self.slots.lock().map_err(|error| {
                 log::error!(target: "nons::adapter", "runtime_failure reason={error}");
                 ErrorCode::Internal
             })?;
-            if slots.len() >= 4 || slots.contains_key(&key) {
+            let now = Instant::now();
+            slots.retain(|_, existing| {
+                let active = !existing.closed.load(Ordering::Acquire) && now < existing.expires;
+                if !active {
+                    existing.close();
+                }
+                active
+            });
+            if !slots.contains_key(&key) && slots.len() >= 4 {
+                log::warn!(
+                    target: "nons::adapter",
+                    "source={source} operation=login.session_insert reason=capacity_limit active={}",
+                    slots.len()
+                );
                 return Err(ErrorCode::RateLimited.into());
             }
-            slots.insert(key.clone(), slot.clone());
+            slots.insert(key.clone(), slot.clone())
+        };
+        if let Some(previous) = replaced {
+            previous.close();
+            log::info!(
+                target: "nons::adapter",
+                "source={source} operation=login.session_replace reason=duplicate_key"
+            );
         }
         let weak = Arc::downgrade(&slot);
         let registry = Arc::downgrade(self);
@@ -102,7 +136,10 @@ impl Sessions {
                 let event = match slot.host.next_event(100).await {
                     Ok(event) => event,
                     Err(error) => {
-                        crate::infrastructure::diagnostics::warn("login.next_event", error);
+                        if !slot.closed.load(Ordering::Acquire) && !slot.host.cancel.is_cancelled()
+                        {
+                            crate::infrastructure::diagnostics::warn("login.next_event", error);
+                        }
                         break;
                     }
                 };
@@ -143,9 +180,9 @@ impl Sessions {
             }
             if let Some(slot) = weak.upgrade() {
                 slot.host.release().await;
-            }
-            if let Some(registry) = registry.upgrade() {
-                registry.cancel(&key);
+                if let Some(registry) = registry.upgrade() {
+                    registry.cancel_if_same(&key, &slot);
+                }
             }
         });
         Ok(())
@@ -201,6 +238,7 @@ impl ExternalAdapter {
                     return Err(ErrorCode::InvalidData.into());
                 }
                 self.sessions.insert(
+                    self.descriptor.source.as_str(),
                     key.clone(),
                     Slot {
                         runtime: tokio::sync::Mutex::new(runtime),
@@ -218,7 +256,7 @@ impl ExternalAdapter {
             AccountRequest::PollLogin { key } => {
                 let slot = self.sessions.get(key)?;
                 if slot.closed.load(Ordering::Acquire) || Instant::now() >= slot.expires {
-                    self.sessions.cancel(key);
+                    self.sessions.cancel_if_same(key, &slot);
                     return Err(ErrorCode::StaleContext.into());
                 }
                 slot.host
@@ -330,6 +368,7 @@ impl ExternalAdapter {
                     return Err(ErrorCode::InvalidData.into());
                 }
                 self.sessions.insert(
+                    self.descriptor.source.as_str(),
                     key.clone(),
                     Slot {
                         runtime: tokio::sync::Mutex::new(runtime),
@@ -347,7 +386,7 @@ impl ExternalAdapter {
             ConnectionRequest::Submit { key, .. } | ConnectionRequest::Poll { key } => {
                 let slot = self.sessions.get(key)?;
                 if slot.closed.load(Ordering::Acquire) || Instant::now() >= slot.expires {
-                    self.sessions.cancel(key);
+                    self.sessions.cancel_if_same(key, &slot);
                     return Err(ErrorCode::StaleContext.into());
                 }
                 slot.host
