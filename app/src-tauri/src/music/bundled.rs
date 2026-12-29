@@ -131,6 +131,21 @@ pub(crate) fn prepare_components(
     }
     Ok(prepared)
 }
+fn bundled_entry_path(directory: &std::path::Path) -> std::path::PathBuf {
+    for candidate in [
+        "adapter.component.wasm",
+        "dist/adapter.component.wasm",
+        "adapter.js",
+        "dist/adapter.js",
+    ] {
+        let path = directory.join(candidate);
+        if path.exists() {
+            return path;
+        }
+    }
+    directory.join("adapter.component.wasm")
+}
+
 pub(crate) async fn load_components(
     packages: Vec<PreparedComponent>,
     music: &Arc<MusicService>,
@@ -164,7 +179,7 @@ pub(crate) async fn load_components(
                     host_identity,
                 )?);
                 let adapter = super::external::ResourceComponent::load(
-                    &directory.join("adapter.component.wasm"),
+                    &bundled_entry_path(&directory),
                     descriptor.clone(),
                     services,
                     package.settings,
@@ -210,7 +225,7 @@ pub(crate) async fn load_components(
                 descriptor,
             )?);
             let adapter = super::external::ExternalAdapter::load_with_host_configured(
-                &directory.join("adapter.component.wasm"),
+                &bundled_entry_path(&directory),
                 services,
                 package.settings,
                 package.connection_methods,

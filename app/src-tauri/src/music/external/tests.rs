@@ -817,3 +817,619 @@ async fn swappable_host_rejects_unbound_calls_and_deactivates_context_on_drop() 
         "staleContext"
     );
 }
+
+const JS_FIXTURE_SCRIPT: &str = r#"
+const DESCRIPTOR = {
+  source: "fixture-radio",
+  displayName: "外部测试来源",
+  description: "验证通用音源能力的测试平台",
+  platforms: ["fixture-radio", "netease"],
+  contractVersion: 2,
+  capabilities: ["search", "browse"],
+};
+
+function track(reference) {
+  return {
+    reference,
+    title: "Fixture",
+    artist: "Artist",
+    album: "Album",
+    aliases: [],
+    artists: [],
+    albumReference: null,
+    durationMs: 1000,
+    cover: { original: "", small: "", normal: "", large: "", exlarge: "" },
+    associations: [],
+  };
+}
+
+module.exports = {
+  initialize() {},
+  shutdown() {},
+  call(method, rawArgs) {
+    if (method === "music.descriptor") {
+      return JSON.stringify({ status: "ok", data: DESCRIPTOR });
+    }
+    const args = JSON.parse(rawArgs);
+    if (!args.session || args.session.source !== "fixture-radio") {
+      return JSON.stringify({ status: "error", data: { code: "permissionDenied", retryAfterMs: null } });
+    }
+    if (method === "music.read-track") {
+      const id = args.request.id;
+      if (id === "trap") {
+        throw new Error("js fixture fault");
+      }
+      return JSON.stringify({ status: "ok", data: track(args.request) });
+    }
+    return JSON.stringify({ status: "error", data: { code: "unsupported", retryAfterMs: null } });
+  },
+};
+"#;
+
+#[tokio::test]
+async fn quickjs_resource_provider_supports_async_http_state_settings_and_hot_pool() {
+    use crate::music::accounts::{AccountManager, CredentialStore};
+    use crate::music::provider::{ResourceProvider, ResourceProviderDescriptor, ResourceRequest};
+    use std::io::{Read, Write};
+
+    #[derive(Default)]
+    struct EmptySecrets;
+    impl CredentialStore for EmptySecrets {
+        fn read(&self, _: &str) -> MusicResult<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn write(&self, _: &str, _: &[u8]) -> MusicResult<()> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> MusicResult<()> {
+            Ok(())
+        }
+    }
+
+    // Minimal local HTTP server to test async nonsHost.httpRequest end-to-end.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf);
+            let body = r#"{"url":"https://audio.example.com/ok.flac","quality":"lossless"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = socket.write_all(resp.as_bytes());
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("adapter.js");
+    let script = format!(
+        r#"
+let instanceCalls = 0;
+const DESCRIPTOR = {{
+  id: "js-audio",
+  displayName: "JS Audio",
+  description: null,
+  contractVersion: 3,
+  platforms: ["netease"],
+  searchPlatforms: [],
+}};
+
+module.exports = {{
+  async call(method, rawArgs) {{
+    if (method === "music.resource-descriptor") {{
+      return {{ status: "ok", data: DESCRIPTOR }};
+    }}
+    const args = JSON.parse(rawArgs);
+    if (method === "music.resolve-resource") {{
+      if (args.request.track.reference.id === "boom") {{
+        throw new Error("simulated js failure");
+      }}
+      instanceCalls += 1;
+      const prev = await nonsHost.stateGet("resolve-count");
+      const next = (prev ? Number(prev) : 0) + 1;
+      await nonsHost.stateSet("resolve-count", String(next));
+      const resp = await nonsHost.httpRequest({{
+        url: "http://{addr}/resolve",
+        method: "GET",
+        timeoutMs: 3000,
+      }});
+      const payload = JSON.parse(new TextDecoder().decode(resp.body));
+      const configuredQuality = (args.configuration && args.configuration.quality) || payload.quality;
+      return {{
+        status: "ok",
+        data: {{
+          metadata: {{
+            actualQuality: `${{configuredQuality}}-c${{next}}-i${{instanceCalls}}`,
+            extent: {{ kind: "full" }},
+            expiresAtMs: null,
+          }},
+          url: payload.url,
+          headers: [],
+        }},
+      }};
+    }}
+    return {{ status: "error", data: {{ code: "unsupported", retryAfterMs: null }} }};
+  }},
+}};
+"#
+    );
+    std::fs::write(&script_path, script).unwrap();
+
+    let store =
+        Arc::new(crate::storage::Store::open(&dir.path().join("js-provider.sqlite3")).unwrap());
+    let accounts = Arc::new(AccountManager::new(store.clone(), Arc::new(EmptySecrets)).unwrap());
+    let manager = Arc::new(AdapterManager::default());
+    let provider_id = SourceId::try_from("js-audio".to_owned()).unwrap();
+    let provider_descriptor = ResourceProviderDescriptor {
+        id: provider_id.clone(),
+        display_name: "JS Audio".into(),
+        description: None,
+        contract_version: 3,
+        platforms: [SourceId::try_from("netease".to_owned()).unwrap()].into(),
+        search_platforms: Default::default(),
+    };
+    let host_identity = SourceDescriptor {
+        source: provider_id.clone(),
+        display_name: "JS Audio".into(),
+        description: None,
+        platforms: Default::default(),
+        contract_version: 3,
+        login_methods: vec![],
+        capabilities: Default::default(),
+        share_link_templates: Default::default(),
+    };
+    let services = Arc::new(
+        host::Services::new(
+            accounts,
+            Arc::downgrade(&manager),
+            store.clone(),
+            Arc::new(crate::infrastructure::http::Http::new().unwrap()),
+            host::Permissions {
+                system: true,
+                state: true,
+                credentials: false,
+            },
+            host_identity,
+        )
+        .unwrap(),
+    );
+    let component = Arc::new(
+        ResourceComponent::load(&script_path, provider_descriptor, services, None)
+            .await
+            .unwrap(),
+    );
+    component
+        .configure(&serde_json::Map::from_iter([(
+            "quality".into(),
+            serde_json::json!("hires"),
+        )]))
+        .unwrap();
+    manager
+        .register_resource_provider(component.clone())
+        .unwrap();
+
+    let make_req = |id: &str| ResourceRequest {
+        track: MusicTrack {
+            reference: EntityRef {
+                source: SourceId::try_from("netease".to_owned()).unwrap(),
+                kind: EntityKind::Track,
+                id: OpaqueId::try_from(id.to_owned()).unwrap(),
+            },
+            title: "Song".into(),
+            aliases: vec![],
+            artist: "Artist".into(),
+            artists: vec![],
+            album: "Album".into(),
+            album_reference: None,
+            duration_ms: 180000,
+            cover: Default::default(),
+            associations: vec![],
+            lyric_identifiers: vec![],
+            unavailable_reason: None,
+        },
+        preferred_quality: "lossless".into(),
+        allow_downgrade: true,
+    };
+
+    // Call 1: cold QuickJS instance, persists state resolve-count=1, instanceCalls=1.
+    let (ticket1, _) = manager
+        .resolve_with_providers(&make_req("song-1"), Some("js-audio"), 1)
+        .await
+        .unwrap();
+    assert_eq!(ticket1.quality(), "hires-c1-i1");
+
+    // Call 2: hits hot QuickJS pool -> state=2 AND same JS VM instanceCalls=2!
+    let (ticket2, _) = manager
+        .resolve_with_providers(&make_req("song-2"), Some("js-audio"), 1)
+        .await
+        .unwrap();
+    assert_eq!(ticket2.quality(), "hires-c2-i2");
+    assert_eq!(component.runtime.pool.stats().hits, 1);
+    assert_eq!(component.runtime.pool.stats().idle, 1);
+
+    // Call 3: JS exception discards the hot instance cleanly.
+    assert!(manager
+        .resolve_with_providers(&make_req("boom"), Some("js-audio"), 1)
+        .await
+        .is_err());
+    assert_eq!(component.runtime.pool.stats().idle, 0);
+    assert_eq!(component.runtime.pool.stats().discards, 1);
+
+    let persisted =
+        crate::music::adapter_state::read(&store, &provider_id, "resolve-count").unwrap();
+    assert_eq!(persisted.as_deref(), Some("2"));
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn wasm_vs_quickjs_cold_and_warm_benchmark() {
+    let dir = tempfile::tempdir().unwrap();
+    let js_path = dir.path().join("adapter.js");
+    std::fs::write(&js_path, JS_FIXTURE_SCRIPT).unwrap();
+
+    // Load WASM adapter
+    let wasm_load_started = Instant::now();
+    let (wasm_manager, _, wasm_adapter) = setup().await;
+    let wasm_load_us = wasm_load_started.elapsed().as_micros();
+
+    // Load equivalent native QuickJS adapter
+    let js_load_started = Instant::now();
+    let js_adapter = Arc::new(ExternalAdapter::load(&js_path, descriptor()).await.unwrap());
+    let js_load_us = js_load_started.elapsed().as_micros();
+    let js_manager = Arc::new(AdapterManager::default());
+    js_manager
+        .register(
+            js_adapter.clone(),
+            Arc::new(move || SessionContext {
+                source: source(),
+                account: Some(OpaqueId::try_from("account:1".to_owned()).unwrap()),
+                generation: 1,
+            }),
+        )
+        .unwrap();
+
+    let rounds = 50usize;
+    let measure = |samples: &mut Vec<u128>| {
+        samples.sort_unstable();
+        let p50 = samples[samples.len() / 2];
+        let mean = samples.iter().sum::<u128>() / (samples.len() as u128);
+        (p50, mean)
+    };
+
+    let mut wasm_cold = Vec::with_capacity(rounds);
+    for _ in 0..rounds {
+        wasm_adapter.pool.clear();
+        let started = Instant::now();
+        wasm_manager.read_track(&reference("bench")).await.unwrap();
+        wasm_cold.push(started.elapsed().as_micros());
+    }
+    let mut wasm_warm = Vec::with_capacity(rounds);
+    for _ in 0..rounds {
+        let started = Instant::now();
+        wasm_manager.read_track(&reference("bench")).await.unwrap();
+        wasm_warm.push(started.elapsed().as_micros());
+    }
+
+    let mut js_cold = Vec::with_capacity(rounds);
+    for _ in 0..rounds {
+        js_adapter.pool.clear();
+        let started = Instant::now();
+        js_manager.read_track(&reference("bench")).await.unwrap();
+        js_cold.push(started.elapsed().as_micros());
+    }
+    let mut js_warm = Vec::with_capacity(rounds);
+    for _ in 0..rounds {
+        let started = Instant::now();
+        js_manager.read_track(&reference("bench")).await.unwrap();
+        js_warm.push(started.elapsed().as_micros());
+    }
+
+    let (wasm_cold_p50, wasm_cold_mean) = measure(&mut wasm_cold);
+    let (wasm_warm_p50, wasm_warm_mean) = measure(&mut wasm_warm);
+    let (js_cold_p50, js_cold_mean) = measure(&mut js_cold);
+    let (js_warm_p50, js_warm_mean) = measure(&mut js_warm);
+
+    eprintln!(
+        "wasm_vs_quickjs rounds={rounds}\n  WASM   : load_us={wasm_load_us} cold_p50_us={wasm_cold_p50} cold_mean_us={wasm_cold_mean} warm_p50_us={wasm_warm_p50} warm_mean_us={wasm_warm_mean}\n  QuickJS: load_us={js_load_us} cold_p50_us={js_cold_p50} cold_mean_us={js_cold_mean} warm_p50_us={js_warm_p50} warm_mean_us={js_warm_mean}"
+    );
+    assert!(js_adapter.pool.stats().hits >= rounds as u64);
+}
+
+#[tokio::test]
+async fn quickjs_timers_support_sleep_timeout_interval_promise_race_and_clean_pool_reuse() {
+    use crate::music::accounts::{AccountManager, CredentialStore};
+    use crate::music::provider::{ResourceProviderDescriptor, ResourceRequest};
+    use std::io::{Read, Write};
+
+    #[derive(Default)]
+    struct EmptySecrets;
+    impl CredentialStore for EmptySecrets {
+        fn read(&self, _: &str) -> MusicResult<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn write(&self, _: &str, _: &[u8]) -> MusicResult<()> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> MusicResult<()> {
+            Ok(())
+        }
+    }
+
+    // Two endpoints: /fast responds immediately, /slow stalls for 500ms.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let n = socket.read(&mut buf).unwrap_or(0);
+            let req_text = String::from_utf8_lossy(&buf[..n]);
+            if req_text.contains("GET /slow") {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            let body = if req_text.contains("GET /slow") {
+                "slow"
+            } else {
+                "fast"
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = socket.write_all(resp.as_bytes());
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("adapter.js");
+    let script = format!(
+        r#"
+let leakedFired = 0;
+const DESCRIPTOR = {{
+  id: "js-timer",
+  displayName: "JS Timer",
+  description: null,
+  contractVersion: 3,
+  platforms: ["netease"],
+  searchPlatforms: [],
+}};
+
+module.exports = {{
+  async call(method, rawArgs) {{
+    if (method === "music.resource-descriptor") {{
+      return {{ status: "ok", data: DESCRIPTOR }};
+    }}
+    const args = JSON.parse(rawArgs);
+    const id = args.request.track.reference.id;
+    if (method !== "music.resolve-resource") {{
+      return {{ status: "error", data: {{ code: "unsupported", retryAfterMs: null }} }};
+    }}
+
+    if (id === "basic-timers") {{
+      let cancelledFired = false;
+      const cancelId = setTimeout(() => {{ cancelledFired = true; }}, 15);
+      clearTimeout(cancelId);
+
+      const argsResult = await new Promise((resolve) => {{
+        setTimeout((a, b) => resolve(`${{a}}-${{b}}`), 25, "ok", 42);
+      }});
+
+      await nonsHost.sleep(20);
+
+      let ticks = [];
+      await new Promise((resolve) => {{
+        const iv = setInterval((tag) => {{
+          ticks.push(tag);
+          if (ticks.length >= 3) {{
+            clearInterval(iv);
+            resolve();
+          }}
+        }}, 12, "t");
+      }});
+
+      if (cancelledFired) {{
+        throw new Error("cancelled timer should not have fired");
+      }}
+      return {{
+        status: "ok",
+        data: {{
+          metadata: {{
+            actualQuality: `${{argsResult}}-${{ticks.length}}`,
+            extent: {{ kind: "full" }},
+            expiresAtMs: null,
+          }},
+          url: "https://audio.example.com/basic.mp3",
+          headers: [],
+        }},
+      }};
+    }}
+
+    if (id === "race-fast-uncancelled") {{
+      // Intentionally leave a 5s timer uncancelled to verify end-of-call cleanup.
+      const winner = await Promise.race([
+        nonsHost.httpRequest({{ url: "http://{addr}/fast", method: "GET", timeoutMs: 2000 }}).then((r) => new TextDecoder().decode(r.body)),
+        new Promise((resolve) => {{
+          setTimeout(() => {{
+            leakedFired += 1;
+            resolve("timeout");
+          }}, 5000);
+        }}),
+      ]);
+      // Also leave a short 40ms timer uncancelled to ensure it cannot fire in the next pooled call.
+      setTimeout(() => {{ leakedFired += 100; }}, 40);
+      return {{
+        status: "ok",
+        data: {{
+          metadata: {{
+            actualQuality: `${{winner}}-leak${{leakedFired}}`,
+            extent: {{ kind: "full" }},
+            expiresAtMs: null,
+          }},
+          url: "https://audio.example.com/fast.mp3",
+          headers: [],
+        }},
+      }};
+    }}
+
+    if (id === "check-no-leak") {{
+      await nonsHost.sleep(70);
+      return {{
+        status: "ok",
+        data: {{
+          metadata: {{
+            actualQuality: `leak${{leakedFired}}`,
+            extent: {{ kind: "full" }},
+            expiresAtMs: null,
+          }},
+          url: "https://audio.example.com/check.mp3",
+          headers: [],
+        }},
+      }};
+    }}
+
+    if (id === "race-timeout-wins") {{
+      const winner = await Promise.race([
+        nonsHost.httpRequest({{ url: "http://{addr}/slow", method: "GET", timeoutMs: 3000 }}).then((r) => new TextDecoder().decode(r.body)),
+        new Promise((resolve) => setTimeout(() => resolve("timed-out"), 60)),
+      ]);
+      return {{
+        status: "ok",
+        data: {{
+          metadata: {{
+            actualQuality: winner,
+            extent: {{ kind: "full" }},
+            expiresAtMs: null,
+          }},
+          url: "https://audio.example.com/timeout.mp3",
+          headers: [],
+        }},
+      }};
+    }}
+
+    return {{ status: "error", data: {{ code: "notFound", retryAfterMs: null }} }};
+  }},
+}};
+"#
+    );
+    std::fs::write(&script_path, script).unwrap();
+
+    let store =
+        Arc::new(crate::storage::Store::open(&dir.path().join("js-timer.sqlite3")).unwrap());
+    let accounts = Arc::new(AccountManager::new(store.clone(), Arc::new(EmptySecrets)).unwrap());
+    let manager = Arc::new(AdapterManager::default());
+    let provider_id = SourceId::try_from("js-timer".to_owned()).unwrap();
+    let provider_descriptor = ResourceProviderDescriptor {
+        id: provider_id.clone(),
+        display_name: "JS Timer".into(),
+        description: None,
+        contract_version: 3,
+        platforms: [SourceId::try_from("netease".to_owned()).unwrap()].into(),
+        search_platforms: Default::default(),
+    };
+    let host_identity = SourceDescriptor {
+        source: provider_id,
+        display_name: "JS Timer".into(),
+        description: None,
+        platforms: Default::default(),
+        contract_version: 3,
+        login_methods: vec![],
+        capabilities: Default::default(),
+        share_link_templates: Default::default(),
+    };
+    let services = Arc::new(
+        host::Services::new(
+            accounts,
+            Arc::downgrade(&manager),
+            store,
+            Arc::new(crate::infrastructure::http::Http::new().unwrap()),
+            host::Permissions {
+                system: true,
+                state: false,
+                credentials: false,
+            },
+            host_identity,
+        )
+        .unwrap(),
+    );
+    let component = Arc::new(
+        ResourceComponent::load(&script_path, provider_descriptor, services, None)
+            .await
+            .unwrap(),
+    );
+    manager
+        .register_resource_provider(component.clone())
+        .unwrap();
+
+    let make_req = |id: &str| ResourceRequest {
+        track: MusicTrack {
+            reference: EntityRef {
+                source: SourceId::try_from("netease".to_owned()).unwrap(),
+                kind: EntityKind::Track,
+                id: OpaqueId::try_from(id.to_owned()).unwrap(),
+            },
+            title: "Song".into(),
+            aliases: vec![],
+            artist: "Artist".into(),
+            artists: vec![],
+            album: "Album".into(),
+            album_reference: None,
+            duration_ms: 180000,
+            cover: Default::default(),
+            associations: vec![],
+            lyric_identifiers: vec![],
+            unavailable_reason: None,
+        },
+        preferred_quality: "lossless".into(),
+        allow_downgrade: true,
+    };
+
+    // 1. setTimeout + clearTimeout + nonsHost.sleep + setInterval + clearInterval
+    let started = Instant::now();
+    let (t1, _) = manager
+        .resolve_with_providers(&make_req("basic-timers"), Some("js-timer"), 1)
+        .await
+        .unwrap();
+    assert_eq!(t1.quality(), "ok-42-3");
+    assert!(started.elapsed() >= Duration::from_millis(55));
+    assert_eq!(component.runtime.pool.stats().idle, 1);
+
+    // 2. Promise.race where fast HTTP wins over uncancelled 5s & 40ms timers -> must return fast & clean pool.
+    let race_started = Instant::now();
+    let (t2, _) = manager
+        .resolve_with_providers(&make_req("race-fast-uncancelled"), Some("js-timer"), 1)
+        .await
+        .unwrap();
+    assert_eq!(t2.quality(), "fast-leak0");
+    assert!(
+        race_started.elapsed() < Duration::from_millis(1000),
+        "uncancelled 5s timer must not delay call completion"
+    );
+    assert_eq!(component.runtime.pool.stats().idle, 1);
+
+    // 3. Pooled reuse after waiting 70ms proves the old uncancelled 40ms timer was cancelled and never leaked.
+    let (t3, _) = manager
+        .resolve_with_providers(&make_req("check-no-leak"), Some("js-timer"), 1)
+        .await
+        .unwrap();
+    assert_eq!(t3.quality(), "leak0");
+    assert_eq!(component.runtime.pool.stats().hits, 2);
+
+    // 4. Promise.race where 60ms timeout beats stalled 500ms HTTP endpoint.
+    let timeout_started = Instant::now();
+    let (t4, _) = manager
+        .resolve_with_providers(&make_req("race-timeout-wins"), Some("js-timer"), 1)
+        .await
+        .unwrap();
+    assert_eq!(t4.quality(), "timed-out");
+    assert!(
+        timeout_started.elapsed() < Duration::from_millis(350),
+        "timeout branch must win without waiting for 500ms slow HTTP"
+    );
+
+    server.join().unwrap();
+}

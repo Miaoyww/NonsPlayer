@@ -8,7 +8,7 @@
 
 Rust 契约位于 `packages/music-adapter-sdk/src/provider.rs`。`ResourceProviderDescriptor` 包含独立 `id`、显示名称、契约版本、支持解析的 `platforms` 和支持搜索的 `searchPlatforms`。搜索平台必须是解析平台的子集；本地音乐不参与在线音源解析。
 
-Component 继续使用现有 initialize／shutdown／call transport；独立音源导出以下方法：
+Component 与原生 QuickJS 适配器（`adapter.component.wasm` 或 `adapter.js`，位于包根或 `dist/`）共用现有 initialize／shutdown／call transport；独立音源导出以下方法：
 
 | 方法                        | 输入                                                           | 输出                                   |
 | --------------------------- | -------------------------------------------------------------- | -------------------------------------- |

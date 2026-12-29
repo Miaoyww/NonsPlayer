@@ -6,6 +6,7 @@ pub(crate) mod diagnostics;
 pub(crate) mod directories;
 pub(crate) mod error;
 pub(crate) mod http;
+pub(crate) mod js_runtime;
 pub(crate) mod other_cache;
 pub(crate) mod package_archive;
 pub(crate) mod storage;

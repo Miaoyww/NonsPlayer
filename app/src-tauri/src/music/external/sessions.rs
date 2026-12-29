@@ -15,8 +15,9 @@ pub(super) struct Sessions {
     slots: Mutex<HashMap<String, Arc<Slot>>>,
 }
 pub(super) struct Slot {
-    runtime: tokio::sync::Mutex<Runtime>,
+    runtime: tokio::sync::Mutex<pool::AdapterRuntime>,
     host: Arc<host::Context>,
+    interrupt: Arc<AtomicBool>,
     template: RequestContext,
     expires: Instant,
     pub(super) closed: AtomicBool,
@@ -24,6 +25,7 @@ pub(super) struct Slot {
 impl Slot {
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
+        self.interrupt.store(true, Ordering::Release);
         self.host.deactivate();
     }
 }
@@ -199,14 +201,10 @@ impl ExternalAdapter {
             AccountRequest::BeginLogin { .. } => {
                 let expires = Instant::now() + Duration::from_secs(180);
                 let host = host::Context::new(services, context.clone(), true);
-                let component = self.ensure_component().await?;
-                let mut runtime =
-                    Runtime::from_component(self.engine.clone(), &component, host.clone())
-                        .await
-                        .map_err(|error| {
-                            log::error!(target: "nons::adapter", "runtime_failure reason={error}");
-                            ErrorCode::Internal
-                        })?;
+                let interrupt = Arc::new(AtomicBool::new(false));
+                let mut runtime = self
+                    .instantiate(host.clone(), Arc::clone(&interrupt))
+                    .await?;
                 // Each generic phase gets one invocation budget. The UI receives no
                 // challenge until creation finishes; both phases share the same deadline.
                 let preparation: Reply<()> = runtime
@@ -243,6 +241,7 @@ impl ExternalAdapter {
                     Slot {
                         runtime: tokio::sync::Mutex::new(runtime),
                         host,
+                        interrupt,
                         template: context.clone(),
                         expires,
                         closed: AtomicBool::new(false),
@@ -337,14 +336,10 @@ impl ExternalAdapter {
             ConnectionRequest::Begin { .. } => {
                 let expires = Instant::now() + Duration::from_secs(180);
                 let host = host::Context::new(services, context.clone(), true);
-                let component = self.ensure_component().await?;
-                let mut runtime =
-                    Runtime::from_component(self.engine.clone(), &component, host.clone())
-                        .await
-                        .map_err(|error| {
-                            log::error!(target: "nons::adapter", "runtime_failure reason={error}");
-                            ErrorCode::Internal
-                        })?;
+                let interrupt = Arc::new(AtomicBool::new(false));
+                let mut runtime = self
+                    .instantiate(host.clone(), Arc::clone(&interrupt))
+                    .await?;
                 let reply: Reply<ConnectionPresentation> = runtime
                     .call_typed("music.connection", &self.arguments(request, context)?)
                     .await
@@ -373,6 +368,7 @@ impl ExternalAdapter {
                     Slot {
                         runtime: tokio::sync::Mutex::new(runtime),
                         host,
+                        interrupt,
                         template: context.clone(),
                         expires,
                         closed: AtomicBool::new(false),

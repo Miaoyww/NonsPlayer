@@ -4,11 +4,17 @@ use super::{
     MusicResult,
 };
 use crate::{
+    infrastructure::js_runtime::JsRuntime,
     model::AppResult,
     wasm_runtime::{self as runtime, HostHandler, Runtime},
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::{future::Future, path::Path, pin::Pin, sync::Arc};
+use std::{
+    future::Future,
+    path::Path,
+    pin::Pin,
+    sync::{atomic::AtomicBool, Arc},
+};
 use wasmtime::{component::Component, Engine};
 pub(crate) mod host;
 mod pool;
@@ -55,11 +61,26 @@ struct WireCover {
     headers: Vec<(String, String)>,
 }
 
+enum AdapterBackend {
+    Wasm {
+        engine: Engine,
+        component: Arc<tokio::sync::RwLock<Option<(Component, std::time::Instant)>>>,
+    },
+    Js {
+        source: Arc<str>,
+    },
+}
+
+fn is_js_entry(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("js"))
+}
+
 pub struct ExternalAdapter {
     descriptor: SourceDescriptor,
-    engine: Engine,
     path: std::path::PathBuf,
-    component: Arc<tokio::sync::RwLock<Option<(Component, std::time::Instant)>>>,
+    backend: AdapterBackend,
     services: Option<Arc<host::Services>>,
     sessions: Arc<sessions::Sessions>,
     pool: Arc<pool::InstancePool>,
@@ -71,7 +92,10 @@ const ADAPTER_IDLE_TTL: std::time::Duration = std::time::Duration::from_secs(300
 
 impl ExternalAdapter {
     fn schedule_idle_eviction(&self) {
-        let component = Arc::downgrade(&self.component);
+        let AdapterBackend::Wasm { component, .. } = &self.backend else {
+            return;
+        };
+        let component = Arc::downgrade(component);
         let sessions = Arc::downgrade(&self.sessions);
         tokio::spawn(async move {
             tokio::time::sleep(ADAPTER_IDLE_TTL).await;
@@ -91,14 +115,18 @@ impl ExternalAdapter {
             }
         });
     }
-    async fn ensure_component(&self) -> MusicResult<Component> {
+    async fn ensure_wasm_component(
+        &self,
+        engine: &Engine,
+        component_slot: &Arc<tokio::sync::RwLock<Option<(Component, std::time::Instant)>>>,
+    ) -> MusicResult<Component> {
         {
-            let guard = self.component.read().await;
+            let guard = component_slot.read().await;
             if let Some((component, _)) = guard.as_ref() {
                 return Ok(component.clone());
             }
         }
-        let mut guard = self.component.write().await;
+        let mut guard = component_slot.write().await;
         if let Some((component, used)) = guard.as_mut() {
             *used = std::time::Instant::now();
             return Ok(component.clone());
@@ -107,7 +135,7 @@ impl ExternalAdapter {
             crate::infrastructure::diagnostics::warn("adapter.compile_admission", error);
             ErrorCode::RateLimited
         })?;
-        let compile_engine = self.engine.clone();
+        let compile_engine = engine.clone();
         let path = self.path.clone();
         let compile_source = self.descriptor.source.clone();
         let component = tauri::async_runtime::spawn_blocking(move || {
@@ -134,6 +162,34 @@ impl ExternalAdapter {
         drop(guard);
         self.schedule_idle_eviction();
         Ok(component)
+    }
+
+    async fn instantiate(
+        &self,
+        handler: Arc<dyn HostHandler>,
+        interrupt: Arc<AtomicBool>,
+    ) -> MusicResult<pool::AdapterRuntime> {
+        match &self.backend {
+            AdapterBackend::Wasm { engine, component } => {
+                let component = self.ensure_wasm_component(engine, component).await?;
+                let runtime = Runtime::from_component(engine.clone(), &component, handler)
+                    .await
+                    .map_err(|error| {
+                        log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+                        ErrorCode::Internal
+                    })?;
+                Ok(pool::AdapterRuntime::Wasm(runtime))
+            }
+            AdapterBackend::Js { source } => {
+                let runtime = JsRuntime::from_script(source, handler, interrupt)
+                    .await
+                    .map_err(|error| {
+                        log::error!(target: "nons::adapter", "js_runtime_failure reason={error}");
+                        ErrorCode::Internal
+                    })?;
+                Ok(pool::AdapterRuntime::Js(runtime))
+            }
+        }
     }
     /// Explicit backend loading only. No auto-discovery, frontend, WASI or credential access.
     #[cfg(test)]
@@ -181,43 +237,73 @@ impl ExternalAdapter {
         {
             return Err(ErrorCode::Unsupported.into());
         }
-        let permit = COMPILATIONS.acquire().await.map_err(|error| {
-            crate::infrastructure::diagnostics::warn("adapter.compile_admission", error);
-            ErrorCode::RateLimited
-        })?;
-        let engine_started = std::time::Instant::now();
-        let engine = runtime::engine().map_err(|error| {
-            log::error!(target: "nons::adapter", "runtime_failure reason={error}");
-            ErrorCode::Internal
-        })?;
-        log::info!(target: "nons::adapter", "source={} stage=create_engine elapsed_ms={}", expected.source.as_str(), engine_started.elapsed().as_millis());
-        let compile_engine = engine.clone();
-        let compile_path = path.to_owned();
-        let compile_source = expected.source.clone();
-        let component = tauri::async_runtime::spawn_blocking(move || {
-            let _permit = permit;
+        let backend = if is_js_entry(path) {
             let read_started = std::time::Instant::now();
-            let bytes = std::fs::read(&compile_path)
-                .inspect_err(|error| { crate::infrastructure::diagnostics::warn("adapter.component_read", error); }).map_err(|_| ErrorCode::InvalidData)?;
-            log::info!(target: "nons::adapter", "source={} stage=read_component bytes={} elapsed_ms={}", compile_source.as_str(), bytes.len(), read_started.elapsed().as_millis());
-            runtime::compile_component(&compile_engine, &bytes).map(|compiled| {
-                log::info!(target: "nons::adapter", "source={} stage=compile_component cache={} elapsed_ms={}", compile_source.as_str(), compiled.cache, compiled.elapsed.as_millis());
-                compiled.component
-            }).map_err(|error| {
-                log::error!(target: "nons::adapter", "stage=compile_component reason={error:#}");
-                ErrorCode::InvalidData
+            let script_path = path.to_owned();
+            let source = tauri::async_runtime::spawn_blocking(move || {
+                std::fs::read_to_string(&script_path)
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn("adapter.js_read", error);
+                    })
+                    .map_err(|_| ErrorCode::InvalidData)
             })
-        })
-        .await
-        .inspect_err(|error| { crate::infrastructure::diagnostics::warn("adapter.compile_join", error); }).map_err(|_| ErrorCode::Internal)??;
+            .await
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.js_read_join", error);
+            })
+            .map_err(|_| ErrorCode::Internal)??;
+            log::info!(
+                target: "nons::adapter",
+                "source={} stage=read_js bytes={} elapsed_ms={}",
+                expected.source.as_str(),
+                source.len(),
+                read_started.elapsed().as_millis()
+            );
+            AdapterBackend::Js {
+                source: Arc::from(source),
+            }
+        } else {
+            let permit = COMPILATIONS.acquire().await.map_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.compile_admission", error);
+                ErrorCode::RateLimited
+            })?;
+            let engine_started = std::time::Instant::now();
+            let engine = runtime::engine().map_err(|error| {
+                log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+                ErrorCode::Internal
+            })?;
+            log::info!(target: "nons::adapter", "source={} stage=create_engine elapsed_ms={}", expected.source.as_str(), engine_started.elapsed().as_millis());
+            let compile_engine = engine.clone();
+            let compile_path = path.to_owned();
+            let compile_source = expected.source.clone();
+            let component = tauri::async_runtime::spawn_blocking(move || {
+                let _permit = permit;
+                let read_started = std::time::Instant::now();
+                let bytes = std::fs::read(&compile_path)
+                    .inspect_err(|error| { crate::infrastructure::diagnostics::warn("adapter.component_read", error); }).map_err(|_| ErrorCode::InvalidData)?;
+                log::info!(target: "nons::adapter", "source={} stage=read_component bytes={} elapsed_ms={}", compile_source.as_str(), bytes.len(), read_started.elapsed().as_millis());
+                runtime::compile_component(&compile_engine, &bytes).map(|compiled| {
+                    log::info!(target: "nons::adapter", "source={} stage=compile_component cache={} elapsed_ms={}", compile_source.as_str(), compiled.cache, compiled.elapsed.as_millis());
+                    compiled.component
+                }).map_err(|error| {
+                    log::error!(target: "nons::adapter", "stage=compile_component reason={error:#}");
+                    ErrorCode::InvalidData
+                })
+            })
+            .await
+            .inspect_err(|error| { crate::infrastructure::diagnostics::warn("adapter.compile_join", error); }).map_err(|_| ErrorCode::Internal)??;
+            AdapterBackend::Wasm {
+                engine,
+                component: Arc::new(tokio::sync::RwLock::new(Some((
+                    component,
+                    std::time::Instant::now(),
+                )))),
+            }
+        };
         let adapter = Self {
             descriptor: expected,
-            engine,
             path: path.to_owned(),
-            component: Arc::new(tokio::sync::RwLock::new(Some((
-                component,
-                std::time::Instant::now(),
-            )))),
+            backend,
             services,
             sessions: Arc::new(sessions::Sessions::default()),
             pool: Arc::new(pool::InstancePool::default()),
@@ -286,13 +372,9 @@ impl ExternalAdapter {
             ),
             _ => Arc::new(NoCapabilities),
         };
-        let component = self.ensure_component().await?;
-        let mut runtime = Runtime::from_component(self.engine.clone(), &component, handler)
-            .await
-            .map_err(|error| {
-                log::error!(target: "nons::adapter", "runtime_failure reason={error}");
-                ErrorCode::Internal
-            })?;
+        let mut runtime = self
+            .instantiate(handler, Arc::new(AtomicBool::new(false)))
+            .await?;
         let reply: Reply<T> = runtime.call_typed(method, args).await.map_err(|error| {
             log::error!(target: "nons::adapter", "runtime_failure reason={error}");
             ErrorCode::Internal
@@ -344,20 +426,15 @@ impl ExternalAdapter {
                 (instance, binding)
             }
             None => {
-                let component = self.ensure_component().await?;
                 let swappable = Arc::new(pool::SwappableHost::new(
                     self.services
                         .as_ref()
                         .is_some_and(|services| services.permissions.system),
                 ));
                 let binding = swappable.bind(handler, host_context.clone());
-                let runtime =
-                    Runtime::from_component(self.engine.clone(), &component, swappable.clone())
-                        .await
-                        .map_err(|error| {
-                            log::error!(target: "nons::adapter", "runtime_failure reason={error}");
-                            ErrorCode::Internal
-                        })?;
+                let runtime = self
+                    .instantiate(swappable.clone(), swappable.interrupt_flag())
+                    .await?;
                 (
                     pool::PooledInstance::new(runtime, swappable, scope, checkout_epoch),
                     binding,
@@ -378,7 +455,7 @@ impl ExternalAdapter {
             }
         };
         let mut can_reuse = matches!(reply, Reply::Ok(_))
-            && !instance.runtime.faulted
+            && !instance.runtime.is_faulted()
             && !context.cancellation.is_cancelled()
             && !context
                 .deadline
@@ -391,9 +468,9 @@ impl ExternalAdapter {
                 can_reuse = false;
             }
         }
-        // Unbind and deactivate the per-call HostHandler before checking the Store back in.
+        // Unbind and deactivate the per-call HostHandler before draining/checking the Store back in.
         drop(binding);
-        if can_reuse {
+        if can_reuse && instance.runtime.prepare_for_reuse().await {
             self.pool.checkin(instance);
         } else {
             self.pool.record_discard();
@@ -608,8 +685,10 @@ impl MusicAdapter for ExternalAdapter {
     fn revoke(&self) {
         self.sessions.revoke();
         self.pool.clear();
-        if let Ok(mut slot) = self.component.try_write() {
-            *slot = None;
+        if let AdapterBackend::Wasm { component, .. } = &self.backend {
+            if let Ok(mut slot) = component.try_write() {
+                *slot = None;
+            }
         }
     }
     fn account<'a>(

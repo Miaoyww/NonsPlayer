@@ -846,15 +846,18 @@ fn read_package(directory: &Path) -> AppResult<PackageWithPath> {
     })
 }
 fn component_path(directory: &Path) -> AppResult<PathBuf> {
-    let direct = directory.join("adapter.component.wasm");
-    if direct.exists() {
-        return Ok(direct);
+    for candidate in [
+        "adapter.component.wasm",
+        "dist/adapter.component.wasm",
+        "adapter.js",
+        "dist/adapter.js",
+    ] {
+        let path = directory.join(candidate);
+        if path.exists() {
+            return Ok(path);
+        }
     }
-    let dist = directory.join("dist/adapter.component.wasm");
-    if dist.exists() {
-        return Ok(dist);
-    }
-    Err("适配器包缺少 adapter.component.wasm（应位于包根或 dist/）".into())
+    Err("适配器包缺少 adapter.component.wasm 或 adapter.js（应位于包根或 dist/）".into())
 }
 fn is_link(meta: &fs::Metadata) -> bool {
     package_archive::is_link(meta)
@@ -1088,6 +1091,18 @@ mod tests {
         manifest["permissions"]["credentials"] = true.into();
         fs::write(package.join("manifest.json"), manifest.to_string()).unwrap();
         assert!(read_package(&package).is_err());
+
+        // Also accept native QuickJS entry (dist/adapter.js).
+        manifest["permissions"]["credentials"] = false.into();
+        fs::write(package.join("manifest.json"), manifest.to_string()).unwrap();
+        fs::remove_file(package.join("adapter.component.wasm")).unwrap();
+        fs::create_dir_all(package.join("dist")).unwrap();
+        fs::write(
+            package.join("dist/adapter.js"),
+            "module.exports = { call() { return '{}'; } };",
+        )
+        .unwrap();
+        assert!(read_package(&package).is_ok());
     }
 
     #[test]

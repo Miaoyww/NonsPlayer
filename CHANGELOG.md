@@ -6,6 +6,7 @@
 
 ### 新功能
 
+- 宿主内置原生 QuickJS（QuickJS-NG / `rquickjs`）适配器运行时：外部完整平台适配器与独立音源除 `adapter.component.wasm` 外，现也支持以 `adapter.js`（或 `dist/adapter.js`）交付，复用统一 `initialize`/`shutdown`/`call` 契约、热实例复用池与 `AdapterManager` 生命周期，并通过 `globalThis.nonsHost` 桥接全部受控宿主能力（含基于 Tokio 的 `setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`/`nonsHost.sleep` 及 `TextEncoder`/`TextDecoder`）。
 - 新增原生无锁实时 DSP 管线与响度均衡（桌面端与 Android 共用）：支持标签优先与本地/缓存曲目后台 EBU R128 测量缓存、防削波 True Peak 上限与零延迟软 Limiter、最多 16 段通用 biquad 参数 EQ 与滤波（peak/lowShelf/highShelf/lowPass/highPass/bandPass/notch）、自定义交叉淡入淡出时长（0–15000ms）与曲线（linear/equalPower/sCurve），以及一次性过渡计划（支持可选 3 段过渡 EQ 包络与 Cue 点起播）。
 - 升级 `@nonsplayer/plugin-sdk` 与插件 API / UI API 至 3.4.0：新增敏感权限 `audio:analyze` 与受控离线音频分析流接口（`usePluginAudioAnalysis()`），并在 `usePluginPlayback()` 中补充 DSP、响度元数据与过渡计划读写接口。
 - 升级 `@nonsplayer/plugin-sdk` 与插件 API / UI API 至 3.3.0：增强 `player.read` 状态快照并新增 `player.queue`、`event:queue-changed`、`player.devices`、`player.set-device`、`player.set-options`、`player.waveform`、`music.play-queue` 与扩展 `player.control`（`toggle`/`seek`/`volume`/`shuffle`/`repeat`/`jump`/`remove`/`clear`），同步提供 `usePluginPlayback()` Hook，复用既有 `player:read` / `player:control` / `music:metadata` 权限。

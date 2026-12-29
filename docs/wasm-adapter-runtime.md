@@ -9,7 +9,8 @@
 仍保留的只有让出调度：Engine 开启 epoch interruption，每 10 毫秒递增 epoch，Store 使用 `epoch_deadline_async_yield_and_update(1)`，使 guest 计算周期性回到异步执行器。它不计数、不拒绝任何工作；没有它，一个死循环会永久占住调用线程。epoch 线程只持有 Engine 弱引用，最后一个实例释放后退出。
 
 - 并发与准入：编译进程级最多 2 个阻塞任务；每个外部适配器查询 4，播放解析使用独立调度；登录挑战最多 4 个、存活 180 秒并占用查询额度；最多同时加载 4 个 WASM 插件。
-- 热实例复用池：所有外部适配器（完整平台适配器与独立音源）在普通调用路径按 `(session, adapter_generation)` 复用有界空闲 `Store` 池（单源最多保留 4 个空闲实例，空闲 300 秒自动回收）。每次调用通过可切换 `HostHandler` 绑定当次请求上下文，调用结束或取消时立即解绑并停用；仅在正常 `Ok` 返回、未 faulted、未取消、未超时、无遗留打开 WebSocket 且会话／代次未变化时归还池中，配置变更、停用、重载或卸载立即清空。
+- 热实例复用池：所有外部适配器（完整平台适配器与独立音源，涵盖 WASM Component 与原生 QuickJS）在普通调用路径按 `(session, adapter_generation)` 复用有界空闲实例池（单源最多保留 4 个空闲实例，空闲 300 秒自动回收）。每次调用通过可切换 `HostHandler` 绑定当次请求上下文，调用结束或取消时立即解绑并停用；仅在正常 `Ok` 返回、未 faulted、未取消、未超时、无遗留打开 WebSocket 且会话／代次未变化、后台任务排空（QuickJS 最多等待 50 毫秒排空已取消定时器／异步任务）时归还池中，配置变更、停用、重载或卸载立即清空。
+- 原生 QuickJS 执行器（`infrastructure/js_runtime.rs`）：适配器包提供 `adapter.js` 或 `dist/adapter.js` 时由宿主内嵌 `rquickjs`（QuickJS-NG）加载，沿用 `initialize`/`shutdown`/`call` 契约并注入 `globalThis.nonsHost` 桥接全部 `HostHandler` 能力；提供基于 Tokio 的可取消定时器（`setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`/`nonsHost.sleep`，调用结束与实例销毁自动清理）、2 MiB 调用栈上限与取消中断钩子，不开放文件系统、进程、环境变量或裸套接字。
 - 业务期限：单曲、业务／播放解析与登录等待由管理器绑定，`RequestContext` 负责取消；运行时没有独立的强制中断。
 - Host 能力：目标主机、IP、端口和 URL 凭证不限；HTTP 与 WebSocket 默认可用、无需 Manifest 权限或目标主机字段。HTTP 与 WebSocket 的正文、帧和消息大小默认不限，调用方按需限制；HTTP、连接和事件等待由调用方设置期限，0 表示不设期限；WASI random 沿用 `WasiCtxBuilder` 的 64KiB 单次参数。
 - 安装与卸载：插件安装包限 1024 文件、64MiB 解压总量，UI 入口与资源单文件 8MiB；插件卸载以 1 秒包装 `shutdown`。

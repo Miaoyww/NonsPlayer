@@ -5,10 +5,12 @@
 //! duration of a single call and cleared immediately on completion or cancellation.
 use super::host;
 use crate::{
+    infrastructure::js_runtime::JsRuntime,
     model::AppResult,
     music::account::SessionContext,
     wasm_runtime::{host_io, HostHandler, Runtime},
 };
+use serde::de::DeserializeOwned;
 use std::{
     future::Future,
     pin::Pin,
@@ -28,8 +30,48 @@ pub(super) struct InstanceScope {
     pub(super) adapter_generation: u64,
 }
 
+pub(super) enum AdapterRuntime {
+    Wasm(Runtime),
+    Js(JsRuntime),
+}
+
+impl AdapterRuntime {
+    pub(super) fn is_faulted(&self) -> bool {
+        match self {
+            Self::Wasm(runtime) => runtime.faulted,
+            Self::Js(runtime) => runtime.faulted,
+        }
+    }
+
+    pub(super) async fn call_typed<T: DeserializeOwned>(
+        &mut self,
+        method: &str,
+        args: &str,
+    ) -> AppResult<T> {
+        match self {
+            Self::Wasm(runtime) => runtime.call_typed(method, args).await,
+            Self::Js(runtime) => runtime.call_typed(method, args).await,
+        }
+    }
+
+    pub(super) async fn call(&mut self, method: &str, args: &str) -> AppResult<String> {
+        match self {
+            Self::Wasm(runtime) => runtime.call(method, args).await,
+            Self::Js(runtime) => runtime.call(method, args).await,
+        }
+    }
+
+    pub(super) async fn prepare_for_reuse(&mut self) -> bool {
+        match self {
+            Self::Wasm(runtime) => !runtime.faulted,
+            Self::Js(runtime) => runtime.prepare_for_reuse().await,
+        }
+    }
+}
+
 pub(super) struct SwappableHost {
     system_capabilities: bool,
+    interrupt: Arc<AtomicBool>,
     current: RwLock<Option<Arc<dyn HostHandler>>>,
 }
 
@@ -37,8 +79,13 @@ impl SwappableHost {
     pub(super) fn new(system_capabilities: bool) -> Self {
         Self {
             system_capabilities,
+            interrupt: Arc::new(AtomicBool::new(false)),
             current: RwLock::new(None),
         }
+    }
+
+    pub(super) fn interrupt_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.interrupt)
     }
 
     pub(super) fn bind(
@@ -46,6 +93,7 @@ impl SwappableHost {
         handler: Arc<dyn HostHandler>,
         context: Option<Arc<host::Context>>,
     ) -> HostBinding {
+        self.interrupt.store(false, Ordering::Release);
         match self.current.write() {
             Ok(mut slot) => *slot = Some(handler),
             Err(error) => {
@@ -59,6 +107,7 @@ impl SwappableHost {
     }
 
     fn clear(&self) {
+        self.interrupt.store(true, Ordering::Release);
         match self.current.write() {
             Ok(mut slot) => *slot = None,
             Err(error) => {
@@ -208,7 +257,7 @@ impl HostHandler for SwappableHost {
 }
 
 pub(super) struct PooledInstance {
-    pub(super) runtime: Runtime,
+    pub(super) runtime: AdapterRuntime,
     pub(super) host: Arc<SwappableHost>,
     scope: InstanceScope,
     checkout_epoch: u64,
@@ -216,7 +265,7 @@ pub(super) struct PooledInstance {
 
 impl PooledInstance {
     pub(super) fn new(
-        runtime: Runtime,
+        runtime: AdapterRuntime,
         host: Arc<SwappableHost>,
         scope: InstanceScope,
         checkout_epoch: u64,
@@ -231,7 +280,7 @@ impl PooledInstance {
 }
 
 struct IdleEntry {
-    runtime: Runtime,
+    runtime: AdapterRuntime,
     host: Arc<SwappableHost>,
     scope: InstanceScope,
     returned_at: Instant,
@@ -333,7 +382,7 @@ impl InstancePool {
     }
 
     pub(super) fn checkin(self: &Arc<Self>, instance: PooledInstance) {
-        if instance.runtime.faulted || instance.checkout_epoch == 0 {
+        if instance.runtime.is_faulted() || instance.checkout_epoch == 0 {
             self.record_discard();
             drop(instance);
             return;
