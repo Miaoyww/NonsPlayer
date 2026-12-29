@@ -244,6 +244,7 @@ export function Titlebar({
           {!playerMode && !isAndroid() && (
             <>
               <div className="flex items-center gap-1">
+                {macos && <AccountMenu align="start" />}
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -263,17 +264,21 @@ export function Titlebar({
                   <ChevronRight aria-hidden="true" />
                 </Button>
               </div>
-              <MusicSearch />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="ml-1"
-                aria-label="听歌识曲"
-                title="听歌识曲"
-                onClick={() => navigate('recognize')}
-              >
-                <Mic aria-hidden="true" />
-              </Button>
+              {!macos && (
+                <>
+                  <MusicSearch />
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="ml-1"
+                    aria-label="听歌识曲"
+                    title="听歌识曲"
+                    onClick={() => navigate('recognize')}
+                  >
+                    <Mic aria-hidden="true" />
+                  </Button>
+                </>
+              )}
               <div className="h-full min-w-2 flex-1" onMouseDown={drag} />
             </>
           )}
@@ -285,9 +290,21 @@ export function Titlebar({
         )}
         <div className="flex h-full min-w-0 items-center justify-end pl-3">
           {!playerMode && <div className="h-full min-w-0 flex-1" onMouseDown={drag} />}
+          {!playerMode && macos && <MusicSearch className="mr-1" align="end" />}
           <div className="flex h-full shrink-0 items-center gap-1 pr-1.5">
             <div className={playerMode ? 'hidden' : 'flex items-center gap-1'}>
-              {!isAndroid() && <AccountMenu />}
+              {!isAndroid() && macos && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="听歌识曲"
+                  title="听歌识曲"
+                  onClick={() => navigate('recognize')}
+                >
+                  <Mic aria-hidden="true" />
+                </Button>
+              )}
+              {!isAndroid() && !macos && <AccountMenu />}
               <DownloadProgressButton />
               {isAndroid() && !playerMode && (
                 <Button

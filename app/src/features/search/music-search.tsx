@@ -34,7 +34,11 @@ function readHistory(limit = 10): string[] {
   }
 }
 
-export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
+export function MusicSearch({
+  pageMode = false,
+  className = 'ml-2',
+  align = 'start'
+}: { pageMode?: boolean; className?: string; align?: 'start' | 'end' } = {}) {
   const { page, navigate } = useMusicNavigation()
   const historyLimit = pageMode ? 20 : 10
   const { preferences, revision } = useMusicSources()
@@ -214,7 +218,7 @@ export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
       </div>
     )
   return (
-    <div className="titlebar-search-slot ml-2">
+    <div className={`titlebar-search-slot ${className}`}>
       <Primitive.Root
         items={items}
         filter={null}
@@ -266,7 +270,7 @@ export function MusicSearch({ pageMode = false }: { pageMode?: boolean } = {}) {
             onCompositionEnd={() => setComposing(false)}
           />
         </form>
-        <ComboboxContent anchor={anchor} className="titlebar-search-suggestions">
+        <ComboboxContent anchor={anchor} align={align} className="titlebar-search-suggestions">
           <p className="px-3 pb-1 pt-3 text-xs text-muted-foreground">
             {showingHistory ? '搜索历史' : '搜索建议'}
           </p>

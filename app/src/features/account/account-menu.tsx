@@ -14,7 +14,7 @@ import { AccountAvatar } from './account-avatar'
 import { SavedAccounts } from './saved-accounts'
 import { useAccountAdapters } from './use-account-adapters'
 
-export function AccountMenu() {
+export function AccountMenu({ align = 'end' }: { align?: 'start' | 'end' } = {}) {
   const { navigate } = useMusicNavigation()
   const { adapters, error, refresh } = useAccountAdapters()
   const { preferences, error: sourceError } = useMusicSources()
@@ -54,7 +54,7 @@ export function AccountMenu() {
         <AccountAvatar avatar={adapter?.current?.avatar} />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner side="bottom" align="end" sideOffset={8} className="z-50">
+        <Popover.Positioner side="bottom" align={align} sideOffset={8} className="z-50">
           <Popover.Popup className="max-h-[70vh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-lg outline-none">
             <Popover.Title className="text-sm font-semibold">音乐账号</Popover.Title>
             <Popover.Description className="mt-1 text-xs text-muted-foreground">

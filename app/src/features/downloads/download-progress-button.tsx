@@ -5,7 +5,7 @@ import { useDownloads } from './download-provider'
 
 export function DownloadProgressButton() {
   const downloads = useDownloads()
-  if (!isDesktop() || !downloads.tasks.length) return null
+  if (!isDesktop()) return null
   const active = downloads.tasks.filter((task) =>
     ['waiting', 'running'].includes(task.state)
   ).length

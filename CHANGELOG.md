@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 其他
+
+- 调整 macOS 桌面端主标题栏排布：左侧保留账号头像与前进／后退导航按钮，右侧依次放置搜索框、听歌识曲、下载、工具（仅在启用工具插件时显示）与设置，并同步调整账号菜单与搜索建议弹层的对齐方向；Windows 与 Linux 同步保持下载入口常驻显示、工具入口按需显示。
+
 ## [1.17.0] - 2026-12-28
 
 ![NonsPlayer v1.17.0 插件能力扩展与播放稳定性更新头图](https://raw.githubusercontent.com/Miaoyww/Nons/v1.17.0/docs/release-assets/header.png)
