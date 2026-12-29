@@ -75,6 +75,7 @@ const base = {
     ].map((name) => [name, () => null])
   ),
   '@/components/music/action-button': { ActionButton: button },
+  '@/components/ui/spinner': { Spinner: () => null },
   '@/components/music/music-page': {
     MusicPage: wrapper,
     MusicPageHeader: ({ title, children }) => React.createElement('header', {}, title, children)
@@ -710,5 +711,147 @@ test('stale form submit restarts the connection session while preserving typed f
     assert.equal(requests.at(-1).request.key, 'server-2')
     assert.equal(requests.at(-1).request.values.serverUrl, 'http://emby.local:8096')
     assert.equal(changed, 1)
+  })
+})
+
+test('connection login serializes overlapping begin/cancel calls and ignores method array identity churn', async () => {
+  await withDom(async (root) => {
+    const events = []
+    let resolveFirst
+    const { AdapterLoginCard } = load('../src/features/account/account-login-page.tsx', {
+      ...base,
+      '@/components/ui/input': {
+        Input: ({ onChange, ...props }) =>
+          React.createElement('input', { ...props, onInput: onChange })
+      },
+      '@/components/ui/select': {
+        Select: wrapper,
+        SelectContent: wrapper,
+        SelectItem: wrapper,
+        SelectTrigger: wrapper,
+        SelectValue: wrapper
+      },
+      '@/features/music/client': {
+        musicClient: {
+          connection: (source, request) => {
+            events.push(`begin:${source}:${request.method}`)
+            if (events.length === 1) {
+              return new Promise((resolve) => {
+                resolveFirst = () =>
+                  resolve({
+                    type: 'form',
+                    data: {
+                      key: 'server',
+                      title: '连接服务器',
+                      description: '',
+                      submitLabel: '连接',
+                      fields: [
+                        {
+                          id: 'serverUrl',
+                          label: '服务器地址',
+                          kind: 'url',
+                          required: true,
+                          placeholder: '',
+                          options: []
+                        }
+                      ]
+                    }
+                  })
+              })
+            }
+            return Promise.resolve({
+              type: 'form',
+              data: {
+                key: 'server',
+                title: '连接服务器',
+                description: '',
+                submitLabel: '连接',
+                fields: [
+                  {
+                    id: 'serverUrl',
+                    label: '服务器地址',
+                    kind: 'url',
+                    required: true,
+                    placeholder: '',
+                    options: []
+                  }
+                ]
+              }
+            })
+          },
+          cancelLogin: async (source, key) => {
+            events.push(`cancel:${source}:${key}`)
+          }
+        }
+      }
+    })
+    const makeAdapter = () => ({
+      descriptor: {
+        source: 'plex',
+        displayName: 'Plex',
+        capabilities: ['account', 'mediaLibrary'],
+        loginMethods: []
+      },
+      connectionMethods: [{ id: 'password', label: '账号密码' }],
+      enabled: true,
+      current: null
+    })
+    await act(async () =>
+      root.render(
+        React.createElement(
+          React.StrictMode,
+          null,
+          React.createElement(AdapterLoginCard, { adapter: makeAdapter(), onChanged() {} })
+        )
+      )
+    )
+    assert.deepEqual(events, ['begin:plex:password'])
+    await act(async () => {
+      resolveFirst()
+    })
+    assert.deepEqual(events, ['begin:plex:password', 'cancel:plex:server', 'begin:plex:password'])
+    await act(async () =>
+      root.render(
+        React.createElement(
+          React.StrictMode,
+          null,
+          React.createElement(AdapterLoginCard, { adapter: makeAdapter(), onChanged() {} })
+        )
+      )
+    )
+    assert.deepEqual(events, ['begin:plex:password', 'cancel:plex:server', 'begin:plex:password'])
+    assert.match(document.body.textContent, /连接服务器/)
+  })
+})
+
+test('failed connection begin shows error status without QR fallback copy', async () => {
+  await withDom(async (root) => {
+    const { AdapterLoginCard } = load('../src/features/account/account-login-page.tsx', {
+      ...base,
+      '@/features/music/client': {
+        musicClient: {
+          connection: async () => {
+            throw new Error('音乐来源繁忙，请稍后重试')
+          },
+          cancelLogin: async () => {}
+        }
+      }
+    })
+    const adapter = {
+      descriptor: {
+        source: 'plex',
+        displayName: 'Plex',
+        capabilities: ['account', 'mediaLibrary'],
+        loginMethods: []
+      },
+      connectionMethods: [{ id: 'password', label: '账号密码' }],
+      enabled: true,
+      current: null
+    }
+    await act(async () =>
+      root.render(React.createElement(AdapterLoginCard, { adapter, onChanged() {} }))
+    )
+    assert.match(document.body.textContent, /音乐来源繁忙，请稍后重试/)
+    assert.doesNotMatch(document.body.textContent, /生成二维码后扫码登录/)
   })
 })

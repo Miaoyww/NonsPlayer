@@ -8,6 +8,7 @@ import { ChevronRight, LogOut, PowerOff, QrCode, RefreshCw } from 'lucide-react'
 import { MusicPage, MusicPageHeader } from '@/components/music/music-page'
 import { ActionButton } from '@/components/music/action-button'
 import { Input } from '@/components/ui/input'
+import { Spinner } from '@/components/ui/spinner'
 import {
   Select,
   SelectContent,
@@ -46,7 +47,9 @@ export function AdapterLoginCard({
   const methods = useConnectionApi
     ? connectionMethods
     : (adapter.descriptor.loginMethods ?? noLoginMethods)
+  const personalPages = hasPersonalPages(adapter.descriptor)
   const [method, setMethod] = useState(methods[0]?.id)
+  const methodLabel = methods.find((item) => item.id === method)?.label ?? displayName
   const [qr, setQr] = useState<{ key: string; image: string }>()
   const [form, setForm] = useState<LoginForm>()
   const [formValues, setFormValues] = useState<Record<string, string>>({})
@@ -56,6 +59,7 @@ export function AdapterLoginCard({
   const initialLogin = useRef(needsLogin)
   const previousAccount = useRef(adapter.current?.reference.id)
   const generation = useRef(0)
+  const inFlightBegin = useRef<Promise<void> | null>(null)
   const intent = useRef<number | undefined>(undefined)
   const acceptForm = useCallback((next: LoginForm) => {
     setForm(next)
@@ -80,43 +84,49 @@ export function AdapterLoginCard({
   }, [source])
   const generate = useCallback(async () => {
     const serial = ++generation.current
+    const previous = inFlightBegin.current
     cancel()
     setBusy(true)
     setQr(undefined)
     setForm(undefined)
     setMessage(useConnectionApi ? '正在准备连接…' : '正在生成二维码…')
-    try {
-      const nextIntent = hasPersonalPages(adapter.descriptor)
-        ? await sourcePreferences.beginIntent()
-        : undefined
+    const run = (async () => {
+      if (previous) await previous
       if (serial !== generation.current) return
-      intent.current = nextIntent
-      const result = useConnectionApi
-        ? await musicClient.connection(source, { operation: 'begin', method })
-        : await musicClient.account(source, { operation: 'beginLogin', method })
-      if (result.type !== 'challenge' && result.type !== 'form')
-        throw new Error('此来源暂未提供可展示的登录方式。')
-      if (serial === generation.current) {
-        challenge.current = result.data.key
-        if (result.type === 'challenge') setQr(result.data)
-        else acceptForm(result.data)
-        setMessage(
-          result.type === 'form'
-            ? ''
-            : `使用${methods.find((item) => item.id === method)?.label ?? displayName}，并确认登录。`
-        )
-      } else
-        void musicClient.cancelLogin(source, result.data.key).catch((cause) => {
-          reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
-        })
-    } catch (cause) {
-      reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
+      try {
+        const nextIntent = personalPages ? await sourcePreferences.beginIntent() : undefined
+        if (serial !== generation.current) return
+        intent.current = nextIntent
+        const result = useConnectionApi
+          ? await musicClient.connection(source, { operation: 'begin', method })
+          : await musicClient.account(source, { operation: 'beginLogin', method })
+        if (result.type !== 'challenge' && result.type !== 'form')
+          throw new Error('此来源暂未提供可展示的登录方式。')
+        if (serial === generation.current) {
+          challenge.current = result.data.key
+          if (result.type === 'challenge') setQr(result.data)
+          else acceptForm(result.data)
+          setMessage(result.type === 'form' ? '' : `使用${methodLabel}，并确认登录。`)
+        } else {
+          await musicClient.cancelLogin(source, result.data.key).catch((cause) => {
+            reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
+          })
+        }
+      } catch (cause) {
+        reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
 
-      if (serial === generation.current) setMessage(errorText(cause))
+        if (serial === generation.current) setMessage(errorText(cause))
+      } finally {
+        if (serial === generation.current) setBusy(false)
+      }
+    })()
+    inFlightBegin.current = run
+    try {
+      await run
     } finally {
-      if (serial === generation.current) setBusy(false)
+      if (inFlightBegin.current === run) inFlightBegin.current = null
     }
-  }, [source, displayName, method, methods, cancel, acceptForm, useConnectionApi])
+  }, [source, method, methodLabel, personalPages, cancel, acceptForm, useConnectionApi])
 
   useEffect(() => {
     if (adapter.enabled && isTauri() && initialLogin.current) void generate()
@@ -424,7 +434,7 @@ export function AdapterLoginCard({
               {form.submitLabel}
             </ActionButton>
           </form>
-        ) : (
+        ) : qr || !useConnectionApi ? (
           <div className="flex size-48 items-center justify-center rounded-3xl border border-border/70 bg-background p-2.5 shadow-sm">
             {qr ? (
               <img
@@ -438,11 +448,18 @@ export function AdapterLoginCard({
               <QrCode className="size-12 text-muted-foreground/40" aria-hidden="true" />
             )}
           </div>
-        )}
+        ) : busy ? (
+          <Spinner role={undefined} aria-hidden="true" className="size-6 text-muted-foreground" />
+        ) : null}
         <p role="status" className="max-w-xs text-sm leading-relaxed text-muted-foreground">
           {!isTauri()
             ? '请在桌面应用中登录。'
-            : message || (form ? '填写连接信息后继续。' : '生成二维码后扫码登录。')}
+            : message ||
+              (form
+                ? '填写连接信息后继续。'
+                : useConnectionApi
+                  ? '准备连接后继续。'
+                  : '生成二维码后扫码登录。')}
         </p>
       </div>
     </div>
