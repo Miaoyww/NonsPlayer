@@ -38,7 +38,8 @@
     },
     "backend": {
       "type": ["string", "null"],
-      "pattern": "\\.wasm$"
+      "pattern": "\\.(wasm|js)$",
+      "description": "后端入口路径：WASM Component（.wasm）或原生 QuickJS 单文件脚本（.js）。"
     },
     "frontend": {
       "type": ["string", "null"],

@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { access, copyFile, cp, mkdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
+import { buildJsBackend } from './backend.mjs'
 import { buildFrontend } from './frontend.mjs'
 import { formatErrors, validateManifest } from './manifest.mjs'
 import { typecheck } from './typecheck.mjs'
@@ -27,18 +28,23 @@ export async function buildPlugin(options = {}) {
   await rm(out, { recursive: true, force: true })
   await mkdir(out, { recursive: true })
 
-  const backend = manifest.backend ? await buildBackend(project, manifest.id) : null
-  if (manifest.frontend) {
-    if (options.typecheck !== false) {
-      const result = typecheck(project)
-      if (!result.ok) throw new Error(`TypeScript 检查失败：\n${result.text}`)
-    }
-    await buildFrontend(project, out, manifest.frontend)
+  if (options.typecheck !== false && (await exists(join(project, 'tsconfig.json')))) {
+    const result = typecheck(project)
+    if (!result.ok) throw new Error(`TypeScript 检查失败：\n${result.text}`)
   }
-  if (backend) {
-    const destination = join(out, manifest.backend)
-    await mkdir(dirname(destination), { recursive: true })
-    await copyFile(backend, destination)
+
+  if (manifest.backend) {
+    if (manifest.backend.endsWith('.js')) {
+      await buildJsBackend(project, out, manifest.backend)
+    } else {
+      const wasm = await buildWasmBackend(project, manifest.id)
+      const destination = join(out, manifest.backend)
+      await mkdir(dirname(destination), { recursive: true })
+      await copyFile(wasm, destination)
+    }
+  }
+  if (manifest.frontend) {
+    await buildFrontend(project, out, manifest.frontend)
   }
   await copyFile(manifestPath, join(out, 'manifest.json'))
   if (manifest.configuration) {
@@ -61,7 +67,7 @@ export async function buildPlugin(options = {}) {
   return { out, zip }
 }
 
-async function buildBackend(project, id) {
+async function buildWasmBackend(project, id) {
   const backend = join(project, 'backend')
   const args = ['component', 'build', '--release', '--target', 'wasm32-unknown-unknown']
   if (await exists(join(backend, 'Cargo.lock'))) args.push('--locked')

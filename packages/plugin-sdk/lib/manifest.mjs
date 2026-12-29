@@ -105,15 +105,14 @@ function validateSemantics(manifest) {
     )
       errors.push(`processPrograms 包含无效程序模式：${program}`)
   }
-  for (const [entry, extension] of [
-    [manifest.backend, '.wasm'],
-    [manifest.frontend, '.mjs']
-  ]) {
-    if (entry == null) continue
-    if (!safeRelative(entry))
-      errors.push(`${extension === '.wasm' ? 'backend' : 'frontend'} 路径无效`)
-    else if (!entry.endsWith(extension))
-      errors.push(`${extension === '.wasm' ? 'backend' : 'frontend'} 必须以 ${extension} 结尾`)
+  if (manifest.backend != null) {
+    if (!safeRelative(manifest.backend)) errors.push('backend 路径无效')
+    else if (!manifest.backend.endsWith('.wasm') && !manifest.backend.endsWith('.js'))
+      errors.push('backend 必须以 .wasm 或 .js 结尾')
+  }
+  if (manifest.frontend != null) {
+    if (!safeRelative(manifest.frontend)) errors.push('frontend 路径无效')
+    else if (!manifest.frontend.endsWith('.mjs')) errors.push('frontend 必须以 .mjs 结尾')
   }
   if (manifest.configuration != null) {
     if (!safeRelative(manifest.configuration) || !manifest.configuration.endsWith('.json'))
@@ -241,15 +240,17 @@ export async function validateManifest(manifest, { root } = {}) {
   if (manifestFile && (await stat(manifestFile)).size > 64 * 1024)
     errors.push('manifest.json 超过 64KiB')
   if (errors.length) return errors
-  for (const [entry, limit, label] of [
-    [manifest.backend, 16 * 1024 * 1024, 'backend'],
-    [manifest.frontend, 8 * 1024 * 1024, 'frontend']
-  ]) {
-    if (entry == null) continue
+  if (manifest.backend != null) {
     try {
-      const file = await checkedFile(root, entry)
-      if ((await stat(file)).size > limit)
-        errors.push(`${label} 超过 ${Math.round(limit / 1024 / 1024)}MiB 上限`)
+      await checkedFile(root, manifest.backend)
+    } catch (error) {
+      errors.push(error.message)
+    }
+  }
+  if (manifest.frontend != null) {
+    try {
+      const file = await checkedFile(root, manifest.frontend)
+      if ((await stat(file)).size > 8 * 1024 * 1024) errors.push('frontend 超过 8MiB 上限')
     } catch (error) {
       errors.push(error.message)
     }

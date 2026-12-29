@@ -1,10 +1,10 @@
 {
   "name": "@nonsplayer/plugin-sdk",
-  "version": "3.4.0",
-  "description": "Nons 插件类型、WIT 契约、Manifest schema 与构建 CLI",
+  "version": "3.5.0",
+  "description": "Nons 插件类型、WIT 契约、QuickJS 后端辅助库、Manifest schema 与构建 CLI",
   "nons": {
-    "pluginApi": "3.4.0",
-    "uiApi": "3.4.0"
+    "pluginApi": "3.5.0",
+    "uiApi": "3.5.0"
   },
   "license": "GPL-3.0-only",
   "type": "module",
@@ -12,6 +12,14 @@
   "exports": {
     ".": {
       "types": "./index.d.ts"
+    },
+    "./backend": {
+      "types": "./backend.d.ts",
+      "import": "./backend.mjs"
+    },
+    "./testing": {
+      "types": "./testing/index.d.ts",
+      "import": "./testing/index.mjs"
     },
     "./music": {
       "types": "./music.d.ts"
@@ -28,8 +36,11 @@
   },
   "files": [
     "index.d.ts",
+    "backend.d.ts",
+    "backend.mjs",
     "music.d.ts",
     "native.d.ts",
+    "testing",
     "bin",
     "lib",
     "template",

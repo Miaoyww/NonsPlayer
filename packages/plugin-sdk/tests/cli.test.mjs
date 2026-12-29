@@ -54,3 +54,29 @@ test('validate reports missing packaged entries', async (t) => {
   const errors = await validateManifest(manifest, { root: target })
   assert.match(errors.join(), /文件不存在/)
 })
+
+test('create --backend js scaffolds and bundles a QuickJS plugin backend runnable in sandbox', async (t) => {
+  const { loadPluginBackendInSandbox } = await import('../testing/index.mjs')
+  const root = await directory(t)
+  const { target } = await createPlugin(join(root, 'js-plugin'), {
+    name: 'JS 后端插件',
+    backend: 'js'
+  })
+  const backendEntry = join(target, 'backend/index.ts')
+  const localBackendSdk = new URL('../backend.mjs', import.meta.url).href
+  const source = await readFile(backendEntry, 'utf8')
+  await writeFile(backendEntry, source.replace('@nonsplayer/plugin-sdk/backend', localBackendSdk))
+
+  const result = await buildPlugin({ project: target, typecheck: false })
+  const bundled = await readFile(join(result.out, 'backend.js'), 'utf8')
+  const sandbox = loadPluginBackendInSandbox(bundled)
+  try {
+    await sandbox.api.initialize()
+    const reply = await sandbox.api.call('ping', 'null')
+    assert.equal(reply.ok, true)
+    assert.ok(reply.info.platform)
+    await sandbox.api.shutdown()
+  } finally {
+    sandbox.dispose()
+  }
+})

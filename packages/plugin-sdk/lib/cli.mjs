@@ -7,8 +7,8 @@ import { formatErrors, SDK_VERSION, validateManifest } from './manifest.mjs'
 const help = `用法：nons-plugin <命令> [参数]
 
 命令：
-  create <目录> [--id <id>] [--name <名称>] [--description <描述>]
-      从模板创建前端插件项目
+  create <目录> [--id <id>] [--name <名称>] [--description <描述>] [--backend none|js|wasm]
+      从模板创建插件项目（--backend js 生成原生 QuickJS 后端模板）
   build [目录] [--out <目录>] [--zip <文件>] [--no-zip] [--no-typecheck]
       检查、打包并校验插件，默认输出 <目录>/dist 与 <id>-<版本>.zip
   validate <manifest.json> [--root <目录>]
@@ -18,7 +18,7 @@ SDK ${SDK_VERSION}，WIT 与 Manifest schema 随包提供：
   node_modules/@nonsplayer/plugin-sdk/wit/plugin.wit
   node_modules/@nonsplayer/plugin-sdk/schemas/manifest.schema.json`
 
-const valueFlags = new Set(['out', 'zip', 'id', 'name', 'description', 'root'])
+const valueFlags = new Set(['out', 'zip', 'id', 'name', 'description', 'root', 'backend'])
 const booleanFlags = new Set(['no-zip', 'no-typecheck', 'help', 'version'])
 
 function parse(argv) {
