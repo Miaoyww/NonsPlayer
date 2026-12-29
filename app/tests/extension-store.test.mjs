@@ -416,6 +416,7 @@ test('React store renders bounded searchable list, index source, details and exp
   const modules = {
     react: React,
     'react/jsx-runtime': jsx,
+    '@tauri-apps/api/core': { isTauri: () => true },
     './extension-store-card': card,
     './extension-store-state': model,
     '@/components/music/infinite-load': {
@@ -440,6 +441,16 @@ test('React store renders bounded searchable list, index source, details and exp
           type: 'checkbox',
           checked,
           onChange: (event) => onCheckedChange(event.target.checked)
+        })
+    },
+    '@/components/ui/switch': {
+      Switch: ({ checked, onCheckedChange, ...props }) =>
+        React.createElement('button', {
+          ...props,
+          type: 'button',
+          role: 'switch',
+          'aria-checked': checked,
+          onClick: () => onCheckedChange(!checked)
         })
     },
     '@/components/ui/input': {
@@ -476,7 +487,7 @@ test('React store renders bounded searchable list, index source, details and exp
       cn: (...values) => values.filter(Boolean).join(' ')
     }
   }
-  const { ExtensionStore } = load('extension-store.tsx', modules)
+  const { ExtensionStore, ExtensionAutoUpdateToggle } = load('extension-store.tsx', modules)
   const root = createRoot(document.getElementById('root'))
   const button = (label, scope = document) =>
     [...scope.querySelectorAll('button')].find((node) => node.textContent === label)
@@ -497,6 +508,7 @@ test('React store renders bounded searchable list, index source, details and exp
         })
       )
     )
+    assert.equal(document.querySelector('[aria-label="扩展后台自动更新"]'), null)
     await act(async () =>
       calls[0].resolve(
         index('cdn', [
@@ -559,6 +571,17 @@ test('React store renders bounded searchable list, index source, details and exp
         (node) => node.getAttribute('aria-hidden') === 'true'
       )
     )
+    const toggleCallsStart = calls.length
+    await act(async () => root.render(React.createElement(ExtensionAutoUpdateToggle)))
+    const autoSwitch = () => document.querySelector('[aria-label="扩展后台自动更新"]')
+    assert.equal(autoSwitch().getAttribute('aria-checked'), 'true')
+    assert.equal(calls[toggleCallsStart].command, 'extension_store_auto_update_get')
+    await act(async () => autoSwitch().click())
+    assert.equal(calls[toggleCallsStart + 1].command, 'extension_store_auto_update_set')
+    assert.equal(calls[toggleCallsStart + 1].args.enabled, false)
+    await act(async () => calls[toggleCallsStart + 1].resolve(false))
+    await act(async () => calls[toggleCallsStart].resolve(true))
+    assert.equal(autoSwitch().getAttribute('aria-checked'), 'false')
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

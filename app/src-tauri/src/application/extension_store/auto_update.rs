@@ -1,5 +1,5 @@
 //! Background automatic update checks for installed plugins and music adapters.
-//! Opt-in (disabled by default); refuses silent installation whenever permissions expand,
+//! Enabled by default (opt-out); refuses silent installation whenever permissions expand,
 //! trust boundaries widen, or an adapter is currently playing audio.
 use super::*;
 use crate::{
@@ -102,9 +102,15 @@ pub(super) fn adapter_auto_update_allowed(
     Ok(())
 }
 
+fn parse_auto_update_setting(value: Option<&str>) -> bool {
+    value != Some("false")
+}
+
 impl ExtensionStore {
     pub(crate) fn auto_update_enabled(&self) -> AppResult<bool> {
-        Ok(self.store.setting(AUTO_UPDATE_KEY)?.as_deref() == Some("true"))
+        Ok(parse_auto_update_setting(
+            self.store.setting(AUTO_UPDATE_KEY)?.as_deref(),
+        ))
     }
 
     pub(crate) fn set_auto_update(&self, enabled: bool) -> AppResult<bool> {
@@ -136,10 +142,19 @@ impl ExtensionStore {
             tokio::time::sleep(STARTUP_DELAY).await;
             loop {
                 let Some(store) = weak.upgrade() else { break };
-                if store.auto_update_enabled().unwrap_or(false) {
-                    if let Err(error) = store.run_auto_update(&app).await {
+                match store.auto_update_enabled() {
+                    Ok(true) => {
+                        if let Err(error) = store.run_auto_update(&app).await {
+                            crate::infrastructure::diagnostics::warn(
+                                "extension_store.auto_update.run",
+                                error,
+                            );
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
                         crate::infrastructure::diagnostics::warn(
-                            "extension_store.auto_update.run",
+                            "extension_store.auto_update.setting",
                             error,
                         );
                     }
@@ -437,5 +452,12 @@ mod tests {
 
         preview.permission_changes.push("账号凭据".into());
         assert!(adapter_auto_update_allowed(&preview, None).is_err());
+    }
+
+    #[test]
+    fn auto_update_defaults_to_enabled_and_respects_explicit_false() {
+        assert!(parse_auto_update_setting(None));
+        assert!(parse_auto_update_setting(Some("true")));
+        assert!(!parse_auto_update_setting(Some("false")));
     }
 }

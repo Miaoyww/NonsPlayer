@@ -142,11 +142,21 @@ impl ExtensionStore {
     pub(super) async fn index(self: &Arc<Self>, source: Source) -> AppResult<Index> {
         let catalog = self.catalog(source).await?;
         let inventory = self.inventory().await?;
+        let auto_update = match self.auto_update_enabled() {
+            Ok(enabled) => enabled,
+            Err(error) => {
+                crate::infrastructure::diagnostics::warn(
+                    "extension_store.auto_update.setting",
+                    error,
+                );
+                true
+            }
+        };
         let mut index = Index {
             source,
             url: source.url(),
             generated_at: catalog.generated_at,
-            auto_update: self.auto_update_enabled().unwrap_or(false),
+            auto_update,
             plugins: Vec::new(),
             adapters: Vec::new(),
         };
@@ -193,7 +203,6 @@ impl ExtensionStore {
                         let preview = this.adapters.preview(&path)?;
                         let mut permissions = Vec::new();
                         for (enabled, name) in [
-                            (preview.permissions.system, "system"),
                             (preview.permissions.state, "state"),
                             (preview.permissions.credentials, "credentials"),
                         ] {

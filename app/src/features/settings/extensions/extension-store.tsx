@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
 import { Download, LoaderCircle, RefreshCw, Search, Store } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import {
   Select,
   SelectContent,
@@ -43,6 +45,218 @@ export interface ExtensionStoreProps {
   installed?: readonly { id: string; version?: string }[]
   onBusyChange?: (busy: boolean) => void
   entriesFilter?: (entry: StoreEntry) => boolean
+  controller?: ExtensionStoreController
+}
+
+export function useExtensionStore(
+  kind: StoreKind,
+  options: {
+    enabled?: boolean
+    onInstalled: () => void | Promise<void>
+    onBusyChange?: (busy: boolean) => void
+  }
+) {
+  const enabled = options.enabled ?? true
+  const callbacks = useRef({
+    onInstalled: options.onInstalled,
+    onBusyChange: options.onBusyChange
+  })
+  callbacks.current = {
+    onInstalled: options.onInstalled,
+    onBusyChange: options.onBusyChange
+  }
+  const controller = useMemo(
+    () =>
+      new ExtensionStoreController(kind, nativeCall, {
+        onInstalled: () => callbacks.current.onInstalled(),
+        onBusyChange: (value) => callbacks.current.onBusyChange?.(value),
+        report: (cause) => reportCaughtError('settings.extension-store', cause),
+        errorText
+      }),
+    [kind]
+  )
+  const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  useEffect(() => {
+    if (!enabled) return
+    controller.activate()
+    return () => controller.dispose()
+  }, [controller, enabled])
+  return { controller, state }
+}
+
+export function ExtensionAutoUpdateToggle({
+  disabled = false,
+  value
+}: {
+  disabled?: boolean
+  value?: boolean
+}) {
+  const [autoUpdate, setAutoUpdate] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const serial = useRef(0)
+
+  useEffect(() => {
+    if (typeof value === 'boolean') {
+      serial.current++
+      setAutoUpdate(value)
+    }
+  }, [value])
+
+  useEffect(() => {
+    if (!isTauri()) return
+    let active = true
+    const request = ++serial.current
+    void nativeCall<boolean>('extension_store_auto_update_get')
+      .then((saved) => {
+        if (active && serial.current === request) setAutoUpdate(saved)
+      })
+      .catch((cause) => reportCaughtError('settings.extension-store.auto-update.get', cause))
+    return () => {
+      active = false
+    }
+  }, [])
+
+  return (
+    <label
+      className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground"
+      title="后台自动更新已安装的插件与适配器（仅在权限未扩大且空闲时生效）"
+    >
+      <span>自动更新</span>
+      <Switch
+        aria-label="扩展后台自动更新"
+        checked={autoUpdate}
+        disabled={disabled || busy}
+        onCheckedChange={(checked) => {
+          const next = checked === true
+          serial.current++
+          setBusy(true)
+          void nativeCall<boolean>('extension_store_auto_update_set', { enabled: next })
+            .then((saved) => setAutoUpdate(saved))
+            .catch((cause) => reportCaughtError('settings.extension-store.auto-update', cause))
+            .finally(() => setBusy(false))
+        }}
+      />
+    </label>
+  )
+}
+
+export function ExtensionStoreUpdateButton({
+  entry,
+  name,
+  preparing,
+  disabled,
+  onClick
+}: {
+  entry: StoreEntry
+  name: string
+  preparing: boolean
+  disabled: boolean
+  onClick: () => void
+}) {
+  const Icon = preparing ? LoaderCircle : RefreshCw
+  return (
+    <Button
+      size="sm"
+      aria-label={preparing ? `正在下载 ${name} 的更新` : `更新${name}`}
+      title={preparing ? '正在下载安装包…' : `更新至 v${entry.version}`}
+      className="max-w-full min-w-20 gap-1.5 rounded-lg bg-emerald-600 px-3 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-emerald-950 dark:hover:bg-emerald-400"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Icon
+        aria-hidden="true"
+        className={preparing ? 'animate-spin motion-reduce:animate-none' : undefined}
+      />
+      <span className="truncate">{preparing ? '正在下载安装包…' : '更新'}</span>
+    </Button>
+  )
+}
+
+export function ExtensionStoreReviewDialog({
+  kind,
+  controller
+}: {
+  kind: StoreKind
+  controller: ExtensionStoreController
+}) {
+  const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const noun = kind === 'plugin' ? '插件' : '适配器'
+  const preview = state.review?.preview
+  const action = preview?.installedVersion ? '升级' : '安装'
+  return (
+    <Dialog
+      open={!!preview}
+      onOpenChange={(open) => {
+        if (!open && state.phase !== 'install') controller.closeReview()
+      }}
+    >
+      <DialogContent
+        showCloseButton={state.phase !== 'install'}
+        className="max-h-[85dvh] overflow-y-auto sm:max-w-lg"
+      >
+        <DialogHeader>
+          <DialogTitle>
+            确认{action}
+            {noun}
+          </DialogTitle>
+          <DialogDescription>
+            {preview?.name} · {preview?.version}。请核对权限并确认信任作者。
+          </DialogDescription>
+        </DialogHeader>
+        {preview && (
+          <>
+            <p className="break-all text-xs text-muted-foreground">
+              {preview.id}
+              {preview.installedVersion ? ` · 当前版本 ${preview.installedVersion}` : ''} · 索引：
+              {state.review?.source === 'github' ? 'GitHub meta' : 'CDN'} · 安装包：索引声明地址
+            </p>
+            <div>
+              <h4 className="text-sm font-medium">安装包请求的权限</h4>
+              {preview.permissions.length ? (
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm break-words">
+                  {preview.permissions.map((permission, index) => (
+                    <li key={index}>{permission}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-1 text-sm text-muted-foreground">未请求额外权限</p>
+              )}
+            </div>
+            {preview.warnings.map((warning, index) => (
+              <p key={index} className="whitespace-pre-wrap break-words text-sm text-destructive">
+                {warning}
+              </p>
+            ))}
+            <label className="flex cursor-pointer items-start gap-2 text-sm leading-normal">
+              <Checkbox
+                className="mt-0.5 shrink-0"
+                checked={state.trusted}
+                disabled={state.phase === 'install'}
+                onCheckedChange={(checked) => controller.setTrusted(checked)}
+              />
+              我已了解以上权限并信任此扩展及其作者，同意{action}。
+            </label>
+            <ErrorNotice error={state.error} />
+            <DialogFooter>
+              <Button
+                variant="outline"
+                disabled={state.phase === 'install'}
+                onClick={controller.closeReview}
+              >
+                取消
+              </Button>
+              <Button
+                disabled={!state.trusted || state.phase !== 'review'}
+                onClick={() => void controller.install()}
+              >
+                {state.phase === 'install' ? `正在${action}…` : `确认${action}`}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 function EntryMetadata({ entry }: { entry: StoreEntry }) {
@@ -103,33 +317,19 @@ export function ExtensionStore({
   busy = false,
   onInstalled,
   onBusyChange,
-  entriesFilter
+  entriesFilter,
+  controller: externalController
 }: ExtensionStoreProps) {
-  const callbacks = useRef({ onInstalled, onBusyChange })
-  callbacks.current = { onInstalled, onBusyChange }
-  const controller = useMemo(
-    () =>
-      new ExtensionStoreController(kind, nativeCall, {
-        onInstalled: () => callbacks.current.onInstalled(),
-        onBusyChange: (value) => callbacks.current.onBusyChange?.(value),
-        report: (cause) => reportCaughtError('settings.extension-store', cause),
-        errorText
-      }),
-    [kind]
-  )
+  const internal = useExtensionStore(kind, {
+    enabled: !externalController,
+    onInstalled,
+    onBusyChange
+  })
+  const controller = externalController ?? internal.controller
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(24)
-  const [autoUpdate, setAutoUpdate] = useState(false)
-  const [autoUpdateBusy, setAutoUpdateBusy] = useState(false)
   const noun = kind === 'plugin' ? '插件' : '适配器'
-  useEffect(() => {
-    if (typeof state.index?.autoUpdate === 'boolean') setAutoUpdate(state.index.autoUpdate)
-  }, [state.index?.autoUpdate])
-  useEffect(() => {
-    controller.activate()
-    return () => controller.dispose()
-  }, [controller])
   useEffect(() => setLimit(24), [query, state.source, kind])
   const entries = searchEntries(
     controller.entries().filter((entry) => entriesFilter?.(entry) ?? true),
@@ -137,7 +337,6 @@ export function ExtensionStore({
   )
   const detail = state.detail
   const preview = state.review?.preview
-  const action = preview?.installedVersion ? '升级' : '安装'
   const disabled = busy || state.busy || state.loading
 
   function installButton(entry: StoreEntry, source = state.index?.source) {
@@ -248,22 +447,6 @@ export function ExtensionStore({
           </Select>
         </div>
       </div>
-      <label className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Checkbox
-          aria-label="扩展后台自动更新"
-          checked={autoUpdate}
-          disabled={disabled || autoUpdateBusy}
-          onCheckedChange={(checked) => {
-            const next = checked === true
-            setAutoUpdateBusy(true)
-            void nativeCall<boolean>('extension_store_auto_update_set', { enabled: next })
-              .then((saved) => setAutoUpdate(saved))
-              .catch((cause) => reportCaughtError('settings.extension-store.auto-update', cause))
-              .finally(() => setAutoUpdateBusy(false))
-          }}
-        />
-        <span>后台自动更新已安装的插件与适配器（仅在权限未扩大且空闲时生效）</span>
-      </label>
       <ErrorNotice error={state.error} />
       {state.error && !state.review && (
         <Button
@@ -323,78 +506,7 @@ export function ExtensionStore({
           )}
         </DialogContent>
       </Dialog>
-      <Dialog
-        open={!!preview}
-        onOpenChange={(open) => {
-          if (!open && state.phase !== 'install') controller.closeReview()
-        }}
-      >
-        <DialogContent
-          showCloseButton={state.phase !== 'install'}
-          className="max-h-[85dvh] overflow-y-auto sm:max-w-lg"
-        >
-          <DialogHeader>
-            <DialogTitle>
-              确认{action}
-              {noun}
-            </DialogTitle>
-            <DialogDescription>
-              {preview?.name} · {preview?.version}。请核对权限并确认信任作者。
-            </DialogDescription>
-          </DialogHeader>
-          {preview && (
-            <>
-              <p className="break-all text-xs text-muted-foreground">
-                {preview.id}
-                {preview.installedVersion ? ` · 当前版本 ${preview.installedVersion}` : ''} · 索引：
-                {state.review?.source === 'github' ? 'GitHub meta' : 'CDN'} · 安装包：索引声明地址
-              </p>
-              <div>
-                <h4 className="text-sm font-medium">安装包请求的权限</h4>
-                {preview.permissions.length ? (
-                  <ul className="mt-2 list-disc space-y-1 pl-5 text-sm break-words">
-                    {preview.permissions.map((permission, index) => (
-                      <li key={index}>{permission}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-1 text-sm text-muted-foreground">未请求额外权限</p>
-                )}
-              </div>
-              {preview.warnings.map((warning, index) => (
-                <p key={index} className="whitespace-pre-wrap break-words text-sm text-destructive">
-                  {warning}
-                </p>
-              ))}
-              <label className="flex cursor-pointer items-start gap-2 text-sm leading-normal">
-                <Checkbox
-                  className="mt-0.5 shrink-0"
-                  checked={state.trusted}
-                  disabled={state.phase === 'install'}
-                  onCheckedChange={(checked) => controller.setTrusted(checked)}
-                />
-                我已了解以上权限并信任此扩展及其作者，同意{action}。
-              </label>
-              <ErrorNotice error={state.error} />
-              <DialogFooter>
-                <Button
-                  variant="outline"
-                  disabled={state.phase === 'install'}
-                  onClick={controller.closeReview}
-                >
-                  取消
-                </Button>
-                <Button
-                  disabled={!state.trusted || state.phase !== 'review'}
-                  onClick={() => void controller.install()}
-                >
-                  {state.phase === 'install' ? `正在${action}…` : `确认${action}`}
-                </Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+      {!externalController && <ExtensionStoreReviewDialog kind={kind} controller={controller} />}
     </section>
   )
 }

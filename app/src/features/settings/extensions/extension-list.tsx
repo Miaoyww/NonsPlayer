@@ -83,7 +83,7 @@ export function ExtensionTabs({
   return (
     <Tabs value={value} onValueChange={onValueChange} className="gap-4">
       {action ? (
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {tabsList}
           {action}
         </div>

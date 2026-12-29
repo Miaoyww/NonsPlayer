@@ -1,7 +1,7 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { Switch } from '@/components/ui/switch'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -19,7 +19,15 @@ import { usePlugins } from '@/plugins/host'
 import type { PluginDescriptor, PluginManifest } from '@/plugins/types'
 import { PluginConfigurationPage } from '../plugins/configuration-page'
 import { PluginDiagnosticsDialog } from '../plugins/diagnostics-dialog'
-import { ExtensionStore } from '../extensions/extension-store'
+import {
+  ExtensionAutoUpdateToggle,
+  ExtensionStore,
+  ExtensionStoreReviewDialog,
+  ExtensionStoreUpdateButton,
+  useExtensionStore,
+  type StoreEntry
+} from '../extensions/extension-store'
+import { unavailableReason } from '../extensions/extension-store-state'
 import { LocalPluginUpgrade } from '../extensions/local-plugin-upgrade'
 
 const permissionLabels: Record<string, string> = {
@@ -73,6 +81,42 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
   const storeRunning = useRef(false)
   const installed = useRef(plugins)
   installed.current = plugins
+  const handleStoreBusyChange = useCallback((value: boolean) => {
+    storeRunning.current = value
+    setStoreBusy(value)
+  }, [])
+  const handleStoreInstalled = useCallback(() => {
+    setQuery('')
+    setStatusFilter('all')
+    setTab('installed')
+  }, [])
+  const store = useExtensionStore('plugin', {
+    enabled: isTauri(),
+    onBusyChange: handleStoreBusyChange,
+    onInstalled: handleStoreInstalled
+  })
+  const updatableEntries = useMemo(() => {
+    const map = new Map<string, StoreEntry>()
+    for (const entry of store.state.index?.plugins ?? []) {
+      if (entry.updateAvailable && !unavailableReason(entry)) map.set(entry.id, entry)
+    }
+    return map
+  }, [store.state.index])
+  const renderUpdateButton = (id: string, name: string) => {
+    const entry = updatableEntries.get(id)
+    const source = store.state.index?.source
+    if (!entry || !source) return null
+    const preparing = store.state.phase === 'prepare' && store.state.preparingId === entry.id
+    return (
+      <ExtensionStoreUpdateButton
+        entry={entry}
+        name={name}
+        preparing={preparing}
+        disabled={busy || !!upgrade || store.state.busy || store.state.loading}
+        onClick={() => void store.controller.prepare(entry, source)}
+      />
+    )
+  }
   const installPath = useCallback(async (path: string, multiple = false) => {
     if (installed.current.length) {
       const manifest = await nativeCall<PluginManifest>('plugin_package_preview', { path })
@@ -201,7 +245,10 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
         description="管理播放器扩展，从商店或本地安装插件。"
         icon={<Package aria-hidden="true" className="size-5" />}
         busy={busy || storeBusy || !isTauri()}
-        onRefresh={() => void run(() => nativeCall('plugin_discover'))}
+        onRefresh={() => {
+          void run(() => nativeCall('plugin_discover'))
+          if (!store.state.busy) void store.controller.load()
+        }}
       >
         <Button
           variant="ghost"
@@ -256,6 +303,12 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
           setTab(value)
           resetReview()
         }}
+        action={
+          <ExtensionAutoUpdateToggle
+            disabled={busy || storeBusy || !isTauri()}
+            value={store.state.index?.autoUpdate}
+          />
+        }
         installation={
           <ExtensionInstallPage
             noun="插件"
@@ -266,20 +319,22 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
           >
             <ExtensionStore
               kind="plugin"
+              controller={store.controller}
               busy={busy || !!upgrade}
-              onBusyChange={(value) => {
-                storeRunning.current = value
-                setStoreBusy(value)
-              }}
-              onInstalled={() => {
-                setQuery('')
-                setStatusFilter('all')
-                setTab('installed')
-              }}
+              onBusyChange={handleStoreBusyChange}
+              onInstalled={handleStoreInstalled}
             />
           </ExtensionInstallPage>
         }
       >
+        {tab === 'installed' && store.state.error && !store.state.review && (
+          <ErrorNotice error={store.state.error} />
+        )}
+        {tab === 'installed' && store.state.notice && (
+          <p role="status" className="text-sm">
+            {store.state.notice}
+          </p>
+        )}
         <ExtensionListToolbar
           noun="插件"
           query={query}
@@ -433,6 +488,7 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                       }
                     }}
                   />
+                  {renderUpdateButton(plugin.manifest.id, plugin.manifest.name)}
                 </div>
               </div>
               {plugin.manifest.description && (
@@ -581,6 +637,7 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
           停用会停止插件运行，已保存的数据仍会保留。
         </p>
       </ExtensionTabs>
+      <ExtensionStoreReviewDialog kind="plugin" controller={store.controller} />
     </div>
   )
 }

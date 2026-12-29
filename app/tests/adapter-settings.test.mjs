@@ -31,15 +31,50 @@ test('adapter settings persist changes and guard package operations and drag lif
   let providerStatuses = []
   let providerFailure
   let installedPackages = []
+  let storeIndex = { source: 'cdn', adapters: [] }
+  const storePrepared = []
+  const storeController = {
+    load: () => Promise.resolve(),
+    prepare: (entry, source) => {
+      storePrepared.push({ entry, source })
+      return Promise.resolve()
+    }
+  }
   const pickers = []
   const dragListeners = []
   let delayDragListener = false
   const selectContext = React.createContext(null)
   const dialogContext = React.createContext(null)
   const modules = {
+    '../extensions/extension-store-state': {
+      unavailableReason: (entry) => entry.unavailableReason
+    },
     '../extensions/extension-store': {
       ExtensionStore: () =>
-        React.createElement('section', { 'aria-label': '适配器商店' }, '适配器商店')
+        React.createElement('section', { 'aria-label': '适配器商店' }, '适配器商店'),
+      ExtensionAutoUpdateToggle: ({ disabled }) =>
+        React.createElement(
+          'button',
+          {
+            type: 'button',
+            role: 'switch',
+            'aria-label': '扩展后台自动更新',
+            'aria-checked': true,
+            disabled
+          },
+          '自动更新'
+        ),
+      ExtensionStoreUpdateButton: ({ name, disabled, onClick }) =>
+        React.createElement(
+          'button',
+          { type: 'button', 'aria-label': `更新${name}`, disabled, onClick },
+          '更新'
+        ),
+      ExtensionStoreReviewDialog: () => null,
+      useExtensionStore: () => ({
+        controller: storeController,
+        state: { index: storeIndex, busy: false, loading: false }
+      })
     },
     '@/features/music/source-label': {
       sourceLabel: (source) => (source === 'netease' ? '网易云音乐' : source)
@@ -190,7 +225,7 @@ test('adapter settings persist changes and guard package operations and drag lif
       enabled
     }
   ]
-  const toggle = () => document.querySelector('[role="switch"]')
+  const toggle = () => document.querySelector('[role="tabpanel"] [role="switch"]')
   const click = (element) =>
     act(async () => element.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
   try {
@@ -202,6 +237,13 @@ test('adapter settings persist changes and guard package operations and drag lif
     assert.equal(reservedInstall.disabled, false)
     await click(reservedInstall)
     assert.match(document.body.textContent, /适配器商店/)
+    assert.ok(document.querySelector('[aria-label="扩展后台自动更新"]'))
+    assert.equal(
+      document
+        .querySelector('[role="tabpanel"]')
+        ?.contains(document.querySelector('[aria-label="扩展后台自动更新"]')),
+      false
+    )
     assert.match(document.body.textContent, /选择 ZIP 文件或插件目录/)
     assert.equal(
       [...document.querySelectorAll('button')].find((button) => button.textContent === '选择 ZIP')
@@ -211,6 +253,13 @@ test('adapter settings persist changes and guard package operations and drag lif
     assert.equal(document.querySelector('[type=search]'), null)
     await click(
       [...document.querySelectorAll('[role=tab]')].find((button) => button.textContent === '已安装')
+    )
+    assert.ok(document.querySelector('[aria-label="扩展后台自动更新"]'))
+    assert.equal(
+      document
+        .querySelector('[role="tabpanel"]')
+        ?.contains(document.querySelector('[aria-label="扩展后台自动更新"]')),
+      false
     )
     assert.equal(requests[0].command, 'adapter_list')
     await act(async () => requests[0].resolve(status(true)))
@@ -273,6 +322,35 @@ test('adapter settings persist changes and guard package operations and drag lif
     assert.match(gd.textContent, /星海提供 MP3 备用音源/)
     assert.doesNotMatch(gd.textContent, /单曲读取|账号|收藏/)
     assert.equal(gd.querySelectorAll('button').length, 1)
+    assert.equal(document.querySelector('[aria-label="更新GD音乐台（星海）"]'), null)
+    storeIndex = {
+      source: 'cdn',
+      adapters: [
+        {
+          id: 'gdstudio',
+          name: 'GD音乐台（星海）',
+          version: '2.0.0',
+          updateAvailable: true,
+          compatible: true,
+          bundled: false
+        }
+      ]
+    }
+    await act(async () => changed())
+    await act(async () => requests.at(-1).resolve(status(true)))
+    const gdSwitch = document.querySelector('[aria-label="启用GD音乐台（星海）"]')
+    const gdUpdate = document.querySelector('[aria-label="更新GD音乐台（星海）"]')
+    assert.ok(gdUpdate)
+    assert.equal(gdSwitch.nextElementSibling, gdUpdate)
+    assert.equal(document.querySelector('[aria-label="更新网易云音乐"]'), null)
+    await click(gdUpdate)
+    assert.equal(storePrepared.length, 1)
+    assert.equal(storePrepared[0].entry.id, 'gdstudio')
+    assert.equal(storePrepared[0].source, 'cdn')
+    storeIndex = { source: 'cdn', adapters: [] }
+    await act(async () => changed())
+    await act(async () => requests.at(-1).resolve(status(true)))
+    assert.equal(document.querySelector('[aria-label="更新GD音乐台（星海）"]'), null)
     await click(document.querySelector('[data-capability="account"]'))
     assert.equal(list().querySelectorAll('h3').length, 1)
     assert.match(list().textContent, /网易云音乐/)
@@ -290,10 +368,10 @@ test('adapter settings persist changes and guard package operations and drag lif
     await click(button('清除筛选'))
     assert.equal(list().querySelectorAll('h3').length, 2)
     await click(document.querySelector('[aria-label="启用GD音乐台（星海）"]'))
-    assert.equal(requests[9].command, 'resource_provider_set_enabled')
-    assert.equal(requests[9].args.id, 'gdstudio')
-    assert.equal(requests[9].args.enabled, false)
-    await act(async () => requests[9].reject(new Error('音源设置保存失败')))
+    assert.equal(requests[11].command, 'resource_provider_set_enabled')
+    assert.equal(requests[11].args.id, 'gdstudio')
+    assert.equal(requests[11].args.enabled, false)
+    await act(async () => requests[11].reject(new Error('音源设置保存失败')))
     assert.match(document.querySelector('[role="alert"]').textContent, /音源设置保存失败/)
     assert.equal(
       document.querySelector('[aria-label="启用GD音乐台（星海）"]').getAttribute('aria-checked'),
@@ -301,8 +379,8 @@ test('adapter settings persist changes and guard package operations and drag lif
     )
     await click(document.querySelector('[aria-label="启用GD音乐台（星海）"]'))
     providerStatuses = [{ ...providerStatuses[0], enabled: false }]
-    await act(async () => requests[10].resolve())
-    await act(async () => requests[11].resolve(status(true)))
+    await act(async () => requests[12].resolve())
+    await act(async () => requests[13].resolve(status(true)))
     assert.equal(
       document.querySelector('[aria-label="启用GD音乐台（星海）"]').getAttribute('aria-checked'),
       'false'
@@ -313,7 +391,7 @@ test('adapter settings persist changes and guard package operations and drag lif
     await click(button('全部'))
     providerFailure = new Error('音源列表不可用')
     await act(async () => changed())
-    await act(async () => requests[12].resolve(status(true)))
+    await act(async () => requests[14].resolve(status(true)))
     assert.match(document.querySelector('[role="alert"]').textContent, /音源列表不可用/)
     assert.match(list().textContent, /网易云音乐/)
     const permissions = {

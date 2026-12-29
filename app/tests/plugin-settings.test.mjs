@@ -31,10 +31,46 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
   const dialogs = []
   let plugins = []
   let upgradeProps
+  let storeIndex = { source: 'cdn', plugins: [] }
+  const storePrepared = []
+  const storeController = {
+    load: () => Promise.resolve(),
+    prepare: (entry, source) => {
+      storePrepared.push({ entry, source })
+      return Promise.resolve()
+    }
+  }
   const selectContext = React.createContext(null)
   const modules = {
+    '../extensions/extension-store-state': {
+      unavailableReason: (entry) => entry.unavailableReason
+    },
     '../extensions/extension-store': {
-      ExtensionStore: () => React.createElement('section', { 'aria-label': '插件商店' }, '插件商店')
+      ExtensionStore: () =>
+        React.createElement('section', { 'aria-label': '插件商店' }, '插件商店'),
+      ExtensionAutoUpdateToggle: ({ disabled }) =>
+        React.createElement(
+          'button',
+          {
+            type: 'button',
+            role: 'switch',
+            'aria-label': '扩展后台自动更新',
+            'aria-checked': true,
+            disabled
+          },
+          '自动更新'
+        ),
+      ExtensionStoreUpdateButton: ({ name, disabled, onClick }) =>
+        React.createElement(
+          'button',
+          { type: 'button', 'aria-label': `更新${name}`, disabled, onClick },
+          '更新'
+        ),
+      ExtensionStoreReviewDialog: () => null,
+      useExtensionStore: () => ({
+        controller: storeController,
+        state: { index: storeIndex, busy: false, loading: false }
+      })
     },
     '../extensions/local-plugin-upgrade': {
       LocalPluginUpgrade: (props) => {
@@ -220,6 +256,40 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
     assert.doesNotMatch(list().textContent, /下载管理/)
     await selectStatus('全部')
     assert.equal(list().querySelectorAll('h3').length, 2)
+    assert.ok(document.querySelector('[aria-label="扩展后台自动更新"]'))
+    assert.equal(
+      document
+        .querySelector('[role="tabpanel"]')
+        ?.contains(document.querySelector('[aria-label="扩展后台自动更新"]')),
+      false
+    )
+    assert.equal(document.querySelector('[aria-label="更新灵动岛"]'), null)
+    storeIndex = {
+      source: 'cdn',
+      plugins: [
+        {
+          id: 'island',
+          name: '灵动岛',
+          version: '2.0.0',
+          updateAvailable: true,
+          compatible: true,
+          bundled: false
+        }
+      ]
+    }
+    await React.act(async () => root.render(React.createElement(exports.PluginsPage)))
+    const islandSwitch = document.querySelector('[aria-label="启用灵动岛"]')
+    const islandUpdate = document.querySelector('[aria-label="更新灵动岛"]')
+    assert.ok(islandUpdate)
+    assert.equal(islandSwitch.nextElementSibling, islandUpdate)
+    assert.equal(document.querySelector('[aria-label="更新下载管理"]'), null)
+    await React.act(async () => islandUpdate.click())
+    assert.equal(storePrepared.length, 1)
+    assert.equal(storePrepared[0].entry.id, 'island')
+    assert.equal(storePrepared[0].source, 'cdn')
+    storeIndex = { source: 'cdn', plugins: [] }
+    await React.act(async () => root.render(React.createElement(exports.PluginsPage)))
+    assert.equal(document.querySelector('[aria-label="更新灵动岛"]'), null)
     const beforeUpgrade = calls.length
     await emit('drop', ['upgrade.zip'])
     assert.equal(calls.length, beforeUpgrade)
@@ -263,6 +333,13 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
     assert.match(document.body.textContent, /插件商店/)
     assert.equal(document.querySelector('[type=search]'), null)
     assert.equal(document.querySelector('[role=tab][aria-selected=true]').textContent, '安装插件')
+    assert.ok(document.querySelector('[aria-label="扩展后台自动更新"]'))
+    assert.equal(
+      document
+        .querySelector('[role="tabpanel"]')
+        ?.contains(document.querySelector('[aria-label="扩展后台自动更新"]')),
+      false
+    )
     assert.ok(
       [...document.querySelectorAll('button')].some((button) =>
         button.textContent.includes('选择目录')

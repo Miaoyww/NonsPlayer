@@ -1,7 +1,7 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { TextSkeleton } from '@/components/music/loading'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -32,7 +32,15 @@ import type { AdapterSettingsDefinition, SourceDescriptor } from '@/features/mus
 import { isAndroid } from '@/lib/platform'
 import { errorText, nativeCall } from '@/lib/player'
 import { invalidateNativeCache } from '@/lib/runtime-cache'
-import { ExtensionStore } from '../extensions/extension-store'
+import {
+  ExtensionAutoUpdateToggle,
+  ExtensionStore,
+  ExtensionStoreReviewDialog,
+  ExtensionStoreUpdateButton,
+  useExtensionStore,
+  type StoreEntry
+} from '../extensions/extension-store'
+import { unavailableReason } from '../extensions/extension-store-state'
 import { AdapterSettingsPage } from '../adapters/adapter-settings-page'
 
 interface AdapterStatus {
@@ -112,8 +120,7 @@ const capabilityLabels: Record<string, string> = {
 function permissionLabels(permissions: AdapterPermissions) {
   return [
     permissions.credentials ? '读取当前平台账号凭据' : undefined,
-    permissions.state ? '保存适配器专属状态' : undefined,
-    permissions.system ? '访问宿主系统能力' : undefined
+    permissions.state ? '保存适配器专属状态' : undefined
   ].filter((value): value is string => !!value)
 }
 
@@ -178,6 +185,44 @@ export function AdaptersPage() {
       if (mounted.current && serial.current === request) setLoading(false)
     }
   }, [])
+  const refreshInstalled = useCallback(async () => {
+    invalidateNativeCache()
+    await refresh()
+    setQuery('')
+    setTab('installed')
+  }, [refresh])
+  const handleStoreBusyChange = useCallback((value: boolean) => {
+    storeRunning.current = value
+    setStoreBusy(value)
+  }, [])
+  const store = useExtensionStore('adapter', {
+    enabled: !mobile && isTauri(),
+    onBusyChange: handleStoreBusyChange,
+    onInstalled: refreshInstalled
+  })
+  const updatableEntries = useMemo(() => {
+    const map = new Map<string, StoreEntry>()
+    for (const entry of store.state.index?.adapters ?? []) {
+      if (entry.updateAvailable && !unavailableReason(entry)) map.set(entry.id, entry)
+    }
+    return map
+  }, [store.state.index])
+  const renderUpdateButton = (id: string, name: string, pending = false) => {
+    if (mobile) return null
+    const entry = updatableEntries.get(id)
+    const source = store.state.index?.source
+    if (!entry || !source) return null
+    const preparing = store.state.phase === 'prepare' && store.state.preparingId === entry.id
+    return (
+      <ExtensionStoreUpdateButton
+        entry={entry}
+        name={name}
+        preparing={preparing}
+        disabled={busy || loading || !!review || store.state.busy || store.state.loading || pending}
+        onClick={() => void store.controller.prepare(entry, source)}
+      />
+    )
+  }
   useEffect(() => {
     mounted.current = true
     void refresh()
@@ -330,6 +375,7 @@ export function AdaptersPage() {
       setTab('installed')
       invalidateNativeCache()
       await refresh()
+      if (!mobile) void store.controller.load()
     } catch (cause) {
       reportCaughtError('app/src/features/settings/pages/adapters.tsx', cause)
       setError(errorText(cause))
@@ -353,6 +399,7 @@ export function AdaptersPage() {
       setRemoveData(false)
       invalidateNativeCache()
       await refresh()
+      if (!mobile) void store.controller.load()
     } catch (cause) {
       reportCaughtError('app/src/features/settings/pages/adapters.tsx', cause)
       setError(errorText(cause))
@@ -421,7 +468,14 @@ export function AdaptersPage() {
         description="按能力管理音乐来源与音源。音乐库与发现使用的平台通过账号切换。"
         icon={<Blocks aria-hidden="true" className="size-5" />}
         busy={busy || loading || storeBusy}
-        onRefresh={mobile ? undefined : () => void refresh()}
+        onRefresh={
+          mobile
+            ? undefined
+            : () => {
+                void refresh()
+                if (!store.state.busy) void store.controller.load()
+              }
+        }
       />
       {error && !review && !removing && <ErrorNotice error={error} />}
       {dragging && (
@@ -449,7 +503,12 @@ export function AdaptersPage() {
               <RefreshCw aria-hidden="true" />
               刷新
             </Button>
-          ) : undefined
+          ) : (
+            <ExtensionAutoUpdateToggle
+              disabled={busy || loading || storeBusy}
+              value={store.state.index?.autoUpdate}
+            />
+          )
         }
         installation={
           <ExtensionInstallPage
@@ -461,21 +520,22 @@ export function AdaptersPage() {
           >
             <ExtensionStore
               kind="adapter"
+              controller={store.controller}
               busy={busy || loading || !!review}
-              onBusyChange={(value) => {
-                storeRunning.current = value
-                setStoreBusy(value)
-              }}
-              onInstalled={async () => {
-                invalidateNativeCache()
-                await refresh()
-                setQuery('')
-                setTab('installed')
-              }}
+              onBusyChange={handleStoreBusyChange}
+              onInstalled={refreshInstalled}
             />
           </ExtensionInstallPage>
         }
       >
+        {tab === 'installed' && store.state.error && !store.state.review && (
+          <ErrorNotice error={store.state.error} />
+        )}
+        {tab === 'installed' && store.state.notice && (
+          <p role="status" className="text-sm">
+            {store.state.notice}
+          </p>
+        )}
         <ExtensionListToolbar
           noun="适配器"
           query={query}
@@ -514,20 +574,23 @@ export function AdaptersPage() {
                     </p>
                     {item.loadError && <ErrorNotice error={item.loadError} />}
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`卸载${item.name}`}
-                    title="卸载"
-                    disabled={busy || loading}
-                    onClick={() => {
-                      setError(undefined)
-                      setRemoveData(false)
-                      setRemoving(item)
-                    }}
-                  >
-                    <Trash2 aria-hidden="true" />
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`卸载${item.name}`}
+                      title="卸载"
+                      disabled={busy || loading}
+                      onClick={() => {
+                        setError(undefined)
+                        setRemoveData(false)
+                        setRemoving(item)
+                      }}
+                    >
+                      <Trash2 aria-hidden="true" />
+                    </Button>
+                    {renderUpdateButton(item.id, item.name)}
+                  </div>
                 </div>
               ))}
           </section>
@@ -638,6 +701,7 @@ export function AdaptersPage() {
                       aria-label={`启用${row.name}`}
                       onCheckedChange={(next) => void run(row, next)}
                     />
+                    {renderUpdateButton(row.id, row.name, pending)}
                   </div>
                 </div>
                 {row.description && (
@@ -796,6 +860,7 @@ export function AdaptersPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ExtensionStoreReviewDialog kind="adapter" controller={store.controller} />
     </div>
   )
 }
