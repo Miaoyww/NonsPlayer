@@ -81,6 +81,7 @@ export function WaveformTimeline({
   const colorRef = useRef('#ffffff')
   const dragRef = useRef<number | null>(null)
   const hoverRef = useRef<number | null>(null)
+  const displayedSecondRef = useRef(-1)
   const drawLoopRef = useRef<() => void>(() => {})
   const rafRef = useRef(0)
   const durationRef = useRef(durationMs)
@@ -181,39 +182,78 @@ export function WaveformTimeline({
     ctx.clearRect(0, 0, width, height)
     ctx.fillStyle = colorRef.current
 
-    for (let i = 0; i < barCount; i += 1) {
-      const x = startX + i * (BAR_WIDTH + BAR_GAP)
-      const barCenter = x + BAR_WIDTH / 2
-      const normalized = Math.max(0, Math.min(1.06, heights[i] ?? 0))
-      const loadingLift =
-        phaseRef.current === 'loading' && !reduced
-          ? (0.5 + 0.5 * Math.sin(now / 240 - i * 0.22)) * 2.5
-          : 0
-      const barHeight = Math.max(
-        BASE_BAR_HEIGHT,
-        BASE_BAR_HEIGHT + normalized * (maxBarHeight - BASE_BAR_HEIGHT) + loadingLift
-      )
-      const y = centerY - barHeight / 2
-      const radius = BAR_WIDTH / 2
+    const buildBarsPath = () => {
+      const path = new Path2D()
+      for (let i = 0; i < barCount; i += 1) {
+        const x = startX + i * (BAR_WIDTH + BAR_GAP)
+        const normalized = Math.max(0, Math.min(1.06, heights[i] ?? 0))
+        const loadingLift =
+          phaseRef.current === 'loading' && !reduced
+            ? (0.5 + 0.5 * Math.sin(now / 240 - i * 0.22)) * 2.5
+            : 0
+        const barHeight = Math.max(
+          BASE_BAR_HEIGHT,
+          BASE_BAR_HEIGHT + normalized * (maxBarHeight - BASE_BAR_HEIGHT) + loadingLift
+        )
+        const y = centerY - barHeight / 2
+        path.roundRect(x, y, BAR_WIDTH, barHeight, BAR_WIDTH / 2)
+      }
+      return path
+    }
 
-      const played = barCenter <= splitX
-      const hoveredAhead = hoverX !== null && !played && barCenter <= hoverX
-      ctx.globalAlpha = played
-        ? 0.92
-        : hoveredAhead
-          ? 0.52
-          : phaseRef.current === 'loading'
-            ? 0.22 + pulse * 0.1
-            : 0.26
+    const barsPath = buildBarsPath()
+    const unplayedAlpha = phaseRef.current === 'loading' ? 0.22 + pulse * 0.1 : 0.24
+    const clampedSplitX = Math.max(0, Math.min(width, splitX))
 
+    // Unplayed region (right of splitX), split again if hovering ahead of playback.
+    if (hoverX !== null && hoverX > clampedSplitX) {
+      const clampedHoverX = Math.max(clampedSplitX, Math.min(width, hoverX))
+      if (clampedHoverX > clampedSplitX) {
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(clampedSplitX, 0, clampedHoverX - clampedSplitX, height)
+        ctx.clip()
+        ctx.globalAlpha = 0.52
+        ctx.fill(barsPath)
+        ctx.restore()
+      }
+      if (clampedHoverX < width) {
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(clampedHoverX, 0, width - clampedHoverX, height)
+        ctx.clip()
+        ctx.globalAlpha = unplayedAlpha
+        ctx.fill(barsPath)
+        ctx.restore()
+      }
+    } else if (clampedSplitX < width) {
+      ctx.save()
       ctx.beginPath()
-      ctx.roundRect(x, y, BAR_WIDTH, barHeight, radius)
-      ctx.fill()
+      ctx.rect(clampedSplitX, 0, width - clampedSplitX, height)
+      ctx.clip()
+      ctx.globalAlpha = unplayedAlpha
+      ctx.fill(barsPath)
+      ctx.restore()
+    }
+
+    // Played region (sub-pixel smooth sweep across every bar).
+    if (clampedSplitX > 0) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(0, 0, clampedSplitX, height)
+      ctx.clip()
+      ctx.globalAlpha = 0.94
+      ctx.fill(barsPath)
+      ctx.restore()
     }
     ctx.globalAlpha = 1
 
-    if (dragRef.current === null && live.status === 'playing' && now - live.receivedAt < 500) {
+    const displaySecond = Math.floor(pos / 1000)
+    if (dragRef.current === null && displaySecond !== displayedSecondRef.current) {
+      displayedSecondRef.current = displaySecond
       setClock(pos)
+    }
+    if (dragRef.current === null && live.status === 'playing' && now - live.receivedAt < 500) {
       keepAnimating = true
     }
     if (keepAnimating && active && document.visibilityState !== 'hidden') {
@@ -382,7 +422,9 @@ export function WaveformTimeline({
   // Redraw when playback state / progress / visibility changes.
   useEffect(() => {
     if (!active) return
-    setClock(currentPosition())
+    const nextPos = currentPosition()
+    displayedSecondRef.current = Math.floor(nextPos / 1000)
+    setClock(nextPos)
     scheduleDraw()
     const onVisibility = () => {
       if (document.visibilityState === 'visible') scheduleDraw()
@@ -407,6 +449,7 @@ export function WaveformTimeline({
   function commit(value: number) {
     const clamped = Math.max(0, Math.min(durationMs, value))
     void nativeCall('player_seek', { positionMs: clamped }).catch(onError)
+    displayedSecondRef.current = Math.floor(clamped / 1000)
     setClock(clamped)
     setDrag(null)
     dragRef.current = null

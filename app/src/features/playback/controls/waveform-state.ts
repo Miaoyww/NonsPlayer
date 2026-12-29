@@ -9,7 +9,30 @@ export type WaveformResult = {
   peaks: number[]
 }
 
-/** Resamples raw quantized peak buckets (0..255) into normalized bar values (0..1). */
+/**
+ * Stretches a track's normalized peak distribution (0..1) so compressed modern masters
+ * still display clear dynamic contrast between quiet passages and loud peaks.
+ */
+export function enhancePeakContrast(values: readonly number[]): number[] {
+  if (values.length === 0) return []
+  const sorted = [...values].sort((a, b) => a - b)
+  const low = sorted[Math.floor((sorted.length - 1) * 0.08)] ?? 0
+  const high = sorted[Math.ceil((sorted.length - 1) * 0.98)] ?? 0
+  if (high < 0.01) return new Array<number>(values.length).fill(0)
+
+  const span = Math.max(high - low, 0.08)
+  const floor = Math.max(0, high - span * 1.05)
+  const effectiveLow = Math.min(low, floor)
+  const effectiveSpan = Math.max(high - effectiveLow, 0.08)
+
+  return values.map((value) => {
+    if (value <= 0) return 0
+    const stretched = Math.max(0, Math.min(1, (value - effectiveLow) / effectiveSpan))
+    return Math.pow(stretched, 2.0)
+  })
+}
+
+/** Resamples raw quantized peak buckets (0..255) into contrast-enhanced bar values (0..1). */
 export function resamplePeaks(peaks: readonly number[], targetBars: number): number[] {
   if (targetBars <= 0) return []
   if (peaks.length === 0) return new Array<number>(targetBars).fill(0)
@@ -26,7 +49,7 @@ export function resamplePeaks(peaks: readonly number[], targetBars: number): num
     }
     out[i] = Math.max(0, Math.min(1, peak / 255))
   }
-  return out
+  return enhancePeakContrast(out)
 }
 
 function easeOutCubic(t: number): number {

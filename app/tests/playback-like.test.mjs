@@ -170,18 +170,26 @@ test('unknown favorites are not announced as unliked and failed refresh retains 
   assert.match(known.render().props.title, /读取失败.*重新读取/)
 })
 
-test('persistent player puts more and collect before the shared favorite without quality', async () => {
+test('persistent player puts favorite inside track card and keeps more and collect in options', async () => {
   const app = harness({ bar: 'persistent' })
   const blocks = app
     .renderBar()
     .props.children.find((child) => child.props?.className === 'persistent-playback-blocks')
+  const trackCard = blocks.props.children.find((child) =>
+    child.props?.className?.includes('persistent-track')
+  )
   const options = blocks.props.children.find((child) =>
     child.props?.className?.includes('persistent-options')
   )
+  const trackChildren = trackCard.props.children.filter(Boolean)
+  assert.equal(trackChildren[trackChildren.length - 1].type, app.like)
   const controls = options.props.children.filter((child) => !child.props?.['aria-hidden'])
   assert.equal(controls[0].type, 'current-track-more')
   assert.equal(controls[1].type, 'current-track-collect')
-  assert.equal(controls[2].type, app.like)
+  assert.equal(
+    controls.some((child) => child.type === app.like),
+    false
+  )
   app.render().props.onClick()
   await Promise.resolve()
   assert.deepEqual(app.calls, ['7'])

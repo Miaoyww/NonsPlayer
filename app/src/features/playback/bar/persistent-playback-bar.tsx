@@ -67,6 +67,7 @@ export function PersistentPlaybackBar({
           </div>
         </>
       )}
+      <CurrentTrackLike track={track} onError={onError} />
     </div>
   )
   return (
@@ -84,7 +85,6 @@ export function PersistentPlaybackBar({
           <div className="capsule-glass glass-surface" aria-hidden="true" />
           <CurrentTrackMore track={track} />
           <CurrentTrackCollect track={track} />
-          <CurrentTrackLike track={track} onError={onError} />
           <DesktopLyricsButton onError={onError} />
           <VolumeControl onError={onError} />
           <QueuePopover onPage={onQueue} onError={onError} />
