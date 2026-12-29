@@ -38,9 +38,8 @@ impl PendingDecoder {
         resource: Resource,
         generation: u64,
         http_context: HttpStreamContext,
-        external_cancel: CancellationToken,
+        cancel: CancellationToken,
     ) -> AppResult<Self> {
-        let cancel = external_cancel.child_token();
         let thread_cancel = cancel.clone();
         let (header_tx, header_rx) = mpsc::sync_channel::<AppResult<SourceAudioFormat>>(1);
         let (target_tx, target_rx) = mpsc::sync_channel::<(Arc<Buffer>, u64)>(1);
@@ -142,9 +141,10 @@ impl PendingDecoder {
 
 impl Drop for PendingDecoder {
     fn drop(&mut self) {
-        self.cancel.cancel();
-        self.target_tx.take();
+        // Only cancel and join when abandoned before `activate()` transfers ownership to `Decoder`.
         if let Some(thread) = self.thread.take() {
+            self.cancel.cancel();
+            self.target_tx.take();
             let _ = thread.join();
         }
     }

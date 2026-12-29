@@ -316,20 +316,42 @@ impl Actor {
                     if let Some(http_context) = probe_http_context {
                         let probe_resolved = resolved.clone();
                         let probe_resource = resource.clone();
-                        let probe_cancel = cancel.child_token();
+                        // Keep the decoder's own token independent from `job_cancel` once probing
+                        // completes so unrelated queue edits (e.g. removing another track) never
+                        // cancel an already-activated playback stream.
+                        let decoder_cancel = CancellationToken::new();
+                        let bridge_decoder_cancel = decoder_cancel.clone();
+                        let probe_done = CancellationToken::new();
+                        let probe_done_guard = probe_done.clone();
+                        let job_cancel = cancel.child_token();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::select! {
+                                biased;
+                                _ = probe_done_guard.cancelled() => {}
+                                _ = job_cancel.cancelled() => {
+                                    bridge_decoder_cancel.cancel();
+                                }
+                            }
+                        });
                         let join = tokio::task::spawn_blocking(move || {
                             crate::playback::native_audio::PendingDecoder::open(
                                 probe_resolved,
                                 probe_resource,
                                 generation,
                                 http_context,
-                                probe_cancel,
+                                decoder_cancel,
                             )
                         });
                         let probed = tokio::select! {
                             biased;
-                            _ = cancel.cancelled() => return,
-                            res = join => res.map_err(|e| format!("音频格式探测任务失败：{e}")).and_then(|r| r),
+                            _ = cancel.cancelled() => {
+                                probe_done.cancel();
+                                return;
+                            }
+                            res = join => {
+                                probe_done.cancel();
+                                res.map_err(|e| format!("音频格式探测任务失败：{e}")).and_then(|r| r)
+                            }
                         };
                         match probed {
                             Ok(pending) => {

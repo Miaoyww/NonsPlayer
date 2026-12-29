@@ -869,3 +869,35 @@ fn decode_error_is_eof_only_after_the_declared_samples_are_decoded() {
         u64::MAX
     ));
 }
+
+#[test]
+fn pending_decoder_activate_keeps_cancel_token_live_until_stopped() {
+    let file = wave(48_000, 2, 4_800);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let pending = PendingDecoder::open(
+        resolved(file),
+        None,
+        0,
+        HttpStreamContext::fallback(true),
+        cancel.clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        pending.source_format,
+        SourceAudioFormat {
+            rate: 48_000,
+            channels: 2,
+        }
+    );
+    let decoder = pending.activate(48_000, 2, 0).unwrap();
+    // Dropping `pending` inside `activate()` must NOT cancel the live decoder's token.
+    assert!(!cancel.is_cancelled());
+    assert!(!decoder.buffer.cancel.is_cancelled());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !decoder.buffer.done.load(Ordering::Acquire) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(decoder.buffer.done.load(Ordering::Acquire));
+    assert!(!decoder.buffer.failed.load(Ordering::Acquire));
+    assert!(decoder.buffer.buffered_samples.load(Ordering::Acquire) > 0);
+}
