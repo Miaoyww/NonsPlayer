@@ -50,11 +50,21 @@
   justify-content: center;
   transition: max-width 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.now-playing-cover-frame {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 0;
+}
 .now-playing-cover-slot {
   container-type: size;
   display: grid;
   flex: 0 1 auto;
   aspect-ratio: 1;
+  width: 100%;
   min-height: 0;
   place-items: center;
 }
@@ -202,14 +212,46 @@ button.now-playing-tag:focus-visible {
   height: 36px;
   fill: currentColor;
 }
-.now-playing-back {
-  width: 44px;
-  height: 44px;
-  margin: 12px;
+.now-playing-dismiss-handle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
 }
-.now-playing-back svg {
-  width: 26px;
-  height: 26px;
+.now-playing-dismiss-bar {
+  display: block;
+  width: 40px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 42%);
+  transition:
+    background-color 160ms ease,
+    transform 160ms ease;
+}
+.now-playing-dismiss-handle:hover .now-playing-dismiss-bar,
+.now-playing-dismiss-handle:focus-visible .now-playing-dismiss-bar {
+  background: rgb(255 255 255 / 78%);
+}
+.now-playing-dismiss-handle:active .now-playing-dismiss-bar {
+  transform: scaleX(0.94);
+}
+.now-playing-dismiss-handle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.now-playing-mv-dismiss {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  z-index: 12;
+  transform: translateX(-50%);
 }
 .album-background-preview {
   position: absolute;
@@ -265,7 +307,8 @@ button.now-playing-tag:focus-visible {
     transition: none;
   }
   .now-playing-layout.has-lyrics,
-  .now-playing-details {
+  .now-playing-details,
+  .now-playing-dismiss-bar {
     transition: none;
   }
 }

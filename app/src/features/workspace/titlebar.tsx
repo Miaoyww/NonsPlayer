@@ -7,13 +7,10 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import {
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
   Copy,
   Mic,
   Maximize,
   Minus,
-  PanelRightClose,
-  PanelRightOpen,
   Square,
   Search,
   X
@@ -29,16 +26,8 @@ import { usePlugins } from '@/plugins/host'
 import { isAndroid, isMacos } from '@/lib/platform'
 import { usePrimaryMusicPage } from './use-primary-music-page'
 import { MusicNavigationItems } from './music-navigation-items'
-import { globalOverlayStack } from '@/motion'
-import { setPanelHidden, usePanelHidden } from '@/features/lyrics/panel-visibility'
 
-export function Titlebar({
-  playerMode = false,
-  onBack
-}: {
-  playerMode?: boolean
-  onBack?: () => void
-}) {
+export function Titlebar({ playerMode = false }: { playerMode?: boolean }) {
   const { plugins, loaded } = usePlugins()
   const hasTools = plugins.some(
     (plugin) =>
@@ -51,7 +40,6 @@ export function Titlebar({
   const { navigate, back, forward, canBack, canForward } = useMusicNavigation()
   const [maximized, setMaximized] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
-  const [panelHidden] = usePanelHidden()
   const [focused, setFocused] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -177,16 +165,12 @@ export function Titlebar({
     return () => window.removeEventListener('keydown', keydown, true)
   }, [fullscreen, native, playerMode])
 
-  useEffect(() => {
-    if (!playerMode) setPanelHidden(false)
-  }, [playerMode])
-
   if (playerMode && isAndroid()) return null
 
   return (
     <>
       <header
-        className={`titlebar relative z-10 shrink-0 select-none items-center ${playerMode ? 'flex h-[68px] bg-transparent' : 'bg-background grid h-12 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]'}`}
+        className={`titlebar relative z-10 shrink-0 select-none items-center ${playerMode ? 'flex h-12 bg-transparent' : 'bg-background grid h-12 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]'}`}
         data-focused={focused}
         data-player-mode={playerMode}
         data-subpage={isAndroid() && !primaryPage && !playerMode}
@@ -203,43 +187,7 @@ export function Titlebar({
               playerMode ? 'flex-1' : 'pr-1'
             } ${macos ? 'pl-[78px]' : playerMode ? '' : 'pl-4'}`}
             onMouseDown={playerMode ? drag : undefined}
-          >
-            {playerMode ? (
-              <>
-                <Button
-                  autoFocus
-                  variant="ghost"
-                  size="icon-lg"
-                  className="now-playing-back"
-                  aria-label="返回音乐"
-                  title="返回音乐"
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onClick={() => {
-                    if (isAndroid() && globalOverlayStack.dismissTop()) return
-                    onBack?.()
-                  }}
-                >
-                  <ChevronDown aria-hidden="true" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="titlebar-control"
-                  aria-label={panelHidden ? '显示右侧面板' : '隐藏右侧面板'}
-                  aria-pressed={panelHidden}
-                  title={panelHidden ? '显示右侧面板' : '隐藏右侧面板'}
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onClick={() => setPanelHidden(!panelHidden)}
-                >
-                  {panelHidden ? (
-                    <PanelRightOpen aria-hidden="true" />
-                  ) : (
-                    <PanelRightClose aria-hidden="true" />
-                  )}
-                </Button>
-              </>
-            ) : null}
-          </div>
+          />
 
           {!playerMode && !isAndroid() && (
             <>

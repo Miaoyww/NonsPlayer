@@ -79,7 +79,7 @@ function App() {
                         {isAndroid() ? (
                           <AndroidTitlebar playerMode={nowPlaying} />
                         ) : (
-                          <Titlebar playerMode={nowPlaying} onBack={() => setNowPlaying(false)} />
+                          <Titlebar playerMode={nowPlaying} />
                         )}
                         <MusicWorkspace
                           nowPlaying={nowPlaying}

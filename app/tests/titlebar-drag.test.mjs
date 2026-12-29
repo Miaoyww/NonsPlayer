@@ -74,11 +74,7 @@ function harness(playerMode = false, initialFullscreen = false) {
     './music-nav-buttons': { MusicNavButtons: 'nav-buttons' },
     './music-navigation-items': { MusicNavigationItems: 'navigation-items' },
     '@/plugins/host': { usePlugins: () => ({ plugins: [], loaded: new Set() }) },
-    '@/plugins/types': {},
-    '@/features/lyrics/panel-visibility': {
-      setPanelHidden() {},
-      usePanelHidden: () => [false, () => {}]
-    }
+    '@/plugins/types': {}
   }
   const exports = {}
   runInNewContext(

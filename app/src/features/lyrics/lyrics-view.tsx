@@ -12,7 +12,9 @@ import {
   DiscAlbum,
   Languages,
   MessageSquareText,
-  Music2
+  Music2,
+  PanelRightClose,
+  PanelRightOpen
 } from 'lucide-react'
 import { errorText } from '@/lib/player'
 import { ActionButton } from '@/components/music/action-button'
@@ -129,6 +131,16 @@ export default function LyricsView({
   const [showMvLyrics, setShowMvLyrics] = useState(true)
   const [panelPage, setPanelPage] = useState('lyrics')
   const [panelHidden, setPanelHidden] = usePanelHidden()
+  const dismissRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (!open) setPanelHidden(false)
+  }, [open, setPanelHidden])
+
+  useEffect(() => {
+    if (!open || mobile) return
+    dismissRef.current?.focus({ preventScroll: true })
+  }, [open, mobile])
 
   useEffect(() => {
     if (!open || panelPage === 'lyrics') return
@@ -387,15 +399,29 @@ export default function LyricsView({
           data-panel-hidden={showLyrics && panelHidden ? 'true' : undefined}
         >
           <div className="now-playing-details flex min-h-0 min-w-0 flex-col overflow-y-auto">
-            <CoverContextMenu cover={track?.cover} title={track?.title ?? '封面'}>
-              <div className="now-playing-cover-slot">
-                <NowPlayingCover
-                  size="original"
-                  cover={track?.cover}
-                  className="now-playing-cover aspect-square"
-                />
-              </div>
-            </CoverContextMenu>
+            <div className="now-playing-cover-frame">
+              {!mvActive && (
+                <button
+                  ref={dismissRef}
+                  type="button"
+                  className="now-playing-dismiss-handle"
+                  aria-label="返回音乐"
+                  title="返回音乐"
+                  onClick={onClose}
+                >
+                  <span className="now-playing-dismiss-bar" aria-hidden="true" />
+                </button>
+              )}
+              <CoverContextMenu cover={track?.cover} title={track?.title ?? '封面'}>
+                <div className="now-playing-cover-slot">
+                  <NowPlayingCover
+                    size="original"
+                    cover={track?.cover}
+                    className="now-playing-cover aspect-square"
+                  />
+                </div>
+              </CoverContextMenu>
+            </div>
             <div className="now-playing-identity shrink-0">
               <div className="now-playing-title-row">
                 <div className="now-playing-title-block">
@@ -523,8 +549,20 @@ export default function LyricsView({
           )}
         </div>
       </div>
+      {mvActive && (
+        <button
+          ref={dismissRef}
+          type="button"
+          className="now-playing-dismiss-handle now-playing-mv-dismiss"
+          aria-label="返回音乐"
+          title="返回音乐"
+          onClick={onClose}
+        >
+          <span className="now-playing-dismiss-bar" aria-hidden="true" />
+        </button>
+      )}
       <div className="fullscreen-display-controls" data-mode={mvActive ? 'mv' : 'lyrics'}>
-        {!mvActive && panelPage === 'lyrics' && lyricControls}
+        {!mvActive && !panelHidden && panelPage === 'lyrics' && lyricControls}
         {mvAlignmentNode}
         {mvActive && (
           <ActionButton
@@ -559,6 +597,23 @@ export default function LyricsView({
             <Clapperboard aria-hidden="true" />
           )}
         </ActionButton>
+        {!mvActive && showLyrics && (
+          <ActionButton
+            variant="ghost"
+            size="icon"
+            className="fullscreen-mode-button"
+            aria-label={panelHidden ? '显示右侧面板' : '隐藏右侧面板'}
+            aria-pressed={panelHidden}
+            title={panelHidden ? '显示右侧面板' : '隐藏右侧面板'}
+            onClick={() => setPanelHidden(!panelHidden)}
+          >
+            {panelHidden ? (
+              <PanelRightOpen aria-hidden="true" />
+            ) : (
+              <PanelRightClose aria-hidden="true" />
+            )}
+          </ActionButton>
+        )}
       </div>
       {!mvActive && !panelHidden && panelPage === 'lyrics' && track && (
         <LyricOffsetControl
