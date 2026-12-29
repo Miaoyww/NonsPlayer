@@ -13,6 +13,7 @@
   --current-track-background: oklch(1 0 0 / 12%);
   --current-track-marker: oklch(1 0 0 / 70%);
   background: oklch(0.23 0.015 260);
+  color: var(--foreground);
 }
 .now-playing-sheet {
   box-shadow: 0 -16px 48px rgb(0 0 0 / 34%);

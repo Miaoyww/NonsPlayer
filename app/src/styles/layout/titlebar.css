@@ -99,4 +99,5 @@
   --accent-foreground: oklch(0.99 0 0);
   --ring: oklch(1 0 0 / 75%);
   background: transparent;
+  color: var(--foreground);
 }
