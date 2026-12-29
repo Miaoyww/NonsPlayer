@@ -8,7 +8,7 @@ import { clearContinuations } from '@/features/music/queries'
 
 export type CacheUsage = { usedBytes: number; entries: number }
 export type NativeCacheKind =
-  'covers' | 'collections' | 'metadata' | 'waveforms' | 'compiled' | 'logs'
+  'covers' | 'collections' | 'metadata' | 'waveforms' | 'loudness' | 'compiled' | 'logs'
 export type OtherCacheKind = NativeCacheKind | 'queries'
 export type OtherCacheStatus = Record<OtherCacheKind, CacheUsage>
 

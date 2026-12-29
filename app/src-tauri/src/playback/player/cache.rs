@@ -10,6 +10,7 @@ impl Actor {
     ) {
         let cache = self.song_cache.clone();
         let app = self.app.clone();
+        let sender = self.sender.clone();
         let current_generation = self.generation.clone();
         let cancel = self.job_cancel.child_token();
         tauri::async_runtime::spawn(async move {
@@ -32,6 +33,10 @@ impl Actor {
                         crate::infrastructure::diagnostics::field(&track.key),
                         crate::infrastructure::diagnostics::field(&path.to_string_lossy())
                     );
+                    let _ = sender.try_send(Command::SongCacheReady {
+                        key: track.key.clone(),
+                        quality: quality.clone(),
+                    });
                     if let Err(error) = app.emit("song-cache-entry-ready", track.key.clone()) {
                         crate::infrastructure::diagnostics::warn(
                             "playback.song_cache.emit_ready",
@@ -136,6 +141,7 @@ impl Actor {
         let music = self.music.clone();
         let cache = self.song_cache.clone();
         let app = self.app.clone();
+        let sender = self.sender.clone();
         let current_generation = self.generation.clone();
         let key = track.key.clone();
         let running = self.next_cache_running.clone();
@@ -186,6 +192,10 @@ impl Actor {
                         .await
                     {
                         Ok(Some(_)) => {
+                            let _ = sender.try_send(Command::SongCacheReady {
+                                key: key.clone(),
+                                quality: effective_quality.to_owned(),
+                            });
                             if let Err(error) = app.emit("song-cache-entry-ready", key.clone()) {
                                 crate::infrastructure::diagnostics::warn(
                                     "playback.next_cache.emit_ready",

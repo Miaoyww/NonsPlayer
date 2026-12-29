@@ -306,6 +306,7 @@ pub fn compute_loudness_gain(
     measured_lufs: Option<f32>,
     true_peak_db: Option<f32>,
     tag_gain_db: Option<f32>,
+    tag_reference_lufs: Option<f32>,
     tag_peak_linear: Option<f32>,
 ) -> f32 {
     if options.mode == LoudnessMode::Off {
@@ -314,8 +315,10 @@ pub fn compute_loudness_gain(
     let raw_gain_db = if let Some(lufs) = measured_lufs.filter(|v| v.is_finite() && *v > -70.0) {
         options.target_lufs - lufs + options.preamp_db
     } else if let Some(gain_db) = tag_gain_db.filter(|v| v.is_finite()) {
-        // ReplayGain tags are normalized to roughly -18 LUFS reference.
-        let target_offset = options.target_lufs - (-18.0);
+        let reference = tag_reference_lufs
+            .filter(|v| v.is_finite() && (-40.0..=0.0).contains(v))
+            .unwrap_or(-18.0);
+        let target_offset = options.target_lufs - reference;
         gain_db + target_offset + options.preamp_db
     } else {
         return 1.0;
@@ -765,7 +768,7 @@ mod tests {
     fn loudness_gain_respects_mode_target_and_clipping_guard() {
         let off = LoudnessOptions::default();
         assert_eq!(
-            compute_loudness_gain(off, Some(-20.0), Some(-2.0), None, None),
+            compute_loudness_gain(off, Some(-20.0), Some(-2.0), None, None, None),
             1.0
         );
         let on = LoudnessOptions {
@@ -775,15 +778,19 @@ mod tests {
             prevent_clipping: true,
         };
         // Measured -20 LUFS with -2 dBTP -> wants +6 dB, clamped to +2 dB by true peak guard.
-        let gain = compute_loudness_gain(on, Some(-20.0), Some(-2.0), None, None);
+        let gain = compute_loudness_gain(on, Some(-20.0), Some(-2.0), None, None, None);
         assert!((gain - db_to_linear(2.0)).abs() < 1e-3);
 
         let no_guard = LoudnessOptions {
             prevent_clipping: false,
             ..on
         };
-        let boosted = compute_loudness_gain(no_guard, Some(-20.0), Some(-2.0), None, None);
+        let boosted = compute_loudness_gain(no_guard, Some(-20.0), Some(-2.0), None, None, None);
         assert!((boosted - db_to_linear(6.0)).abs() < 1e-3);
+
+        // Provider gain relative to explicit -23 LUFS reference targeting -14 LUFS: -5 + (-14 - -23) = +4 dB.
+        let ref_gain = compute_loudness_gain(no_guard, None, None, Some(-5.0), Some(-23.0), None);
+        assert!((ref_gain - db_to_linear(4.0)).abs() < 1e-3);
     }
 
     #[test]

@@ -40,6 +40,7 @@ async function harness({
     }
   }
   let musicOptions = { quality: 'exhigh', allowDowngrade: true }
+  let loudnessMode = 'off'
   const musicUpdates = []
   const doubleClickSettings = { action: 'play', scope: 'single' }
   let devices = deviceList
@@ -146,6 +147,12 @@ async function harness({
       nativeCall: async (command, args) => {
         calls.push([command, args])
         if (command === 'player_devices') return devices
+        if (command === 'player_loudness_mode') return loudnessMode
+        if (command === 'set_player_loudness_mode') {
+          await persist(command, args)
+          loudnessMode = args.mode
+          return loudnessMode
+        }
         assert.ok(['player_device', 'set_playback_options'].includes(command), command)
         await persist(command, args)
         state = {
@@ -325,7 +332,10 @@ for (const platform of ['Windows', 'Macintosh', 'Linux'])
       assert.equal(app.select().disabled, false)
       assert.equal(app.toggle('播放/暂停渐变').disabled, false)
       assert.equal(app.toggle('交叉淡入淡出').disabled, false)
-      assert.deepEqual(app.calls, [['player_devices', undefined]])
+      assert.deepEqual(app.calls, [
+        ['player_loudness_mode', undefined],
+        ['player_devices', undefined]
+      ])
       assert.deepEqual(
         [...app.select().options].map((option) => [option.value, option.textContent]),
         [['', '跟随系统默认'], ...devices.map(({ id, name }) => [id, name])]
@@ -363,6 +373,36 @@ for (const platform of ['Windows', 'Macintosh', 'Linux'])
       await app.dispose()
     }
   })
+
+test('loudness normalization mode loads and persists across selections', async () => {
+  const app = await harness()
+  try {
+    const loudness = app.card('响度均衡').querySelector('select')
+    assert.equal(loudness.value, 'off')
+    assert.deepEqual(
+      [...loudness.options].map((option) => [option.value, option.textContent]),
+      [
+        ['off', '关闭'],
+        ['track', '单曲'],
+        ['album', '专辑']
+      ]
+    )
+    await app.change(loudness, 'track')
+    assert.equal(loudness.value, 'track')
+    assert.deepEqual(JSON.parse(JSON.stringify(app.calls.at(-1))), [
+      'set_player_loudness_mode',
+      { mode: 'track' }
+    ])
+    await app.change(loudness, 'album')
+    assert.equal(loudness.value, 'album')
+    assert.deepEqual(JSON.parse(JSON.stringify(app.calls.at(-1))), [
+      'set_player_loudness_mode',
+      { mode: 'album' }
+    ])
+  } finally {
+    await app.dispose()
+  }
+})
 
 test('Android follows the system output without device selection', async () => {
   const app = await harness({ platform: 'Android', deviceId: null, deviceList: [] })

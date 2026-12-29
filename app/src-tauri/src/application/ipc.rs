@@ -249,6 +249,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::playback::commands::player_device,
             crate::playback::commands::player_devices,
             crate::playback::commands::set_playback_options,
+            crate::playback::commands::player_loudness_mode,
+            crate::playback::commands::set_player_loudness_mode,
             crate::lyrics::commands::track_lyrics,
             crate::lyrics::correction::lyric_correction,
             crate::lyrics::correction::lyric_candidates,

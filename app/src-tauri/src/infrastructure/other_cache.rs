@@ -20,6 +20,7 @@ pub(crate) struct Status {
     collections: Usage,
     metadata: Usage,
     waveforms: Usage,
+    loudness: Usage,
     compiled: Usage,
     logs: Usage,
 }
@@ -31,6 +32,7 @@ pub(crate) enum Kind {
     Collections,
     Metadata,
     Waveforms,
+    Loudness,
     Compiled,
     Logs,
 }
@@ -76,11 +78,13 @@ pub(crate) async fn other_cache_status(
     };
     let metadata = plugins.music_cache_status().await?;
     let waveforms_service = backend.waveforms.clone();
+    let loudness_service = backend.loudness.clone();
     let directory = logs_directory(&app)?;
-    let (waveforms, compiled, logs) =
+    let (waveforms, loudness, compiled, logs) =
         tauri::async_runtime::spawn_blocking(move || -> AppResult<_> {
             Ok((
                 waveforms_service.usage()?,
+                loudness_service.usage()?,
                 super::wasm_runtime::compilation_cache_status()?,
                 super::diagnostics::cache_status(&directory)?,
             ))
@@ -92,6 +96,7 @@ pub(crate) async fn other_cache_status(
         collections,
         metadata,
         waveforms,
+        loudness,
         compiled,
         logs,
     })
@@ -121,6 +126,12 @@ pub(crate) async fn clear_other_cache(
         Kind::Waveforms => {
             let waveforms = backend.waveforms.clone();
             tauri::async_runtime::spawn_blocking(move || waveforms.clear_cache())
+                .await
+                .map_err(|error| error.to_string())??;
+        }
+        Kind::Loudness => {
+            let loudness = backend.loudness.clone();
+            tauri::async_runtime::spawn_blocking(move || loudness.clear_cache())
                 .await
                 .map_err(|error| error.to_string())??;
         }

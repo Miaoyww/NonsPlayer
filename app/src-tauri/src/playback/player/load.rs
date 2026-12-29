@@ -44,6 +44,7 @@ impl Actor {
         self.resource_retry = None;
         self.current_from_cache = current_from_cache;
         self.current_cache_quality = current_cache_quality;
+        self.current_provider_loudness = self.next_provider_loudness.take();
         self.play_instance_id = uuid::Uuid::new_v4().to_string();
         self.recorded_instance_id = None;
         if handoff {
@@ -115,6 +116,8 @@ impl Actor {
         self.desired_playing = playing;
         self.current_from_cache = false;
         self.current_cache_quality = None;
+        self.current_provider_loudness = None;
+        self.next_provider_loudness = None;
         self.state.current_from_cache = false;
         self.state.is_preview = false;
         self.buffering_since = None;

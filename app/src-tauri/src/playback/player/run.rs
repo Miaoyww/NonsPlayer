@@ -98,6 +98,8 @@ impl Actor {
             resource_retry: None,
             current_from_cache: false,
             current_cache_quality: None,
+            current_provider_loudness: None,
+            next_provider_loudness: None,
             generation,
             prepared,
             current_job: None,

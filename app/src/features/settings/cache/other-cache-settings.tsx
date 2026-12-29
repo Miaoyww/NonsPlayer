@@ -37,6 +37,11 @@ const cacheItems: {
     description: '清理本机保存的整曲波形峰值，下次播放按需重新计算。'
   },
   {
+    kind: 'loudness',
+    title: '响度分析缓存',
+    description: '清理本机保存的响度分析结果，不影响当前播放，下次加载按需重新分析。'
+  },
+  {
     kind: 'compiled',
     title: '插件编译缓存',
     description: '下次加载插件或适配器时重新编译，已加载的实例继续运行。'

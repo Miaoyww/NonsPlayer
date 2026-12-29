@@ -206,6 +206,7 @@ pub struct ResourceTicket {
     provider: Option<providers::ProviderLease>,
     lease: ResourceLease,
     resource: PlaybackResource,
+    loudness: Option<nons_music_adapter_sdk::resource::ResourceLoudness>,
     issued_at: Instant,
 }
 impl std::fmt::Debug for ResourceTicket {
@@ -270,6 +271,7 @@ impl ResourceTicket {
                     expires_at_ms: None,
                 },
             },
+            loudness: None,
             issued_at: Instant::now(),
         })
     }
@@ -311,6 +313,11 @@ impl ResourceTicket {
     }
     pub(crate) fn quality(&self) -> &str {
         &self.resource.metadata.actual_quality
+    }
+    pub(crate) fn loudness(&self) -> Option<nons_music_adapter_sdk::resource::ResourceLoudness> {
+        self.loudness
+            .as_ref()
+            .and_then(|loudness| loudness.sanitized())
     }
     pub(crate) fn is_preview(&self) -> bool {
         matches!(

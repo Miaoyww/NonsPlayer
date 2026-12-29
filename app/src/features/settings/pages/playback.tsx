@@ -18,12 +18,23 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { SettingsCard } from '@/features/settings/shell/settings-card'
 import { useTrackDoubleClickSettings } from '@/features/playback/track/use-track-double-click'
 
+type LoudnessMode = 'off' | 'track' | 'album'
+
+const loudnessModes: { value: LoudnessMode; label: string }[] = [
+  { value: 'off', label: '关闭' },
+  { value: 'track', label: '单曲' },
+  { value: 'album', label: '专辑' }
+]
+
 export function PlaybackPage() {
   const state = usePlayer('deviceId', 'playbackOptions')
   const [doubleClick, updateDoubleClick] = useTrackDoubleClickSettings()
   const android = isAndroid()
   const { options, busy, error: optionsError, update } = useMusicOptions()
   const [devices, setDevices] = useState<OutputDevice[]>([])
+  const [loudnessMode, setLoudnessMode] = useState<LoudnessMode>('off')
+  const [loadingLoudness, setLoadingLoudness] = useState(isTauri())
+  const [savingLoudness, setSavingLoudness] = useState(false)
   const [error, setError] = useState<string>()
   const [switching, setSwitching] = useState(false)
   const [savingOptions, setSavingOptions] = useState(false)
@@ -38,6 +49,40 @@ export function PlaybackPage() {
       })
       .finally(() => setSavingOptions(false))
   }
+  function updateLoudnessMode(mode: LoudnessMode) {
+    if (savingLoudness || loadingLoudness || mode === loudnessMode) return
+    setSavingLoudness(true)
+    setError(undefined)
+    void nativeCall<LoudnessMode>('set_player_loudness_mode', { mode })
+      .then((saved) => setLoudnessMode(saved))
+      .catch((cause) => {
+        reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
+        setError(errorText(cause))
+      })
+      .finally(() => setSavingLoudness(false))
+  }
+  useEffect(() => {
+    if (!isTauri()) {
+      setLoadingLoudness(false)
+      return
+    }
+    let disposed = false
+    setLoadingLoudness(true)
+    void nativeCall<LoudnessMode>('player_loudness_mode')
+      .then((value) => {
+        if (!disposed) setLoudnessMode(value)
+      })
+      .catch((cause) => {
+        reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
+        if (!disposed) setError(errorText(cause))
+      })
+      .finally(() => {
+        if (!disposed) setLoadingLoudness(false)
+      })
+    return () => {
+      disposed = true
+    }
+  }, [])
   useEffect(() => {
     if (!isTauri() || android) {
       setDevices([])
@@ -145,6 +190,35 @@ export function PlaybackPage() {
             disabled={!isTauri() || savingOptions}
             onCheckedChange={(checked) => updatePlaybackOptions({ crossfade: checked })}
           />
+        </SettingsCard>
+        <SettingsCard
+          searchId="playback-loudness"
+          title="响度均衡"
+          description="统一调整不同曲目的播放音量，减少音量忽大忽小。"
+        >
+          <Select
+            items={loudnessModes}
+            value={loudnessMode}
+            disabled={!isTauri() || loadingLoudness || savingLoudness}
+            onValueChange={(value) => {
+              if (value === 'off' || value === 'track' || value === 'album') {
+                updateLoudnessMode(value)
+              }
+            }}
+          >
+            <SelectTrigger className="w-40" aria-label="响度均衡">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              <SelectGroup>
+                {loudnessModes.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </SettingsCard>
         <SettingsCard
           searchId="stream-system-proxy"

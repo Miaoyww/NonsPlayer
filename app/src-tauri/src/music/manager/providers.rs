@@ -79,6 +79,26 @@ impl ResourceProvider for CatalogAudio {
     fn descriptor(&self) -> &ResourceProviderDescriptor {
         &self.descriptor
     }
+    fn resolve_with_loudness<'a>(
+        &'a self,
+        request: &'a ResourceRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, nons_music_adapter_sdk::resource::ResolvedResource> {
+        Box::pin(async move {
+            crate::infrastructure::diagnostics::observe(
+                self.descriptor.id.as_str(),
+                if request.track.reference.source == self.descriptor.id {
+                    "resolvePlayback"
+                } else {
+                    "resolveResource"
+                },
+                self.entry
+                    .adapter
+                    .resolve_resource_with_loudness(request, context),
+            )
+            .await
+        })
+    }
     fn resolve<'a>(
         &'a self,
         request: &'a ResourceRequest,
@@ -711,14 +731,16 @@ impl AdapterManager {
                 );
             })?;
         diagnostic.stage("provider_resolve", "provider_request_failed");
-        let resource = self
+        let resolved = self
             .run_provider(
                 &entry,
                 &context,
                 origin.as_ref(),
-                entry.adapter.resolve(request, &context),
+                entry.adapter.resolve_with_loudness(request, &context),
             )
             .await?;
+        let resource = resolved.resource;
+        let loudness = resolved.loudness.and_then(|l| l.sanitized());
         diagnostic.stage("resource_metadata", "resource_metadata_invalid");
         resource
             .metadata
@@ -769,6 +791,7 @@ impl AdapterManager {
                 valid_until: Instant::now() + Duration::from_millis(ttl),
             },
             resource,
+            loudness,
             issued_at: Instant::now(),
         });
         diagnostic.stage("resource_handoff", "resource_invalid_before_handoff");

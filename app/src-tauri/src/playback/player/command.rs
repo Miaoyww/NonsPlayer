@@ -858,6 +858,21 @@ impl Actor {
                 }
                 return Ok(());
             }
+            Command::SongCacheReady { key, quality } => {
+                if let Some(track) = self.state.current().filter(|t| t.key == key).cloned() {
+                    self.schedule_loudness_scan(track, Some(quality.clone()));
+                }
+                if let Some(next) = self
+                    .state
+                    .following(false)
+                    .and_then(|i| self.state.queue.get(i))
+                    .filter(|t| t.key == key)
+                    .cloned()
+                {
+                    self.schedule_loudness_scan(next, Some(quality));
+                }
+                return Ok(());
+            }
             Command::Resolved {
                 generation,
                 index,
@@ -897,7 +912,16 @@ impl Actor {
                                     .map(|p| p.cue_ms)
                             })
                             .unwrap_or(0);
-                        let next_gain = self.initial_loudness_gain(&resolved.track);
+                        let provider_loudness =
+                            resource.as_ref().and_then(|r| r.loudness()).and_then(|l| {
+                                crate::playback::loudness::LoudnessMetadata::from_provider(
+                                    resolved.track.key.clone(),
+                                    &l,
+                                )
+                            });
+                        self.next_provider_loudness = provider_loudness.clone();
+                        let next_gain =
+                            self.initial_loudness_gain(&resolved.track, provider_loudness.as_ref());
                         self.audio_engine.set_next_loudness_gain(next_gain);
                         self.schedule_loudness_scan(
                             resolved.track.clone(),
@@ -967,7 +991,17 @@ impl Actor {
                             self.state.playback_source = source;
                             self.publish();
 
-                            let initial_gain = self.initial_loudness_gain(&cache_track);
+                            let provider_loudness =
+                                resource.as_ref().and_then(|r| r.loudness()).and_then(|l| {
+                                    crate::playback::loudness::LoudnessMetadata::from_provider(
+                                        cache_track.key.clone(),
+                                        &l,
+                                    )
+                                });
+                            self.current_provider_loudness = provider_loudness.clone();
+                            self.next_provider_loudness = None;
+                            let initial_gain = self
+                                .initial_loudness_gain(&cache_track, provider_loudness.as_ref());
                             self.audio_engine.set_current_loudness_gain(initial_gain);
                             self.schedule_loudness_scan(
                                 cache_track.clone(),
@@ -1054,12 +1088,18 @@ impl Actor {
         Ok(())
     }
 
-    fn initial_loudness_gain(&self, track: &Track) -> f32 {
+    fn initial_loudness_gain(
+        &self,
+        track: &Track,
+        provider_fallback: Option<&crate::playback::loudness::LoudnessMetadata>,
+    ) -> f32 {
         if self.current_dsp.loudness.mode == crate::playback::native_audio::dsp::LoudnessMode::Off {
             return 1.0;
         }
         self.loudness
             .cached_for_track(&track.key)
+            .filter(|meta| meta.status == crate::playback::loudness::LoudnessStatus::Ready)
+            .or_else(|| provider_fallback.cloned())
             .map_or(1.0, |meta| meta.effective_gain(self.current_dsp.loudness))
     }
 
@@ -1109,7 +1149,12 @@ impl Actor {
         }
         self.audio_engine.set_dsp_options(options.clone());
         if let Some(track) = self.state.current().cloned() {
-            let gain = self.initial_loudness_gain(&track);
+            let gain = self.initial_loudness_gain(
+                &track,
+                self.current_provider_loudness
+                    .as_ref()
+                    .filter(|m| m.key == track.key),
+            );
             self.audio_engine.set_current_loudness_gain(gain);
             self.schedule_loudness_scan(track, self.state.actual_quality.clone());
         }
@@ -1119,7 +1164,12 @@ impl Actor {
             .and_then(|i| self.state.queue.get(i))
             .cloned()
         {
-            let gain = self.initial_loudness_gain(&next);
+            let gain = self.initial_loudness_gain(
+                &next,
+                self.next_provider_loudness
+                    .as_ref()
+                    .filter(|m| m.key == next.key),
+            );
             self.audio_engine.set_next_loudness_gain(gain);
             self.schedule_loudness_scan(next, None);
         }

@@ -42,6 +42,7 @@ pub(crate) enum LoudnessStatus {
 pub(crate) enum LoudnessSource {
     Tag,
     Ebur128,
+    Provider,
     None,
 }
 
@@ -54,6 +55,8 @@ pub(crate) struct LoudnessMetadata {
     pub lufs: Option<f32>,
     pub true_peak_db: Option<f32>,
     pub replay_gain_db: Option<f32>,
+    #[serde(default)]
+    pub reference_lufs: Option<f32>,
     pub album_gain_db: Option<f32>,
     pub track_peak: Option<f32>,
     pub album_peak: Option<f32>,
@@ -68,10 +71,36 @@ impl LoudnessMetadata {
             lufs: None,
             true_peak_db: None,
             replay_gain_db: None,
+            reference_lufs: None,
             album_gain_db: None,
             track_peak: None,
             album_peak: None,
         }
+    }
+
+    pub fn from_provider(
+        key: String,
+        loudness: &nons_music_adapter_sdk::resource::ResourceLoudness,
+    ) -> Option<Self> {
+        let sanitized = loudness.sanitized()?;
+        if sanitized.integrated_lufs.is_none()
+            && sanitized.gain_db.is_none()
+            && sanitized.album_gain_db.is_none()
+        {
+            return None;
+        }
+        Some(Self {
+            key,
+            status: LoudnessStatus::Ready,
+            source: LoudnessSource::Provider,
+            lufs: sanitized.integrated_lufs,
+            true_peak_db: sanitized.true_peak_db,
+            replay_gain_db: sanitized.gain_db,
+            reference_lufs: sanitized.reference_lufs,
+            album_gain_db: sanitized.album_gain_db,
+            track_peak: sanitized.peak,
+            album_peak: sanitized.album_peak,
+        })
     }
 
     pub fn effective_gain(&self, options: LoudnessOptions) -> f32 {
@@ -95,6 +124,7 @@ impl LoudnessMetadata {
             },
             self.true_peak_db,
             tag_gain,
+            self.reference_lufs,
             tag_peak,
         )
     }
@@ -126,13 +156,11 @@ impl LoudnessService {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn clear_cache(&self) -> AppResult<()> {
         self.cache_generation.fetch_add(1, Ordering::AcqRel);
         self.store.clear_loudness_cache()
     }
 
-    #[allow(dead_code)]
     pub(crate) fn usage(&self) -> AppResult<crate::infrastructure::other_cache::Usage> {
         let (used_bytes, entries) = self.store.loudness_cache_usage()?;
         Ok(crate::infrastructure::other_cache::Usage {
@@ -182,7 +210,31 @@ impl LoudnessService {
                 .map_err(|e| e.to_string())??
         {
             if let Ok(mut meta) = serde_json::from_str::<LoudnessMetadata>(&raw) {
-                meta.key = track_key;
+                meta.key = track_key.clone();
+                if !cancel.is_cancelled()
+                    && self.cache_generation.load(Ordering::Acquire) == cache_generation
+                {
+                    if let Ok(serialized) = serde_json::to_string(&meta) {
+                        let store = self.store.clone();
+                        let track_alias = track_lookup_key(&track_key);
+                        let _ = tokio::task::spawn_blocking(move || {
+                            store.loudness_cache_upsert(
+                                &track_alias,
+                                &serialized,
+                                MAX_CACHE_ENTRIES,
+                            )
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                        .inspect_err(|error| {
+                            crate::infrastructure::diagnostics::warn(
+                                "playback.loudness.store_alias",
+                                error,
+                            );
+                        });
+                    }
+                }
                 return Ok(meta);
             }
         }
@@ -234,6 +286,7 @@ impl LoudnessService {
                         lufs: Some(lufs),
                         true_peak_db: Some(true_peak_db),
                         replay_gain_db: None,
+                        reference_lufs: None,
                         album_gain_db: None,
                         track_peak: None,
                         album_peak: None,
@@ -440,6 +493,7 @@ fn read_loudness_tags(path: &Path, key: &str) -> Option<LoudnessMetadata> {
         lufs: None,
         true_peak_db: None,
         replay_gain_db,
+        reference_lufs: Some(-18.0),
         album_gain_db,
         track_peak,
         album_peak,
@@ -579,6 +633,7 @@ mod tests {
             lufs: None,
             true_peak_db: None,
             replay_gain_db: Some(-6.0),
+            reference_lufs: Some(-18.0),
             album_gain_db: Some(-3.0),
             track_peak: Some(1.0),
             album_peak: Some(1.0),
@@ -596,5 +651,25 @@ mod tests {
             prevent_clipping: true,
         });
         assert!(album_gain > track_gain);
+    }
+
+    #[test]
+    fn provider_loudness_honors_explicit_reference_lufs() {
+        let provider = nons_music_adapter_sdk::resource::ResourceLoudness {
+            gain_db: Some(-4.0),
+            reference_lufs: Some(-23.0),
+            peak: Some(1.0),
+            ..Default::default()
+        };
+        let meta = LoudnessMetadata::from_provider("k".into(), &provider).unwrap();
+        assert_eq!(meta.source, LoudnessSource::Provider);
+        let gain = meta.effective_gain(LoudnessOptions {
+            mode: LoudnessMode::Track,
+            target_lufs: -14.0,
+            preamp_db: 0.0,
+            prevent_clipping: false,
+        });
+        // -4.0 + (-14.0 - (-23.0)) = +5.0 dB
+        assert!((gain - crate::playback::native_audio::dsp::db_to_linear(5.0)).abs() < 1e-3);
     }
 }

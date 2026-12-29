@@ -492,6 +492,8 @@ impl AudioEngine {
         self.current_voice_id = Some(next_id);
         self.current_cue_start_ms = self.next_cue_start_ms;
         self.current_source = self.next_source.take();
+        self.current_loudness_gain = self.next_loudness_gain;
+        self.next_loudness_gain = 1.0;
         self.last_status = None;
         self.last_consumed = 0;
         self.last_consumed_at = Instant::now();
@@ -527,6 +529,8 @@ impl AudioEngine {
         self.current_voice_id = Some(next_id);
         self.current_cue_start_ms = self.next_cue_start_ms;
         self.current_source = self.next_source.take();
+        self.current_loudness_gain = self.next_loudness_gain;
+        self.next_loudness_gain = 1.0;
         self.last_status = None;
         self.last_progress = Instant::now();
         self.last_consumed = 0;
@@ -887,6 +891,7 @@ impl AudioEngine {
         self.next_voice_id = None;
         self.next_cue_start_ms = 0;
         self.next_source = None;
+        self.next_loudness_gain = 1.0;
 
         let voice_id = self.alloc_voice_id();
         let cue_start_ms = resolved.track.cue().map_or(0, |cue| cue.start_ms);

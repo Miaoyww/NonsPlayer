@@ -175,6 +175,6 @@ impl AdapterManager {
             return Err(ErrorCode::DeadlineExceeded.into());
         }
         entry.check(&context)?;
-        self.register_resource(entry, context, playback_generation, resource, ttl)
+        self.register_resource(entry, context, playback_generation, resource, None, ttl)
     }
 }

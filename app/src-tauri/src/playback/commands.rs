@@ -239,3 +239,21 @@ pub(crate) async fn set_playback_options(
     let player = backend.player.clone();
     player.set_options_async(options).await
 }
+
+#[tauri::command]
+pub(crate) fn player_loudness_mode(
+    backend: State<'_, Backend>,
+) -> AppResult<crate::playback::native_audio::dsp::LoudnessMode> {
+    Ok(backend.player.dsp_options()?.loudness.mode)
+}
+
+#[tauri::command]
+pub(crate) async fn set_player_loudness_mode(
+    mode: crate::playback::native_audio::dsp::LoudnessMode,
+    backend: State<'_, Backend>,
+) -> AppResult<crate::playback::native_audio::dsp::LoudnessMode> {
+    let mut options = backend.player.dsp_options()?;
+    options.loudness.mode = mode;
+    let saved = backend.player.set_dsp_options_async(options).await?;
+    Ok(saved.loudness.mode)
+}

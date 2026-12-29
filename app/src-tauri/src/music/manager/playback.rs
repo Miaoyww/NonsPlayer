@@ -38,13 +38,17 @@ impl AdapterManager {
     ) -> MusicResult<Arc<ResourceTicket>> {
         entry.check(&context)?;
         request.validate(&context)?;
-        let resource = self
+        let resolved = self
             .run(
                 &entry,
                 &context,
-                entry.adapter.resolve_playback(request, &context),
+                entry
+                    .adapter
+                    .resolve_playback_with_loudness(request, &context),
             )
             .await?;
+        let resource = resolved.resource;
+        let loudness = resolved.loudness.and_then(|l| l.sanitized());
         resource.metadata.require_full(now_ms())?;
         validate_access(&resource.access)?;
         let ttl = resource
@@ -57,7 +61,7 @@ impl AdapterManager {
             return Err(ErrorCode::DeadlineExceeded.into());
         }
         entry.check(&context)?;
-        self.register_resource(entry, context, playback_generation, resource, ttl)
+        self.register_resource(entry, context, playback_generation, resource, loudness, ttl)
     }
     pub(super) fn register_resource(
         &self,
@@ -65,6 +69,7 @@ impl AdapterManager {
         context: RequestContext,
         playback_generation: u64,
         resource: PlaybackResource,
+        loudness: Option<nons_music_adapter_sdk::resource::ResourceLoudness>,
         ttl: u64,
     ) -> MusicResult<Arc<ResourceTicket>> {
         let mut resources = self
@@ -92,6 +97,7 @@ impl AdapterManager {
                 valid_until: Instant::now() + Duration::from_millis(ttl),
             },
             resource,
+            loudness,
             issued_at: Instant::now(),
         });
         resources.insert(ticket.lease.handle.as_str().into(), Arc::downgrade(&ticket));

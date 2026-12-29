@@ -502,6 +502,7 @@ pub fn run() {
                 online_covers,
                 song_cache,
                 waveforms,
+                loudness,
                 mv_proxy,
                 saved_mvs,
                 recognition: Arc::new(crate::recognition::RecognitionService::new(http)),

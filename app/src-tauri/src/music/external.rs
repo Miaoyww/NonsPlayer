@@ -46,9 +46,17 @@ enum Reply<T> {
 }
 // Transport DTO only: URLs never acquire Serialize on the domain resource type.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireResourceMetadata {
+    #[serde(flatten)]
+    metadata: ResourceMetadata,
+    #[serde(default)]
+    loudness: Option<super::resource::ResourceLoudness>,
+}
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WireResource {
-    metadata: ResourceMetadata,
+    metadata: WireResourceMetadata,
     url: String,
     headers: Vec<(String, String)>,
     #[serde(default)]
@@ -532,6 +540,14 @@ impl ExternalAdapter {
         Ok(())
     }
     fn wire_resource(&self, wire: WireResource, operation: &str) -> MusicResult<PlaybackResource> {
+        self.wire_resource_with_loudness(wire, operation)
+            .map(|resolved| resolved.resource)
+    }
+    fn wire_resource_with_loudness(
+        &self,
+        wire: WireResource,
+        operation: &str,
+    ) -> MusicResult<super::resource::ResolvedResource> {
         let mut urls =
             std::iter::once(wire.url.as_str()).chain(wire.backup_urls.iter().map(String::as_str));
         for url in urls.by_ref() {
@@ -553,9 +569,13 @@ impl ExternalAdapter {
                 backup_urls: wire.backup_urls,
             }
         };
-        Ok(PlaybackResource {
-            metadata: wire.metadata,
-            access,
+        let loudness = wire.metadata.loudness.and_then(|l| l.sanitized());
+        Ok(super::resource::ResolvedResource {
+            resource: PlaybackResource {
+                metadata: wire.metadata.metadata,
+                access,
+            },
+            loudness,
         })
     }
 }
@@ -604,6 +624,25 @@ impl super::provider::ResourceProvider for ResourceComponent {
     fn revoke(&self) {
         self.runtime.revoke();
     }
+    fn resolve_with_loudness<'a>(
+        &'a self,
+        request: &'a super::provider::ResourceRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, super::resource::ResolvedResource> {
+        Box::pin(async move {
+            request.validate(&self.descriptor)?;
+            let wire: WireResource = self
+                .runtime
+                .invoke(
+                    "music.resolve-resource",
+                    &self.runtime.arguments(request, context)?,
+                    Some(context),
+                )
+                .await?;
+            self.runtime
+                .wire_resource_with_loudness(wire, "adapter.resource_url_permissions")
+        })
+    }
     fn resolve<'a>(
         &'a self,
         request: &'a super::provider::ResourceRequest,
@@ -641,6 +680,40 @@ impl super::provider::ResourceProvider for ResourceComponent {
     }
 }
 impl MusicAdapter for ExternalAdapter {
+    fn resolve_resource_with_loudness<'a>(
+        &'a self,
+        request: &'a super::provider::ResourceRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, super::resource::ResolvedResource> {
+        Box::pin(async move {
+            if !self
+                .descriptor
+                .supports_resource_platform(&request.track.reference.source)
+            {
+                return Err(ErrorCode::Unsupported.into());
+            }
+            if request.track.reference.source == self.descriptor.source {
+                return self
+                    .resolve_playback_with_loudness(
+                        &ResolveRequest {
+                            track: request.track.reference.clone(),
+                            preferred_quality: request.preferred_quality.clone(),
+                            allow_downgrade: request.allow_downgrade,
+                        },
+                        context,
+                    )
+                    .await;
+            }
+            let wire: WireResource = self
+                .invoke(
+                    "music.resolve-resource",
+                    &self.arguments(request, context)?,
+                    Some(context),
+                )
+                .await?;
+            self.wire_resource_with_loudness(wire, "adapter.alternate_resource_url_permissions")
+        })
+    }
     fn resolve_resource<'a>(
         &'a self,
         request: &'a super::provider::ResourceRequest,
@@ -800,6 +873,23 @@ impl MusicAdapter for ExternalAdapter {
                 )
                 .await?;
             self.wire_resource(wire, "adapter.mv_url_permissions")
+        })
+    }
+    fn resolve_playback_with_loudness<'a>(
+        &'a self,
+        request: &'a ResolveRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, super::resource::ResolvedResource> {
+        Box::pin(async move {
+            request.validate(context)?;
+            let wire: WireResource = self
+                .invoke(
+                    "music.resolve-playback",
+                    &self.arguments(request, context)?,
+                    Some(context),
+                )
+                .await?;
+            self.wire_resource_with_loudness(wire, "adapter.playback_url_permissions")
         })
     }
     fn resolve_playback<'a>(

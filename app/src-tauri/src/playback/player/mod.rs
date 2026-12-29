@@ -143,6 +143,10 @@ pub enum Command {
         key: String,
         metadata: crate::playback::loudness::LoudnessMetadata,
     },
+    SongCacheReady {
+        key: String,
+        quality: String,
+    },
     Resolved {
         generation: u64,
         index: usize,
@@ -811,6 +815,8 @@ struct Actor {
     resource_retry: Option<(String, u8)>,
     current_from_cache: bool,
     current_cache_quality: Option<String>,
+    current_provider_loudness: Option<crate::playback::loudness::LoudnessMetadata>,
+    next_provider_loudness: Option<crate::playback::loudness::LoudnessMetadata>,
     generation: Arc<AtomicU64>,
     prepared: Arc<Mutex<Option<Prepared>>>,
     current_job: Option<tauri::async_runtime::JoinHandle<()>>,
