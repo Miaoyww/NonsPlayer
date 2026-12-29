@@ -70,15 +70,13 @@ impl AdapterRuntime {
 }
 
 pub(super) struct SwappableHost {
-    system_capabilities: bool,
     interrupt: Arc<AtomicBool>,
     current: RwLock<Option<Arc<dyn HostHandler>>>,
 }
 
 impl SwappableHost {
-    pub(super) fn new(system_capabilities: bool) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            system_capabilities,
             interrupt: Arc::new(AtomicBool::new(false)),
             current: RwLock::new(None),
         }
@@ -143,9 +141,6 @@ impl Drop for HostBinding {
 }
 
 impl HostHandler for SwappableHost {
-    fn system_capabilities(&self) -> bool {
-        self.system_capabilities
-    }
     fn http_request(
         &self,
         value: host_io::Request,

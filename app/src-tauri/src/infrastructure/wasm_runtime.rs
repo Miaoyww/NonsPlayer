@@ -26,10 +26,6 @@ pub(crate) mod host_io {
 type HostFuture<'a, T> = Pin<Box<dyn Future<Output = AppResult<T>> + Send + 'a>>;
 
 pub(crate) trait HostHandler: Send + Sync {
-    /// Declared by the trusted loader, never chosen by guest request arguments.
-    fn system_capabilities(&self) -> bool {
-        false
-    }
     fn http_request(&self, _value: host_io::Request) -> HostFuture<'_, host_io::Response> {
         Box::pin(async { Err("permissionDenied".into()) })
     }
@@ -208,7 +204,9 @@ impl Runtime {
             |state| state,
         )
         .map_err(|e| e.to_string())?;
-        if host.system_capabilities() {
+        // Controlled WASI subset (clocks, bounded 64 KiB random, basic IO, stderr sink) is always
+        // available to WASM Components; no filesystem, process, environment, or raw sockets.
+        {
             use wasmtime_wasi::p2::bindings::{clocks, io, random};
             use wasmtime_wasi::{
                 cli::{WasiCli, WasiCliView},
@@ -577,9 +575,6 @@ mod tests {
     fn bundled_adapters_instantiate_with_system_capabilities() {
         struct SystemHost;
         impl HostHandler for SystemHost {
-            fn system_capabilities(&self) -> bool {
-                true
-            }
             fn call<'a>(
                 &'a self,
                 _: &'a str,

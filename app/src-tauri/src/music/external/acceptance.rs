@@ -15,9 +15,6 @@ async fn gdstudio_component_resolves_under_native_host() {
     use crate::wasm_runtime::{host_io, HostHandler, Runtime};
     struct AudioHost;
     impl HostHandler for AudioHost {
-        fn system_capabilities(&self) -> bool {
-            true
-        }
         fn http_request(
             &self,
             request: host_io::Request,
@@ -112,9 +109,6 @@ async fn qq_component_large_playlist_reads_one_page() {
     use std::{future::Future, pin::Pin};
     struct PlaylistHost;
     impl HostHandler for PlaylistHost {
-        fn system_capabilities(&self) -> bool {
-            true
-        }
         fn credential_read(&self) -> Pin<Box<dyn Future<Output = AppResult<Vec<u8>>> + Send + '_>> {
             Box::pin(async { Ok(Vec::new()) })
         }

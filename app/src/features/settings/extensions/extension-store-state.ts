@@ -99,7 +99,6 @@ const permissionLabels: Record<string, string> = {
   'lyrics:read': '读取当前播放曲目的歌词及变化事件',
   'music:write': '更改当前账号的收藏、歌单和推荐',
   'files:selected': '访问用户选择的外部目录',
-  system: '访问宿主系统能力',
   state: '保存适配器专属状态'
 }
 
@@ -113,7 +112,7 @@ export function permissionLines(entry: StoreEntry): string[] {
     lines = []
     lines.push(
       ...Object.entries(fields ?? {}).flatMap(([key, value]) => {
-        if (value === false || value == null) return []
+        if (key === 'system' || value === false || value == null) return []
         if (value === true && permissionLabels[key]) return [permissionLabels[key]]
         return [`${key}：${typeof value === 'object' ? JSON.stringify(value) : String(value)}`]
       })

@@ -426,11 +426,7 @@ impl ExternalAdapter {
                 (instance, binding)
             }
             None => {
-                let swappable = Arc::new(pool::SwappableHost::new(
-                    self.services
-                        .as_ref()
-                        .is_some_and(|services| services.permissions.system),
-                ));
+                let swappable = Arc::new(pool::SwappableHost::new());
                 let binding = swappable.bind(handler, host_context.clone());
                 let runtime = self
                     .instantiate(swappable.clone(), swappable.interrupt_flag())

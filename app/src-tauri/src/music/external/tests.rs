@@ -766,7 +766,7 @@ async fn swappable_host_rejects_unbound_calls_and_deactivates_context_on_drop() 
         }
     }
 
-    let swappable = Arc::new(pool::SwappableHost::new(false));
+    let swappable = Arc::new(pool::SwappableHost::new());
     assert_eq!(
         swappable.call("diagnostic.report", "{}").await.unwrap_err(),
         "staleContext"

@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Permissions {
+    #[serde(default)]
     pub system: bool,
     pub state: bool,
     pub credentials: bool,
@@ -142,9 +143,6 @@ impl Drop for Context {
     }
 }
 impl HostHandler for Context {
-    fn system_capabilities(&self) -> bool {
-        self.services.permissions.system
-    }
     fn call<'a>(
         &'a self,
         operation: &'a str,

@@ -723,7 +723,6 @@ fn auth_key(id: &SourceId) -> String {
 }
 fn permission_fingerprint(permissions: &Permissions) -> AppResult<String> {
     let bytes = serde_json::to_vec(&serde_json::json!({
-        "system": permissions.system,
         "state": permissions.state,
         "credentials": permissions.credentials,
     }))
@@ -737,9 +736,6 @@ fn permission_changes(old: &Permissions, new: &Permissions) -> Vec<String> {
     }
     if old.state != new.state {
         changes.push("专属状态".to_owned());
-    }
-    if old.system != new.system {
-        changes.push("系统能力".to_owned());
     }
     changes
 }
@@ -996,29 +992,26 @@ mod tests {
             state: true,
             credentials: true,
         };
-        assert_eq!(
-            permission_changes(&old, &new),
-            vec!["账号凭据", "专属状态", "系统能力"]
-        );
+        assert_eq!(permission_changes(&old, &new), vec!["账号凭据", "专属状态"]);
     }
 
     #[test]
-    fn removed_network_fields_do_not_affect_authorization() {
+    fn removed_network_and_system_fields_do_not_affect_authorization() {
         let legacy: Permissions = serde_json::from_value(serde_json::json!({
             "http": false,
             "websocket": true,
             "httpHosts": ["old.example"],
             "websocketHosts": ["socket.example"],
-            "system": false,
+            "system": true,
             "state": false,
             "credentials": false
         }))
         .unwrap();
-        let current = Permissions {
-            system: false,
-            state: false,
-            credentials: false,
-        };
+        let current: Permissions = serde_json::from_value(serde_json::json!({
+            "state": false,
+            "credentials": false
+        }))
+        .unwrap();
         assert_eq!(
             permission_fingerprint(&legacy).unwrap(),
             permission_fingerprint(&current).unwrap()

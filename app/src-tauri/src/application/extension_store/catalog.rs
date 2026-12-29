@@ -157,8 +157,13 @@ pub(super) fn parse_catalog(bytes: &[u8]) -> AppResult<Catalog> {
                             .get("permissions")
                             .and_then(Value::as_object)
                             .ok_or("适配器权限声明无效")?;
-                        for key in ["system", "state", "credentials"] {
+                        for key in ["state", "credentials"] {
                             if permissions.get(key).and_then(Value::as_bool).is_none() {
+                                return Err("适配器权限字段无效".into());
+                            }
+                        }
+                        if let Some(system) = permissions.get("system") {
+                            if system.as_bool().is_none() {
                                 return Err("适配器权限字段无效".into());
                             }
                         }
