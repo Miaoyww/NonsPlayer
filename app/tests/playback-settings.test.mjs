@@ -240,7 +240,7 @@ test('playback settings group controls, song actions and output devices', async 
     const headings = [...document.querySelectorAll('section[aria-labelledby] > h3')].map(
       (heading) => heading.textContent
     )
-    assert.deepEqual(headings, ['播放控制', '歌曲操作', '输出设备'])
+    assert.deepEqual(headings, ['输出设备', '播放控制', '歌曲操作'])
     const controls = document.getElementById('playback-controls-heading').closest('section')
     assert.ok(controls.querySelector('[data-title="自动播放"]'))
     assert.match(

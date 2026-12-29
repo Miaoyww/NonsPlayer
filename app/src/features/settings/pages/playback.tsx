@@ -141,8 +141,81 @@ export function PlaybackPage() {
     <div className="flex flex-col gap-8">
       <div>
         <h2 className="text-xl font-bold">播放设置</h2>
-        <p className="mt-2 text-sm text-muted-foreground">管理播放控制、歌曲操作与输出设备。</p>
+        <p className="mt-2 text-sm text-muted-foreground">管理输出设备、播放控制与歌曲操作。</p>
       </div>
+      {!android && (
+        <section aria-labelledby="playback-output-heading" className="flex flex-col gap-8">
+          <h3 id="playback-output-heading" className="text-base font-semibold">
+            输出设备
+          </h3>
+          <SettingsCard
+            searchId="output-device"
+            title="输出设备"
+            description="选择播放设备，或跟随系统默认输出。"
+          >
+            <Select
+              items={items}
+              value={state.deviceId}
+              disabled={!isTauri() || switching}
+              onOpenChange={(open) => {
+                if (open)
+                  void nativeCall<OutputDevice[]>('player_devices')
+                    .then(setDevices)
+                    .catch((cause) => {
+                      reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
+                      return setError(errorText(cause))
+                    })
+              }}
+              onValueChange={(deviceId) => {
+                setSwitching(true)
+                setError(undefined)
+                void nativeCall('player_device', { deviceId })
+                  .catch((cause) => {
+                    reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
+                    return setError(errorText(cause))
+                  })
+                  .finally(() => setSwitching(false))
+              }}
+            >
+              <SelectTrigger className="w-60" aria-label="输出设备">
+                <SelectValue>
+                  {state.deviceId
+                    ? (devices.find((d) => d.id === state.deviceId)?.name ?? '当前输出设备')
+                    : '跟随系统默认'}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {items.map(({ value, label }) => (
+                    <SelectItem key={value ?? 'default'} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </SettingsCard>
+          {windows && (
+            <SettingsCard
+              searchId="output-exclusive"
+              title="WASAPI 独占模式"
+              description="绕过系统混音器并自动匹配歌曲采样率；暂停或识曲时自动释放设备，不可用时临时回退共享模式。"
+            >
+              <Switch
+                aria-label="WASAPI 独占模式"
+                checked={state.playbackOptions.exclusiveMode}
+                disabled={!isTauri() || savingOptions || switching}
+                onCheckedChange={(checked) => updatePlaybackOptions({ exclusiveMode: checked })}
+              />
+            </SettingsCard>
+          )}
+          {windows && outputStatusLabel(state.outputStatus) && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {outputStatusLabel(state.outputStatus)}
+            </p>
+          )}
+        </section>
+      )}
       <section aria-labelledby="playback-controls-heading" className="flex flex-col gap-8">
         <h3 id="playback-controls-heading" className="text-base font-semibold">
           播放控制
@@ -303,79 +376,6 @@ export function PlaybackPage() {
           </ToggleGroup>
         </SettingsCard>
       </section>
-      {!android && (
-        <section aria-labelledby="playback-output-heading" className="flex flex-col gap-8">
-          <h3 id="playback-output-heading" className="text-base font-semibold">
-            输出设备
-          </h3>
-          <SettingsCard
-            searchId="output-device"
-            title="输出设备"
-            description="选择播放设备，或跟随系统默认输出。"
-          >
-            <Select
-              items={items}
-              value={state.deviceId}
-              disabled={!isTauri() || switching}
-              onOpenChange={(open) => {
-                if (open)
-                  void nativeCall<OutputDevice[]>('player_devices')
-                    .then(setDevices)
-                    .catch((cause) => {
-                      reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
-                      return setError(errorText(cause))
-                    })
-              }}
-              onValueChange={(deviceId) => {
-                setSwitching(true)
-                setError(undefined)
-                void nativeCall('player_device', { deviceId })
-                  .catch((cause) => {
-                    reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
-                    return setError(errorText(cause))
-                  })
-                  .finally(() => setSwitching(false))
-              }}
-            >
-              <SelectTrigger className="w-60" aria-label="输出设备">
-                <SelectValue>
-                  {state.deviceId
-                    ? (devices.find((d) => d.id === state.deviceId)?.name ?? '当前输出设备')
-                    : '跟随系统默认'}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {items.map(({ value, label }) => (
-                    <SelectItem key={value ?? 'default'} value={value}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </SettingsCard>
-          {windows && (
-            <SettingsCard
-              searchId="output-exclusive"
-              title="WASAPI 独占模式"
-              description="绕过系统混音器并自动匹配歌曲采样率；暂停或识曲时自动释放设备，不可用时临时回退共享模式。"
-            >
-              <Switch
-                aria-label="WASAPI 独占模式"
-                checked={state.playbackOptions.exclusiveMode}
-                disabled={!isTauri() || savingOptions || switching}
-                onCheckedChange={(checked) => updatePlaybackOptions({ exclusiveMode: checked })}
-              />
-            </SettingsCard>
-          )}
-          {windows && outputStatusLabel(state.outputStatus) && (
-            <p role="status" className="text-xs text-muted-foreground">
-              {outputStatusLabel(state.outputStatus)}
-            </p>
-          )}
-        </section>
-      )}
       {savingOptions && (
         <p role="status" className="text-sm text-muted-foreground">
           正在保存播放设置…

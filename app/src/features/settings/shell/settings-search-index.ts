@@ -60,6 +60,14 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'playback',
+    path: '播放设置 / 输出设备',
+    items: [
+      ['output-device', '输出设备', '扬声器 耳机 声卡 系统默认'],
+      ['output-exclusive', 'WASAPI 独占模式', '独占 绕过 混音器 采样率 DAC 音频']
+    ]
+  },
+  {
+    section: 'playback',
     path: '播放设置 / 播放控制',
     items: [
       ['autoplay', '自动播放', '进入 Nons 启动 当前音乐 继续播放'],
@@ -76,14 +84,6 @@ const groups: SearchGroup[] = [
     items: [
       ['track-double-click-action', '双击播放行为', '歌曲 加入下一曲 立即播放'],
       ['track-double-click-scope', '双击播放范围', '歌曲 播放此队列 当前列表 仅播放这一首 单曲']
-    ]
-  },
-  {
-    section: 'playback',
-    path: '播放设置 / 输出设备',
-    items: [
-      ['output-device', '输出设备', '扬声器 耳机 声卡 系统默认'],
-      ['output-exclusive', 'WASAPI 独占模式', '独占 绕过 混音器 采样率 DAC 音频']
     ]
   },
   {
