@@ -10,6 +10,7 @@ export {
   MOTION_MODE_EVENT,
   MOTION_MODE_STORAGE_KEY,
   SURFACE_Z,
+  desktopSheetTransition,
   pagePushTransition,
   type MotionMode,
   type MotionTimingMatrix

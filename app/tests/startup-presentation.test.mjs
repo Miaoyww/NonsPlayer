@@ -93,7 +93,10 @@ test('unresolved startup source renders the actual library shell instead of the 
       OVERLAY_PRIORITY: { drawer: 20, pushPage: 30, sheet: 40, sheetPanel: 50, dialog: 60 }
     },
     '@/features/mobile/tab-pager': { TabPager: 'TabPager' },
-    '@/features/mobile/tab-root-slot': { TabRootSlot: 'TabRootSlot' },
+    '@/features/mobile/tab-root-slot': {
+      TabRootSlot: 'TabRootSlot',
+      scheduleDesktopPreload() {}
+    },
     '@/features/mobile/mobile-tabs': {
       mobileTabOrder: [{ id: 'library', label: '音乐库', view: 'library' }],
       swipeTargets: (tabs) => tabs.filter((tab) => tab.supported).map((tab) => tab.id),
@@ -213,6 +216,7 @@ test('mobile TabRootSlot shares WorkspaceRouteView and renders mediaLibrary redi
     },
     '@/features/queue/queue-page': {},
     '@/features/tools/tools-page': {},
+    '@/features/lyrics/fullscreen-player': { loadLyricsView: async () => ({}) },
     '@/plugins/host': {}
   }
   routeModules['@/features/workspace/workspace-route-view'] = load(

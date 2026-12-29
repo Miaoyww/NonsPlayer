@@ -47,6 +47,9 @@ test('left hover opens the player and moving to right controls holds it until le
       DesktopLyricsButton: () =>
         React.createElement('button', { id: 'desktop-lyrics' }, 'Desktop lyrics')
     },
+    '@/features/lyrics/fullscreen-player': {
+      preloadFullscreenPlayer() {}
+    },
     '@/features/queue/queue-popover': {
       QueuePopover: () => React.createElement('button', { id: 'queue' }, 'Queue')
     },

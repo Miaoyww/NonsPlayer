@@ -27,7 +27,14 @@ import { isAndroid, isMacos } from '@/lib/platform'
 import { usePrimaryMusicPage } from './use-primary-music-page'
 import { MusicNavigationItems } from './music-navigation-items'
 
-export function Titlebar({ playerMode = false }: { playerMode?: boolean }) {
+export function Titlebar({
+  playerMode = false,
+  playerActive
+}: {
+  playerMode?: boolean
+  playerActive?: boolean
+}) {
+  const shortcutsActive = playerActive ?? playerMode
   const { plugins, loaded } = usePlugins()
   const hasTools = plugins.some(
     (plugin) =>
@@ -133,7 +140,7 @@ export function Titlebar({ playerMode = false }: { playerMode?: boolean }) {
   }
 
   useEffect(() => {
-    if (!native || (!playerMode && !fullscreen)) return
+    if (!native || (!shortcutsActive && !fullscreen)) return
     const keydown = (event: KeyboardEvent) => {
       const target = event.target as Element | null
       if (
@@ -147,7 +154,7 @@ export function Titlebar({ playerMode = false }: { playerMode?: boolean }) {
           'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="slider"], [role="spinbutton"], [data-shortcut-recorder]'
         )
       const fullscreenShortcut =
-        playerMode &&
+        shortcutsActive &&
         event.code === 'KeyF' &&
         !event.isComposing &&
         !event.defaultPrevented &&
@@ -163,14 +170,14 @@ export function Titlebar({ playerMode = false }: { playerMode?: boolean }) {
     }
     window.addEventListener('keydown', keydown, true)
     return () => window.removeEventListener('keydown', keydown, true)
-  }, [fullscreen, native, playerMode])
+  }, [fullscreen, native, shortcutsActive])
 
   if (playerMode && isAndroid()) return null
 
   return (
     <>
       <header
-        className={`titlebar relative z-10 shrink-0 select-none items-center ${playerMode ? 'flex h-12 bg-transparent' : 'bg-background grid h-12 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]'}`}
+        className={`titlebar absolute inset-x-0 top-0 h-12 shrink-0 select-none items-center ${playerMode ? 'z-[40] flex bg-transparent' : 'z-[25] bg-background grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]'}`}
         data-focused={focused}
         data-player-mode={playerMode}
         data-subpage={isAndroid() && !primaryPage && !playerMode}

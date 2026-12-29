@@ -55,6 +55,7 @@ async function harness(t, delayed = false) {
       require(name) {
         if (name === 'react') return React
         if (name === 'react/jsx-runtime') return jsx
+        if (name === '@/lib/diagnostics') return { reportCaughtError() {} }
         assert.equal(name, './lyrics-view')
         loads++
         return delayed ? gate : playerModule

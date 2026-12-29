@@ -12,6 +12,7 @@ import { VolumeControl } from '@/features/playback/controls/volume-control'
 import { isAndroid } from '@/lib/platform'
 import { DesktopLyricsButton } from '@/features/desktop-lyrics/desktop-lyrics-button'
 import { MobilePlaybackBar } from '@/features/playback/bar/mobile-playback-bar'
+import { preloadFullscreenPlayer } from '@/features/lyrics/fullscreen-player'
 
 export function PersistentPlaybackBar({
   onLyrics,
@@ -49,6 +50,8 @@ export function PersistentPlaybackBar({
       className="persistent-cover"
       aria-label="打开正在播放"
       title="打开全屏播放器"
+      onPointerEnter={preloadFullscreenPlayer}
+      onPointerDown={preloadFullscreenPlayer}
       onClick={onLyrics}
     >
       <Cover size="small" cover={track?.cover} className="size-11" />

@@ -64,8 +64,11 @@ export function MusicNavButtons({ mobile = false }: { mobile?: boolean } = {}) {
           !mobile && selected && 'text-[var(--music-accent)] hover:text-[var(--music-accent)]'
         )}
         aria-current={selected ? 'page' : undefined}
+        onPointerEnter={() => {
+          if (!mobile && supported) preloadTabRoot(view)
+        }}
         onPointerDown={() => {
-          if (mobile && supported) preloadTabRoot(view)
+          if (supported) preloadTabRoot(view)
         }}
         onClick={() => navigate(view)}
       >

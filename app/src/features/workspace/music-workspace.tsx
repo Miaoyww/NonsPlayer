@@ -28,12 +28,13 @@ import { PageErrorBoundary } from './page-error-boundary'
 import {
   OVERLAY_PRIORITY,
   SURFACE_Z,
+  desktopSheetTransition,
   pagePushTransition,
   useMotionPolicy,
   useOverlayLayer
 } from '@/motion'
 import { TabPager } from '@/features/mobile/tab-pager'
-import { TabRootSlot } from '@/features/mobile/tab-root-slot'
+import { TabRootSlot, scheduleDesktopPreload } from '@/features/mobile/tab-root-slot'
 import {
   requestSettingsSheet,
   hasPendingSettingsSheetRequest
@@ -114,12 +115,16 @@ function WorkspacePageLayer({
 export function MusicWorkspace({
   nowPlaying,
   playerVisible,
+  playerCovered = false,
   onNowPlayingChange,
+  onPlayerEnterComplete,
   onPlayerExitComplete
 }: {
   nowPlaying: boolean
   playerVisible: boolean
+  playerCovered?: boolean
   onNowPlayingChange: (value: boolean) => void
+  onPlayerEnterComplete?: () => void
   onPlayerExitComplete: () => void
 }) {
   const state = usePlayer('error', 'mediaError', 'status')
@@ -132,6 +137,9 @@ export function MusicWorkspace({
   const view = page.view
   const viewRef = useRef(view)
   viewRef.current = view
+  useEffect(() => {
+    if (!isAndroid()) scheduleDesktopPreload(view)
+  }, [view])
   // Horizontal tab paging is handled by the native scroll-snap pager below; the
   // old JS gesture recognizer was removed because it fought the compositor.
   const canSearchList = [
@@ -334,16 +342,26 @@ export function MusicWorkspace({
           }}
         >
           <div
-            className="music-workspace relative flex min-h-0 flex-1 flex-col"
+            className={`music-workspace relative flex min-h-0 flex-1 flex-col ${isAndroid() ? '' : 'pt-12'}`}
             data-playback-bar={barMode}
             data-density={density}
             data-mobile-nav={isAndroid() && primaryPage ? 'visible' : 'hidden'}
           >
+            {!isAndroid() && playerVisible && (
+              <motion.div
+                aria-hidden="true"
+                className="pointer-events-none fixed inset-0 z-[30] bg-black"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: nowPlaying ? 0.28 : 0 }}
+                transition={desktopSheetTransition(motionMode, nowPlaying)}
+              />
+            )}
             <FullscreenPlayer
               open={nowPlaying}
               onQueue={openQueue}
               notice={notice}
               onClose={() => onNowPlayingChange(false)}
+              onEnterComplete={onPlayerEnterComplete}
               onExitComplete={onPlayerExitComplete}
             />
             <TrackSearchContext.Provider
@@ -353,7 +371,7 @@ export function MusicWorkspace({
                 className="flex min-h-0 flex-1"
                 aria-hidden={nowPlaying}
                 inert={nowPlaying}
-                style={nowPlaying ? { visibility: 'hidden', pointerEvents: 'none' } : undefined}
+                style={playerCovered ? { visibility: 'hidden', pointerEvents: 'none' } : undefined}
               >
                 <main
                   id="music-content"

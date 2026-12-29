@@ -31,7 +31,12 @@ function load(path, modules, storage) {
             tokens: { noticeTransition: { duration: 0 }, islandSpring: { duration: 0 } }
           }),
           pagePushTransition: () => ({ duration: 0 }),
-          MOTION_EASE: { push: [0.22, 1, 0.36, 1], pop: [0.25, 0.9, 0.3, 1] },
+          desktopSheetTransition: () => ({ duration: 0 }),
+          MOTION_EASE: {
+            push: [0.22, 1, 0.36, 1],
+            pop: [0.25, 0.9, 0.3, 1],
+            sheet: [0.2, 0.9, 0.25, 1]
+          },
           SURFACE_Z: {
             pager: 0,
             pagerScrim: 5,
@@ -170,7 +175,10 @@ function harness(initialMode = 'collapsible', storage) {
     './mobile-page-header': { MobilePageHeader: 'MobilePageHeader' },
     './mobile-navigation': { MobileNavigation: 'MobileNavigation' },
     '@/features/mobile/tab-pager': { TabPager: 'TabPager' },
-    '@/features/mobile/tab-root-slot': { TabRootSlot: 'TabRootSlot' },
+    '@/features/mobile/tab-root-slot': {
+      TabRootSlot: 'TabRootSlot',
+      scheduleDesktopPreload() {}
+    },
     '@/features/mobile/mobile-tabs': {
       mobileTabOrder: [{ id: 'library', label: '音乐库', view: 'library' }],
       swipeTargets: (tabs) => tabs.filter((tab) => tab.supported).map((tab) => tab.id),
@@ -260,6 +268,7 @@ function harness(initialMode = 'collapsible', storage) {
       ...props,
       workspace,
       bar: find(workspace, 'PlaybackBar') ?? find(workspace, 'PersistentPlaybackBar'),
+      enterComplete: find(workspace, 'FullscreenPlayer').props.onEnterComplete,
       exitComplete: find(workspace, 'FullscreenPlayer').props.onExitComplete
     }
   }
@@ -367,4 +376,34 @@ test('startup keeps fullscreen closed even if an older version saved it as open'
   assert.equal(reads, 0)
   app.render().onNowPlayingChange(true)
   assert.equal(app.render().nowPlaying, true)
+})
+
+test('fullscreen keeps underlying workspace and titlebar uncovered until enter completes and uncovers immediately on close', () => {
+  const { render, app } = harness('persistent')
+  const titlebar = () => find(app(), 'Titlebar')
+  assert.equal(titlebar().props.playerMode, false)
+  assert.equal(titlebar().props.playerActive, false)
+
+  render().onNowPlayingChange(true)
+  const entering = render()
+  assert.equal(entering.nowPlaying, true)
+  assert.equal(entering.playerCovered, false)
+  assert.equal(titlebar().props.playerMode, false)
+  assert.equal(titlebar().props.playerActive, true)
+
+  entering.enterComplete()
+  const covered = render()
+  assert.equal(covered.playerCovered, true)
+  assert.equal(titlebar().props.playerMode, true)
+
+  covered.onNowPlayingChange(false)
+  const closing = render()
+  assert.equal(closing.nowPlaying, false)
+  assert.equal(closing.playerCovered, false)
+  assert.equal(titlebar().props.playerMode, false)
+  assert.equal(closing.bar, undefined)
+
+  closing.exitComplete()
+  assert.equal(render().playerVisible, false)
+  assert.ok(render().bar)
 })

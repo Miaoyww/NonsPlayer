@@ -14,6 +14,9 @@
   --current-track-marker: oklch(1 0 0 / 70%);
   background: oklch(0.23 0.015 260);
 }
+.now-playing-sheet {
+  box-shadow: 0 -16px 48px rgb(0 0 0 / 34%);
+}
 
 .album-background {
   background: oklch(0.23 0.015 260);
@@ -417,6 +420,58 @@ button.now-playing-tag:focus-visible {
   width: min(440px, calc(100% - 32px));
   pointer-events: none;
 }
+@keyframes playback-bar-surface-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes playback-bar-rise {
+  from {
+    transform: translateY(6px);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes playback-bar-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.persistent-playback:not([data-mobile-expanded]) .persistent-block:not(.persistent-options),
+.floating-playback .playback-capsule {
+  animation: playback-bar-surface-enter 140ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
+}
+.persistent-playback:not([data-mobile-expanded]) .persistent-options {
+  animation: playback-bar-rise 140ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
+}
+.persistent-playback:not([data-mobile-expanded]) .persistent-options > * {
+  animation: playback-bar-fade 140ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .persistent-playback:not([data-mobile-expanded]) .persistent-block,
+  .persistent-playback:not([data-mobile-expanded]) .persistent-options > *,
+  .floating-playback .playback-capsule {
+    animation: none;
+  }
+}
+:root[data-motion-mode='off'] .persistent-playback:not([data-mobile-expanded]) .persistent-block,
+:root[data-motion-mode='off']
+  .persistent-playback:not([data-mobile-expanded])
+  .persistent-options
+  > *,
+:root[data-motion-mode='off'] .floating-playback .playback-capsule {
+  animation: none;
+}
+
 .playback-capsule {
   position: relative;
   z-index: 1;
@@ -686,14 +741,8 @@ button.now-playing-tag:focus-visible {
   bottom: 100%;
   width: 48px;
   padding-bottom: 4px;
-  opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translateY(4px);
-  transition:
-    opacity 160ms,
-    transform 160ms,
-    visibility 160ms;
 }
 .volume-card {
   position: relative;
@@ -704,12 +753,26 @@ button.now-playing-tag:focus-visible {
   padding: 12px 8px 8px;
   border-radius: 8px;
   box-shadow: 0 2px 12px rgb(0 0 0 / 16%);
+  transform: translateY(4px);
+  transition: none;
 }
 .volume-control:is(:hover, :focus-within):not([data-dismissed='true']) .volume-card-slot {
-  opacity: 1;
   visibility: visible;
   pointer-events: auto;
+}
+.volume-control:is(:hover, :focus-within):not([data-dismissed='true']) .volume-card {
   transform: translateY(0);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .volume-card-slot,
+  .volume-card {
+    transition: none;
+  }
+}
+:root[data-motion-mode='off'] .volume-card-slot,
+:root[data-motion-mode='off'] .volume-card {
+  transition: none;
 }
 .now-playing .music-workspace {
   padding-bottom: 0;

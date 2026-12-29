@@ -10,6 +10,7 @@ import { VolumeControl } from '@/features/playback/controls/volume-control'
 import { PlaybackTimeline } from '@/features/playback/controls/playback-timeline'
 import { CurrentTrackLike } from '@/features/playback/now-playing/current-track-like'
 import { DesktopLyricsButton } from '@/features/desktop-lyrics/desktop-lyrics-button'
+import { preloadFullscreenPlayer } from '@/features/lyrics/fullscreen-player'
 
 export function PlaybackBar({
   onLyrics,
@@ -89,6 +90,8 @@ export function PlaybackBar({
                 data-preview={!!previewTrack}
                 aria-label="打开正在播放"
                 title={title}
+                onPointerEnter={preloadFullscreenPlayer}
+                onPointerDown={preloadFullscreenPlayer}
                 onClick={onLyrics}
               >
                 <span key={title}>{title}</span>

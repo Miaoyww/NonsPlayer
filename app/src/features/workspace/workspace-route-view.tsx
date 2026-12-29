@@ -23,9 +23,12 @@ export const loadSearchPage = () => import('@/features/search/search-page')
 export const loadMobileMusicLibrary = () =>
   import('@/features/library/music-library/mobile-music-library')
 export const loadMusicLibrary = () => import('@/features/library/music-library/music-library')
+export const loadLocalPlaylistPage = () => import('@/features/local/local-playlist-page')
+export const loadEntityPage = () => import('@/features/music/entity-page')
+export const loadStreamingPlaylistPage = () => import('@/features/music/streaming-playlist-page')
 
 const MediaLibraryPage = lazy(loadMediaLibraryPage)
-const LocalPlaylistPage = lazy(() => import('@/features/local/local-playlist-page'))
+const LocalPlaylistPage = lazy(loadLocalPlaylistPage)
 const SearchPage = lazy(loadSearchPage)
 const RecognitionPage = lazy(() => import('@/features/recognition/recognition-page'))
 const SettingsPage = lazy(() => import('@/features/settings/shell/settings-page'))
@@ -36,8 +39,8 @@ const Discovery = lazy(loadDiscovery)
 const AccountLoginPage = lazy(() => import('@/features/account/account-login-page'))
 const MusicLibrary = lazy(loadMusicLibrary)
 const MobileMusicLibrary = lazy(loadMobileMusicLibrary)
-const EntityPage = lazy(() => import('@/features/music/entity-page'))
-const StreamingPlaylistPage = lazy(() => import('@/features/music/streaming-playlist-page'))
+const EntityPage = lazy(loadEntityPage)
+const StreamingPlaylistPage = lazy(loadStreamingPlaylistPage)
 
 export interface WorkspaceRouteViewProps {
   view: MusicView

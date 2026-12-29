@@ -32,14 +32,17 @@ export const MOTION_EASE = {
   push: [0.22, 1, 0.36, 1] as const,
   pop: [0.25, 0.9, 0.3, 1] as const,
   standard: [0.2, 0, 0, 1] as const,
-  exit: [0.4, 0, 1, 1] as const
+  exit: [0.4, 0, 1, 1] as const,
+  /** Decisive deceleration curve without a long asymptotic tail. */
+  sheet: [0.2, 0.9, 0.25, 1] as const
 }
 
 export const MOTION_EASE_CSS = {
   push: 'cubic-bezier(0.22, 1, 0.36, 1)',
   pop: 'cubic-bezier(0.25, 0.9, 0.3, 1)',
   standard: 'cubic-bezier(0.2, 0, 0, 1)',
-  exit: 'cubic-bezier(0.4, 0, 1, 1)'
+  exit: 'cubic-bezier(0.4, 0, 1, 1)',
+  sheet: 'cubic-bezier(0.2, 0.9, 0.25, 1)'
 } as const
 
 export interface MotionTimingMatrix {
@@ -129,6 +132,16 @@ export function pagePushTransition(mode: MotionMode, isPop = false) {
     type: 'tween' as const,
     duration: (isPop ? t.popMs : t.pushMs) / 1000,
     ease: isPop ? MOTION_EASE.pop : MOTION_EASE.push
+  }
+}
+
+export function desktopSheetTransition(mode: MotionMode, opening: boolean) {
+  if (mode === 'off') return { duration: 0 }
+  const duration = mode === 'low' ? (opening ? 0.18 : 0.15) : opening ? 0.26 : 0.2
+  return {
+    type: 'tween' as const,
+    duration,
+    ease: MOTION_EASE.sheet
   }
 }
 

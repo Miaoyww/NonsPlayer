@@ -80,7 +80,8 @@ const DEFAULT_MOTION_EASE = {
   push: [0.22, 1, 0.36, 1],
   pop: [0.25, 0.9, 0.3, 1],
   standard: [0.2, 0, 0, 1],
-  exit: [0.4, 0, 1, 1]
+  exit: [0.4, 0, 1, 1],
+  sheet: [0.32, 0.72, 0, 1]
 }
 
 const DEFAULT_MOTION_TOKENS = {
@@ -104,7 +105,8 @@ const defaultMotionModule = {
     push: 'cubic-bezier(0.22, 1, 0.36, 1)',
     pop: 'cubic-bezier(0.25, 0.9, 0.3, 1)',
     standard: 'cubic-bezier(0.2, 0, 0, 1)',
-    exit: 'cubic-bezier(0.4, 0, 1, 1)'
+    exit: 'cubic-bezier(0.4, 0, 1, 1)',
+    sheet: 'cubic-bezier(0.32, 0.72, 0, 1)'
   },
   MOTION_MATRIX: {
     full: DEFAULT_MOTION_TOKENS,
@@ -125,6 +127,7 @@ const defaultMotionModule = {
   OVERLAY_PRIORITY: { pushPage: 10, drawer: 20, sheet: 30, sheetPanel: 40, dialog: 50, toast: 60 },
   applyMotionTokensToRoot: () => {},
   pagePushTransition: () => ({ duration: 0 }),
+  desktopSheetTransition: () => ({ duration: 0 }),
   globalOverlayStack: createDefaultOverlayStack(),
   OverlayStack: class {},
   useMotionPolicy: () => ({ mode: 'full', tokens: DEFAULT_MOTION_TOKENS }),

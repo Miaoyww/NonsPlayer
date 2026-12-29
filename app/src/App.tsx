@@ -28,11 +28,16 @@ import { useAppBootstrap } from '@/lib/app-bootstrap'
 function App() {
   useAppBootstrap()
   const [welcomeOpen, setWelcomeOpen] = useState(() => shouldOpenWelcome())
-  const [playerPhase, setPlayerPhase] = useState<'closed' | 'open' | 'closing'>('closed')
-  const nowPlaying = playerPhase === 'open'
+  const [playerPhase, setPlayerPhase] = useState<'closed' | 'entering' | 'open' | 'closing'>(
+    'closed'
+  )
+  const nowPlaying = playerPhase === 'entering' || playerPhase === 'open'
+  const playerCovered = playerPhase === 'open'
   useAndroidWindowLayout(playerPhase !== 'closed')
   const setNowPlaying = (value: boolean) =>
-    setPlayerPhase((phase) => (value ? 'open' : phase === 'closed' ? 'closed' : 'closing'))
+    setPlayerPhase((phase) =>
+      value ? (phase === 'open' ? 'open' : 'entering') : phase === 'closed' ? 'closed' : 'closing'
+    )
   useEffect(() => {
     const open = () => {
       setWelcomeOpen(true)
@@ -67,7 +72,7 @@ function App() {
               <PluginProvider>
                 <DownloadProvider>
                   <div
-                    className={`app-shell relative flex h-dvh flex-col overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell' : 'bg-background'} ${nowPlaying ? 'now-playing' : ''}`}
+                    className={`app-shell relative flex h-dvh flex-col overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell' : 'bg-background'}`}
                   >
                     {welcomeOpen ? (
                       <>
@@ -79,12 +84,16 @@ function App() {
                         {isAndroid() ? (
                           <AndroidTitlebar playerMode={nowPlaying} />
                         ) : (
-                          <Titlebar playerMode={nowPlaying} />
+                          <Titlebar playerMode={playerCovered} playerActive={nowPlaying} />
                         )}
                         <MusicWorkspace
                           nowPlaying={nowPlaying}
                           playerVisible={playerPhase !== 'closed'}
+                          playerCovered={playerCovered}
                           onNowPlayingChange={setNowPlaying}
+                          onPlayerEnterComplete={() =>
+                            setPlayerPhase((phase) => (phase === 'entering' ? 'open' : phase))
+                          }
                           onPlayerExitComplete={() =>
                             setPlayerPhase((phase) => (phase === 'closing' ? 'closed' : phase))
                           }

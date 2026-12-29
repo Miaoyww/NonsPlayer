@@ -91,8 +91,12 @@
     display: none;
   }
 }
-/* Only the fullscreen player titlebar overlays the full-bleed blurred album canvas. */
+/* Player-mode titlebar overlays the full-bleed blurred album canvas with dark-surface tokens. */
 .titlebar[data-player-mode='true'] {
-  position: absolute;
-  inset: 0 0 auto;
+  --foreground: oklch(0.99 0 0);
+  --muted-foreground: oklch(0.99 0 0 / 76%);
+  --accent: oklch(1 0 0 / 14%);
+  --accent-foreground: oklch(0.99 0 0);
+  --ring: oklch(1 0 0 / 75%);
+  background: transparent;
 }
