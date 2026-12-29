@@ -279,6 +279,10 @@ pub fn run() {
                 cache_directory.join("songs"),
                 http.clone(),
             )?);
+            let waveforms = Arc::new(crate::playback::waveform::WaveformService::new(
+                store.clone(),
+                song_cache.clone(),
+            ));
             let player = Arc::new(Player::start(
                 app.handle().clone(),
                 store.clone(),
@@ -480,6 +484,7 @@ pub fn run() {
                 cover_requests,
                 online_covers,
                 song_cache,
+                waveforms,
                 mv_proxy,
                 saved_mvs,
                 recognition: Arc::new(crate::recognition::RecognitionService::new(http)),

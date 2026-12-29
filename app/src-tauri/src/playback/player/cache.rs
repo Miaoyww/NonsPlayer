@@ -9,6 +9,7 @@ impl Actor {
         generation: u64,
     ) {
         let cache = self.song_cache.clone();
+        let app = self.app.clone();
         let current_generation = self.generation.clone();
         let cancel = self.job_cancel.child_token();
         tauri::async_runtime::spawn(async move {
@@ -24,12 +25,20 @@ impl Actor {
                 .cache_resource(&track, &quality, ticket, generation, &cancel)
                 .await
             {
-                Ok(Some(path)) => log::info!(
-                    target: "nons::playback",
-                    "operation=playback_song_cache stage=complete key={} path={}",
-                    crate::infrastructure::diagnostics::field(&track.key),
-                    crate::infrastructure::diagnostics::field(&path.to_string_lossy())
-                ),
+                Ok(Some(path)) => {
+                    log::info!(
+                        target: "nons::playback",
+                        "operation=playback_song_cache stage=complete key={} path={}",
+                        crate::infrastructure::diagnostics::field(&track.key),
+                        crate::infrastructure::diagnostics::field(&path.to_string_lossy())
+                    );
+                    if let Err(error) = app.emit("song-cache-entry-ready", track.key.clone()) {
+                        crate::infrastructure::diagnostics::warn(
+                            "playback.song_cache.emit_ready",
+                            error,
+                        );
+                    }
+                }
                 Ok(None) => {}
                 Err(error) => log::warn!(
                     target: "nons::playback",
@@ -126,6 +135,7 @@ impl Actor {
         let selection = self.selections.get(&track.key).cloned();
         let music = self.music.clone();
         let cache = self.song_cache.clone();
+        let app = self.app.clone();
         let current_generation = self.generation.clone();
         let key = track.key.clone();
         let running = self.next_cache_running.clone();
@@ -165,7 +175,7 @@ impl Actor {
                         .as_deref()
                         .filter(|q| !q.trim().is_empty())
                         .unwrap_or(&quality);
-                    if let Err(error) = cache
+                    match cache
                         .cache_resource(
                             &resolved.track,
                             effective_quality,
@@ -175,12 +185,21 @@ impl Actor {
                         )
                         .await
                     {
-                        log::warn!(
+                        Ok(Some(_)) => {
+                            if let Err(error) = app.emit("song-cache-entry-ready", key.clone()) {
+                                crate::infrastructure::diagnostics::warn(
+                                    "playback.next_cache.emit_ready",
+                                    error,
+                                );
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => log::warn!(
                             target: "nons::playback",
                             "operation=playback_next_cache stage=failed key={} reason={}",
                             crate::infrastructure::diagnostics::field(&key),
                             crate::infrastructure::diagnostics::field(&error)
-                        );
+                        ),
                     }
                 }
                 Ok(_) => {}

@@ -70,6 +70,18 @@ pub(crate) async fn clear_song_cache(
 }
 
 #[tauri::command]
+pub(crate) async fn waveform_peaks(
+    key: String,
+    quality: Option<String>,
+    backend: State<'_, Backend>,
+) -> AppResult<crate::playback::waveform::WaveformResult> {
+    if key.trim().is_empty() {
+        return Err("歌曲标识无效".into());
+    }
+    backend.waveforms.peaks(key, quality).await
+}
+
+#[tauri::command]
 pub(crate) fn player_snapshot(
     backend: State<'_, Backend>,
 ) -> AppResult<crate::playback::publication::PlayerBootstrap> {

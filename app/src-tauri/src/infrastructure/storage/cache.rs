@@ -250,6 +250,109 @@ impl Store {
             .map_err(|error| error.to_string())?;
         Ok(paths)
     }
+
+    pub fn waveform_cache_lookup(&self, key: &str) -> AppResult<Option<Vec<u8>>> {
+        let db = self
+            .write
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn(
+                    "storage.waveform_cache_lookup.lock",
+                    error,
+                );
+            })
+            .map_err(|_| "波形缓存锁不可用")?;
+        let peaks: Option<Vec<u8>> = db
+            .query_row(
+                "SELECT peaks FROM waveform_cache WHERE key=?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        if peaks.is_some() {
+            db.execute(
+                "UPDATE waveform_cache SET accessed=?2 WHERE key=?1",
+                params![key, now_millis()],
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        Ok(peaks)
+    }
+
+    pub fn waveform_cache_upsert(
+        &self,
+        key: &str,
+        peaks: &[u8],
+        max_entries: i64,
+    ) -> AppResult<()> {
+        let mut db = self
+            .write
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn(
+                    "storage.waveform_cache_upsert.lock",
+                    error,
+                );
+            })
+            .map_err(|_| "波形缓存锁不可用")?;
+        let tx = db.transaction().map_err(|error| error.to_string())?;
+        let bytes = i64::try_from(peaks.len()).unwrap_or(0);
+        tx.execute(
+            "INSERT INTO waveform_cache(key,peaks,bytes,accessed) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(key) DO UPDATE SET peaks=excluded.peaks,bytes=excluded.bytes,accessed=excluded.accessed",
+            params![key, peaks, bytes, now_millis()],
+        )
+        .map_err(|error| error.to_string())?;
+        let count: i64 = tx
+            .query_row("SELECT COUNT(*) FROM waveform_cache", [], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        if count > max_entries.max(0) {
+            let excess = count - max_entries.max(0);
+            tx.execute(
+                "DELETE FROM waveform_cache WHERE key IN (
+                     SELECT key FROM waveform_cache ORDER BY accessed ASC LIMIT ?1
+                 )",
+                [excess],
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        tx.commit().map_err(|error| error.to_string())
+    }
+
+    pub fn waveform_cache_usage(&self) -> AppResult<(u64, u64)> {
+        self.read("storage.waveform_cache_usage.lock", |db| {
+            let (bytes, entries): (i64, i64) = db
+                .query_row(
+                    "SELECT COALESCE(SUM(bytes),0),COUNT(*) FROM waveform_cache",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|error| error.to_string())?;
+            Ok((
+                u64::try_from(bytes.max(0)).unwrap_or(0),
+                u64::try_from(entries.max(0)).unwrap_or(0),
+            ))
+        })
+    }
+
+    pub fn clear_waveform_cache(&self) -> AppResult<()> {
+        let db = self
+            .write
+            .lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn(
+                    "storage.waveform_cache_clear.lock",
+                    error,
+                );
+            })
+            .map_err(|_| "波形缓存锁不可用")?;
+        db.execute("DELETE FROM waveform_cache", [])
+            .map_err(|error| error.to_string())?;
+        db.execute_batch("PRAGMA incremental_vacuum(32)")
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
 }
 
 fn prune_lyrics(tx: &rusqlite::Transaction<'_>, table: &str, max_bytes: i64) -> AppResult<()> {

@@ -49,6 +49,12 @@ export const commands = {
     __TAURI_INVOKE<null>('extension_store_install', { token, confirmed }, options),
   extensionStoreCancel: (token: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('extension_store_cancel', { token }, options),
+  extensionStoreAutoUpdateGet: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<boolean>('extension_store_auto_update_get', undefined, options),
+  extensionStoreAutoUpdateSet: (enabled: boolean, options?: InvokeOptions) =>
+    __TAURI_INVOKE<boolean>('extension_store_auto_update_set', { enabled }, options),
+  extensionStoreAutoUpdateRun: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<AutoUpdateSummary>('extension_store_auto_update_run', undefined, options),
   aggregatePlaylists: (options?: InvokeOptions) =>
     __TAURI_INVOKE<Playlist_Serialize[]>('aggregate_playlists', undefined, options),
   aggregatePlaylist: (id: string, options?: InvokeOptions) =>
@@ -234,6 +240,14 @@ export const commands = {
     __TAURI_INVOKE<null>('plugin_ready', { id, generation }, options),
   pluginFault: (id: string, generation: number, error: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('plugin_fault', { id, generation, error }, options),
+  pluginDialogCurrent: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<PluginDialogView_Serialize | null>('plugin_dialog_current', undefined, options),
+  pluginDialogRespond: (id: number, confirmed: boolean, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>('plugin_dialog_respond', { id, confirmed }, options),
+  pluginDiagnosticsList: (id: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<PluginDiagnosticEntry_Serialize[]>('plugin_diagnostics_list', { id }, options),
+  pluginDiagnosticsClear: (id: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>('plugin_diagnostics_clear', { id }, options),
   downloadsAddMany: (tracks: Track_Deserialize[], options?: InvokeOptions) =>
     __TAURI_INVOKE<DownloadEnqueueResult_Serialize[]>('downloads_add_many', { tracks }, options),
   downloadsList: (options?: InvokeOptions) =>
@@ -479,6 +493,8 @@ export const commands = {
     __TAURI_INVOKE<null>('set_song_cache_options', { options }, _options),
   clearSongCache: (options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('clear_song_cache', undefined, options),
+  waveformPeaks: (key: string, quality: string | null, options?: InvokeOptions) =>
+    __TAURI_INVOKE<WaveformResult>('waveform_peaks', { key, quality }, options),
   otherCacheStatus: (options?: InvokeOptions) =>
     __TAURI_INVOKE<OtherCacheStatus>('other_cache_status', undefined, options),
   clearOtherCache: (kind: OtherCacheKind, options?: InvokeOptions) =>
@@ -562,8 +578,12 @@ export const commands = {
     __TAURI_INVOKE<string>('runtime_cover_access', { url }, options),
   runtimeCoverInvalidate: (url: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('runtime_cover_invalidate', { url }, options),
-  playQueue: (keys: string[], index: number, options?: InvokeOptions) =>
-    __TAURI_INVOKE<null>('play_queue', { keys, index }, options),
+  playQueue: (
+    keys: string[],
+    index: number,
+    origin: PlaybackOrigin_Deserialize | null,
+    options?: InvokeOptions
+  ) => __TAURI_INVOKE<null>('play_queue', { keys, index, origin }, options),
   playPrivateFm: (keys: string[], options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('play_private_fm', { keys }, options),
   appendPrivateFm: (session: number, queueLen: number, keys: string[], options?: InvokeOptions) =>
@@ -1099,6 +1119,19 @@ export type ArtistAvatarProgress_Serialize = {
 
 export type ArtistAvatarStatus = 'auto' | 'manual' | 'notFound' | 'pending' | 'default' | 'failed'
 
+export type AutoUpdateSkip = {
+  kind: ExtensionStoreKind
+  id: string
+  version: string
+  reason: string
+}
+
+export type AutoUpdateSummary = {
+  checked: number
+  updated: string[]
+  skipped: AutoUpdateSkip[]
+}
+
 export type AutostartStatus = {
   enabled: boolean
   blockedBySystem: boolean
@@ -1276,6 +1309,7 @@ export type Capability =
   | 'lyricMatch'
   | 'mv'
   | 'download'
+  | 'playbackReport'
 
 export type Category = {
   name: string
@@ -1425,6 +1459,7 @@ export type Contributions_Deserialize = {
   commands?: Value[]
   menus?: Value[]
   contextMenus?: ContextMenu_Deserialize[]
+  songMenuHides?: string[]
   settings?: Value[]
   shortcuts?: Value[]
 }
@@ -1437,6 +1472,7 @@ export type Contributions_Serialize = {
   commands: Value[]
   menus: Value[]
   contextMenus: ContextMenu_Serialize[]
+  songMenuHides: string[]
   settings: Value[]
   shortcuts: Value[]
 }
@@ -1665,6 +1701,7 @@ export type ExtensionStoreIndex = {
   source: ExtensionStoreSource
   url: string
   generatedAt: string
+  autoUpdate: boolean
   plugins: Value[]
   adapters: Value[]
 }
@@ -2116,6 +2153,8 @@ export type Manifest_Deserialize = {
   configuration?: string | null
   permissions: string[]
   fileRoots?: string[]
+  ipcChannels?: string[]
+  processPrograms?: string[]
   engines: Engines
   contributes?: Contributions_Deserialize
 }
@@ -2132,6 +2171,8 @@ export type Manifest_Serialize = {
   configuration: string | null
   permissions: string[]
   fileRoots: string[]
+  ipcChannels: string[]
+  processPrograms: string[]
   engines: Engines
   contributes: Contributions_Serialize
 }
@@ -2409,12 +2450,14 @@ export type OpenApiStatus_Serialize = {
   error: string | null
 }
 
-export type OtherCacheKind = 'covers' | 'collections' | 'metadata' | 'compiled' | 'logs'
+export type OtherCacheKind =
+  'covers' | 'collections' | 'metadata' | 'waveforms' | 'compiled' | 'logs'
 
 export type OtherCacheStatus = {
   covers: OtherCacheUsage
   collections: OtherCacheUsage
   metadata: OtherCacheUsage
+  waveforms: OtherCacheUsage
   compiled: OtherCacheUsage
   logs: OtherCacheUsage
 }
@@ -2477,6 +2520,30 @@ export type PlaybackOptions_Serialize = {
   taskbarCover: boolean
   autoplay: boolean
   streamUseSystemProxy: boolean
+}
+
+export type PlaybackOrigin = PlaybackOrigin_Serialize | PlaybackOrigin_Deserialize
+
+export type PlaybackOriginKind =
+  | 'playlist'
+  | 'album'
+  | 'artist'
+  | 'liked'
+  | 'dailyRecommendation'
+  | 'privateFm'
+  | 'search'
+  | 'history'
+  | 'direct'
+  | 'other'
+
+export type PlaybackOrigin_Deserialize = {
+  kind: PlaybackOriginKind
+  entity?: EntityRef_Deserialize | null
+}
+
+export type PlaybackOrigin_Serialize = {
+  kind: PlaybackOriginKind
+  entity?: EntityRef_Serialize
 }
 
 /**  Public playback attribution; access URLs and headers stay backend-only. */
@@ -2603,6 +2670,55 @@ export type Playlist_Serialize = {
   covers: string[]
   trackCount: number
   link: Link_Serialize | null
+}
+
+export type PluginDiagnosticEntry =
+  PluginDiagnosticEntry_Serialize | PluginDiagnosticEntry_Deserialize
+
+export type PluginDiagnosticEntry_Deserialize = {
+  timestampMs: number
+  kind: string
+  level: string
+  operation: string
+  durationMs?: number | null
+  ok: boolean
+  message: string
+  count: number
+}
+
+export type PluginDiagnosticEntry_Serialize = {
+  timestampMs: number
+  kind: string
+  level: string
+  operation: string
+  durationMs?: number
+  ok: boolean
+  message: string
+  count: number
+}
+
+export type PluginDialogView = PluginDialogView_Serialize | PluginDialogView_Deserialize
+
+export type PluginDialogView_Deserialize = {
+  id: number
+  pluginId: string
+  pluginName: string
+  title: string
+  message?: string | null
+  confirmText?: string | null
+  cancelText?: string | null
+  danger: boolean
+}
+
+export type PluginDialogView_Serialize = {
+  id: number
+  pluginId: string
+  pluginName: string
+  title: string
+  message: string | null
+  confirmText: string | null
+  cancelText: string | null
+  danger: boolean
 }
 
 export type PluginPage = {
@@ -2984,6 +3100,14 @@ export type View_Serialize = {
   label: string | null
   export: string
 }
+
+export type WaveformResult = {
+  key: string
+  status: WaveformStatus
+  peaks: number[]
+}
+
+export type WaveformStatus = 'ready' | 'unavailable'
 
 export type Write = Write_Serialize | Write_Deserialize
 

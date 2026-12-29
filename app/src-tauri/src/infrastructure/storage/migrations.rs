@@ -1,7 +1,7 @@
 use crate::model::AppResult;
 use rusqlite::{params, Connection};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 pub(super) fn run(connection: &mut Connection) -> AppResult<()> {
     connection
@@ -40,6 +40,9 @@ pub(super) fn run(connection: &mut Connection) -> AppResult<()> {
     }
     if version < 3 {
         migrate_to_v3(connection)?;
+    }
+    if version < 4 {
+        migrate_to_v4(connection)?;
     }
 
     crate::local_library::initialize_index(connection)?;
@@ -302,6 +305,28 @@ fn migrate_to_v3(connection: &mut Connection) -> AppResult<()> {
     ensure_v1_schema(&tx)?;
     ensure_favorites_and_track_mv_links(&tx)?;
     tx.pragma_update(None, "user_version", 3u32)
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn ensure_waveform_cache(tx: &rusqlite::Transaction<'_>) -> AppResult<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS waveform_cache (
+             key TEXT PRIMARY KEY,
+             peaks BLOB NOT NULL,
+             bytes INTEGER NOT NULL,
+             accessed INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS waveform_cache_accessed
+             ON waveform_cache(accessed);",
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn migrate_to_v4(connection: &mut Connection) -> AppResult<()> {
+    let tx = connection.transaction().map_err(|e| e.to_string())?;
+    ensure_waveform_cache(&tx)?;
+    tx.pragma_update(None, "user_version", 4u32)
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
 }

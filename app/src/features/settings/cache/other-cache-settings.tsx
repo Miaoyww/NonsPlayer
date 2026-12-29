@@ -32,6 +32,11 @@ const cacheItems: {
   },
   { kind: 'metadata', title: '歌曲信息', description: '清理插件共享的歌曲信息。' },
   {
+    kind: 'waveforms',
+    title: '波形峰值',
+    description: '清理本机保存的整曲波形峰值，下次播放按需重新计算。'
+  },
+  {
     kind: 'compiled',
     title: '插件编译缓存',
     description: '下次加载插件或适配器时重新编译，已加载的实例继续运行。'

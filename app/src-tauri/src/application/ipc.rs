@@ -202,6 +202,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::playback::commands::song_cache_status,
             crate::playback::commands::set_song_cache_options,
             crate::playback::commands::clear_song_cache,
+            crate::playback::commands::waveform_peaks,
             crate::infrastructure::other_cache::other_cache_status,
             crate::infrastructure::other_cache::clear_other_cache,
             crate::infrastructure::other_cache::open_logs_folder,

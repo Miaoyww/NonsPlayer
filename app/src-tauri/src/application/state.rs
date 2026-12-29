@@ -26,6 +26,7 @@ pub(crate) struct Backend {
     pub(crate) cover_requests: Arc<tokio::sync::Semaphore>,
     pub(crate) online_covers: Arc<crate::infrastructure::covers::CoverCache>,
     pub(crate) song_cache: Arc<crate::playback::song_cache::SongCache>,
+    pub(crate) waveforms: Arc<crate::playback::waveform::WaveformService>,
     pub(crate) mv_proxy: crate::mv::MvProxy,
     pub(crate) saved_mvs: Arc<crate::mv::SavedMvs>,
     pub(crate) recognition: Arc<crate::recognition::RecognitionService>,
