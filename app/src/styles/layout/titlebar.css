@@ -91,13 +91,8 @@
     display: none;
   }
 }
-/* Content scrolls beneath the titlebar so backdrop blur has real content to sample. */
-.titlebar {
+/* Only the fullscreen player titlebar overlays the full-bleed blurred album canvas. */
+.titlebar[data-player-mode='true'] {
   position: absolute;
   inset: 0 0 auto;
-}
-.titlebar.glass-surface {
-  border-width: 0;
-  /* No drop shadow: it tints the page below and breaks the shared background colour. */
-  box-shadow: none;
 }

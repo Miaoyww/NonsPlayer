@@ -2,7 +2,7 @@
   --music-page-inline: clamp(24px, 4vw, 72px);
 }
 :where(.music-workspace[data-density='compact']) .music-page {
-  --music-page-top: 64px;
+  --music-page-top: 16px;
 }
 :where(.music-workspace[data-density='compact']) .library-detail-header {
   --detail-cover-size: clamp(168px, 17vw, 224px);
@@ -184,7 +184,7 @@
   --music-page-inline: clamp(28px, 6vw, 112px);
 }
 :where(.music-workspace[data-density='mobile']) .music-page {
-  --music-page-top: 76px;
+  --music-page-top: 28px;
 }
 :where(.music-workspace[data-density='mobile']) .library-detail-header {
   --detail-cover-size: clamp(224px, 20.5vw, 280px);
