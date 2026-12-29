@@ -16,19 +16,19 @@ export type WaveformResult = {
 export function enhancePeakContrast(values: readonly number[]): number[] {
   if (values.length === 0) return []
   const sorted = [...values].sort((a, b) => a - b)
-  const low = sorted[Math.floor((sorted.length - 1) * 0.08)] ?? 0
+  const low = sorted[Math.floor((sorted.length - 1) * 0.05)] ?? 0
   const high = sorted[Math.ceil((sorted.length - 1) * 0.98)] ?? 0
   if (high < 0.01) return new Array<number>(values.length).fill(0)
 
   const span = Math.max(high - low, 0.08)
   const floor = Math.max(0, high - span * 1.05)
-  const effectiveLow = Math.min(low, floor)
+  const effectiveLow = Math.min(low, floor) * 0.65
   const effectiveSpan = Math.max(high - effectiveLow, 0.08)
 
   return values.map((value) => {
     if (value <= 0) return 0
     const stretched = Math.max(0, Math.min(1, (value - effectiveLow) / effectiveSpan))
-    return Math.pow(stretched, 2.0)
+    return Math.pow(stretched, 1.35)
   })
 }
 
