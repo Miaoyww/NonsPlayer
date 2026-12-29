@@ -1,0 +1,93 @@
+/**
+ * Host QuickJS-NG bridge (`globalThis.nonsHost`) and pre-installed runtime globals.
+ */
+
+export type NonsHostErrorCode =
+  | 'timeout'
+  | 'cancelled'
+  | 'network'
+  | 'permissionDenied'
+  | 'rateLimited'
+  | 'staleContext'
+  | 'invalidData'
+  | 'unauthenticated'
+  | 'notFound'
+  | 'regionRestricted'
+  | 'unsupported'
+  | 'sourceUnavailable'
+  | 'internal'
+
+export interface NonsHostError extends Error {
+  readonly name: 'NonsHostError'
+  readonly code: NonsHostErrorCode
+}
+
+export interface HostHttpHeaderObject {
+  name: string
+  value: string
+}
+
+export type HostHttpHeadersInput =
+  Record<string, string> | Array<[string, string]> | HostHttpHeaderObject[]
+
+export interface HostHttpRequest {
+  url: string
+  method?: string
+  headers?: HostHttpHeadersInput
+  body?: string | Uint8Array | ArrayBuffer
+  followRedirects?: boolean
+  /** 0 waits without a host deadline; positive values set an explicit deadline in ms. */
+  timeoutMs?: number
+}
+
+export interface HostHttpResponse {
+  status: number
+  url: string
+  headers: Array<[string, string]>
+  body: Uint8Array
+}
+
+export type HostWebSocketEvent =
+  { kind: 'binary'; socket: number; data: Uint8Array } | { kind: 'closed'; socket: number }
+
+export interface NonsHost {
+  sleep(ms?: number): Promise<void>
+  utf8Encode(text: string): Uint8Array
+  utf8Decode(input: Uint8Array | ArrayBuffer | ArrayBufferView | string): string
+  /** Secure random bytes (max 65536 bytes per call). */
+  randomBytes(length: number): Uint8Array
+  /** Monotonic milliseconds since instance start. */
+  monotonicMs(): number
+  /**
+   * High-level host operations (e.g. `diagnostic.report`, `cache.invalidate`).
+   * Accepts a JSON string or plain object; returns a JSON string.
+   */
+  call(operation: string, args?: string | Record<string, unknown>): Promise<string>
+  httpRequest(request: HostHttpRequest): Promise<HostHttpResponse>
+  websocketOpen(url: string, protocol?: string, timeoutMs?: number): Promise<number>
+  websocketSend(socket: number, data: string | Uint8Array | ArrayBuffer): Promise<void>
+  websocketClose(socket: number): Promise<void>
+  nextEvent(timeoutMs?: number): Promise<HostWebSocketEvent | null>
+  credentialRead(): Promise<Uint8Array>
+  credentialInvalidate(): Promise<void>
+  credentialReplace(data: string | Uint8Array | ArrayBuffer): Promise<void>
+  credentialPublish(metadataJson: string, data: string | Uint8Array | ArrayBuffer): Promise<void>
+  stateGet(key: string): Promise<string | null>
+  stateSet(key: string, value: string): Promise<void>
+}
+
+export interface QuickJsEntry {
+  initialize?(): void | Promise<void>
+  shutdown?(): void | Promise<void>
+  call(method: string, rawArgs: string): unknown | Promise<unknown>
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var nonsHost: NonsHost
+  // eslint-disable-next-line no-var
+  var NonsHostError: {
+    new (code: NonsHostErrorCode | string, message?: string): NonsHostError
+    prototype: NonsHostError
+  }
+}

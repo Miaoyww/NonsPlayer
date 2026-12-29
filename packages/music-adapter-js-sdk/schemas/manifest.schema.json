@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nons:adapter:manifest:1",
+  "title": "Nons Music Adapter Manifest",
+  "description": "Nons 音乐适配器包根目录 manifest.json 的结构约束，适用于 WASM Component（adapter.component.wasm）与原生 QuickJS（adapter.js）。",
+  "oneOf": [
+    { "$ref": "#/$defs/descriptorManifest" },
+    { "$ref": "#/$defs/resourceProviderManifest" }
+  ],
+  "$defs": {
+    "version": {
+      "type": "string",
+      "description": "适配器版本号（SemVer，例如 1.0.0）。"
+    },
+    "author": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "\\S"
+        },
+        "link": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^https?://\\S+$"
+        }
+      }
+    },
+    "authors": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": { "$ref": "#/$defs/author" }
+    },
+    "repository": {
+      "type": ["string", "null"],
+      "maxLength": 2048,
+      "pattern": "^https?://\\S+$"
+    },
+    "sourceId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "credentials"],
+      "properties": {
+        "system": {
+          "type": "boolean",
+          "description": "已弃用的兼容字段；时钟与安全随机数默认开放，新包可省略。"
+        },
+        "state": {
+          "type": "boolean",
+          "description": "是否允许读写适配器专属非凭据状态（每源 16 键 / 单值 8 KiB / 总量 64 KiB）。"
+        },
+        "credentials": {
+          "type": "boolean",
+          "description": "是否允许访问当前来源的账号凭据（仅完整平台适配器可为 true）。"
+        }
+      }
+    },
+    "loginMethod": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "shareLinkTemplate": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^https?://.*\\{id\\}"
+    },
+    "settingOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "value"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "value": {}
+      }
+    },
+    "settingEditor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "text",
+            "textarea",
+            "number",
+            "slider",
+            "switch",
+            "select",
+            "multiselect",
+            "color"
+          ]
+        },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "step": { "type": "number", "exclusiveMinimum": 0 },
+        "unit": { "type": "string" },
+        "options": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/settingOption" }
+        }
+      }
+    },
+    "settingField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "title", "schema", "default", "editor"],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "\\S"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "schema": { "type": "object" },
+        "default": {},
+        "apply": { "const": "live" },
+        "group": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+        "editor": { "$ref": "#/$defs/settingEditor" }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "fields"],
+      "properties": {
+        "version": { "const": 1 },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/settingField" }
+        }
+      }
+    },
+    "sourceDescriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "displayName", "contractVersion", "capabilities"],
+      "properties": {
+        "source": { "$ref": "#/$defs/sourceId", "not": { "const": "local" } },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" },
+        "description": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "\\S"
+        },
+        "platforms": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/sourceId", "not": { "const": "local" } }
+        },
+        "contractVersion": { "type": "integer", "enum": [2, 3] },
+        "loginMethods": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/loginMethod" }
+        },
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "search",
+              "browse",
+              "account",
+              "userLibrary",
+              "mediaLibrary",
+              "favorites",
+              "favoritesRead",
+              "playlistWrite",
+              "recommendations",
+              "privateFm",
+              "lyrics",
+              "lyricMatch",
+              "mv",
+              "download",
+              "playbackReport"
+            ]
+          }
+        },
+        "shareLinkTemplates": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "track": { "$ref": "#/$defs/shareLinkTemplate" },
+            "playlist": { "$ref": "#/$defs/shareLinkTemplate" },
+            "album": { "$ref": "#/$defs/shareLinkTemplate" },
+            "artist": { "$ref": "#/$defs/shareLinkTemplate" }
+          }
+        }
+      }
+    },
+    "resourceProviderDescriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "displayName", "contractVersion", "platforms"],
+      "properties": {
+        "id": { "$ref": "#/$defs/sourceId", "not": { "enum": ["local", "official"] } },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" },
+        "description": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "\\S"
+        },
+        "contractVersion": { "type": "integer", "enum": [2, 3] },
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/sourceId", "not": { "const": "local" } }
+        },
+        "searchPlatforms": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/sourceId", "not": { "const": "local" } }
+        }
+      }
+    },
+    "descriptorManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["descriptor", "permissions"],
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "authors": { "$ref": "#/$defs/authors" },
+        "repository": { "$ref": "#/$defs/repository" },
+        "descriptor": { "$ref": "#/$defs/sourceDescriptor" },
+        "settings": { "$ref": "#/$defs/settings" },
+        "connectionMethods": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/loginMethod" }
+        },
+        "permissions": { "$ref": "#/$defs/permissions" }
+      }
+    },
+    "resourceProviderManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resourceProvider", "permissions"],
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "authors": { "$ref": "#/$defs/authors" },
+        "repository": { "$ref": "#/$defs/repository" },
+        "resourceProvider": { "$ref": "#/$defs/resourceProviderDescriptor" },
+        "settings": { "$ref": "#/$defs/settings" },
+        "permissions": {
+          "allOf": [{ "$ref": "#/$defs/permissions" }],
+          "properties": { "credentials": { "const": false } }
+        }
+      }
+    }
+  }
+}
