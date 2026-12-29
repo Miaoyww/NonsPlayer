@@ -97,6 +97,10 @@
 .track-list {
   animation: music-content-enter 180ms ease-out;
 }
+[data-keep-alive-tab]
+  :is(.library-song-grid, .discover-playlist-grid, .library-cover-grid, .track-list) {
+  animation: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .library-song-grid,
   .discover-playlist-grid,

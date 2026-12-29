@@ -23,6 +23,7 @@ function load(path, modules) {
 const react = {
   useState: (value) => [typeof value === 'function' ? value() : value, () => {}],
   useEffect() {},
+  useLayoutEffect() {},
   useCallback: (fn) => fn,
   useRef: (value) => ({ current: value }),
   lazy: () => 'LazyPage',
@@ -49,6 +50,7 @@ test('unresolved startup source renders the actual library shell instead of the 
     '@/features/music/source-capabilities': sourceCapabilities,
     ...base,
     '@/features/workspace/music-navigation': {
+      ScopedMusicPage: ({ children }) => children,
       useMusicNavigation: () => ({ page: { view: 'library', query: '' }, navigate() {} }),
       useNavigationActions: () => ({
         navigate() {},

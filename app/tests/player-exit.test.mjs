@@ -204,6 +204,7 @@ function harness(initialMode = 'collapsible', storage) {
       useRef: (current) => ({ current }),
       useCallback: (fn) => fn,
       useEffect() {},
+      useLayoutEffect() {},
       lazy: () => 'LazyView',
       Suspense: 'Suspense'
     },
@@ -233,6 +234,7 @@ function harness(initialMode = 'collapsible', storage) {
     '@/features/tools/tools-page': { ToolsPage: 'ToolsPage' },
     '@/plugins/host': { PluginPageHost: 'PluginPageHost' },
     '@/features/workspace/music-navigation': {
+      ScopedMusicPage: ({ children }) => children,
       useMusicNavigation: () => ({ page: { view: 'local', query: '' } }),
       useNavigationActions: () => ({
         navigate() {},
