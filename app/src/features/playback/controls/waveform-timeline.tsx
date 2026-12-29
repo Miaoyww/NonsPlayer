@@ -248,6 +248,23 @@ export function WaveformTimeline({
     }
     ctx.globalAlpha = 1
 
+    const indicatorX =
+      dragRef.current !== null
+        ? Math.max(1, Math.min(width - 1, clampedSplitX))
+        : hoverX !== null
+          ? Math.max(1, Math.min(width - 1, hoverX))
+          : null
+    if (indicatorX !== null) {
+      ctx.save()
+      ctx.fillStyle = '#ffffff'
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.42)'
+      ctx.shadowBlur = 4
+      ctx.beginPath()
+      ctx.roundRect(indicatorX - 1, 2, 2, Math.max(4, height - 4), 1)
+      ctx.fill()
+      ctx.restore()
+    }
+
     const displaySecond = Math.floor(pos / 1000)
     if (dragRef.current === null && displaySecond !== displayedSecondRef.current) {
       displayedSecondRef.current = displaySecond
