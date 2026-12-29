@@ -140,7 +140,7 @@ export function PlaybackPage() {
   return (
     <div className="flex flex-col gap-8">
       <div>
-        <h2 className="text-xl font-bold">播放设置</h2>
+        <h2 className="text-xl font-bold">播放</h2>
         <p className="mt-2 text-sm text-muted-foreground">管理输出设备、播放控制与歌曲操作。</p>
       </div>
       {!android && (

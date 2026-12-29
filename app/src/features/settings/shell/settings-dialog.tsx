@@ -119,7 +119,7 @@ export function SettingsDialog({
     | 'download-manager'
     | 'download'
     | 'lyrics'
-    | 'local-cache'
+    | 'local-library'
     | 'adapters'
     | 'plugins'
     | 'shortcuts'
@@ -293,7 +293,7 @@ export function SettingsDialog({
               }}
             >
               <Settings aria-hidden="true" />
-              <span>常规设置</span>
+              <span>常规</span>
             </Button>
             <Button
               variant={section === 'personalization' ? 'secondary' : 'ghost'}
@@ -305,7 +305,7 @@ export function SettingsDialog({
               }}
             >
               <SlidersHorizontal aria-hidden="true" />
-              <span>个性化设置</span>
+              <span>个性化</span>
             </Button>
             <Button
               variant={section === 'playback' ? 'secondary' : 'ghost'}
@@ -317,7 +317,7 @@ export function SettingsDialog({
               }}
             >
               <Volume2 aria-hidden="true" />
-              <span>播放设置</span>
+              <span>播放</span>
             </Button>
             <Button
               variant={section === 'network-services' ? 'secondary' : 'ghost'}
@@ -342,7 +342,7 @@ export function SettingsDialog({
                 }}
               >
                 <Download aria-hidden="true" />
-                <span>下载设置</span>
+                <span>下载与缓存</span>
               </Button>
             )}
             <Button
@@ -355,7 +355,7 @@ export function SettingsDialog({
               }}
             >
               <Keyboard aria-hidden="true" />
-              <span>快捷键设置</span>
+              <span>快捷键</span>
             </Button>
             <Button
               variant={section === 'lyrics' ? 'secondary' : 'ghost'}
@@ -367,19 +367,19 @@ export function SettingsDialog({
               }}
             >
               <Mic2 aria-hidden="true" />
-              <span>歌词设置</span>
+              <span>歌词</span>
             </Button>
             <Button
-              variant={section === 'local-cache' ? 'secondary' : 'ghost'}
+              variant={section === 'local-library' ? 'secondary' : 'ghost'}
               className="justify-start gap-2.5 rounded-lg px-3"
-              aria-current={section === 'local-cache' ? 'page' : undefined}
+              aria-current={section === 'local-library' ? 'page' : undefined}
               onClick={() => {
                 setSearchTarget(undefined)
-                setSection('local-cache')
+                setSection('local-library')
               }}
             >
               <FolderCog aria-hidden="true" />
-              <span>本地与缓存</span>
+              <span>本地媒体库</span>
             </Button>
             <Button
               variant={section === 'about' ? 'secondary' : 'ghost'}
@@ -431,25 +431,25 @@ export function SettingsDialog({
           section === 'nons-account'
             ? 'Nons 账号'
             : section === 'general'
-              ? '常规设置'
+              ? '常规'
               : section === 'personalization'
-                ? '个性化设置'
+                ? '个性化'
                 : section === 'playback'
-                  ? '播放设置'
+                  ? '播放'
                   : section === 'network-services'
                     ? '网络与服务'
                     : section === 'download'
-                      ? '下载设置'
+                      ? '下载与缓存'
                       : section === 'lyrics'
-                        ? '歌词设置'
-                        : section === 'local-cache'
-                          ? '本地与缓存'
+                        ? '歌词'
+                        : section === 'local-library'
+                          ? '本地媒体库'
                           : section === 'adapters'
                             ? '适配器设置'
                             : section === 'plugins'
                               ? '插件设置'
                               : section === 'shortcuts'
-                                ? '快捷键设置'
+                                ? '快捷键'
                                 : '关于 Nons'
         }
       >

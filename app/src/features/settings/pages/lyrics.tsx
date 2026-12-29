@@ -76,7 +76,7 @@ export function LyricsPage() {
   return (
     <div className="flex flex-col gap-8">
       <div>
-        <h2 className="text-xl font-bold">歌词设置</h2>
+        <h2 className="text-xl font-bold">歌词</h2>
         <p className="mt-2 text-sm text-muted-foreground">调整歌词显示与来源。</p>
       </div>
       <section aria-labelledby="lyrics-display-heading" className="flex flex-col gap-8">

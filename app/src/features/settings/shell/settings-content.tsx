@@ -4,7 +4,7 @@ import { PlaybackPage } from '../pages/playback'
 import { DownloadPage } from '../pages/download'
 import { DownloadManagerContent } from '@/features/downloads/download-dialog'
 import { LyricsPage } from '../pages/lyrics'
-import { LocalCachePage } from '../pages/local-cache'
+import { LocalLibraryPage } from '../pages/local-library'
 import { AdaptersPage } from '../pages/adapters'
 import { PluginsPage } from '../pages/plugins'
 import { ShortcutsPage } from '../pages/shortcuts'
@@ -43,8 +43,8 @@ export function SettingsContent({
       return <DownloadPage />
     case 'lyrics':
       return <LyricsPage />
-    case 'local-cache':
-      return <LocalCachePage />
+    case 'local-library':
+      return <LocalLibraryPage />
     case 'adapters':
       return <AdaptersPage />
     case 'plugins':

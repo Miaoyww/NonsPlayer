@@ -20,7 +20,7 @@ type SearchGroup = {
 const groups: SearchGroup[] = [
   {
     section: 'general',
-    path: '常规设置 / 窗口与启动',
+    path: '常规 / 窗口与启动',
     items: [
       ['close-behavior', '关闭主面板时', '未定 询问 记住 最小化 托盘 退出'],
       ['background-webview-release', '后台释放 WebView', '后台 内存 释放 隐藏 最小化 插件 窗口'],
@@ -30,17 +30,17 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'general',
-    path: '常规设置 / 隐私与统计',
+    path: '常规 / 隐私与统计',
     items: [['telemetry', '匿名使用统计', '遥测 隐私']]
   },
   {
     section: 'general',
-    path: '常规设置 / 通知',
+    path: '常规 / 通知',
     items: [['favorite-notification', '收藏通知', '收藏 取消收藏 系统通知 桌面通知 封面 歌曲']]
   },
   {
     section: 'personalization',
-    path: '个性化设置 / 外观',
+    path: '个性化 / 外观',
     items: [
       ['theme', '界面主题', '浅色 深色 自动'],
       ['glass-effect', '毛玻璃效果', '模糊 透明 背景 GPU backdrop'],
@@ -50,17 +50,17 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'personalization',
-    path: '个性化设置 / 播放器外观',
+    path: '个性化 / 播放器外观',
     items: [['playback-bar', '播放栏', '折叠式 常驻式 关闭 播放器样式']]
   },
   {
     section: 'personalization',
-    path: '个性化设置 / 任务栏',
+    path: '个性化 / 任务栏',
     items: [['taskbar-cover', '任务栏封面', '缩略图 悬停 当前歌曲 封面']]
   },
   {
     section: 'playback',
-    path: '播放设置 / 输出设备',
+    path: '播放 / 输出设备',
     items: [
       ['output-device', '输出设备', '扬声器 耳机 声卡 系统默认'],
       ['output-exclusive', 'WASAPI 独占模式', '独占 绕过 混音器 采样率 DAC 音频']
@@ -68,7 +68,7 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'playback',
-    path: '播放设置 / 播放控制',
+    path: '播放 / 播放控制',
     items: [
       ['autoplay', '自动播放', '进入 Nons 启动 当前音乐 继续播放'],
       ['quality-preference', '音质偏好', '标准 较高 极高 无损 Hi-Res 流媒体'],
@@ -80,7 +80,7 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'playback',
-    path: '播放设置 / 歌曲操作',
+    path: '播放 / 歌曲操作',
     items: [
       ['track-double-click-action', '双击播放行为', '歌曲 加入下一曲 立即播放'],
       ['track-double-click-scope', '双击播放范围', '歌曲 播放此队列 当前列表 仅播放这一首 单曲']
@@ -98,7 +98,7 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'download',
-    path: '下载设置',
+    path: '下载与缓存',
     items: [
       ['download-directory', '下载目录', '保存位置 选择位置 打开目录 本地音乐库 索引'],
       ['download-filename-format', '文件名格式', '命名 歌曲名 歌手 艺术家 分隔符'],
@@ -109,7 +109,7 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'shortcuts',
-    path: '快捷键设置 / 应用内快捷键',
+    path: '快捷键 / 应用内快捷键',
     items: [
       ['shortcut-app-toggle', '播放/暂停音乐', 'Space 空格'],
       ['shortcut-app-search', '快捷搜索歌曲', 'Ctrl F Command 查找'],
@@ -118,12 +118,12 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'shortcuts',
-    path: '快捷键设置 / 全局快捷键',
+    path: '快捷键 / 全局快捷键',
     items: [['global-shortcuts', '启用全局快捷键', '后台 组合键']]
   },
   {
     section: 'lyrics',
-    path: '歌词设置 / 歌词显示',
+    path: '歌词 / 歌词显示',
     items: [
       ['lyrics-font', '歌词字体', '翻译 发音'],
       ['lyrics-font-weight', '歌词字重', '粗细 滑块 100 400 900'],
@@ -141,7 +141,7 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'lyrics',
-    path: '歌词设置 / 桌面歌词',
+    path: '歌词 / 桌面歌词',
     items: [
       ['lyrics-desktop', '启用桌面歌词', '置顶 独立窗口 鼠标穿透'],
       ['lyrics-desktop-font-size', '字体大小', '字号 缩放 比例 大小'],
@@ -154,15 +154,15 @@ const groups: SearchGroup[] = [
   },
   {
     section: 'lyrics',
-    path: '歌词设置 / 来源',
+    path: '歌词 / 来源',
     items: [
       ['lyrics-amll', 'AMLL DB', '歌词 逐字 TTML'],
       ['lyrics-qq', 'QQ 音乐', '歌词 匹配 网易云']
     ]
   },
   {
-    section: 'local-cache',
-    path: '本地与缓存 / 本地歌曲',
+    section: 'local-library',
+    path: '本地媒体库',
     items: [
       ['local-lyrics-source', '来源', '歌词 本地 在线 TTML LRC 内嵌 翻译 发音 _trans _roma'],
       ['local-covers', '显示本地歌曲封面', '图片 内嵌'],
@@ -172,8 +172,8 @@ const groups: SearchGroup[] = [
     ]
   },
   {
-    section: 'local-cache',
-    path: '本地与缓存 / 歌曲缓存',
+    section: 'download',
+    path: '下载与缓存 / 歌曲缓存',
     items: [
       ['song-cache-enabled', '缓存在线歌曲', '播放 缓存 歌曲 磁盘'],
       ['song-cache-limit', '歌曲缓存大小上限', '容量 MB 4GB 清理 淘汰'],
@@ -181,8 +181,8 @@ const groups: SearchGroup[] = [
     ]
   },
   {
-    section: 'local-cache',
-    path: '本地与缓存 / 歌词缓存',
+    section: 'download',
+    path: '下载与缓存 / 歌词缓存',
     items: [
       ['local-cache-enabled', '保存歌词缓存', '歌词 离线 缓存'],
       ['cache-limit', '歌词缓存大小上限', '容量 MB 清理'],
@@ -190,8 +190,8 @@ const groups: SearchGroup[] = [
     ]
   },
   {
-    section: 'local-cache',
-    path: '本地与缓存 / 其它缓存',
+    section: 'download',
+    path: '下载与缓存 / 其它缓存',
     items: [
       ['other-cache-covers', '在线封面', '图片 缓存 占用 清理'],
       ['other-cache-queries', '查询与展示结果', '缓存 音乐库 预览 占用 清理'],
@@ -202,8 +202,8 @@ const groups: SearchGroup[] = [
     ]
   },
   {
-    section: 'local-cache',
-    path: '本地与缓存 / 日志',
+    section: 'download',
+    path: '下载与缓存 / 日志',
     items: [['other-cache-logs', '运行日志', '日志 文件夹 目录 打开 占用 清理']]
   },
   {
@@ -291,7 +291,7 @@ export function getSettingsSearchItems(): SettingsSearchItem[] {
         id: `shortcut-global-${action}`,
         section: 'shortcuts' as const,
         title,
-        path: '快捷键设置 / 全局快捷键',
+        path: '快捷键 / 全局快捷键',
         keywords: '后台 快捷键 组合键'
       }))
     )

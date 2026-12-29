@@ -97,7 +97,7 @@ export function ShortcutsPage() {
   return (
     <div className="flex flex-col gap-8">
       <div>
-        <h2 className="text-xl font-bold">快捷键设置</h2>
+        <h2 className="text-xl font-bold">快捷键</h2>
         <p className="mt-2 text-sm text-muted-foreground">应用内与全局播放控制。</p>
       </div>
       <section className="flex flex-col gap-4" aria-labelledby="app-shortcuts">

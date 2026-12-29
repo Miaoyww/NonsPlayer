@@ -18,6 +18,9 @@ import {
 import { errorText, nativeCall } from '@/lib/player'
 import { isAndroid } from '@/lib/platform'
 import { useDownloads } from '@/features/downloads/download-provider'
+import { SongCacheSettings } from '@/features/settings/cache/song-cache-settings'
+import { LyricsCacheSettings } from '@/features/settings/cache/lyrics-cache-settings'
+import { OtherCacheSettings } from '@/features/settings/cache/other-cache-settings'
 
 const qualities = [
   { value: 'standard', label: '标准' },
@@ -169,9 +172,9 @@ export function DownloadPage() {
   return (
     <div className="flex flex-col gap-8">
       <div>
-        <h2 className="text-xl font-bold">下载设置</h2>
+        <h2 className="text-xl font-bold">下载与缓存</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          设置下载音质、文件名格式与在线 MV 保存；歌曲下载会自动加入本地音乐库。
+          管理下载、MV 保存、缓存与运行日志；歌曲下载会自动加入本地音乐库。
         </p>
       </div>
       <SettingsCard
@@ -306,6 +309,19 @@ export function DownloadPage() {
         </SettingsCard>
       </section>
       {error && <ErrorNotice error={error} />}
+      <section aria-labelledby="song-cache-heading" className="flex flex-col gap-8">
+        <h3 id="song-cache-heading" className="text-base font-semibold">
+          歌曲缓存
+        </h3>
+        <SongCacheSettings />
+      </section>
+      <section aria-labelledby="cache-heading" className="flex flex-col gap-8">
+        <h3 id="cache-heading" className="text-base font-semibold">
+          歌词缓存
+        </h3>
+        <LyricsCacheSettings />
+      </section>
+      <OtherCacheSettings />
     </div>
   )
 }
