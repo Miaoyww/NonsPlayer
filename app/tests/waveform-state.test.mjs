@@ -28,9 +28,9 @@ test('enhancePeakContrast stretches compressed tracks while keeping silence flat
   assert.deepEqual(enhancePeakContrast([0, 0, 0, 0]), [0, 0, 0, 0])
   const compressed = [0.6, 0.62, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0]
   const stretched = enhancePeakContrast(compressed)
-  assert.ok(stretched[0] > 0.15 && stretched[0] < 0.35)
+  assert.ok(stretched[0] > 0.05 && stretched[0] < 0.2)
   assert.ok(stretched[stretched.length - 1] >= 0.95)
-  assert.ok(stretched[stretched.length - 1] - stretched[0] > 0.6)
+  assert.ok(stretched[stretched.length - 1] - stretched[0] > 0.8)
 })
 
 test('interpolateBarHeight collapses from old height to baseline', () => {
