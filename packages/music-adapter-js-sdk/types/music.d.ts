@@ -299,10 +299,21 @@ export interface ResolveRequest {
 
 export type PlaybackExtent = { kind: 'full' } | { kind: 'preview'; startMs: number; endMs: number }
 
+export interface ResourceLoudness {
+  integratedLufs?: number | null
+  gainDb?: number | null
+  referenceLufs?: number | null
+  albumGainDb?: number | null
+  truePeakDb?: number | null
+  peak?: number | null
+  albumPeak?: number | null
+}
+
 export interface ResourceMetadata {
   actualQuality: string
   extent: PlaybackExtent
   expiresAtMs: number | null
+  loudness?: ResourceLoudness | null
 }
 
 export interface WireResource {

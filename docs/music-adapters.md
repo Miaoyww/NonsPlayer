@@ -108,7 +108,7 @@ resolve_playback(ResolveRequest, RequestContext) -> PlaybackResource
 
 ## 播放资源与缓存
 
-`ResolveRequest` 包含曲目引用、平台定义的首选音质字符串及允许降级开关。`PlaybackResource` 分开保存公共 `ResourceMetadata` 和后端 `ResourceAccess::Http`。元数据包含实际音质、完整/试听范围与可空绝对 Unix 毫秒有效期；试听明确携带开始和结束毫秒，默认完整播放请求通过 `require_full` 拒绝试听。未知音质命名不跨平台作字符串排序；具体降级顺序由适配器实现。
+`ResolveRequest` 包含曲目引用、平台定义的首选音质字符串及允许降级开关。`PlaybackResource` 分开保存公共 `ResourceMetadata` 和后端 `ResourceAccess::Http`。元数据包含实际音质、完整/试听范围与可空绝对 Unix 毫秒有效期；外部线协议（WASM／QuickJS）还可在 `metadata` 中附带可选 `loudness` 对象（`integratedLufs`、`gainDb`、`referenceLufs`、`albumGainDb`、`truePeakDb`、`peak`、`albumPeak`；提供增益值时由 `referenceLufs` 显式声明参考基准，宿主在本地标签与实测缓存缺失时将其作为兜底）。Rust 适配器通过 `resolve_playback_with_loudness`／`resolve_resource_with_loudness`／`resolve_with_loudness` 默认方法返回 `ResolvedResource`，现有 `ResourceMetadata` 保持兼容；试听明确携带开始和结束毫秒，默认完整播放请求通过 `require_full` 拒绝试听。未知音质命名不跨平台作字符串排序；具体降级顺序由适配器实现。
 
 URL 与请求头只供受控后端消费，不可序列化；`HttpAccess` 的 Debug 整体隐藏。资源交付播放核心前由宿主校验协议、URL 与头部合法性并建立有界句柄表；桌面原生读取器跟随重定向时，自定义请求头只发送给同源目标，不给跨源目标。`ResourceHandle` 只是身份，单独持有它不授予访问权；`ResourceLease` 同时绑定会话、实例和播放代次、单调时钟最大存活期限。资源租约以适配器提供的到期时间为准，缺省和上限均为 30 分钟；已过期、账号变更或重载后的资源重新解析。普通插件与持久化队列不获得 URL、请求头、资源句柄或凭据。
 

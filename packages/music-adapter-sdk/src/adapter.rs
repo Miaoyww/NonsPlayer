@@ -1,7 +1,7 @@
 use super::{
     account::SessionContext,
     identity::{EntityRef, MusicTrack, SourceId},
-    resource::{PlaybackResource, ResolveRequest},
+    resource::{PlaybackResource, ResolveRequest, ResolvedResource},
     ErrorCode, MusicResult,
 };
 use serde::{Deserialize, Serialize};
@@ -403,6 +403,40 @@ pub trait MusicAdapter: Send + Sync {
         reference: &'a EntityRef,
         context: &'a RequestContext,
     ) -> AdapterFuture<'a, MusicTrack>;
+    fn resolve_resource_with_loudness<'a>(
+        &'a self,
+        request: &'a crate::provider::ResourceRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, ResolvedResource> {
+        Box::pin(async move {
+            if request.track.reference.source != self.descriptor().source {
+                return self
+                    .resolve_resource(request, context)
+                    .await
+                    .map(ResolvedResource::from);
+            }
+            self.resolve_playback_with_loudness(
+                &ResolveRequest {
+                    track: request.track.reference.clone(),
+                    preferred_quality: request.preferred_quality.clone(),
+                    allow_downgrade: request.allow_downgrade,
+                },
+                context,
+            )
+            .await
+        })
+    }
+    fn resolve_playback_with_loudness<'a>(
+        &'a self,
+        request: &'a ResolveRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, ResolvedResource> {
+        Box::pin(async move {
+            self.resolve_playback(request, context)
+                .await
+                .map(ResolvedResource::from)
+        })
+    }
     fn resolve_playback<'a>(
         &'a self,
         request: &'a ResolveRequest,

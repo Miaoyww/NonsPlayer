@@ -85,10 +85,11 @@ export interface PluginDspSnapshot {
 export interface PluginLoudnessMetadata {
   key: string
   status: 'ready' | 'unavailable'
-  source: 'tag' | 'ebur128' | 'none'
+  source: 'tag' | 'ebur128' | 'provider' | 'none'
   lufs: number | null
   truePeakDb: number | null
   replayGainDb: number | null
+  referenceLufs?: number | null
   albumGainDb: number | null
   trackPeak: number | null
   albumPeak: number | null

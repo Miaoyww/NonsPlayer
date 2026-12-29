@@ -2,7 +2,7 @@
 use crate::{
     adapter::{AdapterFuture, Page, PageRequest, RequestContext},
     identity::{EntityKind, MusicTrack, SourceId},
-    resource::PlaybackResource,
+    resource::{PlaybackResource, ResolvedResource},
     ErrorCode, MusicResult,
 };
 use serde::{Deserialize, Serialize};
@@ -111,6 +111,17 @@ pub trait ResourceProvider: Send + Sync {
         None
     }
     fn revoke(&self) {}
+    fn resolve_with_loudness<'a>(
+        &'a self,
+        request: &'a ResourceRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, ResolvedResource> {
+        Box::pin(async move {
+            self.resolve(request, context)
+                .await
+                .map(ResolvedResource::from)
+        })
+    }
     fn resolve<'a>(
         &'a self,
         request: &'a ResourceRequest,
