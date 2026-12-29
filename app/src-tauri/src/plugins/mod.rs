@@ -78,6 +78,7 @@ pub struct PluginManager {
     dialogs: Arc<dialogs::Dialogs>,
     windows: Arc<windows::Windows>,
     player: Arc<Player>,
+    waveforms: Arc<crate::playback::waveform::WaveformService>,
     lyrics: Arc<crate::lyrics::LyricService>,
     lyrics_state: Arc<playback_events::LyricsState>,
     diagnostics: Arc<diagnostics::PluginDiagnostics>,
@@ -148,11 +149,13 @@ fn bundled_plugin_directories(bundled: &Path) -> AppResult<Vec<PathBuf>> {
 }
 
 impl PluginManager {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         app: tauri::AppHandle,
         data: &Path,
         music: Arc<crate::music::service::MusicService>,
         player: Arc<Player>,
+        waveforms: Arc<crate::playback::waveform::WaveformService>,
         lyrics: Arc<crate::lyrics::LyricService>,
         http: Arc<http::Http>,
         bundled_directory: Option<PathBuf>,
@@ -183,6 +186,7 @@ impl PluginManager {
             dialogs: Arc::new(dialogs::Dialogs::default()),
             windows: Arc::new(windows::Windows::default()),
             player,
+            waveforms,
             lyrics,
             lyrics_state: Arc::new(playback_events::LyricsState::default()),
             diagnostics: Arc::new(diagnostics::PluginDiagnostics::default()),
@@ -437,6 +441,7 @@ impl PluginManager {
             files: self.files.clone(),
             songs: self.songs.clone(),
             player: self.player.clone(),
+            waveforms: self.waveforms.clone(),
             lyrics: self.lyrics.clone(),
             lyrics_state: self.lyrics_state.clone(),
             app: self.app.clone(),
@@ -993,6 +998,97 @@ impl PluginManager {
             }
         });
     }
+    pub fn attach_queue_events(
+        self: &Arc<Self>,
+        mut receiver: tokio::sync::broadcast::Receiver<crate::playback::publication::PlayerEvent>,
+    ) {
+        let weak = Arc::downgrade(self);
+        tauri::async_runtime::spawn(async move {
+            loop {
+                let event = match receiver.recv().await {
+                    Ok(event) => event,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        crate::infrastructure::diagnostics::warn(
+                            "plugins.queue_events.lagged",
+                            format!("skipped={skipped}"),
+                        );
+                        continue;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
+                if !matches!(event, crate::playback::publication::PlayerEvent::Queue(_)) {
+                    continue;
+                }
+                let Some(manager) = weak.upgrade() else {
+                    break;
+                };
+                if manager.stopped.load(Ordering::SeqCst) {
+                    break;
+                }
+                if let Ok(bootstrap) = manager.player.bootstrap() {
+                    let payload = capability::queue_changed_payload(&bootstrap);
+                    manager
+                        .deliver_raw_player_event(
+                            "plugin-queue-changed",
+                            "event:queue-changed",
+                            payload,
+                        )
+                        .await;
+                }
+            }
+        });
+    }
+    async fn deliver_raw_player_event(
+        self: &Arc<Self>,
+        frontend_event: &str,
+        backend_method: &str,
+        payload: serde_json::Value,
+    ) {
+        let targets: Vec<(String, u64, bool)> = self
+            .lock()
+            .map(|records| {
+                records
+                    .values()
+                    .filter(|r| {
+                        r.descriptor.loaded && r.context.permissions.contains("player:read")
+                    })
+                    .map(|r| {
+                        (
+                            r.context.id.clone(),
+                            r.context.generation,
+                            r.runtime.is_some(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if targets.is_empty() {
+            return;
+        }
+        let serialized = payload.to_string();
+        for (id, generation, has_backend) in targets {
+            if self.scoped(&id, generation).is_err() {
+                continue;
+            }
+            let _ = self
+                .app
+                .emit(
+                    frontend_event,
+                    serde_json::json!({"pluginId": id, "generation": generation, "payload": payload}),
+                )
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn("plugins.playback.emit", error);
+                });
+            if has_backend {
+                let _ = self
+                    .invoke(&id, generation, backend_method, &serialized)
+                    .await
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn("plugins.playback.invoke", error);
+                    });
+            }
+        }
+    }
     async fn deliver_playback_event(self: &Arc<Self>, event: playback_events::DispatchedEvent) {
         let targets: Vec<(String, u64, bool)> = self
             .lock()
@@ -1223,7 +1319,7 @@ fn host_module(module: &str) -> AppResult<(Vec<u8>, &'static str)> {
     let (object, exports) = match module {
         "react.mjs" => ("react", "Children,Fragment,Profiler,StrictMode,Suspense,Component,PureComponent,createContext,createElement,cloneElement,isValidElement,forwardRef,memo,lazy,startTransition,useActionState,useCallback,useContext,useDebugValue,useDeferredValue,useEffect,useId,useImperativeHandle,useInsertionEffect,useLayoutEffect,useMemo,useOptimistic,useReducer,useRef,useState,useSyncExternalStore,useTransition,use,act,cache,version"),
         "jsx-runtime.mjs" => ("jsx", "Fragment,jsx,jsxs"),
-        "sdk.mjs" => ("sdk", "reportCaughtError,usePluginClipboard,usePluginHttp,useMusicSource,usePluginCache,usePluginBackend,usePluginEvent,usePluginStorage,usePluginConfig,usePluginFiles,usePluginProcesses,usePluginIpc,usePluginRuntime,usePluginPlayerEvents,usePluginLyrics,usePluginUi,usePluginWindows,usePluginNavigate,usePluginRoute,useFullscreenPlayerPanel,usePlayer,useTheme,useCoverSource,useSongPlayback,SongArtists,SongLikeButton,SongIdentity,DownloadedSongList,MusicPageHeader,Button,Progress,Input,Icon,Tabs,TabsList,TabsTab,TabsPanel,TabsPanels"),
+        "sdk.mjs" => ("sdk", "reportCaughtError,usePluginClipboard,usePluginHttp,useMusicSource,usePluginCache,usePluginBackend,usePluginEvent,usePluginStorage,usePluginConfig,usePluginFiles,usePluginProcesses,usePluginIpc,usePluginRuntime,usePluginPlayerEvents,usePluginPlayback,usePluginLyrics,usePluginUi,usePluginWindows,usePluginNavigate,usePluginRoute,useFullscreenPlayerPanel,usePlayer,useTheme,useCoverSource,useSongPlayback,SongArtists,SongLikeButton,SongIdentity,DownloadedSongList,MusicPageHeader,Button,Progress,Input,Icon,Tabs,TabsList,TabsTab,TabsPanel,TabsPanels"),
         _ => return Err("未知宿主桥接模块".into()),
     };
     Ok((format!("const host=globalThis.__NONS_PLUGIN_HOST__.{object};export default host;export const {{{exports}}}=host;").into_bytes(), "text/javascript"))

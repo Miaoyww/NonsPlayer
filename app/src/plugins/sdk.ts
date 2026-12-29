@@ -22,11 +22,22 @@ import type {
   PluginLyricsSnapshot,
   PluginListeningReport,
   PluginNowPlaying,
+  PluginOutputDevices,
+  PluginPlayback,
+  PluginPlaybackOptions,
   PluginPlayerChanged,
+  PluginPlayerControlAction,
   PluginPlayerEvents,
+  PluginPlayerState,
+  PluginPlayQueueOptions,
   PluginProcesses,
+  PluginQueueChanged,
+  PluginQueueOptions,
+  PluginQueuePage,
   PluginRuntime,
   PluginUi,
+  PluginWaveformOptions,
+  PluginWaveformResult,
   PluginWindows
 } from '../../../packages/plugin-sdk/native'
 export type * from '../../../packages/plugin-sdk/native'
@@ -145,7 +156,41 @@ export function usePluginPlayerEvents(): PluginPlayerEvents {
       subscribeScrobble: (callback: (event: PluginListeningReport) => void) =>
         subscribeScopedEvent(scope, 'player:read', 'plugin-scrobble', callback),
       subscribePlayEnded: (callback: (event: PluginListeningReport) => void) =>
-        subscribeScopedEvent(scope, 'player:read', 'plugin-play-ended', callback)
+        subscribeScopedEvent(scope, 'player:read', 'plugin-play-ended', callback),
+      subscribeQueueChanged: (callback: (event: PluginQueueChanged) => void) =>
+        subscribeScopedEvent(scope, 'player:read', 'plugin-queue-changed', callback)
+    }),
+    [scope]
+  )
+}
+
+export function usePluginPlayback(): PluginPlayback {
+  const scope = useScope('player:read')
+  return useMemo<PluginPlayback>(
+    () => ({
+      read: () => hostCall<PluginPlayerState>(scope, 'player.read', {}),
+      queue: (options?: PluginQueueOptions) =>
+        hostCall<PluginQueuePage>(scope, 'player.queue', options ?? {}),
+      devices: () => hostCall<PluginOutputDevices>(scope, 'player.devices', {}),
+      waveform: (options?: PluginWaveformOptions) =>
+        hostCall<PluginWaveformResult>(scope, 'player.waveform', options ?? {}),
+      control: (action: PluginPlayerControlAction) => {
+        checkScope(scope, 'player:control')
+        return hostCall<void>(scope, 'player.control', action)
+      },
+      setDevice: (deviceId: string | null) => {
+        checkScope(scope, 'player:control')
+        return hostCall<{ deviceId: string | null }>(scope, 'player.set-device', { deviceId })
+      },
+      setOptions: (patch: Partial<PluginPlaybackOptions>) => {
+        checkScope(scope, 'player:control')
+        return hostCall<PluginPlaybackOptions>(scope, 'player.set-options', patch)
+      },
+      playQueue: (options: PluginPlayQueueOptions) => {
+        checkScope(scope, 'player:control')
+        checkScope(scope, 'music:metadata')
+        return hostCall<void>(scope, 'music.play-queue', options)
+      }
     }),
     [scope]
   )
@@ -544,7 +589,7 @@ export function usePlayer() {
             cover: /^https?:/.test(coverOriginal(track.cover)) ? coverOriginal(track.cover) : ''
           }
         : null,
-      control: (action: 'pause' | 'resume' | 'next' | 'previous' | 'stop') => {
+      control: (action: 'pause' | 'resume' | 'toggle' | 'next' | 'previous' | 'stop') => {
         checkScope(scope, 'player:control')
         return hostCall<void>(scope, 'player.control', { action })
       }

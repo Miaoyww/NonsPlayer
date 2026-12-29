@@ -308,6 +308,7 @@ pub fn run() {
                 &data,
                 music.clone(),
                 player.clone(),
+                waveforms.clone(),
                 lyrics.clone(),
                 http.clone(),
                 cfg!(all(debug_assertions, desktop))
@@ -315,6 +316,9 @@ pub fn run() {
             )?;
             if let Some(stream) = plugin_playback_events {
                 plugin_manager.attach_playback_events(stream);
+            }
+            if cfg!(not(target_os = "android")) {
+                plugin_manager.attach_queue_events(player.subscribe_events());
             }
             {
                 let app_handle = app.handle().clone();

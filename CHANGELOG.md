@@ -6,6 +6,7 @@
 
 ### 新功能
 
+- 升级 `@nonsplayer/plugin-sdk` 与插件 API / UI API 至 3.3.0：增强 `player.read` 状态快照并新增 `player.queue`、`event:queue-changed`、`player.devices`、`player.set-device`、`player.set-options`、`player.waveform`、`music.play-queue` 与扩展 `player.control`（`toggle`/`seek`/`volume`/`shuffle`/`repeat`/`jump`/`remove`/`clear`），同步提供 `usePluginPlayback()` Hook，复用既有 `player:read` / `player:control` / `music:metadata` 权限。
 - 支持独立音源适配器声明非敏感 `settings` 设置项（复用适配器设置页与配置持久化，并在 `music.resolve-resource` / `music.search-resources` 调用中接收 `configuration`）以及申请 `permissions.state` 状态存储权限（复用现有配额与键名限制）；账号凭据权限 `permissions.credentials` 仍保持禁用。
 - 桌面常驻播放栏调整为四块独立圆角玻璃卡片布局（歌曲信息、播放控制、波形进度条、右侧功能按钮），播放控制区将上一首、播放／暂停、下一首与紧随其后的随机、循环按钮统一尺寸，并将进度条移入播放栏内部改为居中对称柱状整曲峰值波形进度条（含 0.5 秒防抖、切歌收平与错峰长出动画、未缓存歌曲平直占位与缓存完成后自动补算，以及「其它缓存」中的波形峰值统计与清理）。
 

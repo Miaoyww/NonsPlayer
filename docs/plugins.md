@@ -100,26 +100,32 @@ HTTP 请求、传输与 WebSocket 默认可用，Manifest 不含网络权限或�
 
 WIT Host 的 `call(operation, args-json)` 返回 JSON 或业务错误，身份来自 Store，Guest 不能指定另一个 pluginId。当前操作：
 
-| 操作                           | 权限             | 行为                                                                                                                  |
-| ------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `clipboard.read-text`          | `clipboard:read` | `{}` 读取当前剪贴板文本；变化通过 `event:clipboard-text` 的 `{text}` 交付后端                                         |
-| `http.request`                 | 默认可用         | `{url,method?,headers?,body?,timeoutMs?,followRedirects?,responseType?}`；返回状态、响应头、正文、cookies 与最终地址  |
-| `music.read-track`             | `music:metadata` | `{reference: EntityRef}` 返回统一 `MusicTrack`，ID 是来源内不透明字符串                                               |
-| `events.emit`                  | 活跃加载实例     | `{event,payload}` 发布自己的事件                                                                                      |
-| `storage.get/set/delete`       | `storage`        | 操作自身的 JSON 键值空间                                                                                              |
-| `player.read`                  | `player:read`    | 读取经过裁剪的播放状态，不提供本地文件路径                                                                            |
-| `player.lyrics`                | `lyrics:read`    | 读取当前播放曲目的公开歌词快照（`{track,loading,lyrics}`）                                                            |
-| `player.control`               | `player:control` | pause、resume、next、previous、stop，进入既有播放命令队列                                                             |
-| `music.play-track`             | `player:control` | `{reference: EntityRef, mode: "now" 或 "next"}` 经统一曲目服务展开并交给播放核心                                      |
-| `cache.invalidate`             | `music:metadata` | `{source?,paths?}` 失效共享单曲元数据缓存或按逻辑路径前缀失效指定在线来源的宿主及前端查询缓存（每秒最多 8 次）        |
-| `runtime.info`                 | 活跃加载实例     | `{}` 返回只读运行环境 `{platform,arch,pid}`                                                                           |
-| `ui.toast` / `ui.dialog`       | 活跃加载实例     | 显示带插件名称归属的短提示（最多 256 字符）或串行确认弹窗（每插件最多排 2 个、全局最多排 5 个，停用自动返回 `false`） |
-| `ui.open-url`                  | 活跃加载实例     | `{url}` 通过系统浏览器打开 `http://` 或 `https://` 链接                                                               |
-| `ipc.connect/read/write/close` | `ipc:connect`    | 连接 `ipcChannels` 白名单内的本地通道（Windows 命名管道 / Unix Socket），每插件最多 4 连接、单块上限 64KiB            |
+| 操作                           | 权限             | 行为                                                                                                                                                                                                                        |
+| ------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clipboard.read-text`          | `clipboard:read` | `{}` 读取当前剪贴板文本；变化通过 `event:clipboard-text` 的 `{text}` 交付后端                                                                                                                                               |
+| `http.request`                 | 默认可用         | `{url,method?,headers?,body?,timeoutMs?,followRedirects?,responseType?}`；返回状态、响应头、正文、cookies 与最终地址                                                                                                        |
+| `music.read-track`             | `music:metadata` | `{reference: EntityRef}` 返回统一 `MusicTrack`，ID 是来源内不透明字符串                                                                                                                                                     |
+| `events.emit`                  | 活跃加载实例     | `{event,payload}` 发布自己的事件                                                                                                                                                                                            |
+| `storage.get/set/delete`       | `storage`        | 操作自身的 JSON 键值空间                                                                                                                                                                                                    |
+| `player.read`                  | `player:read`    | 读取经过裁剪的播放状态（含 `queueRevision`、`revision`、`index`、`queueLength`、`shuffle`、`repeatMode`、`actualQuality`、`playbackMode`、`deviceId`、`playbackOptions`、`error`、`track` 与 `upNext`），不提供本地文件路径 |
+| `player.queue`                 | `player:read`    | `{offset?,limit?,includeShuffleOrder?}` 分页读取脱敏播放队列（默认 `limit=200`，最大 `500`）与 `upNext`；默认在队列不超过 500 项时返回 `shuffleOrder`                                                                       |
+| `player.devices`               | `player:read`    | `{}` 返回当前 `deviceId` 与可用输出设备列表 `{id,name}[]`                                                                                                                                                                   |
+| `player.waveform`              | `player:read`    | `{key?,quality?}` 读取当前曲目或队列内曲目的 160 段峰值波形（仅本地/缓存命中，不中断主播放栏提取任务，不触发额外网络下载）                                                                                                  |
+| `player.lyrics`                | `lyrics:read`    | 读取当前播放曲目的公开歌词快照（`{track,loading,lyrics}`）                                                                                                                                                                  |
+| `player.control`               | `player:control` | `pause`、`resume`、`toggle`、`next`、`previous`、`stop`、`seek`、`volume`、`shuffle`、`repeat`、`jump`、`remove`、`clear`；队列/模式变更命令校验 `queueRevision`                                                            |
+| `player.set-device`            | `player:control` | `{deviceId: string \| null}` 切换输出设备                                                                                                                                                                                   |
+| `player.set-options`           | `player:control` | 局部更新 `PlaybackOptions`（`fades`/`crossfade`/`taskbarCover`/`autoplay`/`streamUseSystemProxy`）                                                                                                                          |
+| `music.play-track`             | `player:control` | `{reference: EntityRef, mode: "now" 或 "next"}` 经统一曲目服务展开并交给播放核心                                                                                                                                            |
+| `music.play-queue`             | `player:control` | `{references: EntityRef[], startIndex?, mode?: "replace" \| "next"}`（1–200 项）批量替换播放队列或插播下一首；同时需要 `music:metadata`                                                                                     |
+| `cache.invalidate`             | `music:metadata` | `{source?,paths?}` 失效共享单曲元数据缓存或按逻辑路径前缀失效指定在线来源的宿主及前端查询缓存（每秒最多 8 次）                                                                                                              |
+| `runtime.info`                 | 活跃加载实例     | `{}` 返回只读运行环境 `{platform,arch,pid}`                                                                                                                                                                                 |
+| `ui.toast` / `ui.dialog`       | 活跃加载实例     | 显示带插件名称归属的短提示（最多 256 字符）或串行确认弹窗（每插件最多排 2 个、全局最多排 5 个，停用自动返回 `false`）                                                                                                       |
+| `ui.open-url`                  | 活跃加载实例     | `{url}` 通过系统浏览器打开 `http://` 或 `https://` 链接                                                                                                                                                                     |
+| `ipc.connect/read/write/close` | `ipc:connect`    | 连接 `ipcChannels` 白名单内的本地通道（Windows 命名管道 / Unix Socket），每插件最多 4 连接、单块上限 64KiB                                                                                                                  |
 
 全局事件交付（WASM 后端不依赖主 WebView，主窗口隐藏释放后仍可持续接收）：
 
-- `player:read`：`event:player-changed`（换歌/播停/seek/停止，含 `updatedAt` 供接收方估算进度）、`event:now-playing`、`event:scrobble`（曲目 ≥30 秒且实际收听满一半或 4 分钟，不含 seek 跳过）、`event:play-ended`（本遍实际累计收听毫秒）；前端可通过 `usePluginPlayerEvents()` 订阅对应 scoped 事件。
+- `player:read`：`event:player-changed`（换歌/播停/seek/停止，含 `updatedAt` 供接收方估算进度）、`event:queue-changed`（轻量队列元信息，含 `queueRevision`、`queueLength`、`index`、`shuffle`、`repeatMode` 与 `upNext`）、`event:now-playing`、`event:scrobble`（曲目 ≥30 秒且实际收听满一半或 4 分钟，不含 seek 跳过）、`event:play-ended`（本遍实际累计收听毫秒）；前端可通过 `usePluginPlayerEvents()` 订阅对应 scoped 事件，并通过 `usePluginPlayback()` 读取状态/队列/设备/波形与执行控制。
 - `lyrics:read`：`event:lyrics-changed`（当前曲目歌词加载完成、切换或后台更新时触发）；前端可通过 `usePluginLyrics()` 读取与订阅。
 - 歌曲右键菜单隐藏：`contributes.songMenuHides`（需 `ui` 权限，纳入授权指纹）可声明隐藏宿主自带的歌曲右键菜单项（`locate`/`play`/`next`/`download`/`like`/`add-to-playlist`/`open-folder`/`copy-path`/`edit-tags`/`details`/`delete-local`/`share`/`remove`），仅在插件启用期间生效。
 
@@ -127,25 +133,26 @@ WIT Host 的 `call(operation, args-json)` 返回 JSON 或业务错误，身份�
 
 公开 React API：
 
-| API                                      | 返回／用途                                                                                                                                 |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `usePluginBackend()`                     | `call<T>(method, args?)`；自动绑定身份与加载代次                                                                                           |
-| `usePluginClipboard()`                   | `readText()` 读取文本；`subscribe(callback)` 订阅文本变化并返回清理函数；需 `clipboard:read`                                               |
-| `usePluginHttp()`                        | `request({url,method?,headers?,body?,timeoutMs?,followRedirects?,responseType?})`；默认可用                                                |
-| `useMusicSource()` / `useSongPlayback()` | `getTrack(reference)` 返回统一曲目；`useSongPlayback()` 返回 `(reference, mode)` 播放函数，权限分别是 `music:metadata` 与 `player:control` |
-| `usePluginEvent<T>(event)`               | 当前事件最新 payload；订阅随组件卸载清理                                                                                                   |
-| `usePluginStorage()`                     | 异步 get／set／delete；缺失值为 null                                                                                                       |
-| `usePluginNavigate()`                    | 在当前插件命名空间内导航，参数为 `/child` 等相对插件根路径                                                                                 |
-| `usePluginRoute()`                       | 当前插件的 pathname 和 search                                                                                                              |
-| `useFullscreenPlayerPanel(pageId)`       | 读取所声明全屏面板页的 `active`、`label` 并显示该页；需 ui，并位于全屏播放器扩展中                                                         |
-| `usePlayer()`                            | 原播放状态和进度；读取需 player:read，control 还需 player:control                                                                          |
-| `useTheme()`                             | 原主题偏好 light／dark／system；实际颜色使用宿主 CSS tokens                                                                                |
-| `useCoverSource()`                       | 复用宿主封面缓存和失败回退                                                                                                                 |
-| `Button`                                 | 宿主已有 Button；不打包另一份 UI 实现                                                                                                      |
-| `Progress`                               | 宿主已有 Progress；`value`／`max` 使用相同单位，`value: null` 表示进度未知，支持 `aria-label`                                              |
-| `SongArtists`                            | `{song}` 复用宿主 ArtistLinks，按结构化艺术家 ID 跳转宿主艺术家页，需 ui                                                                   |
-| `SongLikeButton`                         | `{song,onError}` 复用宿主收藏按钮和账号状态，收藏至我喜欢的音乐，需 ui；未登录、收藏状态未就绪及提交中禁用                                 |
-| `useSongPlayback()`                      | `(id,mode) => Promise<void>`，使用 scoped Host Capability，需 player:control 和 music:metadata                                             |
+| API                                      | 返回／用途                                                                                                                                                                                                                |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `usePluginBackend()`                     | `call<T>(method, args?)`；自动绑定身份与加载代次                                                                                                                                                                          |
+| `usePluginClipboard()`                   | `readText()` 读取文本；`subscribe(callback)` 订阅文本变化并返回清理函数；需 `clipboard:read`                                                                                                                              |
+| `usePluginHttp()`                        | `request({url,method?,headers?,body?,timeoutMs?,followRedirects?,responseType?})`；默认可用                                                                                                                               |
+| `useMusicSource()` / `useSongPlayback()` | `getTrack(reference)` 返回统一曲目；`useSongPlayback()` 返回 `(reference, mode)` 播放函数，权限分别是 `music:metadata` 与 `player:control`                                                                                |
+| `usePluginEvent<T>(event)`               | 当前事件最新 payload；订阅随组件卸载清理                                                                                                                                                                                  |
+| `usePluginStorage()`                     | 异步 get／set／delete；缺失值为 null                                                                                                                                                                                      |
+| `usePluginNavigate()`                    | 在当前插件命名空间内导航，参数为 `/child` 等相对插件根路径                                                                                                                                                                |
+| `usePluginRoute()`                       | 当前插件的 pathname 和 search                                                                                                                                                                                             |
+| `useFullscreenPlayerPanel(pageId)`       | 读取所声明全屏面板页的 `active`、`label` 并显示该页；需 ui，并位于全屏播放器扩展中                                                                                                                                        |
+| `usePlayer()`                            | 原播放状态和进度；读取需 player:read，control 还需 player:control（支持 `pause`/`resume`/`toggle`/`next`/`previous`/`stop`）                                                                                              |
+| `usePluginPlayback()`                    | 完整播放控制与只读队列/输出设备/播放选项/波形读取（`read`/`queue`/`devices`/`waveform`/`control`/`setDevice`/`setOptions`/`playQueue`）；读取需 `player:read`，控制需 `player:control`，`playQueue` 另需 `music:metadata` |
+| `useTheme()`                             | 原主题偏好 light／dark／system；实际颜色使用宿主 CSS tokens                                                                                                                                                               |
+| `useCoverSource()`                       | 复用宿主封面缓存和失败回退                                                                                                                                                                                                |
+| `Button`                                 | 宿主已有 Button；不打包另一份 UI 实现                                                                                                                                                                                     |
+| `Progress`                               | 宿主已有 Progress；`value`／`max` 使用相同单位，`value: null` 表示进度未知，支持 `aria-label`                                                                                                                             |
+| `SongArtists`                            | `{song}` 复用宿主 ArtistLinks，按结构化艺术家 ID 跳转宿主艺术家页，需 ui                                                                                                                                                  |
+| `SongLikeButton`                         | `{song,onError}` 复用宿主收藏按钮和账号状态，收藏至我喜欢的音乐，需 ui；未登录、收藏状态未就绪及提交中禁用                                                                                                                |
+| `useSongPlayback()`                      | `(id,mode) => Promise<void>`，使用 scoped Host Capability，需 player:control 和 music:metadata                                                                                                                            |
 
 SDK 不要求手写 pluginId。所有 SDK 请求经过 `nativeCall` 和 scoped IPC；禁用／reload 后即使 Promise 晚返回，SDK 也拒绝旧结果。事件内部命名为 `plugin:<id>:<event>`，共用 Tauri transport，但 SDK 只读取自身 Scope。订阅在实例卸载时删除；每实例只保留有界的最新事件，不承诺持久历史或初始化之前的事件重放。
 
@@ -275,7 +282,7 @@ export function DetailsAction() {
 
 ## 跨平台子进程、本地 IPC 与独立窗口
 
-插件 API / UI API 3.2.0 提供跨平台 `process:spawn`（强制显式白名单 `processPrograms`）、跨平台 `ipc:connect`（强制显式白名单 `ipcChannels`）、`lyrics:read`、全局播放与听歌上报事件、轻量提示/确认弹窗/外链、主动缓存失效、`runtime.info` 与歌曲菜单隐藏；`window:manage` 仅支持 Windows，其他平台明确返回不支持。权限及白名单范围变更须重新授权。它们不改变 WASM 执行限制，也不改变前端可信代码的边界。
+插件 API / UI API 3.3.0 提供跨平台 `process:spawn`（强制显式白名单 `processPrograms`）、跨平台 `ipc:connect`（强制显式白名单 `ipcChannels`）、`lyrics:read`、全局播放/队列变化与听歌上报事件、完整播放控制与队列/设备/选项/波形读取（`usePluginPlayback`）、轻量提示/确认弹窗/外链、主动缓存失效、`runtime.info` 与歌曲菜单隐藏；`window:manage` 仅支持 Windows，其他平台明确返回不支持。权限及白名单范围变更须重新授权。它们不改变 WASM 执行限制，也不改变前端可信代码的边界。
 
 `process:spawn` 为敏感权限，须同时在 Manifest 顶层声明非空的 `processPrograms` 白名单（最多 32 项）：支持纯程序名（查系统 `PATH`、Windows `PATHEXT` 及 macOS/Linux 常见安装目录）、相对插件安装目录路径、绝对路径、单层 `*` 通配，以及显式 `["*"]` 表示任意程序；纯程序名与路径规则互不交叉匹配。通过 `usePluginProcesses()` 或 `client.call` / WASM `host.call` 使用：
 

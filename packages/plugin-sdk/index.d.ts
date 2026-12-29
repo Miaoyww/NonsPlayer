@@ -4,6 +4,7 @@ export function usePluginProcesses(): import('./native').PluginProcesses
 export function usePluginIpc(): import('./native').PluginIpc
 export function usePluginRuntime(): import('./native').PluginRuntime
 export function usePluginPlayerEvents(): import('./native').PluginPlayerEvents
+export function usePluginPlayback(): import('./native').PluginPlayback
 export function usePluginLyrics(): import('./native').PluginLyrics
 export function usePluginUi(): import('./native').PluginUi
 export function usePluginCache(): import('./native').PluginCache
@@ -111,7 +112,7 @@ export function usePlayer(): {
   durationMs: number
   volume: number
   track: { title: string; artist: string; album: string; durationMs: number; cover: string } | null
-  control(action: 'pause' | 'resume' | 'next' | 'previous' | 'stop'): Promise<void>
+  control(action: 'pause' | 'resume' | 'toggle' | 'next' | 'previous' | 'stop'): Promise<void>
 }
 export const MusicPageHeader: ComponentType<{ title: ReactNode; children?: ReactNode }>
 export const Button: ComponentType<{

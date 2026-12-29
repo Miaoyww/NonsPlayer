@@ -51,11 +51,110 @@ export interface PluginListeningReport {
   startedAt: string
   playedMs: number
 }
+export type PluginRepeatMode = 'off' | 'all' | 'one'
+export type PluginPlaybackMode = 'local' | 'stream'
+export interface PluginPlaybackOptions {
+  fades: boolean
+  crossfade: boolean
+  taskbarCover: boolean
+  autoplay: boolean
+  streamUseSystemProxy: boolean
+}
+export interface PluginPlayerState {
+  sequence: number
+  queueRevision: number
+  revision: number
+  status: string
+  index: number | null
+  queueLength: number
+  positionMs: number
+  durationMs: number
+  volume: number
+  shuffle: boolean
+  repeatMode: PluginRepeatMode
+  actualQuality: string | null
+  playbackMode: PluginPlaybackMode | null
+  deviceId: string | null
+  playbackOptions: PluginPlaybackOptions
+  error: string | null
+  track: PluginPublicTrack | null
+  upNext: PluginPublicTrack | null
+}
+export interface PluginQueueChanged {
+  sequence: number
+  queueRevision: number
+  queueLength: number
+  index: number | null
+  shuffle: boolean
+  repeatMode: PluginRepeatMode
+  upNext: PluginPublicTrack | null
+}
+export interface PluginQueueOptions {
+  offset?: number
+  limit?: number
+  includeShuffleOrder?: boolean
+}
+export interface PluginQueuePage {
+  sequence: number
+  queueRevision: number
+  index: number | null
+  total: number
+  offset: number
+  limit: number
+  nextOffset: number | null
+  shuffle: boolean
+  repeatMode: PluginRepeatMode
+  shuffleOrder: number[] | null
+  upNext: PluginPublicTrack | null
+  items: PluginPublicTrack[]
+}
+export interface PluginOutputDevice {
+  id: string
+  name: string
+}
+export interface PluginOutputDevices {
+  deviceId: string | null
+  devices: PluginOutputDevice[]
+}
+export interface PluginWaveformOptions {
+  key?: string
+  quality?: string
+}
+export interface PluginWaveformResult {
+  key: string
+  status: 'ready' | 'unavailable'
+  peaks: number[]
+}
+export type PluginPlayerControlAction =
+  | { action: 'pause' | 'resume' | 'toggle' | 'next' | 'previous' | 'stop' }
+  | { action: 'seek'; positionMs: number }
+  | { action: 'volume'; volume: number }
+  | { action: 'shuffle'; queueRevision: number; shuffle: boolean }
+  | { action: 'repeat'; queueRevision: number; repeatMode: PluginRepeatMode }
+  | { action: 'jump'; queueRevision: number; key?: string; index?: number }
+  | { action: 'remove'; queueRevision: number; index: number; key: string }
+  | { action: 'clear'; queueRevision: number }
+export interface PluginPlayQueueOptions {
+  references: import('./music').EntityRef[]
+  startIndex?: number
+  mode?: 'replace' | 'next'
+}
+export interface PluginPlayback {
+  read(): Promise<PluginPlayerState>
+  queue(options?: PluginQueueOptions): Promise<PluginQueuePage>
+  devices(): Promise<PluginOutputDevices>
+  waveform(options?: PluginWaveformOptions): Promise<PluginWaveformResult>
+  control(action: PluginPlayerControlAction): Promise<void>
+  setDevice(deviceId: string | null): Promise<{ deviceId: string | null }>
+  setOptions(patch: Partial<PluginPlaybackOptions>): Promise<PluginPlaybackOptions>
+  playQueue(options: PluginPlayQueueOptions): Promise<void>
+}
 export interface PluginPlayerEvents {
   subscribePlayerChanged(callback: (event: PluginPlayerChanged) => void): Promise<() => void>
   subscribeNowPlaying(callback: (event: PluginNowPlaying) => void): Promise<() => void>
   subscribeScrobble(callback: (event: PluginListeningReport) => void): Promise<() => void>
   subscribePlayEnded(callback: (event: PluginListeningReport) => void): Promise<() => void>
+  subscribeQueueChanged(callback: (event: PluginQueueChanged) => void): Promise<() => void>
 }
 export interface PluginLyricsData {
   matchScore?: number

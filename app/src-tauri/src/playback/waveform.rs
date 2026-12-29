@@ -146,6 +146,17 @@ impl WaveformService {
         result
     }
 
+    /// Computes or reads cached waveform peaks using the caller's cancellation token
+    /// without cancelling the main player bar's active waveform extraction job.
+    pub(crate) async fn peaks_scoped(
+        &self,
+        track_key: String,
+        quality: Option<String>,
+        cancel: CancellationToken,
+    ) -> AppResult<WaveformResult> {
+        self.peaks_inner(track_key, quality, cancel).await
+    }
+
     async fn peaks_inner(
         &self,
         track_key: String,
