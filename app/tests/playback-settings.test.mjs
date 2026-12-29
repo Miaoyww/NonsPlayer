@@ -18,6 +18,7 @@ async function harness({
   platform = 'Windows',
   deviceId = null,
   deviceList = [],
+  outputStatus = undefined,
   persist = async () => {}
 } = {}) {
   const dom = new JSDOM('<div id="root"></div>')
@@ -32,11 +33,13 @@ async function harness({
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   let state = {
     deviceId,
+    outputStatus,
     playbackOptions: {
       fades: false,
       crossfade: false,
       taskbarCover: false,
-      autoplay: false
+      autoplay: false,
+      exclusiveMode: false
     }
   }
   let musicOptions = { quality: 'exhigh', allowDowngrade: true }
@@ -301,7 +304,8 @@ test('playback fades and crossfade wait for persistence and retain the previous 
           fades: true,
           crossfade: true,
           taskbarCover: false,
-          autoplay: false
+          autoplay: false,
+          exclusiveMode: false
         }
       }
     ])
@@ -401,6 +405,38 @@ test('loudness normalization mode loads and persists across selections', async (
     ])
   } finally {
     await app.dispose()
+  }
+})
+
+test('WASAPI exclusive mode is Windows-only, persists toggle and displays active status', async () => {
+  const win = await harness({
+    platform: 'Windows',
+    outputStatus: {
+      mode: 'wasapiExclusive',
+      sampleRate: 96000,
+      channels: 2,
+      bitDepth: 24,
+      sampleFormat: '24-bit',
+      fallbackReason: null,
+      fallbackSeq: 0
+    }
+  })
+  try {
+    assert.ok(win.card('WASAPI 独占模式'))
+    assert.equal(win.toggle('WASAPI 独占模式').checked, false)
+    assert.match(document.body.textContent, /当前输出：WASAPI 独占 · 96 kHz \/ 24-bit/)
+    await React.act(async () => win.toggle('WASAPI 独占模式').click())
+    const [, args] = win.calls.find(([command]) => command === 'set_playback_options')
+    assert.equal(args.options.exclusiveMode, true)
+  } finally {
+    await win.dispose()
+  }
+
+  const mac = await harness({ platform: 'Macintosh' })
+  try {
+    assert.equal(mac.card('WASAPI 独占模式'), null)
+  } finally {
+    await mac.dispose()
   }
 })
 

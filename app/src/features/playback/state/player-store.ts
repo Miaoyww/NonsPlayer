@@ -66,7 +66,8 @@ export function createPlayerStore(initial: PlayerSnapshot, now = () => performan
           value.playbackOptions.taskbarCover === snapshot.playbackOptions.taskbarCover &&
           value.playbackOptions.autoplay === snapshot.playbackOptions.autoplay &&
           value.playbackOptions.streamUseSystemProxy ===
-            snapshot.playbackOptions.streamUseSystemProxy
+            snapshot.playbackOptions.streamUseSystemProxy &&
+          value.playbackOptions.exclusiveMode === snapshot.playbackOptions.exclusiveMode
             ? snapshot.playbackOptions
             : value.playbackOptions,
         queue: queue.queue,

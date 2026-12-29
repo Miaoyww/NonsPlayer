@@ -3,8 +3,14 @@ import { ErrorNotice } from '@/components/error-notice'
 import { Switch } from '@/components/ui/switch'
 import { useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { errorText, nativeCall, usePlayer, type OutputDevice } from '@/lib/player'
-import { isAndroid } from '@/lib/platform'
+import {
+  errorText,
+  nativeCall,
+  usePlayer,
+  type AudioOutputStatus,
+  type OutputDevice
+} from '@/lib/player'
+import { isAndroid, isWindows } from '@/lib/platform'
 import { qualities, useMusicOptions } from '@/features/playback/now-playing/music-options'
 import {
   Select,
@@ -26,10 +32,35 @@ const loudnessModes: { value: LoudnessMode; label: string }[] = [
   { value: 'album', label: '专辑' }
 ]
 
+function formatSampleRate(rate: number): string {
+  const khz = rate / 1000
+  return Number.isInteger(khz) ? `${khz} kHz` : `${Number(khz.toFixed(1))} kHz`
+}
+
+function outputStatusLabel(status?: AudioOutputStatus): string | null {
+  if (!status) return null
+  const details: string[] = []
+  if (status.sampleRate) details.push(formatSampleRate(status.sampleRate))
+  if (status.sampleFormat) details.push(status.sampleFormat)
+  else if (status.bitDepth) details.push(`${status.bitDepth}-bit`)
+  const detailText = details.length ? ` · ${details.join(' / ')}` : ''
+  if (status.mode === 'wasapiExclusive') {
+    return `当前输出：WASAPI 独占${detailText}`
+  }
+  if (status.fallbackReason) {
+    return `当前输出：共享模式${detailText}（已临时回退：${status.fallbackReason}）`
+  }
+  if (details.length) {
+    return `当前输出：共享模式${detailText}`
+  }
+  return null
+}
+
 export function PlaybackPage() {
-  const state = usePlayer('deviceId', 'playbackOptions')
+  const state = usePlayer('deviceId', 'playbackOptions', 'outputStatus')
   const [doubleClick, updateDoubleClick] = useTrackDoubleClickSettings()
   const android = isAndroid()
+  const windows = isWindows()
   const { options, busy, error: optionsError, update } = useMusicOptions()
   const [devices, setDevices] = useState<OutputDevice[]>([])
   const [loudnessMode, setLoudnessMode] = useState<LoudnessMode>('off')
@@ -324,6 +355,25 @@ export function PlaybackPage() {
               </SelectContent>
             </Select>
           </SettingsCard>
+          {windows && (
+            <SettingsCard
+              searchId="output-exclusive"
+              title="WASAPI 独占模式"
+              description="绕过系统混音器并自动匹配歌曲采样率；暂停或识曲时自动释放设备，不可用时临时回退共享模式。"
+            >
+              <Switch
+                aria-label="WASAPI 独占模式"
+                checked={state.playbackOptions.exclusiveMode}
+                disabled={!isTauri() || savingOptions || switching}
+                onCheckedChange={(checked) => updatePlaybackOptions({ exclusiveMode: checked })}
+              />
+            </SettingsCard>
+          )}
+          {windows && outputStatusLabel(state.outputStatus) && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {outputStatusLabel(state.outputStatus)}
+            </p>
+          )}
         </section>
       )}
       {savingOptions && (

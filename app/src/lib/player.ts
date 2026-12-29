@@ -52,6 +52,16 @@ export interface Track {
   cover: CoverInput
   source: TrackSource
 }
+export type AudioOutputMode = 'shared' | 'wasapiExclusive'
+export interface AudioOutputStatus {
+  mode: AudioOutputMode
+  sampleRate: number | null
+  channels: number | null
+  bitDepth: number | null
+  sampleFormat: string | null
+  fallbackReason: string | null
+  fallbackSeq: number
+}
 export type PlaybackStatus = 'stopped' | 'loading' | 'playing' | 'paused' | 'buffering' | 'error'
 export interface PlayerSnapshot {
   playbackSource?: {
@@ -72,6 +82,7 @@ export interface PlayerSnapshot {
     taskbarCover: boolean
     autoplay: boolean
     streamUseSystemProxy: boolean
+    exclusiveMode: boolean
   }
   privateFmSession: number | null
   privateFmError?: string
@@ -86,6 +97,7 @@ export interface PlayerSnapshot {
   durationMs: number
   volume: number
   deviceId: string | null
+  outputStatus?: AudioOutputStatus
   actualQuality: string | null
   error: string | null
   mediaError: string | null
@@ -115,7 +127,8 @@ const initialSnapshot: PlayerSnapshot = {
     crossfade: false,
     taskbarCover: false,
     autoplay: false,
-    streamUseSystemProxy: true
+    streamUseSystemProxy: true,
+    exclusiveMode: false
   },
   privateFmSession: null,
   shuffle: false,
@@ -129,6 +142,15 @@ const initialSnapshot: PlayerSnapshot = {
   durationMs: 0,
   volume: isAndroid() ? 1 : 0.8,
   deviceId: null,
+  outputStatus: {
+    mode: 'shared',
+    sampleRate: null,
+    channels: null,
+    bitDepth: null,
+    sampleFormat: null,
+    fallbackReason: null,
+    fallbackSeq: 0
+  },
   actualQuality: null,
   playbackMode: null,
   localPlaybackAvailable: false,

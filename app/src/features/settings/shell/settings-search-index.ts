@@ -81,7 +81,10 @@ const groups: SearchGroup[] = [
   {
     section: 'playback',
     path: '播放设置 / 输出设备',
-    items: [['output-device', '输出设备', '扬声器 耳机 声卡 系统默认']]
+    items: [
+      ['output-device', '输出设备', '扬声器 耳机 声卡 系统默认'],
+      ['output-exclusive', 'WASAPI 独占模式', '独占 绕过 混音器 采样率 DAC 音频']
+    ]
   },
   {
     section: 'network-services',

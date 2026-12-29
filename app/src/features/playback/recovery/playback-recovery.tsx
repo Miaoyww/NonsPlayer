@@ -15,11 +15,26 @@ export function PlaybackRecovery({
   onAccount: () => void
   fallback?: boolean
 }) {
-  const state = usePlayer('revision', 'index', 'queue', 'status', 'error')
+  const state = usePlayer('revision', 'index', 'queue', 'status', 'error', 'outputStatus')
   const { navigate } = useMusicNavigation()
   const navigation = useRef({ navigate, onAccount })
   navigation.current = { navigate, onAccount }
   const [sourceTrack, setSourceTrack] = useState<Track>()
+  const lastFallbackSeq = useRef(state.outputStatus?.fallbackSeq ?? 0)
+  useEffect(() => {
+    const seq = state.outputStatus?.fallbackSeq ?? 0
+    const reason = state.outputStatus?.fallbackReason
+    if (seq > lastFallbackSeq.current) {
+      lastFallbackSeq.current = seq
+      if (reason) {
+        errorNotices.push(
+          `独占模式暂不可用，已临时回退共享模式：${reason}`,
+          undefined,
+          'output-exclusive-fallback'
+        )
+      }
+    }
+  }, [state.outputStatus?.fallbackSeq, state.outputStatus?.fallbackReason])
   useEffect(() => {
     errorNotices.clearGroup('playback-recovery')
     const failed = failedPlayback(state)
