@@ -666,7 +666,7 @@ impl PluginManager {
                 .count()
                 >= 4
         {
-            return Err("同时加载的 WASM 插件最多 4 个".into());
+            return Err("同时加载的带后端插件最多 4 个".into());
         }
         let old = self
             .lock()?
@@ -688,13 +688,13 @@ impl PluginManager {
         let context = self.context(&manifest, generation);
         context.active.store(true, Ordering::SeqCst);
         let runtime = if let Some(entry) = &manifest.backend {
-            match runtime::Runtime::load(
-                self.get_engine()?,
-                &manifest::checked_file(&self.root.join(id), entry)?,
-                context.clone(),
-            )
-            .await
-            {
+            let entry_path = manifest::checked_file(&self.root.join(id), entry)?;
+            let engine = if runtime::Runtime::is_js_entry(&entry_path) {
+                None
+            } else {
+                Some(self.get_engine()?)
+            };
+            match runtime::Runtime::load(engine, &entry_path, context.clone()).await {
                 Ok(runtime) => Some(Arc::new(tokio::sync::Mutex::new(runtime))),
                 Err(error) => {
                     context.deactivate();
@@ -815,11 +815,11 @@ impl PluginManager {
             .lock()?
             .get(id)
             .and_then(|r| r.runtime.clone())
-            .ok_or("插件没有 WASM Backend")?;
+            .ok_or("插件没有后端")?;
         let mut runtime = runtime.lock().await;
         context.check(None)?;
         let result = runtime.call(method, args).await;
-        if runtime.faulted {
+        if runtime.is_faulted() {
             if let Err(error) = &result {
                 self.fault(id, generation, error)?;
             }

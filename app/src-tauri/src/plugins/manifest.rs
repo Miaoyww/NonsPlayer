@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const PLUGIN_API_VERSION: &str = "3.4.0";
-pub const UI_API_VERSION: &str = "3.4.0";
+pub const PLUGIN_API_VERSION: &str = "3.5.0";
+pub const UI_API_VERSION: &str = "3.5.0";
 const FULLSCREEN_PLAYER_PANEL_SLOT: &str = "fullscreen.player.panel";
 const FULLSCREEN_PLAYER_ACTION_SLOT: &str = "fullscreen.player.actions";
 pub const SONG_MENU_HIDE_IDS: &[&str] = &[
@@ -261,15 +261,13 @@ impl Manifest {
         let manifest = Self::read_metadata(root)?;
         manifest.validate()?;
         let configuration = super::configuration::Compiled::read(root, &manifest)?;
-        for entry in [manifest.backend.as_ref(), manifest.frontend.as_ref()]
-            .into_iter()
-            .flatten()
-        {
+        if let Some(entry) = &manifest.backend {
+            // Backend entries (.wasm or .js) are bounded only by the 64 MiB package cap.
+            checked_file(root, entry)?;
+        }
+        if let Some(entry) = &manifest.frontend {
             let file = checked_file(root, entry)?;
-            // WASM backends are not size-capped; frontend entries keep the UI limit.
-            if !entry.ends_with(".wasm")
-                && file.metadata().map_err(|e| e.to_string())?.len() > 8 * 1024 * 1024
-            {
+            if file.metadata().map_err(|e| e.to_string())?.len() > 8 * 1024 * 1024 {
                 return Err("插件入口过大".into());
             }
         }
@@ -367,12 +365,16 @@ impl Manifest {
         if self.backend.is_none() && self.frontend.is_none() {
             return Err("插件缺少入口".into());
         }
-        for (entry, extension) in [(&self.backend, ".wasm"), (&self.frontend, ".mjs")] {
-            if let Some(entry) = entry {
-                safe_relative(entry)?;
-                if !entry.ends_with(extension) {
-                    return Err("插件入口格式无效".into());
-                }
+        if let Some(entry) = &self.backend {
+            safe_relative(entry)?;
+            if !entry.ends_with(".wasm") && !entry.ends_with(".js") {
+                return Err("插件后端入口仅支持 .wasm 或 .js".into());
+            }
+        }
+        if let Some(entry) = &self.frontend {
+            safe_relative(entry)?;
+            if !entry.ends_with(".mjs") {
+                return Err("插件前端入口必须为 .mjs".into());
             }
         }
         let mut permissions = HashSet::new();
@@ -787,11 +789,25 @@ mod tests {
                 "{pointer}"
             );
         }
-        let mut unknown = value;
+        let mut unknown = value.clone();
         unknown["network"] = serde_json::json!(true);
         serde_json::from_value::<Manifest>(unknown)
             .unwrap()
             .validate()
             .unwrap();
+
+        let mut js_backend = value;
+        js_backend["backend"] = serde_json::json!("backend.js");
+        js_backend["engines"]["pluginApi"] = serde_json::json!("^3.5.0");
+        js_backend["engines"]["uiApi"] = serde_json::json!("^3.5.0");
+        serde_json::from_value::<Manifest>(js_backend.clone())
+            .unwrap()
+            .validate()
+            .unwrap();
+        js_backend["backend"] = serde_json::json!("backend.ts");
+        assert!(serde_json::from_value::<Manifest>(js_backend)
+            .unwrap()
+            .validate()
+            .is_err());
     }
 }
