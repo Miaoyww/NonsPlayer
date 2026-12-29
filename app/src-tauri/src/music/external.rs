@@ -11,6 +11,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{future::Future, path::Path, pin::Pin, sync::Arc};
 use wasmtime::{component::Component, Engine};
 pub(crate) mod host;
+mod pool;
 mod sessions;
 
 // Held inside the blocking closure, including when the loading future is dropped.
@@ -61,6 +62,7 @@ pub struct ExternalAdapter {
     component: Arc<tokio::sync::RwLock<Option<(Component, std::time::Instant)>>>,
     services: Option<Arc<host::Services>>,
     sessions: Arc<sessions::Sessions>,
+    pool: Arc<pool::InstancePool>,
     configuration: std::sync::RwLock<serde_json::Map<String, serde_json::Value>>,
     settings: Option<super::settings::AdapterSettingsDefinition>,
     connection_methods: Vec<LoginMethod>,
@@ -218,6 +220,7 @@ impl ExternalAdapter {
             )))),
             services,
             sessions: Arc::new(sessions::Sessions::default()),
+            pool: Arc::new(pool::InstancePool::default()),
             configuration: Default::default(),
             settings,
             connection_methods,
@@ -261,15 +264,12 @@ impl ExternalAdapter {
         Ok(adapter)
     }
 
-    async fn invoke<T: DeserializeOwned>(
+    async fn invoke_fresh<T: DeserializeOwned>(
         &self,
         method: &str,
         args: &str,
         context: Option<&RequestContext>,
     ) -> MusicResult<T> {
-        // Each request owns a fresh Store. Cancellation drops it, so no poisoned instance,
-        // credentials, guest state or suspended execution survive into another session.
-        // Compilation is shared; cancellation and generation checks remain around each Store.
         let handler: Arc<dyn HostHandler> = match (&self.services, context) {
             (Some(services), Some(context)) => {
                 host::Context::new(services.clone(), context.clone(), false)
@@ -297,6 +297,108 @@ impl ExternalAdapter {
             log::error!(target: "nons::adapter", "runtime_failure reason={error}");
             ErrorCode::Internal
         })?;
+        match reply {
+            Reply::Ok(value) => Ok(value),
+            Reply::Error(error) => Err(error),
+        }
+    }
+
+    async fn invoke<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        args: &str,
+        context: Option<&RequestContext>,
+    ) -> MusicResult<T> {
+        // Bootstrap descriptor checks run before registration and stay one-shot.
+        let Some(context) = context else {
+            return self.invoke_fresh(method, args, None).await;
+        };
+        if context.cancellation.is_cancelled() {
+            return Err(ErrorCode::Cancelled.into());
+        }
+        if context
+            .deadline
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
+            return Err(ErrorCode::DeadlineExceeded.into());
+        }
+        // Reuse warm Stores scoped by (session, adapter_generation) with a swappable per-call
+        // HostHandler. Cancellation, traps, errors, open sockets, or generation changes drop the
+        // Store so no poisoned or cross-session instance returns to the pool.
+        let scope = pool::InstanceScope {
+            session: context.session.clone(),
+            adapter_generation: context.adapter_generation,
+        };
+        let host_context = self
+            .services
+            .as_ref()
+            .map(|services| host::Context::new(services.clone(), context.clone(), false));
+        let handler: Arc<dyn HostHandler> = match &host_context {
+            Some(ctx) => ctx.clone(),
+            None => Arc::new(NoCapabilities),
+        };
+        let (cached, checkout_epoch) = self.pool.checkout(&scope);
+        let (mut instance, binding) = match cached {
+            Some(instance) => {
+                let binding = instance.host.bind(handler, host_context.clone());
+                (instance, binding)
+            }
+            None => {
+                let component = self.ensure_component().await?;
+                let swappable = Arc::new(pool::SwappableHost::new(
+                    self.services
+                        .as_ref()
+                        .is_some_and(|services| services.permissions.system),
+                ));
+                let binding = swappable.bind(handler, host_context.clone());
+                let runtime =
+                    Runtime::from_component(self.engine.clone(), &component, swappable.clone())
+                        .await
+                        .map_err(|error| {
+                            log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+                            ErrorCode::Internal
+                        })?;
+                (
+                    pool::PooledInstance::new(runtime, swappable, scope, checkout_epoch),
+                    binding,
+                )
+            }
+        };
+        let reply: Reply<T> = match instance.runtime.call_typed(method, args).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                if let Some(ctx) = &host_context {
+                    if ctx.has_open_sockets().await {
+                        ctx.release().await;
+                    }
+                }
+                self.pool.record_discard();
+                log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+                return Err(ErrorCode::Internal.into());
+            }
+        };
+        let mut can_reuse = matches!(reply, Reply::Ok(_))
+            && !instance.runtime.faulted
+            && !context.cancellation.is_cancelled()
+            && !context
+                .deadline
+                .is_some_and(|deadline| std::time::Instant::now() >= deadline);
+        if let Some(ctx) = &host_context {
+            if ctx.has_open_sockets().await {
+                ctx.release().await;
+                can_reuse = false;
+            } else if can_reuse && ctx.check().is_err() {
+                can_reuse = false;
+            }
+        }
+        // Unbind and deactivate the per-call HostHandler before checking the Store back in.
+        drop(binding);
+        if can_reuse {
+            self.pool.checkin(instance);
+        } else {
+            self.pool.record_discard();
+            drop(instance);
+        }
         match reply {
             Reply::Ok(value) => Ok(value),
             Reply::Error(error) => Err(error),
@@ -353,6 +455,7 @@ impl ExternalAdapter {
                 crate::infrastructure::diagnostics::warn("adapter.configuration_lock", error);
             })
             .map_err(|_| ErrorCode::Internal)? = values.clone();
+        self.pool.clear();
         Ok(())
     }
     fn wire_resource(&self, wire: WireResource, operation: &str) -> MusicResult<PlaybackResource> {
@@ -424,6 +527,9 @@ impl super::provider::ResourceProvider for ResourceComponent {
     }
     fn settings(&self) -> Option<super::settings::AdapterSettingsDefinition> {
         self.runtime.settings.clone()
+    }
+    fn revoke(&self) {
+        self.runtime.revoke();
     }
     fn resolve<'a>(
         &'a self,
@@ -501,6 +607,7 @@ impl MusicAdapter for ExternalAdapter {
     }
     fn revoke(&self) {
         self.sessions.revoke();
+        self.pool.clear();
         if let Ok(mut slot) = self.component.try_write() {
             *slot = None;
         }

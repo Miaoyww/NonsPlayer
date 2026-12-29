@@ -579,3 +579,241 @@ async fn external_form_connection_replaces_duplicate_key_and_keeps_new_session_a
     adapter.cancel_login(&second_key);
     assert!(adapter.sessions.is_empty());
 }
+
+#[tokio::test]
+async fn hot_pool_reuses_instances_within_scope_and_isolates_sessions_faults_and_revocations() {
+    let (manager, session, adapter) = setup().await;
+    assert_eq!(adapter.pool.stats().idle, 0);
+
+    // First call instantiates cold Store and checks it into the pool.
+    manager.read_track(&reference("healthy")).await.unwrap();
+    let stats = adapter.pool.stats();
+    assert_eq!(
+        (stats.misses, stats.hits, stats.discards, stats.idle),
+        (1, 0, 0, 1)
+    );
+
+    // Second call with identical (session, adapter_generation) reuses the warm Store.
+    manager.read_track(&reference("healthy")).await.unwrap();
+    let stats = adapter.pool.stats();
+    assert_eq!(
+        (stats.misses, stats.hits, stats.discards, stats.idle),
+        (1, 1, 0, 1)
+    );
+
+    // Guest trap checks out the warm Store and discards it instead of returning it.
+    assert_eq!(
+        manager
+            .read_track(&reference("trap"))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Internal
+    );
+    let stats = adapter.pool.stats();
+    assert_eq!(
+        (stats.misses, stats.hits, stats.discards, stats.idle),
+        (1, 2, 1, 0)
+    );
+
+    // Next healthy call creates a clean Store.
+    manager.read_track(&reference("healthy")).await.unwrap();
+    let stats = adapter.pool.stats();
+    assert_eq!(
+        (stats.misses, stats.hits, stats.discards, stats.idle),
+        (2, 2, 1, 1)
+    );
+
+    // Guest Reply::Error also discards the Store.
+    assert_eq!(
+        manager
+            .read_track(&reference("host-denied"))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+    let stats = adapter.pool.stats();
+    assert_eq!(
+        (stats.misses, stats.hits, stats.discards, stats.idle),
+        (2, 3, 2, 0)
+    );
+
+    manager.read_track(&reference("healthy")).await.unwrap();
+    assert_eq!(adapter.pool.stats().idle, 1);
+
+    // Session switch evicts old-session Store rather than reusing it.
+    session.fetch_add(1, Ordering::AcqRel);
+    manager.read_track(&reference("healthy")).await.unwrap();
+    let stats = adapter.pool.stats();
+    assert_eq!((stats.misses, stats.hits, stats.idle), (4, 3, 1));
+
+    // Configuration change clears warm instances.
+    adapter
+        .configure(&serde_json::Map::from_iter([(
+            "mode".into(),
+            serde_json::json!("fast"),
+        )]))
+        .unwrap();
+    assert_eq!(adapter.pool.stats().idle, 0);
+
+    manager.read_track(&reference("healthy")).await.unwrap();
+    assert_eq!(adapter.pool.stats().idle, 1);
+
+    // Reload revokes the adapter and clears the pool.
+    manager.reload(&source()).unwrap();
+    assert_eq!(adapter.pool.stats().idle, 0);
+
+    manager.read_track(&reference("healthy")).await.unwrap();
+    let stats = adapter.pool.stats();
+    assert_eq!((stats.misses, stats.hits, stats.idle), (6, 3, 1));
+}
+
+#[tokio::test]
+async fn hot_pool_drops_cancelled_requests_and_evicts_idle_instances_after_ttl() {
+    let (manager, _, adapter) = setup().await;
+    manager.read_track(&reference("healthy")).await.unwrap();
+    assert_eq!(adapter.pool.stats().idle, 1);
+
+    let (session, adapter_generation) = manager.stamp(&source()).unwrap();
+    let context = RequestContext {
+        session,
+        adapter_generation,
+        deadline: Some(Instant::now() + Duration::from_secs(3)),
+        cancellation: Cancellation::default(),
+    };
+    let loop_ref = reference("loop");
+    let mut future = adapter.read_track(&loop_ref, &context);
+    std::future::poll_fn(|cx| {
+        let _ = future.as_mut().poll(cx);
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(future);
+    // Checked-out Store dropped on cancellation and was not returned to the pool.
+    assert_eq!(adapter.pool.stats().idle, 0);
+
+    // Configure short TTL and verify automatic background eviction.
+    adapter.pool.set_idle_ttl(Duration::from_millis(50));
+    manager.read_track(&reference("healthy")).await.unwrap();
+    assert_eq!(adapter.pool.stats().idle, 1);
+
+    tokio::time::sleep(Duration::from_millis(140)).await;
+    assert_eq!(adapter.pool.stats().idle, 0);
+}
+
+#[tokio::test]
+async fn hot_pool_bounds_idle_capacity_under_concurrency_and_benchmarks_cold_vs_warm() {
+    let (manager, _, adapter) = setup().await;
+    let mut join_set = tokio::task::JoinSet::new();
+    for index in 0..6 {
+        let manager = manager.clone();
+        join_set.spawn(async move {
+            manager
+                .read_track(&reference(&format!("concurrent-{index}")))
+                .await
+                .unwrap()
+        });
+    }
+    while let Some(result) = join_set.join_next().await {
+        result.unwrap();
+    }
+    assert!(adapter.pool.stats().idle <= pool::POOL_MAX_IDLE);
+
+    // Measure cold (cleared pool) vs warm (reused Store) invoke latency on the real fixture.
+    let rounds = 20u32;
+    let mut cold_us = Vec::with_capacity(rounds as usize);
+    for _ in 0..rounds {
+        adapter.pool.clear();
+        let started = Instant::now();
+        manager.read_track(&reference("bench-cold")).await.unwrap();
+        cold_us.push(started.elapsed().as_micros());
+    }
+    let mut warm_us = Vec::with_capacity(rounds as usize);
+    for _ in 0..rounds {
+        let started = Instant::now();
+        manager.read_track(&reference("bench-warm")).await.unwrap();
+        warm_us.push(started.elapsed().as_micros());
+    }
+    cold_us.sort_unstable();
+    warm_us.sort_unstable();
+    let cold_p50 = cold_us[cold_us.len() / 2];
+    let warm_p50 = warm_us[warm_us.len() / 2];
+    let cold_mean = cold_us.iter().sum::<u128>() / u128::from(rounds);
+    let warm_mean = warm_us.iter().sum::<u128>() / u128::from(rounds);
+    eprintln!(
+        "pool_benchmark rounds={rounds} cold_p50_us={cold_p50} cold_mean_us={cold_mean} warm_p50_us={warm_p50} warm_mean_us={warm_mean} stats={:?}",
+        adapter.pool.stats()
+    );
+    assert!(adapter.pool.stats().hits >= u64::from(rounds));
+}
+
+#[tokio::test]
+async fn swappable_host_rejects_unbound_calls_and_deactivates_context_on_drop() {
+    use crate::music::accounts::{AccountManager, CredentialStore};
+
+    #[derive(Default)]
+    struct EmptySecrets;
+    impl CredentialStore for EmptySecrets {
+        fn read(&self, _: &str) -> MusicResult<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn write(&self, _: &str, _: &[u8]) -> MusicResult<()> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> MusicResult<()> {
+            Ok(())
+        }
+    }
+
+    let swappable = Arc::new(pool::SwappableHost::new(false));
+    assert_eq!(
+        swappable.call("diagnostic.report", "{}").await.unwrap_err(),
+        "staleContext"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(crate::storage::Store::open(&dir.path().join("swap.sqlite3")).unwrap());
+    let accounts = Arc::new(AccountManager::new(store.clone(), Arc::new(EmptySecrets)).unwrap());
+    let manager = Arc::new(AdapterManager::default());
+    let services = Arc::new(
+        host::Services::new(
+            accounts,
+            Arc::downgrade(&manager),
+            store,
+            Arc::new(crate::infrastructure::http::Http::new().unwrap()),
+            host::Permissions {
+                system: false,
+                state: false,
+                credentials: false,
+            },
+            descriptor(),
+        )
+        .unwrap(),
+    );
+    let ctx = host::Context::new(
+        services,
+        RequestContext {
+            session: SessionContext {
+                source: source(),
+                account: None,
+                generation: 0,
+            },
+            adapter_generation: 1,
+            deadline: None,
+            cancellation: Cancellation::default(),
+        },
+        false,
+    );
+    {
+        let _binding = swappable.bind(ctx.clone(), Some(ctx.clone()));
+        assert!(ctx.active.load(Ordering::Acquire));
+        assert!(!ctx.cancel.is_cancelled());
+    }
+    assert!(!ctx.active.load(Ordering::Acquire));
+    assert!(ctx.cancel.is_cancelled());
+    assert_eq!(
+        swappable.call("diagnostic.report", "{}").await.unwrap_err(),
+        "staleContext"
+    );
+}
