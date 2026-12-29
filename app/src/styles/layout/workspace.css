@@ -56,14 +56,12 @@
   }
 }
 .music-workspace {
-  padding-bottom: 0;
-}
-.music-workspace {
+  --music-page-inline: clamp(32px, 8vw, 160px);
   padding-top: 48px;
+  padding-bottom: 0;
 }
 /* Shared page gutters and vertical clearance for the floating player. */
 .music-page {
-  --music-page-inline: clamp(32px, 8vw, 160px);
   --music-page-top: 88px;
   --music-page-bottom: 112px;
   padding: var(--music-page-top) var(--music-page-inline) var(--music-page-bottom);

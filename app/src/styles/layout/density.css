@@ -1,5 +1,7 @@
-:where(.music-workspace[data-density='compact']) .music-page {
+:where(.music-workspace[data-density='compact']) {
   --music-page-inline: clamp(24px, 4vw, 72px);
+}
+:where(.music-workspace[data-density='compact']) .music-page {
   --music-page-top: 64px;
 }
 :where(.music-workspace[data-density='compact']) .library-detail-header {
@@ -178,8 +180,10 @@
   padding-inline: 24px;
 }
 
-:where(.music-workspace[data-density='mobile']) .music-page {
+:where(.music-workspace[data-density='mobile']) {
   --music-page-inline: clamp(28px, 6vw, 112px);
+}
+:where(.music-workspace[data-density='mobile']) .music-page {
   --music-page-top: 76px;
 }
 :where(.music-workspace[data-density='mobile']) .library-detail-header {
@@ -315,7 +319,7 @@
 }
 
 @media (max-width: 700px) {
-  :where(.music-workspace[data-density='compact']) .music-page {
+  :where(.music-workspace[data-density='compact']) {
     --music-page-inline: 24px;
   }
   :where(.music-workspace[data-density='compact']) .library-detail-header {
@@ -331,7 +335,7 @@
   }
 }
 @media (max-width: 700px) {
-  :where(.music-workspace[data-density='mobile']) .music-page {
+  :where(.music-workspace[data-density='mobile']) {
     --music-page-inline: 20px;
   }
   :where(.music-workspace[data-density='mobile']) .library-detail-header {
