@@ -172,15 +172,16 @@ test('unknown favorites are not announced as unliked and failed refresh retains 
 
 test('persistent player puts more and collect before the shared favorite without quality', async () => {
   const app = harness({ bar: 'persistent' })
-  const surface = app
+  const blocks = app
     .renderBar()
-    .props.children.find((child) => child.props?.className === 'persistent-playback-surface')
-  const options = surface.props.children.find(
-    (child) => child.props?.className === 'persistent-options'
+    .props.children.find((child) => child.props?.className === 'persistent-playback-blocks')
+  const options = blocks.props.children.find((child) =>
+    child.props?.className?.includes('persistent-options')
   )
-  assert.equal(options.props.children[0].type, 'current-track-more')
-  assert.equal(options.props.children[1].type, 'current-track-collect')
-  assert.equal(options.props.children[2].type, app.like)
+  const controls = options.props.children.filter((child) => !child.props?.['aria-hidden'])
+  assert.equal(controls[0].type, 'current-track-more')
+  assert.equal(controls[1].type, 'current-track-collect')
+  assert.equal(controls[2].type, app.like)
   app.render().props.onClick()
   await Promise.resolve()
   assert.deepEqual(app.calls, ['7'])

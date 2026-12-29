@@ -3,7 +3,7 @@ import { CurrentTrackCollect } from '@/features/playback/now-playing/current-tra
 import { CurrentTrackMore } from '@/features/playback/now-playing/current-track-more'
 import { statusLabels, usePlayer } from '@/lib/player'
 import { Cover } from '@/components/music/cover'
-import { PlaybackTimeline } from '@/features/playback/controls/playback-timeline'
+import { WaveformTimeline } from '@/features/playback/controls/waveform-timeline'
 import { PlaybackTransport } from '@/features/playback/controls/playback-transport'
 import { PlaybackNotice, type PlaybackNoticeMessage } from '@/features/playback/bar/playback-notice'
 import { QueuePopover } from '@/features/queue/queue-popover'
@@ -51,11 +51,11 @@ export function PersistentPlaybackBar({
       title="打开全屏播放器"
       onClick={onLyrics}
     >
-      <Cover size="small" cover={track?.cover} className="size-12" />
+      <Cover size="small" cover={track?.cover} className="size-11" />
     </button>
   )
   const identity = (
-    <div className="persistent-track">
+    <div className="persistent-block persistent-track glass-surface">
       {track ? (
         <TrackIdentity track={track} cover={cover} />
       ) : (
@@ -72,12 +72,16 @@ export function PersistentPlaybackBar({
   return (
     <footer className="persistent-playback" aria-label="常驻播放栏">
       <PlaybackNotice notice={notice} />
-      <div className="persistent-playback-surface">
-        <div className="capsule-glass glass-surface" aria-hidden="true" />
-        <PlaybackTimeline layout="edge" showTimeOnHover onError={onError} />
+      <div className="persistent-playback-blocks">
         {identity}
-        <PlaybackTransport withModes onError={onError} />
-        <div className="persistent-options">
+        <div className="persistent-block persistent-transport glass-surface">
+          <PlaybackTransport withModes modesPosition="after" onError={onError} />
+        </div>
+        <div className="persistent-block persistent-waveform glass-surface">
+          <WaveformTimeline active={!hidden} onError={onError} />
+        </div>
+        <div className="persistent-block persistent-options">
+          <div className="capsule-glass glass-surface" aria-hidden="true" />
           <CurrentTrackMore track={track} />
           <CurrentTrackCollect track={track} />
           <CurrentTrackLike track={track} onError={onError} />

@@ -5,10 +5,12 @@ import { ActionButton } from '@/components/music/action-button'
 
 export function PlaybackTransport({
   onError,
-  withModes = false
+  withModes = false,
+  modesPosition = 'around'
 }: {
   onError: (error: unknown) => void
   withModes?: boolean
+  modesPosition?: 'around' | 'after'
 }) {
   const state = usePlayer('index', 'queue', 'repeatMode', 'shuffle', 'shuffleOrder', 'status')
   const playing = ['playing', 'buffering', 'loading'].includes(state.status)
@@ -16,25 +18,40 @@ export function PlaybackTransport({
   const action = (action: string) => void nativeCall('player_action', { action }).catch(onError)
   const repeatLabel =
     state.repeatMode === 'one' ? '单曲循环' : state.repeatMode === 'all' ? '列表循环' : '顺序播放'
+  const shuffleButton = withModes ? (
+    <ActionButton
+      variant="ghost"
+      size="icon-lg"
+      aria-label="随机播放"
+      className="playback-mode-button"
+      title={state.shuffle ? '关闭随机播放' : '开启随机播放'}
+      aria-pressed={state.shuffle}
+      disabled={!isTauri()}
+      onClick={() => action('shuffle')}
+    >
+      <Shuffle aria-hidden="true" />
+    </ActionButton>
+  ) : null
+  const repeatButton = withModes ? (
+    <ActionButton
+      variant="ghost"
+      size="icon-lg"
+      aria-label={`播放模式：${repeatLabel}，点击切换`}
+      className="playback-mode-button"
+      title={repeatLabel}
+      aria-pressed={!state.shuffle && state.repeatMode !== 'off'}
+      disabled={!isTauri()}
+      onClick={() => action('repeat')}
+    >
+      {state.repeatMode === 'one' ? <Repeat1 aria-hidden="true" /> : <Repeat aria-hidden="true" />}
+    </ActionButton>
+  ) : null
   return (
     <div
       className="now-playing-transport flex items-center justify-center"
       aria-label="播放控制按钮"
     >
-      {withModes && (
-        <ActionButton
-          variant="ghost"
-          size="icon-lg"
-          aria-label="随机播放"
-          className="playback-mode-button"
-          title={state.shuffle ? '关闭随机播放' : '开启随机播放'}
-          aria-pressed={state.shuffle}
-          disabled={!isTauri()}
-          onClick={() => action('shuffle')}
-        >
-          <Shuffle aria-hidden="true" />
-        </ActionButton>
-      )}
+      {modesPosition === 'around' && shuffleButton}
       <ActionButton
         variant="ghost"
         size="icon-lg"
@@ -63,24 +80,8 @@ export function PlaybackTransport({
       >
         <SkipForward className="size-6 fill-current" aria-hidden="true" />
       </ActionButton>
-      {withModes && (
-        <ActionButton
-          variant="ghost"
-          size="icon-lg"
-          aria-label={`播放模式：${repeatLabel}，点击切换`}
-          className="playback-mode-button"
-          title={repeatLabel}
-          aria-pressed={!state.shuffle && state.repeatMode !== 'off'}
-          disabled={!isTauri()}
-          onClick={() => action('repeat')}
-        >
-          {state.repeatMode === 'one' ? (
-            <Repeat1 aria-hidden="true" />
-          ) : (
-            <Repeat aria-hidden="true" />
-          )}
-        </ActionButton>
-      )}
+      {modesPosition === 'after' && shuffleButton}
+      {repeatButton}
     </div>
   )
 }
