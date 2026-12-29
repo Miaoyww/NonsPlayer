@@ -828,6 +828,7 @@ button.now-playing-tag:focus-visible {
   height: 96px;
 }
 .volume-range > div {
+  min-width: 0;
   min-height: 0;
   width: 20px;
 }
