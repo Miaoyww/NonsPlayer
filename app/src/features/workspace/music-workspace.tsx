@@ -403,9 +403,13 @@ export function MusicWorkspace({
             playerVisible={playerVisible}
             onGlobalSearch={() => {
               onNowPlayingChange(false)
-              requestAnimationFrame(() =>
-                document.querySelector<HTMLInputElement>('[data-global-music-search]')?.focus()
-              )
+              if (isAndroid()) {
+                requestAnimationFrame(() =>
+                  document.querySelector<HTMLInputElement>('[data-global-music-search]')?.focus()
+                )
+              } else {
+                window.dispatchEvent(new CustomEvent('nons-open-global-search'))
+              }
             }}
           >
             <div

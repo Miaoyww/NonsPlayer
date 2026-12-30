@@ -7,7 +7,6 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { Copy, Maximize, Minus, Square, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
-import { MusicSearch } from '@/features/search/music-search'
 import { isAndroid, isMacos } from '@/lib/platform'
 import { LibraryCapsuleBar } from './library-capsule-bar'
 
@@ -166,12 +165,7 @@ export function Titlebar({
             }`}
             onMouseDown={playerMode ? drag : undefined}
           />
-          {!playerMode && (
-            <>
-              <MusicSearch />
-              <div className="h-full min-w-2 flex-1" onMouseDown={drag} />
-            </>
-          )}
+          {!playerMode && <div className="h-full min-w-2 flex-1" onMouseDown={drag} />}
         </div>
 
         <div className="flex h-full shrink-0 items-center justify-center">

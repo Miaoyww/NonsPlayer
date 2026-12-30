@@ -1,14 +1,16 @@
-import type { MouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
+import { Popover } from '@base-ui/react/popover'
 import { Tooltip } from '@base-ui/react/tooltip'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Compass, HardDrive, Library } from 'lucide-react'
+import { Compass, HardDrive, Library, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { AccountAvatar } from '@/features/account/account-avatar'
 import { useAccountAdapters } from '@/features/account/use-account-adapters'
 import { preloadTabRoot } from '@/features/mobile/tab-root-slot'
 import { hasPersonalPages, supportsMusicPage } from '@/features/music/source-capabilities'
 import { useMusicSources } from '@/features/music/use-music-sources'
+import { MusicSearch } from '@/features/search/music-search'
 import { SettingsNavButton } from '@/features/settings/shell/settings-nav-button'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { isMacos } from '@/lib/platform'
@@ -50,6 +52,7 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
   const { page, navigate } = useMusicNavigation()
   const sources = useMusicSources()
   const { adapters } = useAccountAdapters()
+  const [searchOpen, setSearchOpen] = useState(false)
   const currentSource = sources.preferences?.current
   const currentStatus = sources.statuses.find(
     (item) => item.descriptor.source === currentSource && item.enabled
@@ -58,6 +61,13 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
   const native = isTauri()
   const macos = native && isMacos()
   const accountsSelected = page.view === 'accounts'
+  const searchSelected = page.view === 'search'
+
+  useEffect(() => {
+    const openSearch = () => setSearchOpen(true)
+    window.addEventListener('nons-open-global-search', openSearch)
+    return () => window.removeEventListener('nons-open-global-search', openSearch)
+  }, [])
 
   function drag(event: MouseEvent<HTMLDivElement>) {
     if (!native || event.button !== 0 || event.target !== event.currentTarget) return
@@ -80,7 +90,7 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
         )}
       >
         <div
-          className="flex w-full shrink-0 flex-col items-center"
+          className="flex w-full shrink-0 flex-col items-center gap-2.5"
           onMouseDown={drag}
           data-tauri-drag-region=""
         >
@@ -92,6 +102,51 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
           >
             <BrandLogo className="size-6" />
           </button>
+
+          <Popover.Root open={searchOpen} onOpenChange={setSearchOpen}>
+            <Tooltip.Root>
+              <Tooltip.Trigger
+                render={
+                  <Popover.Trigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="搜索音乐"
+                        aria-current={searchSelected ? 'page' : undefined}
+                        className={cn(
+                          'size-10 cursor-pointer rounded-xl transition-colors',
+                          searchSelected || searchOpen
+                            ? 'bg-accent text-[var(--music-accent)] hover:bg-accent hover:text-[var(--music-accent)]'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                      />
+                    }
+                  >
+                    <Search className="size-5" aria-hidden="true" />
+                  </Popover.Trigger>
+                }
+              />
+              <Tooltip.Portal>
+                <Tooltip.Positioner side="right" sideOffset={10} className="z-50">
+                  <Tooltip.Popup className="rounded-lg border border-border bg-popover px-2.5 py-1 text-xs font-medium text-popover-foreground shadow-md outline-none">
+                    搜索音乐
+                  </Tooltip.Popup>
+                </Tooltip.Positioner>
+              </Tooltip.Portal>
+            </Tooltip.Root>
+            <Popover.Portal>
+              <Popover.Positioner side="right" align="start" sideOffset={12} className="z-50">
+                <Popover.Popup className="glass-surface w-80 max-w-[calc(100vw-6rem)] rounded-2xl p-2 outline-none">
+                  <MusicSearch
+                    className="ml-0 w-full! max-w-none!"
+                    autoFocus
+                    onSearched={() => setSearchOpen(false)}
+                  />
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
         </div>
 
         <nav

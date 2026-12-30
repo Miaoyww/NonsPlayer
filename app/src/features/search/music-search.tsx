@@ -37,8 +37,16 @@ function readHistory(limit = 10): string[] {
 export function MusicSearch({
   pageMode = false,
   className = 'ml-2',
-  align = 'start'
-}: { pageMode?: boolean; className?: string; align?: 'start' | 'end' } = {}) {
+  align = 'start',
+  autoFocus = false,
+  onSearched
+}: {
+  pageMode?: boolean
+  className?: string
+  align?: 'start' | 'end'
+  autoFocus?: boolean
+  onSearched?: () => void
+} = {}) {
   const { page, navigate } = useMusicNavigation()
   const historyLimit = pageMode ? 20 : 10
   const { preferences, revision } = useMusicSources()
@@ -90,6 +98,13 @@ export function MusicSearch({
       window.clearTimeout(timer)
     }
   }, [keyword, focused, composing, source, revision, pageMode])
+  useEffect(() => {
+    if (!autoFocus) return
+    const frame = requestAnimationFrame(() => {
+      input.current?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [autoFocus])
   function search(value: string) {
     if (!value.trim() || composing) return
     const next = [value.trim(), ...history.filter((item) => item !== value.trim())].slice(
@@ -101,6 +116,7 @@ export function MusicSearch({
     setKeyword(value)
     setOpen(false)
     input.current?.blur()
+    onSearched?.()
     navigate('search', value.trim())
   }
   if (pageMode)
