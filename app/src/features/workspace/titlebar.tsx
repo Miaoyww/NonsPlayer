@@ -154,7 +154,7 @@ export function Titlebar({
   return (
     <>
       <header
-        className={`titlebar absolute inset-x-0 top-0 h-14 shrink-0 select-none items-center ${playerMode ? 'z-[40] flex bg-transparent' : 'z-[25] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] bg-transparent'}`}
+        className={`titlebar absolute inset-x-0 top-0 h-8 shrink-0 select-none items-center ${playerMode ? 'z-[40] flex bg-transparent' : 'z-[25] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] bg-transparent'}`}
         data-focused={focused}
         data-player-mode={playerMode}
       >
@@ -168,7 +168,7 @@ export function Titlebar({
           {!playerMode && <div className="h-full min-w-2 flex-1" onMouseDown={drag} />}
         </div>
 
-        <div className="flex h-full shrink-0 items-center justify-center">
+        <div className="flex h-full shrink-0 items-start justify-center pt-2">
           {showLibraryCapsule && <LibraryCapsuleBar />}
         </div>
 

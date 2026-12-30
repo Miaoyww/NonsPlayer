@@ -31,6 +31,11 @@
   --music-page-bottom: 112px;
   padding: var(--music-page-top) var(--music-page-inline) var(--music-page-bottom);
 }
+:root:not([data-platform='android'])
+  :is(.music-page.discovery, .music-page.media-library-page) {
+  --music-page-top: 0px;
+  --music-page-inline: clamp(16px, 2.5vw, 36px);
+}
 .music-page.account-login-page {
   display: flex;
   flex-direction: column;
