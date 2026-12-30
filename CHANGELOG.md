@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-30
+
+![NonsPlayer v2.0.0 UI重构与体验提升，迈入多源时代头图](https://raw.githubusercontent.com/Miaoyww/Nons/v2.0.0/docs/release-assets/header.png)
+
+NonsPlayer 2.0.0 UI重构与体验提升，迈入多源时代。本次 Release 提供 **Windows、Linux、macOS、Android** 构建附件：Windows 提供 x64 与 ARM64 的 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，macOS 提供 ARM64 与 x64 DMG，Android 提供 ARM64 APK。
+
 ### 新功能
 
 - 双端统一重构「账号」页面（原「连接你的音乐」）：在同一页面内整合 Nons 账号登录/绑定/同步摘要、音乐来源与「其他连接」分组、显式「设为当前来源」（支持游客态切换）、弹窗内扫码或表单登录、登录后卡片直出「登出」与跳转独立适配器设置页，以及本机收听统计和 1 年每日播放热力图（未登录 Nons 时自动展示本机记录，登录后展示云端同步数据）；移除「保存的账号」区域与设置中的独立「Nons 账号」页，设置顶部的账号卡片改为直接跳转账号页，桌面左侧栏头像改为优先显示当前音乐来源头像并在未登录时回退 Nons 头像。
