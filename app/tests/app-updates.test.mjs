@@ -11,7 +11,7 @@ import { errorNoticeModule } from './helpers/error-notice.mjs'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
-test('updates require a download click and separate installation confirmation; portable opens its download', async () => {
+test('background auto-download stays quiet until ready or failed; manual check and portable open immediately', async () => {
   const dom = new JSDOM('<div id="root"></div>')
   globalThis.window = dom.window
   globalThis.document = dom.window.document
@@ -205,11 +205,41 @@ test('updates require a download click and separate installation confirmation; p
         ...status,
         phase: 'available',
         version: '1.4.0',
+        error: null,
         notes:
           '### 新版说明\n\n- **播放改进**\n\n[发布页面](https://example.com)\n\n| 项目 | 状态 |\n| --- | --- |\n| 播放 | 完成 |'
       }
       listener({ payload: status })
     })
+    assert.equal(
+      document.querySelector('[role="dialog"]'),
+      null,
+      'non-portable available update does not pop up before background download completes'
+    )
+    assert.deepEqual(calls, [])
+    await React.act(async () => {
+      status = { ...status, phase: 'downloading', downloaded: 1048576, total: 4194304 }
+      listener({ payload: status })
+    })
+    assert.equal(
+      document.querySelector('[role="dialog"]'),
+      null,
+      'background download stays quiet while downloading'
+    )
+    assert.ok(
+      [...document.querySelectorAll('button')].find(
+        (button) => button.textContent === '正在下载…' && button.disabled
+      )
+    )
+    await React.act(async () => {
+      status = { ...status, phase: 'available', error: '更新下载或签名验证失败，请稍后重试。' }
+      listener({ payload: status })
+    })
+    assert.ok(
+      document.querySelector('[role="dialog"]'),
+      'failed background download opens the dialog for manual retry'
+    )
+    assert.match(document.body.textContent, /更新下载或签名验证失败/)
     assert.match(document.body.textContent, /新版说明/)
     assert.equal(document.querySelector('h3').textContent, '新版说明')
     assert.equal(document.querySelector('li strong').textContent, '播放改进')
@@ -217,7 +247,7 @@ test('updates require a download click and separate installation confirmation; p
     assert.equal(document.querySelectorAll('table td').length, 2)
     assert.deepEqual(calls, [])
     await React.act(async () => {
-      status = { ...status, phase: 'downloading', downloaded: 1048576, total: 4194304 }
+      status = { ...status, phase: 'downloading', error: null, downloaded: 1048576, total: 4194304 }
       listener({ payload: status })
     })
     assert.equal(document.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '25')
@@ -257,7 +287,7 @@ test('updates require a download click and separate installation confirmation; p
     await click('重启并安装')
     assert.deepEqual(calls, ['update_download', 'update_install'])
     await React.act(async () => {
-      status = { ...status, phase: 'available', version: '1.5.0', portable: true }
+      status = { ...status, phase: 'available', version: '1.5.0', portable: true, error: null }
       listener({ payload: status })
     })
     await click('下载便携版')
@@ -271,6 +301,36 @@ test('updates require a download click and separate installation confirmation; p
     assert.ok(
       document.querySelector('[role="dialog"]'),
       'manual check reopens an already announced update'
+    )
+    await click('稍后')
+    assert.equal(document.querySelector('[role="dialog"]'), null)
+    await React.act(async () => {
+      status = {
+        ...status,
+        phase: 'available',
+        version: '1.6.0',
+        portable: false,
+        error: null
+      }
+      listener({ payload: status })
+    })
+    assert.equal(document.querySelector('[role="dialog"]'), null)
+    await React.act(async () => {
+      status = { ...status, phase: 'downloading', downloaded: 524288, total: 1048576 }
+      listener({ payload: status })
+    })
+    assert.equal(document.querySelector('[role="dialog"]'), null)
+    await React.act(async () => {
+      status = { ...status, phase: 'ready', downloaded: 1048576, total: 1048576 }
+      listener({ payload: status })
+    })
+    assert.ok(
+      document.querySelector('[role="dialog"]'),
+      'dialog pops up automatically once background download is ready'
+    )
+    assert.match(document.body.textContent, /重启安装会中断当前播放/)
+    assert.ok(
+      [...document.querySelectorAll('button')].find((node) => node.textContent === '重启并安装')
     )
   } finally {
     await React.act(async () => root.unmount())

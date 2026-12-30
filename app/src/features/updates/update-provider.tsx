@@ -54,7 +54,15 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     let revision = 0
     const subscription = listen<UpdateStatus>('app-update', ({ payload }) => {
       revision++
-      if (!disposed) setStatus(payload)
+      if (!disposed) {
+        if (
+          payload.error ||
+          ['checking', 'downloading', 'ready', 'current'].includes(payload.phase)
+        ) {
+          setError(undefined)
+        }
+        setStatus(payload)
+      }
     })
     void subscription
       .then(async () => {
@@ -77,15 +85,17 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     }
   }, [])
   useEffect(() => {
-    if (
+    const shouldAnnounce =
       status?.version &&
-      ['available', 'ready'].includes(status.phase) &&
-      status.version !== announced.current
-    ) {
-      announced.current = status.version
+      (status.phase === 'ready' ||
+        (status.phase === 'available' && (status.portable || Boolean(status.error))))
+    if (!shouldAnnounce) return
+    const announcement = `${status.version}:${status.phase === 'ready' ? 'ready' : 'available'}`
+    if (announcement !== announced.current) {
+      announced.current = announcement
       setOpen(true)
     }
-  }, [status?.version, status?.phase])
+  }, [status?.version, status?.phase, status?.portable, status?.error])
 
   async function run(command: string, args?: { enabled: boolean }) {
     if (operation.current) return
@@ -221,7 +231,7 @@ export function UpdateCard() {
         title={mobile ? '自动更新' : '版本更新'}
         description={
           supported
-            ? '优先使用下载镜像，失败时切换至 GitHub；发现新版本时弹出更新提示。'
+            ? '优先使用下载镜像，失败时切换至 GitHub；发现新版本时后台自动下载，下载完成后提示更新。'
             : 'Windows（x64、ARM64）安装版与 Linux AppImage 支持自动更新；Windows 便携版、Linux deb 及其他平台请从 GitHub 下载。'
         }
       >
@@ -264,11 +274,13 @@ export function UpdateCheckButton() {
       />
       {updates?.checking
         ? '正在检查'
-        : status?.phase === 'ready'
-          ? '更新已就绪'
-          : updates?.busy
-            ? '正在处理…'
-            : '检查更新'}
+        : status?.phase === 'downloading'
+          ? '正在下载…'
+          : status?.phase === 'ready'
+            ? '更新已就绪'
+            : updates?.busy
+              ? '正在处理…'
+              : '检查更新'}
     </Button>
   )
 }

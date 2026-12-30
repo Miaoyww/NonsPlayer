@@ -125,6 +125,9 @@ impl Updates {
                 crate::infrastructure::diagnostics::warn("updates.check.admission", error);
             })
             .map_err(|_| "正在处理更新，请稍后重试")?;
+        self.check_locked(app).await
+    }
+    async fn check_locked(&self, app: &tauri::AppHandle) -> AppResult<Snapshot> {
         if !self.snapshot()?.supported {
             return self.snapshot();
         }
@@ -159,8 +162,19 @@ impl Updates {
         }
     }
     pub async fn check_on_startup(&self, app: &tauri::AppHandle) -> AppResult<()> {
-        if self.snapshot()?.auto_check {
-            self.check(app).await?;
+        if !self.snapshot()?.auto_check {
+            return Ok(());
+        }
+        let _guard = self
+            .operation
+            .try_lock()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("updates.check.admission", error);
+            })
+            .map_err(|_| "正在处理更新，请稍后重试")?;
+        let snapshot = self.check_locked(app).await?;
+        if should_auto_download(&snapshot) {
+            self.download_locked(app).await?;
         }
         Ok(())
     }
@@ -172,6 +186,9 @@ impl Updates {
                 crate::infrastructure::diagnostics::warn("updates.download.admission", error);
             })
             .map_err(|_| "正在处理更新，请稍后重试")?;
+        self.download_locked(app).await
+    }
+    async fn download_locked(&self, app: &tauri::AppHandle) -> AppResult<Snapshot> {
         let (mut update, source) = {
             let inner = self
                 .inner
@@ -500,6 +517,43 @@ mod tests {
             "Nons_1.4.0_windows_arm64_portable.zip"
         );
     }
+    #[test]
+    fn auto_download_only_runs_for_supported_non_portable_available_updates() {
+        let base = Snapshot {
+            auto_check: true,
+            phase: "available",
+            version: Some("1.4.0".into()),
+            notes: None,
+            source: "r2",
+            portable: false,
+            supported: true,
+            downloaded: 0,
+            total: None,
+            error: None,
+        };
+        assert!(should_auto_download(&base));
+        assert!(!should_auto_download(&Snapshot {
+            portable: true,
+            ..base.clone()
+        }));
+        assert!(!should_auto_download(&Snapshot {
+            supported: false,
+            ..base.clone()
+        }));
+        for phase in [
+            "idle",
+            "checking",
+            "current",
+            "downloading",
+            "ready",
+            "installing",
+        ] {
+            assert!(!should_auto_download(&Snapshot {
+                phase,
+                ..base.clone()
+            }));
+        }
+    }
 }
 
 #[tauri::command]
@@ -627,6 +681,10 @@ pub async fn update_open_download(
     app.opener()
         .open_url(if reachable { mirror } else { github }, None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+fn should_auto_download(snapshot: &Snapshot) -> bool {
+    snapshot.supported && !snapshot.portable && snapshot.phase == "available"
 }
 
 fn portable_archive_arch() -> &'static str {
