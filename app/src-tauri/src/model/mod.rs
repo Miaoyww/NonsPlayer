@@ -403,8 +403,42 @@ impl PlayerSnapshot {
         Ok(removed_current)
     }
 
+    pub fn move_track(&mut self, from: usize, to: usize, key: &str) -> AppResult<bool> {
+        if self.queue.get(from).is_none_or(|track| track.key != key) {
+            return Err("播放列表已变化，请重新选择歌曲".into());
+        }
+        if to >= self.queue.len() {
+            return Err("目标位置无效".into());
+        }
+        if from == to {
+            return Ok(false);
+        }
+        self.private_fm_session = None;
+        let track = Arc::make_mut(&mut self.queue).remove(from);
+        Arc::make_mut(&mut self.queue).insert(to, track);
+        for entry in Arc::make_mut(&mut self.shuffle_order) {
+            *entry = remap_queue_index(*entry, from, to);
+        }
+        self.index = self
+            .index
+            .map(|current| remap_queue_index(current, from, to));
+        Ok(true)
+    }
+
     pub fn current(&self) -> Option<&Track> {
         self.index.and_then(|index| self.queue.get(index))
+    }
+}
+
+fn remap_queue_index(index: usize, from: usize, to: usize) -> usize {
+    if index == from {
+        to
+    } else if from < to && index > from && index <= to {
+        index - 1
+    } else if to < from && index >= to && index < from {
+        index + 1
+    } else {
+        index
     }
 }
 
@@ -831,6 +865,72 @@ mod tests {
         assert_eq!(following_index(None, 0, RepeatMode::All), None);
         assert_eq!(following_index(Some(usize::MAX), 2, RepeatMode::One), None);
     }
+    #[test]
+    fn moving_queue_entries_remaps_current_index_and_shuffle_order() {
+        let mut state = PlayerSnapshot {
+            queue: vec![track(1), track(2), track(3), track(4)].into(),
+            index: Some(1),
+            shuffle: true,
+            shuffle_order: vec![1, 3, 0, 2].into(),
+            position_ms: 500,
+            status: PlaybackStatus::Playing,
+            ..PlayerSnapshot::default()
+        };
+        assert!(state.move_track(0, 2, "wrong").is_err());
+        assert!(state.move_track(0, 4, "1").is_err());
+        assert!(!state.move_track(1, 1, "2").unwrap());
+
+        let order_keys = |s: &PlayerSnapshot| -> Vec<String> {
+            s.shuffle_order
+                .iter()
+                .map(|i| s.queue[*i].key.clone())
+                .collect()
+        };
+        assert_eq!(order_keys(&state), vec!["2", "4", "1", "3"]);
+
+        // Move track before current past current: [1, 2*, 3, 4] -> [2*, 3, 1, 4]
+        assert!(state.move_track(0, 2, "1").unwrap());
+        assert_eq!(
+            state
+                .queue
+                .iter()
+                .map(|t| t.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["2", "3", "1", "4"]
+        );
+        assert_eq!(state.index, Some(0));
+        assert_eq!(state.current().unwrap().key, "2");
+        assert_eq!(state.position_ms, 500);
+        assert_eq!(order_keys(&state), vec!["2", "4", "1", "3"]);
+
+        // Move current track forward: [2*, 3, 1, 4] -> [3, 1, 4, 2*]
+        assert!(state.move_track(0, 3, "2").unwrap());
+        assert_eq!(
+            state
+                .queue
+                .iter()
+                .map(|t| t.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["3", "1", "4", "2"]
+        );
+        assert_eq!(state.index, Some(3));
+        assert_eq!(state.current().unwrap().key, "2");
+        assert_eq!(order_keys(&state), vec!["2", "4", "1", "3"]);
+
+        // Move track after current before current: [3, 1, 4, 2*] -> [4, 3, 1, 2*]
+        assert!(state.move_track(2, 0, "4").unwrap());
+        assert_eq!(
+            state
+                .queue
+                .iter()
+                .map(|t| t.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["4", "3", "1", "2"]
+        );
+        assert_eq!(state.index, Some(3));
+        assert_eq!(order_keys(&state), vec!["2", "4", "1", "3"]);
+    }
+
     #[test]
     fn a_finished_queue_does_not_repeat_or_wrap() {
         assert_eq!(next_index(Some(0), 2), Some(1));

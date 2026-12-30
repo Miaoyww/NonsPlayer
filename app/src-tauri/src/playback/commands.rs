@@ -108,6 +108,16 @@ pub(crate) fn remove_queue_track(
 }
 
 #[tauri::command]
+pub(crate) fn move_queue_track(
+    from: usize,
+    to: usize,
+    key: String,
+    backend: State<'_, Backend>,
+) -> AppResult<()> {
+    backend.player.send(Command::MoveTrack { from, to, key })
+}
+
+#[tauri::command]
 pub(crate) async fn play_queue(
     keys: Vec<String>,
     index: usize,

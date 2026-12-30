@@ -122,6 +122,11 @@ pub enum Command {
     Stop,
     Clear,
     Remove(usize, String),
+    MoveTrack {
+        from: usize,
+        to: usize,
+        key: String,
+    },
     Next,
     Previous,
     Repeat,

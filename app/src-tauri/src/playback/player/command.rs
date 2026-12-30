@@ -91,6 +91,7 @@ impl Actor {
             Command::PlayNext(_)
                 | Command::PlayNextNow(_)
                 | Command::Remove(_, _)
+                | Command::MoveTrack { .. }
                 | Command::Repeat
                 | Command::Shuffle
                 | Command::SetShuffle { .. }
@@ -124,6 +125,7 @@ impl Actor {
             Command::PlayNext(_)
                 | Command::PlayNextNow(_)
                 | Command::Remove(_, _)
+                | Command::MoveTrack { .. }
                 | Command::Pause
                 | Command::Next
                 | Command::Previous
@@ -559,6 +561,26 @@ impl Actor {
                         self.publish();
                     }
                 } else {
+                    self.publish();
+                }
+            }
+            Command::MoveTrack { from, to, key } => {
+                let previous_index = self.state.index;
+                let moved = self
+                    .state
+                    .move_track(from, to, &key)
+                    .map_err(AppError::QueueChanged)?;
+                if moved {
+                    let loading = self.state.status == PlaybackStatus::Loading;
+                    if loading && previous_index != self.state.index {
+                        self.cancel_jobs();
+                        if let Some(current) = self.state.index {
+                            self.load(current, self.desired_playing)
+                                .await
+                                .map_err(AppError::Playback)?;
+                            return Ok(());
+                        }
+                    }
                     self.publish();
                 }
             }

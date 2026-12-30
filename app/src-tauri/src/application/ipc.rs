@@ -174,6 +174,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::music::commands::music_select_account,
             crate::music::commands::music_remove_account,
             crate::playback::commands::remove_queue_track,
+            crate::playback::commands::move_queue_track,
             crate::music::commands::music_play_collection,
             crate::local::commands::local_music,
             local_library::local_entities,
@@ -312,6 +313,7 @@ mod tests {
         assert!(output.contains("export type SourceDescriptor"));
         assert!(output.contains("settingsSnapshot"));
         assert!(output.contains("trackLyrics"));
+        assert!(output.contains("moveQueueTrack"));
         assert!(output.contains("localTrackLyrics"));
         assert!(output.contains("settingsChangedEvent"));
         assert!(output.contains("favoritesChangedEvent"));

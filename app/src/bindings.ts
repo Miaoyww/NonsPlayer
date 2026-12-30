@@ -416,6 +416,8 @@ export const commands = {
     __TAURI_INVOKE<null>('music_remove_account', { reference }, options),
   removeQueueTrack: (index: number, key: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('remove_queue_track', { index, key }, options),
+  moveQueueTrack: (from: number, to: number, key: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>('move_queue_track', { from, to, key }, options),
   musicPlayCollection: (
     entity: EntityRef_Deserialize,
     next: boolean,
