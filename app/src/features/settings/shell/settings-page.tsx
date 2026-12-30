@@ -89,7 +89,7 @@ function DesktopSettingsPage() {
               <NonsAccountCard onClick={() => selectSection('nons-account')} />
             </div>
             <SettingsSearch
-              className="bg-muted/60 focus-within:bg-background"
+              className="h-[34px] rounded-[10px] border-0 bg-muted shadow-none focus-within:ring-2 focus-within:ring-ring/60"
               onSelect={(item) => {
                 setSearchTarget({ ...item, request: ++searchRequest.current })
                 if (activeSection.id !== item.section || pluginId) {
