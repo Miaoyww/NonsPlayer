@@ -2,7 +2,7 @@ import { useEffect, useState, type MouseEvent } from 'react'
 import { Tooltip } from '@base-ui/react/tooltip'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Compass, HardDrive, Library, Search } from 'lucide-react'
+import { Compass, HardDrive, Library, Mic, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { AccountAvatar } from '@/features/account/account-avatar'
 import { useAccountAdapters } from '@/features/account/use-account-adapters'
@@ -61,6 +61,7 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
   const macos = native && isMacos()
   const accountsSelected = page.view === 'accounts'
   const searchSelected = page.view === 'search'
+  const recognizeSelected = page.view === 'recognize'
 
   useEffect(() => {
     const openSearch = () => setSearchOpen(true)
@@ -121,6 +122,24 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
             </Button>
           </RailTooltip>
           <SearchCommandDialog open={searchOpen} onOpenChange={setSearchOpen} />
+
+          <RailTooltip label="听歌识曲">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="听歌识曲"
+              aria-current={recognizeSelected ? 'page' : undefined}
+              onClick={() => navigate('recognize')}
+              className={cn(
+                'size-10 cursor-pointer rounded-xl transition-colors',
+                recognizeSelected
+                  ? 'bg-accent text-[var(--music-accent)] hover:bg-accent hover:text-[var(--music-accent)]'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <Mic className="size-5" aria-hidden="true" />
+            </Button>
+          </RailTooltip>
         </div>
 
         <nav
