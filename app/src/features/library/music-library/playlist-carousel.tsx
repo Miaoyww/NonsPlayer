@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Play } from 'lucide-react'
 import { AggregateCover } from '@/features/aggregate/aggregate-cover'
 import {
@@ -12,12 +12,18 @@ import type { MusicCollection } from '@/features/workspace/music-navigation'
 import { useMotionPolicy } from '@/motion'
 import { cn } from '@/lib/utils'
 
-const VISIBLE_RADIUS = 3
+const VISIBLE_RADIUS = 4
 const RULER_TICK_RADIUS = 19
 const TICKS_PER_ITEM = 3
 const TICK_SPACING = 12
 const DRAG_THRESHOLD = 6
-const SNAP_DELAY_MS = 130
+const RULER_BASE_HEIGHT = 28
+
+// 近似临界阻尼弹簧参数（临界阻尼 = 2 * sqrt(stiffness) ≈ 27.6），丝滑收敛且无多余回弹。
+const SPRING_STIFFNESS = 190
+const SPRING_DAMPING = 26
+const DRAG_STIFFNESS = 520
+const DRAG_DAMPING = 46
 
 function collectionIdentity(item: MusicCollection) {
   if (item.reference) {
@@ -54,7 +60,7 @@ function arrangeAroundCenter(items: MusicCollection[], anchorLiked: boolean) {
 function cardScale(absD: number) {
   if (absD <= 1) return 1.22 - absD * 0.34
   if (absD <= 2) return 0.88 - (absD - 1) * 0.14
-  return Math.max(0.64, 0.74 - (absD - 2) * 0.08)
+  return Math.max(0.62, 0.74 - (absD - 2) * 0.08)
 }
 
 function cardOffsetX(d: number, step: number) {
@@ -68,24 +74,26 @@ function cardOffsetX(d: number, step: number) {
 function cardOpacity(absD: number) {
   if (absD <= 1) return 1 - absD * 0.22
   if (absD <= 2) return 0.78 - (absD - 1) * 0.28
-  if (absD <= 3) return 0.5 - (absD - 2) * 0.32
-  return Math.max(0, 0.18 - (absD - 3) * 0.18)
+  if (absD <= 3.2) return Math.max(0, 0.5 - (absD - 2) * 0.34)
+  return Math.max(0, 0.09 - (absD - 3.2) * 0.18)
 }
 
-function CarouselCard({
+const CarouselCard = memo(function CarouselCard({
   item,
+  index,
   busy,
   isCenter,
   onOpen,
-  onFocus,
+  onFocusIndex,
   onPlay,
   isClickAllowed
 }: {
   item: MusicCollection
+  index: number
   busy: boolean
   isCenter: boolean
   onOpen: (item: MusicCollection) => void
-  onFocus: () => void
+  onFocusIndex: (index: number) => void
   onPlay: (item: MusicCollection) => void
   isClickAllowed: () => boolean
 }) {
@@ -113,7 +121,7 @@ function CarouselCard({
           onClick={() => {
             if (!isClickAllowed()) return
             if (isCenter) onOpen(resolved)
-            else onFocus()
+            else onFocusIndex(index)
           }}
         >
           {replacement ? (
@@ -122,22 +130,20 @@ function CarouselCard({
             <Cover cover={resolved.cover} className="aspect-square w-full" />
           )}
         </button>
-        {isCenter && (
-          <ActionButton
-            size="icon-lg"
-            className="playlist-carousel-play"
-            disabled={busy}
-            aria-label={`播放 ${resolved.name}`}
-            title={replacement ? '播放整个聚合歌单' : '播放歌单（最多 1000 首）'}
-            onClick={(event) => {
-              event.stopPropagation()
-              if (!isClickAllowed()) return
-              onPlay(resolved)
-            }}
-          >
-            <Play aria-hidden="true" />
-          </ActionButton>
-        )}
+        <ActionButton
+          size="icon-lg"
+          className="playlist-carousel-play"
+          disabled={busy}
+          aria-label={`播放 ${resolved.name}`}
+          title={replacement ? '播放整个聚合歌单' : '播放歌单（最多 1000 首）'}
+          onClick={(event) => {
+            event.stopPropagation()
+            if (!isClickAllowed()) return
+            onPlay(resolved)
+          }}
+        >
+          <Play aria-hidden="true" />
+        </ActionButton>
       </div>
       <button
         type="button"
@@ -146,14 +152,14 @@ function CarouselCard({
         onClick={() => {
           if (!isClickAllowed()) return
           if (isCenter) onOpen(resolved)
-          else onFocus()
+          else onFocusIndex(index)
         }}
       >
         {resolved.name}
       </button>
     </CollectionContextMenu>
   )
-}
+})
 
 export function PlaylistCarousel({
   items,
@@ -194,9 +200,10 @@ export function PlaylistCarousel({
   const prevHomeKeyRef = useRef(homeKey)
   const positionRef = useRef(centerIndex)
   const targetRef = useRef(centerIndex)
+  const velocityRef = useRef(0)
   const stepRef = useRef(220)
   const rafRef = useRef<number | null>(null)
-  const snapTimerRef = useRef<number | null>(null)
+  const lastFrameTimeRef = useRef<number | null>(null)
   const dragSuppressClickRef = useRef(false)
   const draggingStageRef = useRef(false)
   const draggingRulerRef = useRef(false)
@@ -205,7 +212,7 @@ export function PlaylistCarousel({
   const dragMovedRef = useRef(false)
   const lastDragXRef = useRef(0)
   const lastDragTimeRef = useRef(0)
-  const velocityRef = useRef(0)
+  const dragReleaseVelocityRef = useRef(0)
 
   const [anchorIndex, setAnchorIndex] = useState(centerIndex)
 
@@ -217,7 +224,7 @@ export function PlaylistCarousel({
   const activeIndex = clampIndex(anchorIndex)
 
   // 当首次加载或切账号导致中心歌单变化时回到中心；分页追加时按中心偏移量平移，避免画面跳动。
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!count) return
     if (!initializedRef.current || prevHomeKeyRef.current !== homeKey) {
       initializedRef.current = true
@@ -225,6 +232,7 @@ export function PlaylistCarousel({
       prevCenterRef.current = centerIndex
       positionRef.current = centerIndex
       targetRef.current = centerIndex
+      velocityRef.current = 0
       setAnchorIndex(centerIndex)
       return
     }
@@ -260,7 +268,7 @@ export function PlaylistCarousel({
       el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`
       el.style.opacity = opacity.toFixed(3)
       el.style.zIndex = String(z)
-      el.style.pointerEvents = absD > 3.1 ? 'none' : 'auto'
+      el.style.pointerEvents = absD > 3.2 ? 'none' : 'auto'
     })
 
     const maxTick = Math.max(0, (count - 1) * TICKS_PER_ITEM)
@@ -276,7 +284,7 @@ export function PlaylistCarousel({
       const tickIndex = centerTick + (i - RULER_TICK_RADIUS)
       if (tickIndex < 0 || tickIndex > maxTick) {
         el.style.opacity = '0'
-        el.style.height = '0px'
+        el.style.transform = `translateX(${((i - RULER_TICK_RADIUS - shiftFrac) * TICK_SPACING).toFixed(2)}px) scaleY(0)`
         el.dataset.major = 'false'
         el.dataset.center = 'false'
         el.dataset.home = 'false'
@@ -288,9 +296,9 @@ export function PlaylistCarousel({
       const isMajor = tickIndex % TICKS_PER_ITEM === 0
       const isHome = tickIndex === homeTick
       const height = 5 + bell * (isHome ? 23 : isMajor ? 21 : 17)
+      const scaleY = height / RULER_BASE_HEIGHT
       const opacity = isHome ? 0.65 + bell * 0.35 : isMajor ? 0.42 + bell * 0.58 : 0.2 + bell * 0.62
-      el.style.transform = `translateX(${(visualOffset * TICK_SPACING).toFixed(2)}px)`
-      el.style.height = `${height.toFixed(2)}px`
+      el.style.transform = `translateX(${(visualOffset * TICK_SPACING).toFixed(2)}px) scaleY(${scaleY.toFixed(4)})`
       el.style.opacity = opacity.toFixed(3)
       el.dataset.major = isMajor ? 'true' : 'false'
       el.dataset.center = absDist < 0.45 ? 'true' : 'false'
@@ -300,16 +308,41 @@ export function PlaylistCarousel({
 
   const scheduleAnimation = useCallback(() => {
     if (rafRef.current !== null) return
-    const tick = () => {
+    lastFrameTimeRef.current = null
+    const tick = (now: number) => {
       rafRef.current = null
-      const diff = targetRef.current - positionRef.current
-      if (reducedMotion || Math.abs(diff) < 0.001) {
-        positionRef.current = targetRef.current
+      const prevTime = lastFrameTimeRef.current ?? now - 16
+      lastFrameTimeRef.current = now
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000))
+
+      const target = targetRef.current
+      if (reducedMotion) {
+        positionRef.current = target
+        velocityRef.current = 0
       } else {
-        positionRef.current +=
-          diff * (draggingStageRef.current || draggingRulerRef.current ? 0.35 : 0.16)
-        rafRef.current = requestAnimationFrame(tick)
+        const dragging = draggingStageRef.current || draggingRulerRef.current
+        const stiffness = dragging ? DRAG_STIFFNESS : SPRING_STIFFNESS
+        const damping = dragging ? DRAG_DAMPING : SPRING_DAMPING
+        let pos = positionRef.current
+        let vel = velocityRef.current
+        let remaining = dt
+        while (remaining > 0) {
+          const step = Math.min(remaining, 1 / 120)
+          const accel = (target - pos) * stiffness - vel * damping
+          vel += accel * step
+          pos += vel * step
+          remaining -= step
+        }
+        if (Math.abs(target - pos) < 0.0008 && Math.abs(vel) < 0.002) {
+          positionRef.current = target
+          velocityRef.current = 0
+        } else {
+          positionRef.current = pos
+          velocityRef.current = vel
+          rafRef.current = requestAnimationFrame(tick)
+        }
       }
+
       const nextAnchor = clampIndex(Math.round(positionRef.current))
       setAnchorIndex((prev) => (prev === nextAnchor ? prev : nextAnchor))
       applyFrame()
@@ -325,16 +358,16 @@ export function PlaylistCarousel({
     [clampIndex, scheduleAnimation]
   )
 
-  const scheduleSnap = useCallback(() => {
-    if (snapTimerRef.current !== null) window.clearTimeout(snapTimerRef.current)
-    snapTimerRef.current = window.setTimeout(() => {
-      snapTimerRef.current = null
-      if (draggingStageRef.current || draggingRulerRef.current) return
-      setTarget(Math.round(targetRef.current))
-    }, SNAP_DELAY_MS)
-  }, [setTarget])
+  const handleFocusIndex = useCallback(
+    (index: number) => {
+      setTarget(index)
+    },
+    [setTarget]
+  )
 
-  useEffect(() => {
+  const isClickAllowed = useCallback(() => !dragSuppressClickRef.current, [])
+
+  useLayoutEffect(() => {
     const stage = stageRef.current
     if (!stage) return
     const updateSize = () => {
@@ -350,36 +383,29 @@ export function PlaylistCarousel({
     return () => observer.disconnect()
   }, [applyFrame, count])
 
-  useEffect(() => {
+  // 使用 useLayoutEffect 在浏览器绘制前完成新挂载槽位的定位，避免切换瞬间在中心闪一帧。
+  useLayoutEffect(() => {
     applyFrame()
   }, [applyFrame, activeIndex, count])
 
   useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
-      if (snapTimerRef.current !== null) window.clearTimeout(snapTimerRef.current)
     }
   }, [])
 
   const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
     if (count <= 1) return
     const primary = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
-    if (Math.abs(primary) < 0.5) return
+    if (primary === 0) return
     event.preventDefault()
     event.stopPropagation()
-    const delta = Math.max(-1.6, Math.min(1.6, primary / 260))
-    targetRef.current = clampIndex(targetRef.current + delta)
-    scheduleAnimation()
-    scheduleSnap()
+    setTarget(Math.round(targetRef.current) + (primary > 0 ? 1 : -1))
   }
 
   const startStageDrag = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || (event.target as HTMLElement).closest('.playlist-carousel-play')) {
       return
-    }
-    if (snapTimerRef.current !== null) {
-      window.clearTimeout(snapTimerRef.current)
-      snapTimerRef.current = null
     }
     draggingStageRef.current = true
     dragMovedRef.current = false
@@ -388,7 +414,7 @@ export function PlaylistCarousel({
     dragStartPosRef.current = targetRef.current
     lastDragXRef.current = event.clientX
     lastDragTimeRef.current = performance.now()
-    velocityRef.current = 0
+    dragReleaseVelocityRef.current = 0
   }
 
   const moveStageDrag = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -403,7 +429,7 @@ export function PlaylistCarousel({
     if (!dragMovedRef.current) return
     const now = performance.now()
     const dt = Math.max(1, now - lastDragTimeRef.current)
-    velocityRef.current = (event.clientX - lastDragXRef.current) / dt
+    dragReleaseVelocityRef.current = (event.clientX - lastDragXRef.current) / dt
     lastDragXRef.current = event.clientX
     lastDragTimeRef.current = now
     const next = dragStartPosRef.current - dx / stepRef.current
@@ -422,17 +448,15 @@ export function PlaylistCarousel({
       window.setTimeout(() => {
         dragSuppressClickRef.current = false
       }, 0)
-      const projected = targetRef.current - (velocityRef.current * 140) / stepRef.current
+      const slotsPerSec = (-dragReleaseVelocityRef.current * 1000) / stepRef.current
+      velocityRef.current = Math.max(-8, Math.min(8, slotsPerSec))
+      const projected = targetRef.current + slotsPerSec * 0.14
       setTarget(Math.round(projected))
     }
   }
 
   const startRulerDrag = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || count <= 1) return
-    if (snapTimerRef.current !== null) {
-      window.clearTimeout(snapTimerRef.current)
-      snapTimerRef.current = null
-    }
     draggingRulerRef.current = true
     dragMovedRef.current = false
     dragStartXRef.current = event.clientX
@@ -493,7 +517,6 @@ export function PlaylistCarousel({
   for (let i = start; i <= end; i++) visibleIndices.push(i)
 
   const tickCount = RULER_TICK_RADIUS * 2 + 1
-  const isClickAllowed = () => !dragSuppressClickRef.current
 
   return (
     <div className="playlist-carousel-shell" onWheel={handleWheel} onKeyDown={handleKeyDown}>
@@ -523,10 +546,11 @@ export function PlaylistCarousel({
             >
               <CarouselCard
                 item={item}
+                index={index}
                 busy={busy}
                 isCenter={isCenter}
                 onOpen={onOpen}
-                onFocus={() => setTarget(index)}
+                onFocusIndex={handleFocusIndex}
                 onPlay={onPlay}
                 isClickAllowed={isClickAllowed}
               />

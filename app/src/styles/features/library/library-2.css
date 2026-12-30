@@ -121,6 +121,7 @@
   width: var(--carousel-card-size);
   margin-left: calc(var(--carousel-card-size) / -2);
   margin-top: calc((var(--carousel-card-size) + 46px) / -2);
+  opacity: 0;
   will-change: transform, opacity;
   transform-origin: center center;
 }
@@ -144,7 +145,8 @@
   transition: box-shadow 260ms ease;
 }
 
-.playlist-carousel-card.is-center .playlist-carousel-art {
+.playlist-carousel-card.is-center .playlist-carousel-art,
+.playlist-carousel-card:is(:hover, :focus-within) .playlist-carousel-art {
   box-shadow: none;
 }
 
@@ -184,9 +186,7 @@
   fill: currentColor;
 }
 
-.playlist-carousel-card.is-center
-  .playlist-carousel-art:is(:hover, :focus-within)
-  .playlist-carousel-play {
+.playlist-carousel-art:is(:hover, :focus-within) .playlist-carousel-play {
   opacity: 1;
   transform: translateY(0);
 }
@@ -208,7 +208,8 @@
   transition: color 180ms ease;
 }
 
-.playlist-carousel-card.is-center .playlist-carousel-title {
+.playlist-carousel-card.is-center .playlist-carousel-title,
+.playlist-carousel-card:is(:hover, :focus-within) .playlist-carousel-title {
   color: var(--foreground);
 }
 
@@ -265,11 +266,12 @@
   left: 50%;
   width: 3px;
   margin-left: -1.5px;
-  height: 6px;
+  height: 28px;
   border-radius: 999px;
   background: var(--muted-foreground);
-  opacity: 0.35;
-  will-change: transform, height, opacity;
+  opacity: 0;
+  transform-origin: center bottom;
+  will-change: transform, opacity;
   pointer-events: none;
 }
 
