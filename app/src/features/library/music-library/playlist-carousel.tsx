@@ -389,7 +389,6 @@ export function PlaylistCarousel({
     lastDragXRef.current = event.clientX
     lastDragTimeRef.current = performance.now()
     velocityRef.current = 0
-    event.currentTarget.setPointerCapture(event.pointerId)
   }
 
   const moveStageDrag = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -397,6 +396,9 @@ export function PlaylistCarousel({
     const dx = event.clientX - dragStartXRef.current
     if (!dragMovedRef.current && Math.abs(dx) > DRAG_THRESHOLD) {
       dragMovedRef.current = true
+      if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }
     }
     if (!dragMovedRef.current) return
     const now = performance.now()
