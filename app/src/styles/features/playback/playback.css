@@ -1176,15 +1176,38 @@ button.now-playing-tag:focus-visible {
   font-size: 12px;
 }
 .timeline-tooltip-lyric {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
+  isolation: isolate;
   width: max-content;
   max-width: min(300px, calc(100% + 96px));
   padding: 7px 12px 6px;
   border-radius: 11px;
   text-align: center;
+}
+.timeline-tooltip-surface {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.timeline-tooltip-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.timeline-tooltip-lyric-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: calc(12.5px * 1.35);
+  overflow: hidden;
 }
 .timeline-tooltip-text {
   display: block;

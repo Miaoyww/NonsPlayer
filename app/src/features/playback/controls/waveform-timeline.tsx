@@ -8,9 +8,11 @@ import {
   type KeyboardEvent,
   type PointerEvent
 } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { reportCaughtError } from '@/lib/diagnostics'
+import { useMotionPolicy } from '@/motion'
 import {
   currentPosition,
   formatTime,
@@ -34,6 +36,8 @@ import {
 const BAR_WIDTH = 2.5
 const BAR_GAP = 2.5
 const BASE_BAR_HEIGHT = 3
+const LYRIC_INTERLUDE_GAP_MS = 3000
+const LYRIC_SWITCH_DEBOUNCE_MS = 60
 
 type AnimationState = {
   mode: 'idle' | 'collapse' | 'grow'
@@ -61,6 +65,8 @@ export function WaveformTimeline({
   const actualQuality = player.actualQuality ?? undefined
 
   const progress = useProgress(active)
+  const { mode: motionMode } = useMotionPolicy()
+  const reduced = motionMode === 'off'
   const playbackLyrics = usePlaybackLyricsSnapshot()
   const hoverLines = useMemo(
     () => (playbackLyrics ? mediaLyricLines(playbackLyrics.lines) : []),
@@ -71,6 +77,10 @@ export function WaveformTimeline({
   const [hover, setHover] = useState<number | null>(null)
   const [focused, setFocused] = useState(false)
   const [clock, setClock] = useState(currentPosition())
+  const [lyricDisplay, setLyricDisplay] = useState<{
+    trackKey: string | null
+    text: string
+  } | null>(null)
 
   const durationMs = Math.max(0, progress.durationMs)
   const position = Math.min(drag ?? clock, Math.max(1, durationMs))
@@ -542,13 +552,31 @@ export function WaveformTimeline({
     tooltipValue !== null && durationMs > 0
       ? Math.max(0, Math.min(100, (tooltipValue / durationMs) * 100))
       : 0
-  const tooltipLyric =
-    tooltipValue !== null && durationMs > 0
-      ? findLyricTextAt(hoverLines, tooltipValue, lyricsOffsetMs)
-      : ''
-  const tooltipInterlude =
-    tooltipValue !== null && durationMs > 0 && hoverLines.length > 0 && !tooltipLyric
-  const showTwoLineTooltip = !!tooltipLyric || tooltipInterlude
+  const tooltipActive = tooltipValue !== null && durationMs > 0 && hoverLines.length > 0
+  const rawTooltipLyric = tooltipActive
+    ? findLyricTextAt(hoverLines, tooltipValue, lyricsOffsetMs, LYRIC_INTERLUDE_GAP_MS)
+    : ''
+  const displayedLyric =
+    tooltipActive && lyricDisplay && lyricDisplay.trackKey === trackKey
+      ? lyricDisplay.text
+      : rawTooltipLyric
+  const tooltipInterlude = tooltipActive && !displayedLyric
+
+  useEffect(() => {
+    if (!tooltipActive) {
+      setLyricDisplay(null)
+      return
+    }
+    if (!lyricDisplay || lyricDisplay.trackKey !== trackKey) {
+      setLyricDisplay({ trackKey, text: rawTooltipLyric })
+      return
+    }
+    if (lyricDisplay.text === rawTooltipLyric) return
+    const timer = window.setTimeout(() => {
+      setLyricDisplay({ trackKey, text: rawTooltipLyric })
+    }, LYRIC_SWITCH_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [tooltipActive, trackKey, rawTooltipLyric, lyricDisplay])
 
   useLayoutEffect(() => {
     const el = tooltipRef.current
@@ -556,7 +584,7 @@ export function WaveformTimeline({
     const width = widthRef.current || containerRef.current?.getBoundingClientRect().width || 0
     const desiredX = (tooltipRatio / 100) * width
     el.style.left = `${clampTooltipCenter(desiredX, width, el.offsetWidth)}px`
-  }, [tooltipValue, tooltipRatio, tooltipLyric, tooltipInterlude, durationMs])
+  }, [tooltipValue, tooltipRatio, displayedLyric, tooltipActive, durationMs])
 
   return (
     <div className="waveform-timeline text-xs tabular-nums text-muted-foreground">
@@ -600,24 +628,42 @@ export function WaveformTimeline({
           <span
             ref={tooltipRef}
             className={
-              showTwoLineTooltip
-                ? 'timeline-tooltip timeline-tooltip-lyric glass-surface'
+              tooltipActive
+                ? 'timeline-tooltip timeline-tooltip-lyric'
                 : 'timeline-tooltip glass-surface'
             }
             aria-hidden="true"
           >
-            {showTwoLineTooltip ? (
+            {tooltipActive ? (
               <>
-                <span
-                  className={
-                    tooltipInterlude
-                      ? 'timeline-tooltip-text timeline-tooltip-interlude'
-                      : 'timeline-tooltip-text'
-                  }
-                >
-                  {tooltipLyric || '间奏'}
+                <motion.span
+                  className="timeline-tooltip-surface glass-surface"
+                  aria-hidden="true"
+                  layout={reduced ? false : 'size'}
+                  style={{ borderRadius: 11 }}
+                  transition={{ layout: { duration: 0.18, ease: [0.22, 1, 0.36, 1] } }}
+                />
+                <span className="timeline-tooltip-content">
+                  <span className="timeline-tooltip-lyric-slot">
+                    <AnimatePresence mode="popLayout" initial={false}>
+                      <motion.span
+                        key={tooltipInterlude ? '__interlude__' : displayedLyric}
+                        className={
+                          tooltipInterlude
+                            ? 'timeline-tooltip-text timeline-tooltip-interlude'
+                            : 'timeline-tooltip-text'
+                        }
+                        initial={reduced ? false : { opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={reduced ? undefined : { opacity: 0, y: -4 }}
+                        transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                      >
+                        {displayedLyric || '间奏'}
+                      </motion.span>
+                    </AnimatePresence>
+                  </span>
+                  <span className="timeline-tooltip-time">{formatTime(tooltipValue)}</span>
                 </span>
-                <span className="timeline-tooltip-time">{formatTime(tooltipValue)}</span>
               </>
             ) : (
               formatTime(tooltipValue)

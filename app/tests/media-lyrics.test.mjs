@@ -56,3 +56,18 @@ test('findLyricTextAt matches active lines, clears gaps, and applies offsets wit
   assert.equal(exports.findLyricTextAt(lines, 3000, 500), '')
   assert.equal(exports.findLyricTextAt(lines, 0, -1500), 'First')
 })
+
+test('findLyricTextAt keeps the previous line across short pauses and clears intros and long interludes', () => {
+  const lines = [
+    { startTime: 2000, endTime: 4000, text: 'First' },
+    { startTime: 5500, endTime: 7000, text: 'Second' },
+    { startTime: 12000, endTime: 14000, text: 'Third' }
+  ]
+  assert.equal(exports.findLyricTextAt(lines, 500, 0, 3000), '')
+  assert.equal(exports.findLyricTextAt(lines, 4800, 0, 3000), 'First')
+  assert.equal(exports.findLyricTextAt(lines, 5499, 0, 3000), 'First')
+  assert.equal(exports.findLyricTextAt(lines, 7500, 0, 3000), '')
+  assert.equal(exports.findLyricTextAt(lines, 11000, 0, 3000), '')
+  assert.equal(exports.findLyricTextAt(lines, 15500, 0, 3000), 'Third')
+  assert.equal(exports.findLyricTextAt(lines, 17000, 0, 3000), '')
+})
