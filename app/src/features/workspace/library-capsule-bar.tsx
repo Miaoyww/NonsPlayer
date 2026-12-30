@@ -8,21 +8,19 @@ import { useMotionPolicy } from '@/motion'
 const CAPSULE_TABS: readonly { value: LibraryTab; label: string }[] = [
   { value: 'playlist', label: '歌单' },
   { value: 'album', label: '专辑' },
-  { value: 'artist', label: '艺人' },
-  { value: 'history', label: '听歌记录' }
+  { value: 'artist', label: '艺人' }
 ]
 
 export function LibraryCapsuleBar() {
-  const { tab, setTab, viewMode, toggleViewMode, readOnly } = useLibraryViewState()
+  const { tab, setTab, viewMode, toggleViewMode } = useLibraryViewState()
   const { mode: motionMode } = useMotionPolicy()
   const reducedMotion = motionMode === 'off'
-  const visibleTabs = CAPSULE_TABS.filter((item) => !readOnly || item.value !== 'history')
   const showViewToggle = tab === 'playlist'
 
   return (
     <nav aria-label="音乐库分类" className="library-capsule glass-surface">
       <div className="library-capsule-tabs">
-        {visibleTabs.map((item) => {
+        {CAPSULE_TABS.map((item) => {
           const active = tab === item.value
           return (
             <button

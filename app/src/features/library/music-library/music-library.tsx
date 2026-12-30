@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { PlaylistMenu } from '@/features/library/playlist/playlist-menu'
 import { ErrorNotice } from '@/components/error-notice'
 import { Skeleton } from '@/components/ui/skeleton'
-import { TrackListSkeleton, CollectionGridSkeleton } from '@/components/music/loading'
+import { CollectionGridSkeleton } from '@/components/music/loading'
 import { CollectionContent } from '@/features/library/collection/collection-content'
 import { MusicPage } from '@/components/music/music-page'
 import { CollectionHeader } from '@/features/library/collection/collection-header'
@@ -48,8 +48,8 @@ export default function MusicLibrary({
   }, [readOnly, setReadOnly])
 
   useEffect(() => {
-    if (readOnly && tab === 'history') setTab('playlist')
-  }, [readOnly, setTab, tab])
+    if (tab === 'history') setTab('playlist')
+  }, [setTab, tab])
 
   const lib = useMusicLibraryController({
     onError,
@@ -69,8 +69,6 @@ export default function MusicLibrary({
     currentKey,
     summaryBusy,
     summaryError,
-    week,
-    setWeek,
     collection,
     showingDetail,
     playing,
@@ -78,7 +76,6 @@ export default function MusicLibrary({
     list,
     listBusy,
     collections,
-    history,
     detailList,
     detail,
     detailBusy,
@@ -214,27 +211,6 @@ export default function MusicLibrary({
             </div>
           )}
 
-          {tab === 'history' && (
-            <div className="mb-5 flex gap-2">
-              <ActionButton
-                variant={week ? 'secondary' : 'ghost'}
-                size="sm"
-                aria-pressed={week}
-                onClick={() => setWeek(true)}
-              >
-                最近一周
-              </ActionButton>
-              <ActionButton
-                variant={!week ? 'secondary' : 'ghost'}
-                size="sm"
-                aria-pressed={!week}
-                onClick={() => setWeek(false)}
-              >
-                所有时间
-              </ActionButton>
-            </div>
-          )}
-
           {accountLoading && !profile && !playlistItems.length ? (
             isCarouselView ? (
               <div className="flex flex-1 items-center justify-center">
@@ -287,23 +263,7 @@ export default function MusicLibrary({
               </p>
             )
           ) : listBusy && !list.items.length && !collections.items.length ? (
-            tab === 'history' ? (
-              <TrackListSkeleton sortable={false} />
-            ) : (
-              <CollectionGridSkeleton artist={tab === 'artist'} />
-            )
-          ) : tab === 'history' ? (
-            history.tracks.length ? (
-              <TrackList
-                tracks={history.tracks}
-                busy={playing}
-                currentKey={currentKey}
-                onPlay={(index) => playPage(history.tracks, index, { kind: 'history' })}
-                onAppend={append}
-              />
-            ) : (
-              <p className="library-empty text-muted-foreground">这段时间还没有听歌记录。</p>
-            )
+            <CollectionGridSkeleton artist={tab === 'artist'} />
           ) : collections.items.length ? (
             <LibraryCollectionCards
               items={collections.items}
