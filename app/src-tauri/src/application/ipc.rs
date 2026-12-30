@@ -139,6 +139,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             fonts::system_fonts,
             crate::playback::commands::player_snapshot,
             crate::playback::commands::listening_statistics,
+            crate::playback::commands::listening_days,
             crate::music::settings::adapter_list,
             crate::music::settings::adapter_diagnostics_list,
             crate::music::settings::adapter_diagnostics_clear,

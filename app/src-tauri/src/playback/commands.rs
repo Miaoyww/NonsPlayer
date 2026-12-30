@@ -99,6 +99,16 @@ pub(crate) async fn listening_statistics(
 }
 
 #[tauri::command]
+pub(crate) async fn listening_days(
+    backend: State<'_, Backend>,
+) -> AppResult<Vec<crate::infrastructure::storage::ListeningDay>> {
+    let store = backend.store.clone();
+    tokio::task::spawn_blocking(move || store.listening_days())
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub(crate) fn remove_queue_track(
     index: usize,
     key: String,
