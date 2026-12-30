@@ -17,14 +17,14 @@
 `node scripts/release-version.mjs <版本号>` 自动完成发布准备与推送：
 
 - 校验工作区干净、`@tauri-apps/*` 前端包与 `Cargo.lock` 对应 Rust crate 的 major.minor 一致、版本号不低于当前版本、标签在本地和远程都不存在。
-- 生成 `docs/release-assets/header.svg` 与 `header.png`，并同步 `editor.html` 中的版本号、副标题、平台与发布类型；副标题与发布类型默认沿用当前头图，平台默认使用 `Windows、Linux、macOS、Android`，也可交互覆盖。
+- 生成 `docs/release-assets/header.svg` 与 `header.png`，并同步 `editor.html` 中的版本号、副标题、平台、发布类型与截图布局；副标题、发布类型与截图布局默认沿用当前头图（可通过 `--layout double|single|single-lyric` 切换双图或单图），平台默认使用 `Windows、Linux、macOS、Android`，也可交互覆盖。
 - 同步 `app/package.json`、`app/src-tauri/tauri.conf.json`、`Cargo.toml` 与 `Cargo.lock` 的版本。
 - 在 CHANGELOG 的 `## [Unreleased]` 下插入 `## [版本] - 日期`、头图链接和版本概述；该版本正文沿用 Unreleased 已有内容，发布前仍需在 Unreleased 中写好本次用户可见变化、安装提示与已知限制。
 - 格式化发布文件，运行 `scripts/release.py notes` 校验版本与发布说明，提交 `chore(release): 发布 <版本>`，再推送分支和 `v<版本>` 标签。
 
 ```powershell
-node scripts/release-version.mjs 1.10.0 --subtitle "插件与窗口体验更新" --platform "Windows、Linux、macOS、Android" --release-kind "稳定性更新"
-node scripts/release-version.mjs 1.10.0 --dry-run
+node scripts/release-version.mjs 1.10.0 --subtitle "插件与窗口体验更新" --platform "Windows、Linux、macOS、Android" --release-kind "稳定性更新" --layout double
+node scripts/release-version.mjs 1.10.0 --layout single --dry-run
 ```
 
 `--dry-run` 只生成临时预览 PNG 并打印改动范围，不写入仓库、不提交；`--yes` 跳过确认并对缺失项使用默认值或建议概述，适合完整参数的非交互运行。

@@ -24,6 +24,19 @@ const PATHS = {
 const PROJECT_URL = 'https://raw.githubusercontent.com/Miaoyww/Nons'
 const DEFAULT_PLATFORM = 'Windows、Linux、macOS、Android'
 const MAX_LENGTH = { version: 12, subtitle: 28, platform: 48, releaseKind: 18 }
+const LAYOUT_GROUP_IDS = {
+  double: 'art-double',
+  'single-library': 'art-single-library',
+  'single-lyric': 'art-single-lyric'
+}
+const LAYOUT_ALIASES = {
+  double: 'double',
+  2: 'double',
+  single: 'single-library',
+  1: 'single-library',
+  'single-library': 'single-library',
+  'single-lyric': 'single-lyric'
+}
 
 const HELP = `用法：node scripts/release-version.mjs <版本号> [选项]
 
@@ -35,6 +48,7 @@ const HELP = `用法：node scripts/release-version.mjs <版本号> [选项]
   --subtitle <文字>       头图副标题，最长 28 字
   --platform <文字>       头图平台，最长 48 字；缺省为 Windows、Linux、macOS、Android
   --release-kind <文字>   头图发布类型，最长 18 字
+  --layout <模式>         头图截图布局：double（两张）、single / single-library（单图音乐库）、single-lyric（单图歌词页）
   --intro <文字>          CHANGELOG 版本概述；省略时交互输入或使用建议文案
   --dry-run               只校验并生成临时预览，不修改仓库、不提交
   --yes, -y               跳过确认；缺失项使用默认值或建议值
@@ -163,6 +177,54 @@ function suggestedIntro(version, subtitle, platform) {
   return `NonsPlayer ${version} ${subtitle}。本次 Release 提供 **${platform}** 构建附件${suffix}`
 }
 
+function normalizeLayout(value) {
+  const key = String(value ?? '')
+    .trim()
+    .toLowerCase()
+  const resolved = LAYOUT_ALIASES[key]
+  if (!resolved) {
+    throw new ReleaseError(
+      `不支持的头图布局：${value}（可选：double、single、single-library、single-lyric）`
+    )
+  }
+  return resolved
+}
+
+function elementAttribute(source, tag, id, attribute) {
+  const openTag = source.match(new RegExp(`<${tag}\\b[^>]*\\bid="${escapeRegExp(id)}"[^>]*>`))?.[0]
+  if (!openTag) return undefined
+  return openTag.match(new RegExp(`\\b${escapeRegExp(attribute)}="([^"]*)"`))?.[1]
+}
+
+function setElementAttribute(source, tag, id, attribute, value) {
+  const pattern = new RegExp(`<${tag}\\b[^>]*\\bid="${escapeRegExp(id)}"[^>]*>`)
+  const openTag = source.match(pattern)?.[0]
+  if (!openTag) throw new ReleaseError(`找不到 ${tag} #${id}`)
+  const attrPattern = new RegExp(`\\s*\\b${escapeRegExp(attribute)}="[^"]*"`)
+  const updated =
+    value === null
+      ? openTag.replace(attrPattern, '')
+      : attrPattern.test(openTag)
+        ? openTag.replace(attrPattern, ` ${attribute}="${escapeAttribute(value)}"`)
+        : openTag.replace(/\s*\/?>$/, (end) => ` ${attribute}="${escapeAttribute(value)}"${end}`)
+  return source.replace(openTag, () => updated)
+}
+
+function replaceSelectSelected(source, id, value) {
+  const pattern = new RegExp(
+    `(<select\\b[^>]*\\bid="${escapeRegExp(id)}"[^>]*>)([\\s\\S]*?)(</select>)`
+  )
+  if (!pattern.test(source)) throw new ReleaseError(`找不到下拉框 #${id}`)
+  return source.replace(pattern, (_, open, inner, close) => {
+    const updatedInner = inner.replace(/<option\b[^>]*>/g, (option) => {
+      const cleaned = option.replace(/\s+selected(?:="[^"]*")?/g, '')
+      const optionValue = cleaned.match(/\bvalue="([^"]*)"/)?.[1]
+      return optionValue === value ? cleaned.replace(/>$/, ' selected>') : cleaned
+    })
+    return `${open}${updatedInner}${close}`
+  })
+}
+
 function updateHeaderSvg(source, values) {
   let result = source
   result = replaceElementText(
@@ -177,6 +239,21 @@ function updateHeaderSvg(source, values) {
   result = replaceElementText(result, 'text', 'subtitle', values.subtitle)
   result = replaceElementText(result, 'text', 'platform', values.platform)
   result = replaceElementText(result, 'text', 'release-kind', values.releaseKind)
+  if (values.layout) {
+    const layout = normalizeLayout(values.layout)
+    if (elementAttribute(result, 'g', 'music-art', 'data-layout') !== undefined) {
+      result = setElementAttribute(result, 'g', 'music-art', 'data-layout', layout)
+      for (const [key, groupId] of Object.entries(LAYOUT_GROUP_IDS)) {
+        result = setElementAttribute(
+          result,
+          'g',
+          groupId,
+          'display',
+          key === layout ? null : 'none'
+        )
+      }
+    }
+  }
   return result
 }
 
@@ -186,6 +263,9 @@ function updateEditorHtml(source, values) {
   result = replaceInputValue(result, 'edit-subtitle', values.subtitle)
   result = replaceInputValue(result, 'edit-platform', values.platform)
   result = replaceInputValue(result, 'edit-release-kind', values.releaseKind)
+  if (values.layout && /<select\b[^>]*\bid="edit-layout"/.test(result)) {
+    result = replaceSelectSelected(result, 'edit-layout', normalizeLayout(values.layout))
+  }
   result = updateHeaderSvg(result, values)
   return result
 }
@@ -419,6 +499,7 @@ function parseArguments(argv) {
     '--subtitle': 'subtitle',
     '--platform': 'platform',
     '--release-kind': 'releaseKind',
+    '--layout': 'layout',
     '--intro': 'intro'
   }
   for (let index = 0; index < argv.length; index++) {
@@ -463,7 +544,10 @@ async function main() {
   const current = {
     version: elementText(headerSvg, 'text', 'version'),
     subtitle: elementText(headerSvg, 'text', 'subtitle'),
-    releaseKind: elementText(headerSvg, 'text', 'release-kind')
+    releaseKind: elementText(headerSvg, 'text', 'release-kind'),
+    layout: normalizeLayout(
+      elementAttribute(headerSvg, 'g', 'music-art', 'data-layout') ?? 'double'
+    )
   }
 
   let rl
@@ -500,6 +584,9 @@ async function main() {
       '发布类型',
       options.releaseKind ?? (await prompt('发布类型', current.releaseKind))
     )
+    const layout = normalizeLayout(
+      options.layout ?? (await prompt('头图布局（double / single / single-lyric）', current.layout))
+    )
     const suggestion = suggestedIntro(version, subtitle, platform)
     let intro = options.intro
     if (intro === undefined) {
@@ -514,6 +601,7 @@ async function main() {
       subtitle,
       platform,
       releaseKind,
+      layout,
       intro,
       date: today()
     }
@@ -556,6 +644,7 @@ async function main() {
     console.log(`副标题：${subtitle}`)
     console.log(`平台：${platform}`)
     console.log(`发布类型：${releaseKind}`)
+    console.log(`头图布局：${layout}`)
     console.log(`概述：${intro}`)
     console.log(
       `\nCHANGELOG：${changelog.inserted ? '在 Unreleased 下插入版本条目' : '已有版本条目，保持不变'}`
@@ -604,6 +693,7 @@ if (isMain) {
 }
 
 export {
+  normalizeLayout,
   updateCargoLock,
   updateCargoToml,
   updateChangelog,
