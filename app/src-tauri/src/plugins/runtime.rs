@@ -43,6 +43,8 @@ impl HostHandler for Context {
                         body: value.body,
                         follow_redirects: value.follow_redirects,
                         timeout_ms: value.timeout_ms,
+                        max_bytes: None,
+                        truncate: false,
                     },
                     &self.cancel,
                 )

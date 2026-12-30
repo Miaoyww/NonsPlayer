@@ -12,7 +12,8 @@
     utf8Decode,
     randomBytes,
     monotonicMs,
-    httpRequest
+    httpRequest,
+    httpCancel
   } = internal
 
   // CommonJS module/exports
@@ -940,6 +941,8 @@
     return String(body)
   }
 
+  let fetchRequestSeq = 0
+
   async function fetchPoly(input, init) {
     const req = new RequestPoly(input, init)
     const signal = req.signal
@@ -957,13 +960,23 @@
         Number.isFinite(req._timeoutMs) && req._timeoutMs > 0 ? Math.round(req._timeoutMs) : 0
     }
     if (body !== undefined) hostReq.body = body
+    const hasSignal = Boolean(signal && typeof signal.addEventListener === 'function')
+    const requestId = hasSignal && typeof httpCancel === 'function' ? 'f-' + ++fetchRequestSeq : ''
+    if (requestId) hostReq.requestId = requestId
 
     const pending = httpRequest(hostReq)
     let response
-    if (signal && typeof signal.addEventListener === 'function') {
+    if (hasSignal) {
       let onAbort
       const abortPromise = new Promise((_, reject) => {
         onAbort = () => {
+          if (requestId) {
+            try {
+              httpCancel(requestId)
+            } catch (_) {
+              /* ignore cancel error */
+            }
+          }
           const reason = signal.reason
           if (reason instanceof Error) {
             if (!reason.code) reason.code = 'cancelled'

@@ -76,6 +76,8 @@ pub(crate) struct BinaryRequest {
     pub body: Vec<u8>,
     pub follow_redirects: bool,
     pub timeout_ms: u32,
+    pub max_bytes: Option<u64>,
+    pub truncate: bool,
 }
 #[derive(Debug)]
 pub(crate) struct BinaryResponse {
@@ -83,6 +85,7 @@ pub(crate) struct BinaryResponse {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub url: String,
+    pub truncated: bool,
 }
 
 pub(crate) fn checked_url(input: &str) -> AppResult<url::Url> {
@@ -198,6 +201,33 @@ async fn read_body(response: &mut reqwest::Response, max_bytes: Option<u64>) -> 
         body.extend_from_slice(&chunk);
     }
     Ok(body)
+}
+
+async fn read_body_prefix(
+    response: &mut reqwest::Response,
+    max_bytes: u64,
+) -> AppResult<(Vec<u8>, bool)> {
+    let limit = max_bytes as usize;
+    let mut body = Vec::with_capacity(limit.min(64 * 1024));
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn_error("http.read", error);
+        })
+        .map_err(|_| "HTTP 读取失败")?
+    {
+        let remaining = limit.saturating_sub(body.len());
+        if chunk.len() > remaining {
+            body.extend_from_slice(&chunk[..remaining]);
+            return Ok((body, true));
+        }
+        body.extend_from_slice(&chunk);
+        if body.len() >= limit {
+            return Ok((body, false));
+        }
+    }
+    Ok((body, false))
 }
 
 #[derive(Deserialize)]
@@ -351,16 +381,23 @@ impl Http {
                     .map_err(|_| "HTTP 响应头不是文本")?;
                 headers.push((name.to_string(), value.to_owned()));
             }
-            let body = if method == reqwest::Method::HEAD {
-                Vec::new()
+            let (body, truncated) = if method == reqwest::Method::HEAD {
+                (Vec::new(), false)
+            } else if request.truncate {
+                if let Some(max_bytes) = request.max_bytes.filter(|max| *max > 0) {
+                    read_body_prefix(&mut response, max_bytes).await?
+                } else {
+                    (read_body(&mut response, None).await?, false)
+                }
             } else {
-                read_body(&mut response, None).await?
+                (read_body(&mut response, request.max_bytes).await?, false)
             };
             Ok(BinaryResponse {
                 status,
                 headers,
                 body,
                 url,
+                truncated,
             })
         };
         guard(
@@ -964,6 +1001,8 @@ mod tests {
                         body: vec![],
                         follow_redirects: true,
                         timeout_ms: 25,
+                        max_bytes: None,
+                        truncate: false,
                     },
                     &CancellationToken::new(),
                 )
@@ -981,6 +1020,8 @@ mod tests {
                         body: vec![],
                         follow_redirects: true,
                         timeout_ms: 0,
+                        max_bytes: None,
+                        truncate: false,
                     },
                     &CancellationToken::new(),
                 )
@@ -1017,6 +1058,8 @@ mod tests {
                         body: vec![],
                         follow_redirects: true,
                         timeout_ms: 0,
+                        max_bytes: None,
+                        truncate: false,
                     },
                     &cancel,
                 )
@@ -1076,6 +1119,8 @@ mod tests {
                         body: vec![0, 255, 1],
                         follow_redirects: true,
                         timeout_ms: 1000,
+                        max_bytes: None,
+                        truncate: false,
                     },
                     &CancellationToken::new(),
                 )
@@ -1108,6 +1153,8 @@ mod tests {
                         body: vec![],
                         follow_redirects: true,
                         timeout_ms: 0,
+                        max_bytes: None,
+                        truncate: false,
                     },
                     &CancellationToken::new(),
                 )
@@ -1136,6 +1183,8 @@ mod tests {
                         body: body.clone(),
                         follow_redirects: false,
                         timeout_ms: 0,
+                        max_bytes: None,
+                        truncate: false,
                     },
                     &CancellationToken::new(),
                 )
@@ -1151,6 +1200,37 @@ mod tests {
                 .contains("x-custom-header: custom-value"));
             assert!(request.ends_with(&String::from_utf8(body).unwrap()));
             server.join().unwrap();
+        });
+    }
+    #[test]
+    fn binary_request_truncates_prefix_without_error() {
+        run(async {
+            let body = "0123456789abcdef".repeat(16 * 1024);
+            let response_raw = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let (http, _server) = fixture(response_raw, Duration::ZERO);
+            let response = http
+                .binary_request(
+                    BinaryRequest {
+                        url: "http://example.org/audio.flac".into(),
+                        method: "GET".into(),
+                        headers: vec![("range".into(), "bytes=0-32767".into())],
+                        body: vec![],
+                        follow_redirects: true,
+                        timeout_ms: 2000,
+                        max_bytes: Some(1024),
+                        truncate: true,
+                    },
+                    &CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status, 200);
+            assert!(response.truncated);
+            assert_eq!(response.body.len(), 1024);
+            assert_eq!(&response.body[..16], b"0123456789abcdef");
         });
     }
     #[test]

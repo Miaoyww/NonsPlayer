@@ -25,6 +25,8 @@ struct ComponentPackage {
     settings: Option<super::settings::AdapterSettingsDefinition>,
     #[serde(default)]
     connection_methods: Vec<LoginMethod>,
+    #[serde(default)]
+    lifecycle: super::external::AdapterLifecycle,
     permissions: super::external::host::Permissions,
 }
 
@@ -178,11 +180,12 @@ pub(crate) async fn load_components(
                     package.permissions,
                     host_identity,
                 )?);
-                let adapter = super::external::ResourceComponent::load(
+                let adapter = super::external::ResourceComponent::load_with_lifecycle(
                     &bundled_entry_path(&directory),
                     descriptor.clone(),
                     services,
                     package.settings,
+                    package.lifecycle,
                 )
                 .await
                 .map_err(|e| e.to_string())?;
@@ -224,11 +227,12 @@ pub(crate) async fn load_components(
                 package.permissions,
                 descriptor,
             )?);
-            let adapter = super::external::ExternalAdapter::load_with_host_configured(
+            let adapter = super::external::ExternalAdapter::load_with_host_lifecycle(
                 &bundled_entry_path(&directory),
                 services,
                 package.settings,
                 package.connection_methods,
+                package.lifecycle,
             )
             .await
             .map_err(|e| format!("随包适配器 {} 加载失败：{}", source.as_str(), e))?;

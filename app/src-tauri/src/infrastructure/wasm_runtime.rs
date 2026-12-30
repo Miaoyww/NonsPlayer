@@ -25,9 +25,36 @@ pub(crate) mod host_io {
 }
 type HostFuture<'a, T> = Pin<Box<dyn Future<Output = AppResult<T>> + Send + 'a>>;
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HttpRequestOptions {
+    pub max_bytes: Option<u64>,
+    pub truncate: bool,
+    pub cancel: Option<tokio_util::sync::CancellationToken>,
+}
+
+#[derive(Debug)]
+pub(crate) struct HttpResponseWithMeta {
+    pub response: host_io::Response,
+    pub truncated: bool,
+}
+
 pub(crate) trait HostHandler: Send + Sync {
     fn http_request(&self, _value: host_io::Request) -> HostFuture<'_, host_io::Response> {
         Box::pin(async { Err("permissionDenied".into()) })
+    }
+    fn http_request_with_options(
+        &self,
+        value: host_io::Request,
+        _options: HttpRequestOptions,
+    ) -> HostFuture<'_, HttpResponseWithMeta> {
+        Box::pin(async move {
+            self.http_request(value)
+                .await
+                .map(|response| HttpResponseWithMeta {
+                    response,
+                    truncated: false,
+                })
+        })
     }
     /// `timeout` is forwarded unchanged: zero means no deadline, positives are not capped.
     fn websocket_open(

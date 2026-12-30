@@ -350,8 +350,42 @@ impl HostHandler for Context {
         value: host_io::Request,
     ) -> Pin<Box<dyn Future<Output = AppResult<host_io::Response>> + Send + '_>> {
         Box::pin(async move {
+            self.http_request_with_options(
+                value,
+                crate::wasm_runtime::HttpRequestOptions::default(),
+            )
+            .await
+            .map(|meta| meta.response)
+        })
+    }
+    fn http_request_with_options(
+        &self,
+        value: host_io::Request,
+        options: crate::wasm_runtime::HttpRequestOptions,
+    ) -> Pin<
+        Box<dyn Future<Output = AppResult<crate::wasm_runtime::HttpResponseWithMeta>> + Send + '_>,
+    > {
+        Box::pin(async move {
             self.check()?;
             let started = std::time::Instant::now();
+            let cancel = match options.cancel {
+                Some(extra) => {
+                    if extra.is_cancelled() {
+                        return Err("cancelled".into());
+                    }
+                    let linked = self.cancel.child_token();
+                    let child = linked.clone();
+                    tokio::spawn(async move {
+                        tokio::select! {
+                            biased;
+                            _ = extra.cancelled() => child.cancel(),
+                            _ = child.cancelled() => {}
+                        }
+                    });
+                    linked
+                }
+                None => self.cancel.clone(),
+            };
             let result = self
                 .services
                 .http
@@ -367,10 +401,13 @@ impl HostHandler for Context {
                         body: value.body,
                         follow_redirects: value.follow_redirects,
                         timeout_ms: value.timeout_ms,
+                        max_bytes: options.max_bytes,
+                        truncate: options.truncate,
                     },
-                    &self.cancel,
+                    &cancel,
                 )
                 .await;
+            cancel.cancel();
             let elapsed_ms = started.elapsed().as_millis() as u64;
             match result {
                 Ok(response) => {
@@ -386,15 +423,18 @@ impl HostHandler for Context {
                             "",
                         );
                     }
-                    Ok(host_io::Response {
-                        status: response.status,
-                        headers: response
-                            .headers
-                            .into_iter()
-                            .map(|(name, value)| host_io::Header { name, value })
-                            .collect(),
-                        body: response.body,
-                        url: response.url,
+                    Ok(crate::wasm_runtime::HttpResponseWithMeta {
+                        response: host_io::Response {
+                            status: response.status,
+                            headers: response
+                                .headers
+                                .into_iter()
+                                .map(|(name, value)| host_io::Header { name, value })
+                                .collect(),
+                            body: response.body,
+                            url: response.url,
+                        },
+                        truncated: response.truncated,
                     })
                 }
                 Err(error) => {

@@ -43,6 +43,8 @@ pub(crate) struct Package {
     pub(crate) settings: Option<super::settings::AdapterSettingsDefinition>,
     #[serde(default)]
     pub(crate) connection_methods: Vec<super::adapter::LoginMethod>,
+    #[serde(default)]
+    pub(crate) lifecycle: super::external::AdapterLifecycle,
     pub(crate) permissions: Permissions,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -618,11 +620,12 @@ impl AdapterInstaller {
                 package.permissions.clone(),
                 host_identity,
             )?);
-            let adapter = ResourceComponent::load(
+            let adapter = ResourceComponent::load_with_lifecycle(
                 &component_path(directory)?,
                 descriptor.clone(),
                 services,
                 package.settings.clone(),
+                package.lifecycle,
             )
             .await
             .map_err(|e| e.to_string())?;
@@ -654,11 +657,12 @@ impl AdapterInstaller {
                 package.permissions.clone(),
                 descriptor.clone(),
             )?);
-            let adapter = ExternalAdapter::load_with_host_configured(
+            let adapter = ExternalAdapter::load_with_host_lifecycle(
                 &component_path(directory)?,
                 services,
                 package.settings.clone(),
                 package.connection_methods.clone(),
+                package.lifecycle,
             )
             .await
             .map_err(|e| e.to_string())?;

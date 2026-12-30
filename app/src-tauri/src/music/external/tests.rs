@@ -987,7 +987,7 @@ module.exports = {
 #[tokio::test]
 async fn quickjs_resource_provider_supports_async_http_state_settings_and_hot_pool() {
     use crate::music::accounts::{AccountManager, CredentialStore};
-    use crate::music::provider::{ResourceProvider, ResourceProviderDescriptor, ResourceRequest};
+    use crate::music::provider::{ResourceProvider, ResourceProviderDescriptor};
     use std::io::{Read, Write};
 
     #[derive(Default)]
@@ -1130,7 +1130,7 @@ module.exports = {{
         .register_resource_provider(component.clone())
         .unwrap();
 
-    let make_req = |id: &str| ResourceRequest {
+    let make_req = |id: &str| crate::music::provider::ResourceRequest {
         track: MusicTrack {
             reference: EntityRef {
                 source: SourceId::try_from("netease".to_owned()).unwrap(),
@@ -1260,7 +1260,7 @@ async fn wasm_vs_quickjs_cold_and_warm_benchmark() {
 #[tokio::test]
 async fn quickjs_timers_support_sleep_timeout_interval_promise_race_and_clean_pool_reuse() {
     use crate::music::accounts::{AccountManager, CredentialStore};
-    use crate::music::provider::{ResourceProviderDescriptor, ResourceRequest};
+    use crate::music::provider::ResourceProviderDescriptor;
     use std::io::{Read, Write};
 
     #[derive(Default)]
@@ -1483,7 +1483,7 @@ module.exports = {{
         .register_resource_provider(component.clone())
         .unwrap();
 
-    let make_req = |id: &str| ResourceRequest {
+    let make_req = |id: &str| crate::music::provider::ResourceRequest {
         track: MusicTrack {
             reference: EntityRef {
                 source: SourceId::try_from("netease".to_owned()).unwrap(),
@@ -1550,4 +1550,202 @@ module.exports = {{
     );
 
     server.join().unwrap();
+}
+
+#[tokio::test]
+async fn persistent_js_resource_provider_survives_errors_and_rebuilds_on_configure() {
+    let script = r#"
+    let initCount = 0;
+    let calls = 0;
+    module.exports = {
+      initialize() {
+        initCount += 1;
+      },
+      async call(method, rawArgs) {
+        if (method === 'music.resource-descriptor') {
+          return {
+            status: 'ok',
+            data: {
+              id: 'js-persistent',
+              displayName: 'JS Persistent',
+              description: null,
+              contractVersion: 3,
+              platforms: ['netease'],
+              searchPlatforms: ['netease'],
+            },
+          };
+        }
+        const args = JSON.parse(rawArgs);
+        if (method === 'music.resolve-resource') {
+          calls += 1;
+          const myCall = calls;
+          const id = args.request.track.reference.id;
+          if (id === 'fail-once') {
+            return { status: 'error', data: { code: 'sourceUnavailable', retryAfterMs: null } };
+          }
+          if (id === 'slow') {
+            await nonsHost.sleep(150);
+          }
+          const quality = `calls${myCall}-q${(args.configuration && args.configuration.mode) || 'default'}`;
+          return {
+            status: 'ok',
+            data: {
+              metadata: { actualQuality: quality, extent: { kind: 'full' }, expiresAtMs: null },
+              url: 'https://example.org/song.mp3',
+              headers: [],
+            },
+          };
+        }
+        return { status: 'error', data: { code: 'unsupported', retryAfterMs: null } };
+      },
+    };
+    "#;
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("adapter.js");
+    std::fs::write(&script_path, script).unwrap();
+
+    let manager = Arc::new(AdapterManager::default());
+    let store = Arc::new(crate::storage::Store::open(&dir.path().join("state.sqlite3")).unwrap());
+    struct EmptySecrets;
+    impl crate::music::accounts::CredentialStore for EmptySecrets {
+        fn read(&self, _: &str) -> MusicResult<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn write(&self, _: &str, _: &[u8]) -> MusicResult<()> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> MusicResult<()> {
+            Ok(())
+        }
+    }
+    let accounts = Arc::new(
+        crate::music::accounts::AccountManager::new(store.clone(), Arc::new(EmptySecrets)).unwrap(),
+    );
+    let http = Arc::new(crate::infrastructure::http::Http::new().unwrap());
+    let provider_descriptor = crate::music::provider::ResourceProviderDescriptor {
+        id: SourceId::try_from("js-persistent".to_owned()).unwrap(),
+        display_name: "JS Persistent".into(),
+        description: None,
+        contract_version: 3,
+        platforms: [SourceId::try_from("netease".to_owned()).unwrap()]
+            .into_iter()
+            .collect(),
+        search_platforms: [SourceId::try_from("netease".to_owned()).unwrap()]
+            .into_iter()
+            .collect(),
+    };
+    let host_identity = SourceDescriptor {
+        source: provider_descriptor.id.clone(),
+        display_name: provider_descriptor.display_name.clone(),
+        description: None,
+        platforms: Default::default(),
+        contract_version: 3,
+        login_methods: vec![],
+        capabilities: Default::default(),
+        share_link_templates: Default::default(),
+    };
+    let services = Arc::new(
+        host::Services::new(
+            accounts,
+            Arc::downgrade(&manager),
+            store,
+            http,
+            host::Permissions {
+                system: false,
+                state: true,
+                credentials: false,
+            },
+            host_identity,
+        )
+        .unwrap(),
+    );
+    let component = Arc::new(
+        ResourceComponent::load_with_lifecycle(
+            &script_path,
+            provider_descriptor,
+            services,
+            None,
+            AdapterLifecycle::Persistent,
+        )
+        .await
+        .unwrap(),
+    );
+    manager
+        .register_resource_provider(component.clone())
+        .unwrap();
+
+    let make_req = |id: &str| crate::music::provider::ResourceRequest {
+        track: MusicTrack {
+            reference: EntityRef {
+                source: SourceId::try_from("netease".to_owned()).unwrap(),
+                kind: EntityKind::Track,
+                id: OpaqueId::try_from(id.to_owned()).unwrap(),
+            },
+            title: "Song".into(),
+            aliases: vec![],
+            artist: "Artist".into(),
+            artists: vec![],
+            album: "Album".into(),
+            album_reference: None,
+            duration_ms: 180_000,
+            cover: Default::default(),
+            associations: vec![],
+            lyric_identifiers: vec![],
+            unavailable_reason: None,
+        },
+        preferred_quality: "320k".into(),
+        allow_downgrade: true,
+    };
+
+    // Reply::Error must NOT discard the persistent runtime.
+    let err = manager
+        .resolve_with_providers(&make_req("fail-once"), Some("js-persistent"), 1)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::SourceUnavailable);
+
+    let (t1, _) = manager
+        .resolve_with_providers(&make_req("ok"), Some("js-persistent"), 1)
+        .await
+        .unwrap();
+    assert_eq!(t1.quality(), "calls2-qdefault");
+
+    // Overlapping calls share the same persistent instance without blocking each other.
+    let m2 = manager.clone();
+    let slow_task = tokio::spawn(async move {
+        m2.resolve_with_providers(&make_req("slow"), Some("js-persistent"), 1)
+            .await
+            .unwrap()
+            .0
+            .quality()
+            .to_owned()
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let fast_started = Instant::now();
+    let (t_fast, _) = manager
+        .resolve_with_providers(&make_req("fast"), Some("js-persistent"), 1)
+        .await
+        .unwrap();
+    assert!(
+        fast_started.elapsed() < Duration::from_millis(100),
+        "fast call blocked behind slow call: {:?}",
+        fast_started.elapsed()
+    );
+    let slow_quality = slow_task.await.unwrap();
+    assert!(t_fast.quality().starts_with("calls4-"));
+    assert!(slow_quality.starts_with("calls3-"));
+
+    // configure() tears down and recreates the persistent instance (calls resets to 1).
+    use crate::music::provider::ResourceProvider as _;
+    component
+        .configure(&serde_json::Map::from_iter([(
+            "mode".into(),
+            serde_json::json!("custom"),
+        )]))
+        .unwrap();
+    let (t_after, _) = manager
+        .resolve_with_providers(&make_req("after-config"), Some("js-persistent"), 1)
+        .await
+        .unwrap();
+    assert_eq!(t_after.quality(), "calls1-qcustom");
 }

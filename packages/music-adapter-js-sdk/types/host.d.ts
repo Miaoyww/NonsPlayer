@@ -38,6 +38,12 @@ export interface HostHttpRequest {
   followRedirects?: boolean
   /** 0 waits without a host deadline; positive values set an explicit deadline in ms. */
   timeoutMs?: number
+  /** Optional caller-chosen ID used with `nonsHost.httpCancel(requestId)`. */
+  requestId?: string
+  /** Optional response size cap in bytes (errors unless `truncate: true`). */
+  maxBytes?: number
+  /** When true with `maxBytes`, stop reading at `maxBytes` and return `truncated: true` instead of failing. */
+  truncate?: boolean
 }
 
 export interface HostHttpResponse {
@@ -45,6 +51,7 @@ export interface HostHttpResponse {
   url: string
   headers: Array<[string, string]>
   body: Uint8Array
+  truncated?: boolean
 }
 
 export type HostWebSocketEvent =
@@ -78,6 +85,8 @@ export interface NonsHost {
    */
   call(operation: string, args?: string | Record<string, unknown>): Promise<string>
   httpRequest(request: HostHttpRequest): Promise<HostHttpResponse>
+  /** Cancels an in-flight `httpRequest` registered with the same `requestId`. */
+  httpCancel(requestId: string): boolean
   websocketOpen(url: string, protocol?: string, timeoutMs?: number): Promise<number>
   websocketSend(socket: number, data: string | Uint8Array | ArrayBuffer): Promise<void>
   websocketClose(socket: number): Promise<void>

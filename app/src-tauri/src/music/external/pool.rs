@@ -131,6 +131,12 @@ pub(super) struct HostBinding {
     context: Option<Arc<host::Context>>,
 }
 
+impl HostBinding {
+    pub(super) fn interrupt_flag(&self) -> Arc<AtomicBool> {
+        self.host.interrupt_flag()
+    }
+}
+
 impl Drop for HostBinding {
     fn drop(&mut self) {
         self.host.clear();
@@ -148,6 +154,18 @@ impl HostHandler for SwappableHost {
         Box::pin(async move {
             let handler = self.active()?;
             handler.http_request(value).await
+        })
+    }
+    fn http_request_with_options(
+        &self,
+        value: host_io::Request,
+        options: crate::wasm_runtime::HttpRequestOptions,
+    ) -> Pin<
+        Box<dyn Future<Output = AppResult<crate::wasm_runtime::HttpResponseWithMeta>> + Send + '_>,
+    > {
+        Box::pin(async move {
+            let handler = self.active()?;
+            handler.http_request_with_options(value, options).await
         })
     }
     fn websocket_open(

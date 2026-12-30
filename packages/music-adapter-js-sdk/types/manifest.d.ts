@@ -17,12 +17,15 @@ export interface AdapterPermissions {
   credentials: boolean
 }
 
+export type AdapterLifecycle = 'pooled' | 'persistent'
+
 export interface SourceAdapterManifest {
   version?: string
   authors?: AdapterAuthor[]
   repository?: string | null
   descriptor: SourceDescriptor
   settings?: AdapterSettingsDefinition
+  lifecycle?: AdapterLifecycle
   connectionMethods?: LoginMethod[]
   permissions: AdapterPermissions
 }
@@ -33,6 +36,7 @@ export interface ResourceProviderManifest {
   repository?: string | null
   resourceProvider: ResourceProviderDescriptor
   settings?: AdapterSettingsDefinition
+  lifecycle?: AdapterLifecycle
   permissions: AdapterPermissions & { credentials: false }
 }
 

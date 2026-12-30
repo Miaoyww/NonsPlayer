@@ -11,6 +11,7 @@
 - 桌面常驻播放栏的波形进度条悬停提示改为极简双行磨砂卡片：悬停到有歌词的时间点时上方显示对应歌词（单行省略，边缘自动防裁剪，支持轻量防抖与平滑过渡动效），下方实时显示当前指示时间；有歌词曲目的前奏／长间奏／长尾奏区间上方显示灰色「间奏」（短句间停顿保留上一句以防闪烁），无歌词或未加载完成时仅显示时间。同时桌面端改为在切歌／起播后自动后台加载并解析当前曲目歌词，由常驻播放栏与全屏播放器共享同一份状态，减少打开全屏播放器时的等待时间。
 - Windows 新增可选的 **WASAPI 独占模式**（设置 → 播放设置 → 输出设备，默认关闭）：基于原生 Win32 WASAPI 绕过系统混音器并保留应用内音量、响度均衡与 DSP 管线；起播前探测曲目原生采样率与声道数按同族整数倍与最高精度位深（`I32` → `I24-in-32` → `I24 packed` → `F32` → `I16`）自动协商，优先事件驱动并支持缓冲区对齐重激活与高分辨率定时器轮询降级；跨采样率切歌自动跳过交叉淡入淡出并切换硬件采样率，暂停淡出完成后与听歌识曲前自动释放硬件句柄；遇到占用（支持短暂重激活重试并诊断占用进程）、系统禁止或运行中被抢占时自动临时回退共享模式并提示，不改写独占开关偏好。
 - 宿主内置原生 QuickJS（QuickJS-NG / `rquickjs`）运行时，同时支持外部音乐适配器（`adapter.js` / `dist/adapter.js`）与桌面功能插件后端（`manifest.backend` 为 `.js`，插件 API / UI API 升至 3.5.0）：预置标准 Web/WinterCG 核心子集（`fetch`/`Headers`/`Request`/`Response`、`URL`/`URLSearchParams`、`TextEncoder`/`TextDecoder`、`AbortController`/`AbortSignal`、`atob`/`btoa`、`queueMicrotask`、`performance.now`、`crypto.getRandomValues`/`randomUUID` 与 Tokio 定时器）与结构化 `NonsHostError.code`；功能插件后端采用常驻模式并额外开放二进制 `nonsHost.httpRequest`；同步提供 `@nonsplayer/music-adapter-sdk` 与 `@nonsplayer/plugin-sdk` 3.5.0（类型、运行时辅助、Manifest Schema、单文件打包 CLI 与沙箱测试 Harness），并取消 WASM 与 QuickJS 对基础时钟和 64 KiB 安全随机数的 `permissions.system` 门禁（保留旧包兼容）。
+- 外部音乐适配器新增可选 `lifecycle: "persistent"`（默认 `"pooled"`）：JS 适配器启用基于单事件循环调度的并发常驻实例（搜索与播放取址等异步调用互不阻塞，业务错误不销毁实例，配置变更／停用／卸载／账号切换时销毁；WASM 声明后仍按 `"pooled"` 执行）；同时为 QuickJS `nonsHost.httpRequest` 补充 `maxBytes`＋`truncate` 前缀流式截断（读满立即断开，避免忽略 `Range` 时拉取整首音频）与 `requestId`＋`nonsHost.httpCancel` 底层 HTTP 真取消（并接入 `fetch` 的 `AbortSignal`）。
 - 新增原生无锁实时 DSP 管线与响度均衡（桌面端与 Android 共用）：播放设置新增「响度均衡」选项（关闭／单曲／专辑，默认关闭），支持标签优先、本地/缓存曲目后台 EBU R128 测量缓存与在线歌曲缓存完成后自动补算并平滑应用；扩展音乐适配器契约支持可选 `ResourceMetadata.loudness` 透传作为兜底，并在「本地与缓存 → 其它缓存」中接入「响度分析缓存」统计与清理（不影响当前播放）；同时提供防削波 True Peak 上限与零延迟软 Limiter、最多 16 段通用 biquad 参数 EQ 与滤波（peak/lowShelf/highShelf/lowPass/highPass/bandPass/notch）、自定义交叉淡入淡出时长（0–15000ms）与曲线（linear/equalPower/sCurve），以及一次性过渡计划（支持可选 3 段过渡 EQ 包络与 Cue 点起播）。
 - 升级 `@nonsplayer/plugin-sdk` 与插件 API / UI API 至 3.4.0：新增敏感权限 `audio:analyze` 与受控离线音频分析流接口（`usePluginAudioAnalysis()`），并在 `usePluginPlayback()` 中补充 DSP、响度元数据与过渡计划读写接口。
 - 升级 `@nonsplayer/plugin-sdk` 与插件 API / UI API 至 3.3.0：增强 `player.read` 状态快照并新增 `player.queue`、`event:queue-changed`、`player.devices`、`player.set-device`、`player.set-options`、`player.waveform`、`music.play-queue` 与扩展 `player.control`（`toggle`/`seek`/`volume`/`shuffle`/`repeat`/`jump`/`remove`/`clear`），同步提供 `usePluginPlayback()` Hook，复用既有 `player:read` / `player:control` / `music:metadata` 权限。
@@ -19,6 +20,7 @@
 
 ### 其他
 
+- 移除「添加到歌单」弹窗顶部的「新聚合歌单名称／创建并添加」入口，仅保留搜索歌单、当前来源新建歌单按钮与目标歌单列表。
 - 插件与适配器商店的「自动更新」默认改为开启；开关迁移至「已安装／安装」标签栏右侧独立展示（切换标签时保持可见），桌面端「已安装」列表的启用开关右侧在检测到可安装更新时直接显示「更新」按钮并复用商店的权限确认升级流程。
 - 为所有外部 WASM 适配器（完整平台适配器与独立音源）启用按 `(session, adapter_generation)` 隔离的有界热实例复用池（单源最多保留 4 个空闲 `Store`、300 秒空闲回收），通过可切换请求上下文代理与严格归还校验（报错、trap、取消、超时、遗留打开连接、配置变更、账号切换及停用／重载均立即丢弃或清空）降低重复调用的实例化冷启动开销。
 - 优化桌面端页面与全屏播放器切换体验：新增启动空闲与悬停／按下导航及播放栏时的前端分包预加载，并为桌面端一级页（音乐库／发现／媒体库）启用首次访问后常驻保活与滚动位置恢复（切换回一级页不卸载重建且不重播列表淡入）；重构全屏播放器开关编排以消除标题栏 48px 跳变与底层黑白闪屏，收紧为 260ms 打开／200ms 关闭的圆角上滑抽屉与轻量暗幕，并为退出后回归的播放栏补充 140ms 平滑回场过渡。

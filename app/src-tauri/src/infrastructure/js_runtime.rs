@@ -7,7 +7,7 @@
 //! `queueMicrotask`, `performance.now`, `crypto.getRandomValues`, `crypto.randomUUID`,
 //! `setTimeout`/`setInterval`), with zero filesystem, process, environment, or raw socket access.
 use crate::{
-    infrastructure::wasm_runtime::{host_io, HostHandler},
+    infrastructure::wasm_runtime::{host_io, HostHandler, HttpRequestOptions},
     model::AppResult,
 };
 use rquickjs::{
@@ -94,6 +94,62 @@ impl TimerRegistry {
     fn finish(&self, id: u32) {
         if let Ok(mut map) = self.tokens.lock() {
             map.remove(&id);
+        }
+    }
+
+    fn cancel_all(&self) {
+        let drained = match self.tokens.lock() {
+            Ok(mut map) => std::mem::take(&mut *map),
+            Err(_) => return,
+        };
+        for token in drained.into_values() {
+            token.cancel();
+        }
+    }
+}
+
+#[derive(Default)]
+struct HttpCancelRegistry {
+    tokens: Mutex<HashMap<String, CancellationToken>>,
+}
+
+struct HttpCancelGuard {
+    registry: Arc<HttpCancelRegistry>,
+    id: String,
+}
+
+impl Drop for HttpCancelGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.registry.tokens.lock() {
+            map.remove(&self.id);
+        }
+    }
+}
+
+impl HttpCancelRegistry {
+    fn register(self: &Arc<Self>, id: &str) -> (CancellationToken, HttpCancelGuard) {
+        let token = CancellationToken::new();
+        if let Ok(mut map) = self.tokens.lock() {
+            if let Some(previous) = map.insert(id.to_owned(), token.clone()) {
+                previous.cancel();
+            }
+        }
+        (
+            token,
+            HttpCancelGuard {
+                registry: Arc::clone(self),
+                id: id.to_owned(),
+            },
+        )
+    }
+
+    fn cancel(&self, id: &str) -> bool {
+        let removed = self.tokens.lock().ok().and_then(|mut map| map.remove(id));
+        if let Some(token) = removed {
+            token.cancel();
+            true
+        } else {
+            false
         }
     }
 
@@ -299,6 +355,7 @@ pub(crate) struct JsRuntime {
     context: AsyncContext,
     interrupt: Arc<AtomicBool>,
     timers: Arc<TimerRegistry>,
+    http_cancels: Arc<HttpCancelRegistry>,
     mode: JsRuntimeMode,
     slot_key: String,
     driver: Option<BackgroundDriver>,
@@ -310,6 +367,7 @@ impl Drop for JsRuntime {
         if let Some(driver) = &self.driver {
             driver.stop();
         }
+        self.http_cancels.cancel_all();
         self.timers.cancel_all();
     }
 }
@@ -343,14 +401,20 @@ impl JsRuntime {
             .map_err(|error| format!("QuickJS 上下文创建失败: {error}"))?;
         let timer_notify = Arc::new(Notify::new());
         let timers = Arc::new(TimerRegistry::new(Arc::clone(&timer_notify)));
+        let http_cancels = Arc::new(HttpCancelRegistry::default());
 
         let source_owned = source.to_owned();
         let slot_key = format!("__nons_slot_{}", uuid::Uuid::new_v4().simple());
         let slot_for_init = slot_key.clone();
         let init_result: AppResult<()> = context
             .async_with(async |ctx| {
-                let internal = install_host(&ctx, Arc::clone(&host), Arc::clone(&timers))
-                    .map_err(|error| format_js_error(&ctx, error, "注入 nonsHost 失败"))?;
+                let internal = install_host(
+                    &ctx,
+                    Arc::clone(&host),
+                    Arc::clone(&timers),
+                    Arc::clone(&http_cancels),
+                )
+                .map_err(|error| format_js_error(&ctx, error, "注入 nonsHost 失败"))?;
                 let bootstrap_fn: Function<'_> = ctx
                     .eval(BOOTSTRAP_SCRIPT)
                     .catch(&ctx)
@@ -391,6 +455,7 @@ impl JsRuntime {
             context,
             interrupt,
             timers,
+            http_cancels,
             mode,
             slot_key,
             driver,
@@ -504,6 +569,7 @@ impl JsRuntime {
         };
 
         if pooled {
+            self.http_cancels.cancel_all();
             self.timers.cancel_all();
         }
         if self.interrupt.load(Ordering::Acquire) {
@@ -564,6 +630,7 @@ impl JsRuntime {
         if let Some(driver) = &self.driver {
             driver.stop();
         }
+        self.http_cancels.cancel_all();
         self.timers.cancel_all();
         self.interrupt.store(false, Ordering::Release);
         let slot_key = self.slot_key.clone();
@@ -590,6 +657,277 @@ impl JsRuntime {
         self.timers.cancel_all();
         if let Err(error) = result {
             crate::infrastructure::diagnostics::warn("js.shutdown.guest", error);
+        }
+    }
+}
+
+/// Long-lived concurrent QuickJS runtime driven by a single event-loop task.
+/// Multiple `call()` invocations share the same `AsyncRuntime` scheduler via `ctx.spawn`,
+/// so slow I/O in one call (e.g. audio resolve) never blocks fast concurrent calls (e.g. search).
+pub(crate) struct ConcurrentJsRuntime {
+    cmd_tx: tokio::sync::mpsc::UnboundedSender<ConcurrentCall>,
+    cancel: CancellationToken,
+    timers: Arc<TimerRegistry>,
+    http_cancels: Arc<HttpCancelRegistry>,
+    faulted: Arc<AtomicBool>,
+    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+struct ConcurrentCall {
+    method: String,
+    args: String,
+    reply: tokio::sync::oneshot::Sender<AppResult<String>>,
+}
+
+impl Drop for ConcurrentJsRuntime {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        self.http_cancels.cancel_all();
+        self.timers.cancel_all();
+    }
+}
+
+impl ConcurrentJsRuntime {
+    pub(crate) async fn from_script(
+        source: &str,
+        host: Arc<dyn HostHandler>,
+        interrupt: Arc<AtomicBool>,
+    ) -> AppResult<Self> {
+        let runtime =
+            AsyncRuntime::new().map_err(|error| format!("QuickJS 初始化失败: {error}"))?;
+        runtime.set_max_stack_size(JS_MAX_STACK_BYTES).await;
+        let interrupt_check = Arc::clone(&interrupt);
+        runtime
+            .set_interrupt_handler(Some(Box::new(move || {
+                interrupt_check.load(Ordering::Acquire)
+            })))
+            .await;
+        let context = AsyncContext::full(&runtime)
+            .await
+            .map_err(|error| format!("QuickJS 上下文创建失败: {error}"))?;
+        let timer_notify = Arc::new(Notify::new());
+        let timers = Arc::new(TimerRegistry::new(Arc::clone(&timer_notify)));
+        let http_cancels = Arc::new(HttpCancelRegistry::default());
+
+        let source_owned = source.to_owned();
+        let slot_key = format!("__nons_slot_{}", uuid::Uuid::new_v4().simple());
+        let slot_for_init = slot_key.clone();
+        let init_result: AppResult<()> = context
+            .async_with(async |ctx| {
+                let internal = install_host(
+                    &ctx,
+                    Arc::clone(&host),
+                    Arc::clone(&timers),
+                    Arc::clone(&http_cancels),
+                )
+                .map_err(|error| format_js_error(&ctx, error, "注入 nonsHost 失败"))?;
+                let bootstrap_fn: Function<'_> = ctx
+                    .eval(BOOTSTRAP_SCRIPT)
+                    .catch(&ctx)
+                    .map_err(|error| format!("JS 运行时预置脚本失败: {error}"))?;
+                let seal_fn: Function<'_> = bootstrap_fn
+                    .call((internal,))
+                    .catch(&ctx)
+                    .map_err(|error| format!("JS 运行时预置初始化失败: {error}"))?;
+                ctx.eval::<(), _>(source_owned)
+                    .catch(&ctx)
+                    .map_err(|error| format!("JS 脚本加载失败: {error}"))?;
+                let resolved: Object<'_> = seal_fn
+                    .call((slot_for_init,))
+                    .catch(&ctx)
+                    .map_err(|error| format!("JS 导出解析失败: {error}"))?;
+                invoke_optional_hook(&ctx, &resolved, "initialize").await
+            })
+            .await
+            .map_err(|error| format!("JS 初始化任务失败: {error:?}"))?;
+        init_result?;
+
+        let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<ConcurrentCall>();
+        let cancel = CancellationToken::new();
+        let faulted = Arc::new(AtomicBool::new(false));
+        let task_cancel = cancel.clone();
+        let task_timers = Arc::clone(&timers);
+        let task_http_cancels = Arc::clone(&http_cancels);
+        let task_faulted = Arc::clone(&faulted);
+        let task = tokio::spawn(async move {
+            let outcome = context
+                .async_with(async |ctx| {
+                    let slot: Object<'_> = match ctx.globals().get(slot_key.as_str()).catch(&ctx) {
+                        Ok(obj) => obj,
+                        Err(error) => {
+                            crate::infrastructure::diagnostics::warn(
+                                "js.concurrent_slot_missing",
+                                format!("{error}"),
+                            );
+                            task_faulted.store(true, Ordering::Release);
+                            return;
+                        }
+                    };
+                    let resolved: Object<'_> = match slot.get("resolved").catch(&ctx) {
+                        Ok(obj) => obj,
+                        Err(error) => {
+                            crate::infrastructure::diagnostics::warn(
+                                "js.concurrent_resolved_missing",
+                                format!("{error}"),
+                            );
+                            task_faulted.store(true, Ordering::Release);
+                            return;
+                        }
+                    };
+                    let call_fn: Function<'_> = match resolved.get("call").catch(&ctx) {
+                        Ok(func) => func,
+                        Err(error) => {
+                            crate::infrastructure::diagnostics::warn(
+                                "js.concurrent_call_missing",
+                                format!("{error}"),
+                            );
+                            task_faulted.store(true, Ordering::Release);
+                            return;
+                        }
+                    };
+                    loop {
+                        let cmd = tokio::select! {
+                            biased;
+                            _ = task_cancel.cancelled() => break,
+                            next = cmd_rx.recv() => match next {
+                                Some(cmd) => cmd,
+                                None => break,
+                            }
+                        };
+                        let value: Value<'_> =
+                            match call_fn.call((cmd.method, cmd.args)).catch(&ctx) {
+                                Ok(val) => val,
+                                Err(error) => {
+                                    let msg = format!("{error}");
+                                    if is_fatal_js_exception(&msg) {
+                                        task_faulted.store(true, Ordering::Release);
+                                        let _ = cmd.reply.send(Err(format!("JS 执行失败: {msg}")));
+                                        break;
+                                    }
+                                    let _ = cmd.reply.send(Err(msg));
+                                    continue;
+                                }
+                            };
+                        let ctx_spawn = ctx.clone();
+                        let reply = cmd.reply;
+                        let faulted_flag = Arc::clone(&task_faulted);
+                        if let Some(promise) = value.as_promise().cloned() {
+                            ctx.spawn(async move {
+                                let result = match promise
+                                    .into_future::<Value<'_>>()
+                                    .await
+                                    .catch(&ctx_spawn)
+                                {
+                                    Ok(val) => value_to_output(&ctx_spawn, val),
+                                    Err(error) => {
+                                        let msg = format!("{error}");
+                                        if is_fatal_js_exception(&msg) {
+                                            faulted_flag.store(true, Ordering::Release);
+                                            Err(format!("JS 异步执行失败: {msg}"))
+                                        } else {
+                                            Err(msg)
+                                        }
+                                    }
+                                };
+                                let _ = reply.send(result);
+                            });
+                        } else {
+                            let _ = reply.send(value_to_output(&ctx, value));
+                        }
+                    }
+                    task_http_cancels.cancel_all();
+                    task_timers.cancel_all();
+                    if let Ok(clear_fn) = slot.get::<_, Function<'_>>("clearAllTimers") {
+                        let _ = clear_fn.call::<_, ()>(());
+                    }
+                    if let Err(error) = invoke_optional_hook(&ctx, &resolved, "shutdown").await {
+                        crate::infrastructure::diagnostics::warn("js.shutdown.guest", error);
+                    }
+                })
+                .await;
+            if let Err(error) = outcome {
+                task_faulted.store(true, Ordering::Release);
+                crate::infrastructure::diagnostics::warn(
+                    "js.concurrent_driver_error",
+                    format!("{error:?}"),
+                );
+            }
+            task_http_cancels.cancel_all();
+            task_timers.cancel_all();
+        });
+
+        Ok(Self {
+            cmd_tx,
+            cancel,
+            timers,
+            http_cancels,
+            faulted,
+            task: Mutex::new(Some(task)),
+        })
+    }
+
+    pub(crate) fn is_alive(&self) -> bool {
+        !self.faulted.load(Ordering::Acquire)
+            && !self.cancel.is_cancelled()
+            && !self.cmd_tx.is_closed()
+    }
+
+    pub(crate) async fn call_typed<T: serde::de::DeserializeOwned>(
+        &self,
+        method: &str,
+        args: &str,
+    ) -> AppResult<T> {
+        let text = self.call(method, args).await?;
+        serde_json::from_str::<T>(&text).map_err(|error| {
+            crate::infrastructure::diagnostics::warn("js.response.decode", &error);
+            "JS 返回了无效 JSON".into()
+        })
+    }
+
+    pub(crate) async fn call(&self, method: &str, args: &str) -> AppResult<String> {
+        if !self.is_alive() {
+            return Err("JS 运行时已关闭".into());
+        }
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(ConcurrentCall {
+                method: method.to_owned(),
+                args: args.to_owned(),
+                reply: reply_tx,
+            })
+            .map_err(|_| "JS 运行时已关闭".to_owned())?;
+        let text = reply_rx
+            .await
+            .map_err(|_| "JS 运行时任务已终止".to_owned())??;
+        if let Err(error) = serde_json::from_str::<serde_json::Value>(&text) {
+            crate::infrastructure::diagnostics::warn("js.response.decode", error);
+            return Err("JS 返回了无效 JSON".into());
+        }
+        Ok(text)
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        self.cancel.cancel();
+        self.http_cancels.cancel_all();
+        self.timers.cancel_all();
+        let handle = self.task.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(handle) = handle {
+            let _ = tokio::time::timeout(Duration::from_millis(500), handle).await;
+        }
+    }
+}
+
+fn value_to_output<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> AppResult<String> {
+    if let Some(text) = value.as_string() {
+        text.to_string()
+            .map_err(|error| format!("JS 字符串转换失败: {error}"))
+    } else {
+        match ctx.json_stringify(value).catch(ctx) {
+            Ok(Some(json)) => json
+                .to_string()
+                .map_err(|error| format!("JS JSON 序列化失败: {error}")),
+            Ok(None) => Err("JS 未返回有效结果".into()),
+            Err(error) => Err(format!("JS JSON 序列化失败: {error}")),
         }
     }
 }
@@ -727,6 +1065,7 @@ fn install_host<'js>(
     ctx: &Ctx<'js>,
     host: Arc<dyn HostHandler>,
     timers: Arc<TimerRegistry>,
+    http_cancels: Arc<HttpCancelRegistry>,
 ) -> rquickjs::Result<Object<'js>> {
     let ns = Object::new(ctx.clone())?;
     let internal = Object::new(ctx.clone())?;
@@ -882,11 +1221,13 @@ fn install_host<'js>(
 
     // host.httpRequest(request)
     let http_host = Arc::clone(&host);
+    let http_cancel_reg = Arc::clone(&http_cancels);
     let http_request = Function::new(
         ctx.clone(),
         Async(move |ctx: Ctx<'js>, req: Object<'js>| {
             let host = Arc::clone(&http_host);
-            let parsed = (|| -> rquickjs::Result<host_io::Request> {
+            let cancel_reg = Arc::clone(&http_cancel_reg);
+            let parsed = (|| -> rquickjs::Result<(host_io::Request, HttpRequestOptions, Option<HttpCancelGuard>)> {
                 let url: String = req.get("url")?;
                 let method: String = req
                     .get::<_, Option<String>>("method")?
@@ -897,24 +1238,48 @@ fn install_host<'js>(
                     .get::<_, Option<bool>>("followRedirects")?
                     .unwrap_or(true);
                 let timeout_ms = req.get::<_, Option<u32>>("timeoutMs")?.unwrap_or(0);
-                Ok(host_io::Request {
-                    url,
-                    method,
-                    headers,
-                    body,
-                    follow_redirects,
-                    timeout_ms,
-                })
+                let max_bytes = req
+                    .get::<_, Option<f64>>("maxBytes")?
+                    .and_then(|v| (v.is_finite() && v > 0.0).then_some(v as u64));
+                let truncate = req.get::<_, Option<bool>>("truncate")?.unwrap_or(false);
+                let request_id = req
+                    .get::<_, Option<String>>("requestId")?
+                    .filter(|s| !s.is_empty() && s.len() <= 128);
+                let (cancel, guard) = match request_id {
+                    Some(id) => {
+                        let (token, guard) = cancel_reg.register(&id);
+                        (Some(token), Some(guard))
+                    }
+                    None => (None, None),
+                };
+                Ok((
+                    host_io::Request {
+                        url,
+                        method,
+                        headers,
+                        body,
+                        follow_redirects,
+                        timeout_ms,
+                    },
+                    HttpRequestOptions {
+                        max_bytes,
+                        truncate,
+                        cancel,
+                    },
+                    guard,
+                ))
             })();
             async move {
-                let request = parsed?;
-                let response = host
-                    .http_request(request)
+                let (request, options, _guard) = parsed?;
+                let meta = host
+                    .http_request_with_options(request, options)
                     .await
                     .map_err(|error| throw_host_error(&ctx, error))?;
+                let response = meta.response;
                 let out = Object::new(ctx.clone())?;
                 out.set("status", response.status)?;
                 out.set("url", response.url)?;
+                out.set("truncated", meta.truncated)?;
                 let headers = Array::new(ctx.clone())?;
                 for (index, header) in response.headers.into_iter().enumerate() {
                     let pair = Array::new(ctx.clone())?;
@@ -930,6 +1295,14 @@ fn install_host<'js>(
     )?;
     ns.set("httpRequest", http_request.clone())?;
     internal.set("httpRequest", http_request)?;
+
+    // host.httpCancel(requestId)
+    let cancel_reg = Arc::clone(&http_cancels);
+    let http_cancel = Function::new(ctx.clone(), move |request_id: String| -> bool {
+        cancel_reg.cancel(&request_id)
+    })?;
+    ns.set("httpCancel", http_cancel.clone())?;
+    internal.set("httpCancel", http_cancel)?;
 
     // host.websocketOpen(url, protocol?, timeoutMs?)
     let ws_open_host = Arc::clone(&host);
@@ -1395,6 +1768,154 @@ mod tests {
         // Invalid JSON DOES fault the runtime
         assert!(rt.call("invalid-json", "null").await.is_err());
         assert!(rt.faulted);
+
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_runtime_overlaps_io_and_cancels_http_and_truncates() {
+        struct RichMockHost {
+            cancelled: Arc<AtomicBool>,
+        }
+        impl HostHandler for RichMockHost {
+            fn call<'a>(
+                &'a self,
+                _operation: &'a str,
+                _args: &'a str,
+            ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'a>> {
+                Box::pin(async { Ok("null".into()) })
+            }
+            fn http_request_with_options(
+                &self,
+                value: host_io::Request,
+                options: HttpRequestOptions,
+            ) -> Pin<
+                Box<
+                    dyn Future<Output = AppResult<crate::wasm_runtime::HttpResponseWithMeta>>
+                        + Send
+                        + '_,
+                >,
+            > {
+                let cancelled_flag = Arc::clone(&self.cancelled);
+                Box::pin(async move {
+                    if value.url.contains("slow") {
+                        let token = options.cancel.unwrap_or_default();
+                        tokio::select! {
+                            biased;
+                            _ = token.cancelled() => {
+                                cancelled_flag.store(true, Ordering::Release);
+                                return Err("cancelled".into());
+                            }
+                            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                        }
+                    }
+                    if value.url.contains("prefix") {
+                        let full = vec![b'A'; 4096];
+                        let limit = options.max_bytes.unwrap_or(full.len() as u64) as usize;
+                        let truncated = options.truncate && full.len() > limit;
+                        let body = full[..limit.min(full.len())].to_vec();
+                        return Ok(crate::wasm_runtime::HttpResponseWithMeta {
+                            response: host_io::Response {
+                                status: 200,
+                                headers: vec![],
+                                body,
+                                url: value.url,
+                            },
+                            truncated,
+                        });
+                    }
+                    Ok(crate::wasm_runtime::HttpResponseWithMeta {
+                        response: host_io::Response {
+                            status: 200,
+                            headers: vec![],
+                            body: b"fast-ok".to_vec(),
+                            url: value.url,
+                        },
+                        truncated: false,
+                    })
+                })
+            }
+        }
+
+        let script = r#"
+        module.exports = {
+          async call(method) {
+            if (method === 'slow') {
+              const res = await nonsHost.httpRequest({ url: 'https://example.com/slow', method: 'GET', requestId: 'req-slow' });
+              return { status: res.status };
+            }
+            if (method === 'fast') {
+              const res = await nonsHost.httpRequest({ url: 'https://example.com/fast', method: 'GET' });
+              return { status: res.status, text: new TextDecoder().decode(res.body) };
+            }
+            if (method === 'cancel-slow') {
+              const p = nonsHost.httpRequest({ url: 'https://example.com/slow', method: 'GET', requestId: 'req-cancel' });
+              setTimeout(() => nonsHost.httpCancel('req-cancel'), 20);
+              try {
+                await p;
+                return { cancelled: false };
+              } catch (e) {
+                return { cancelled: true, code: e && e.code };
+              }
+            }
+            if (method === 'prefix') {
+              const res = await nonsHost.httpRequest({ url: 'https://example.com/prefix', method: 'GET', maxBytes: 128, truncate: true });
+              return { status: res.status, len: res.body.length, truncated: res.truncated };
+            }
+            if (method === 'error') {
+              throw new Error('non-fatal');
+            }
+            return {};
+          }
+        };
+        "#;
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let rt = Arc::new(
+            ConcurrentJsRuntime::from_script(
+                script,
+                Arc::new(RichMockHost {
+                    cancelled: Arc::clone(&cancelled),
+                }),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .await
+            .unwrap(),
+        );
+
+        // True concurrency: fast call finishes while slow call is still in-flight.
+        let rt_slow = Arc::clone(&rt);
+        let slow_task = tokio::spawn(async move {
+            rt_slow
+                .call_typed::<serde_json::Value>("slow", "null")
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let fast_started = Instant::now();
+        let fast: serde_json::Value = rt.call_typed("fast", "null").await.unwrap();
+        assert_eq!(fast["text"], "fast-ok");
+        assert!(
+            fast_started.elapsed() < Duration::from_millis(250),
+            "fast call blocked behind slow call: {:?}",
+            fast_started.elapsed()
+        );
+        let _ = slow_task.await.unwrap().unwrap();
+
+        // Guest error must not kill the persistent runtime.
+        assert!(rt.call("error", "null").await.is_err());
+        assert!(rt.is_alive());
+
+        // Real HTTP cancellation triggers host cancellation token immediately.
+        let cancel_res: serde_json::Value = rt.call_typed("cancel-slow", "null").await.unwrap();
+        assert_eq!(cancel_res["cancelled"], true);
+        assert_eq!(cancel_res["code"], "cancelled");
+        assert!(cancelled.load(Ordering::Acquire));
+
+        // Prefix truncation returns partial body with truncated=true.
+        let prefix: serde_json::Value = rt.call_typed("prefix", "null").await.unwrap();
+        assert_eq!(prefix["status"], 200);
+        assert_eq!(prefix["len"], 128);
+        assert_eq!(prefix["truncated"], true);
 
         rt.shutdown().await;
     }

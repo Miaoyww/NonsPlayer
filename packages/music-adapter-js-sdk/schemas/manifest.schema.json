@@ -257,6 +257,11 @@
         }
       }
     },
+    "lifecycle": {
+      "type": "string",
+      "enum": ["pooled", "persistent"],
+      "description": "适配器实例生命周期。默认 pooled（请求级复用池）；persistent 为长驻单实例（仅 JS 适配器启用并发常驻，WASM 适配器仍按 pooled 执行）。"
+    },
     "descriptorManifest": {
       "type": "object",
       "additionalProperties": false,
@@ -267,6 +272,7 @@
         "repository": { "$ref": "#/$defs/repository" },
         "descriptor": { "$ref": "#/$defs/sourceDescriptor" },
         "settings": { "$ref": "#/$defs/settings" },
+        "lifecycle": { "$ref": "#/$defs/lifecycle" },
         "connectionMethods": {
           "type": "array",
           "maxItems": 8,
@@ -285,6 +291,7 @@
         "repository": { "$ref": "#/$defs/repository" },
         "resourceProvider": { "$ref": "#/$defs/resourceProviderDescriptor" },
         "settings": { "$ref": "#/$defs/settings" },
+        "lifecycle": { "$ref": "#/$defs/lifecycle" },
         "permissions": {
           "allOf": [{ "$ref": "#/$defs/permissions" }],
           "properties": { "credentials": { "const": false } }

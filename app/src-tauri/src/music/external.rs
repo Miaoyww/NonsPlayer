@@ -4,7 +4,7 @@ use super::{
     MusicResult,
 };
 use crate::{
-    infrastructure::js_runtime::JsRuntime,
+    infrastructure::js_runtime::{ConcurrentJsRuntime, JsRuntime},
     model::AppResult,
     wasm_runtime::{self as runtime, HostHandler, Runtime},
 };
@@ -13,7 +13,10 @@ use std::{
     future::Future,
     path::Path,
     pin::Pin,
-    sync::{atomic::AtomicBool, Arc},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
 };
 use wasmtime::{component::Component, Engine};
 pub(crate) mod host;
@@ -85,13 +88,40 @@ fn is_js_entry(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("js"))
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum AdapterLifecycle {
+    #[default]
+    Pooled,
+    Persistent,
+}
+
+struct PersistentInstance {
+    runtime: Arc<ConcurrentJsRuntime>,
+    _binding: pool::HostBinding,
+    context: Option<Arc<host::Context>>,
+    scope: pool::InstanceScope,
+}
+
+impl Drop for PersistentInstance {
+    fn drop(&mut self) {
+        if let Some(context) = &self.context {
+            context.deactivate();
+        }
+    }
+}
+
 pub struct ExternalAdapter {
     descriptor: SourceDescriptor,
     path: std::path::PathBuf,
     backend: AdapterBackend,
+    lifecycle: AdapterLifecycle,
     services: Option<Arc<host::Services>>,
     sessions: Arc<sessions::Sessions>,
     pool: Arc<pool::InstancePool>,
+    persistent: Mutex<Option<PersistentInstance>>,
+    persistent_epoch: AtomicU64,
+    persistent_init: tokio::sync::Mutex<()>,
     configuration: std::sync::RwLock<serde_json::Map<String, serde_json::Value>>,
     settings: Option<super::settings::AdapterSettingsDefinition>,
     connection_methods: Vec<LoginMethod>,
@@ -202,7 +232,16 @@ impl ExternalAdapter {
     /// Explicit backend loading only. No auto-discovery, frontend, WASI or credential access.
     #[cfg(test)]
     pub async fn load(path: &Path, expected: SourceDescriptor) -> MusicResult<Self> {
-        Self::load_inner(path, expected, None, None, None, vec![]).await
+        Self::load_inner(
+            path,
+            expected,
+            None,
+            None,
+            None,
+            vec![],
+            AdapterLifecycle::Pooled,
+        )
+        .await
     }
     #[cfg(test)]
     pub(crate) async fn load_with_host(
@@ -217,6 +256,22 @@ impl ExternalAdapter {
         settings: Option<super::settings::AdapterSettingsDefinition>,
         connection_methods: Vec<LoginMethod>,
     ) -> MusicResult<Self> {
+        Self::load_with_host_lifecycle(
+            path,
+            services,
+            settings,
+            connection_methods,
+            AdapterLifecycle::Pooled,
+        )
+        .await
+    }
+    pub(crate) async fn load_with_host_lifecycle(
+        path: &Path,
+        services: Arc<host::Services>,
+        settings: Option<super::settings::AdapterSettingsDefinition>,
+        connection_methods: Vec<LoginMethod>,
+        lifecycle: AdapterLifecycle,
+    ) -> MusicResult<Self> {
         Self::load_inner(
             path,
             services.descriptor.clone(),
@@ -224,6 +279,7 @@ impl ExternalAdapter {
             None,
             settings,
             connection_methods,
+            lifecycle,
         )
         .await
     }
@@ -234,6 +290,7 @@ impl ExternalAdapter {
         resource_descriptor: Option<&super::provider::ResourceProviderDescriptor>,
         settings: Option<super::settings::AdapterSettingsDefinition>,
         connection_methods: Vec<LoginMethod>,
+        lifecycle: AdapterLifecycle,
     ) -> MusicResult<Self> {
         expected.validate()?;
         // The initial external ABI has no login, lyrics or download methods.
@@ -312,9 +369,13 @@ impl ExternalAdapter {
             descriptor: expected,
             path: path.to_owned(),
             backend,
+            lifecycle,
             services,
             sessions: Arc::new(sessions::Sessions::default()),
             pool: Arc::new(pool::InstancePool::default()),
+            persistent: Mutex::new(None),
+            persistent_epoch: AtomicU64::new(1),
+            persistent_init: tokio::sync::Mutex::new(()),
             configuration: Default::default(),
             settings,
             connection_methods,
@@ -406,6 +467,152 @@ impl ExternalAdapter {
         }
     }
 
+    fn clear_persistent(&self) {
+        self.persistent_epoch.fetch_add(1, Ordering::AcqRel);
+        let removed = self.persistent.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(instance) = removed {
+            if let Some(ctx) = &instance.context {
+                ctx.deactivate();
+            }
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let runtime = Arc::clone(&instance.runtime);
+                handle.spawn(async move {
+                    runtime.shutdown().await;
+                });
+            }
+        }
+    }
+
+    async fn ensure_persistent(
+        &self,
+        source: &Arc<str>,
+        scope: &pool::InstanceScope,
+    ) -> MusicResult<Arc<ConcurrentJsRuntime>> {
+        if let Ok(slot) = self.persistent.lock() {
+            if let Some(instance) = slot.as_ref() {
+                if instance.scope == *scope && instance.runtime.is_alive() {
+                    return Ok(Arc::clone(&instance.runtime));
+                }
+            }
+        }
+        let _init_guard = self.persistent_init.lock().await;
+        if let Ok(slot) = self.persistent.lock() {
+            if let Some(instance) = slot.as_ref() {
+                if instance.scope == *scope && instance.runtime.is_alive() {
+                    return Ok(Arc::clone(&instance.runtime));
+                }
+            }
+        }
+        let epoch = self.persistent_epoch.load(Ordering::Acquire);
+        let persistent_ctx = RequestContext {
+            session: scope.session.clone(),
+            adapter_generation: scope.adapter_generation,
+            deadline: None,
+            cancellation: Default::default(),
+        };
+        let host_context = self
+            .services
+            .as_ref()
+            .map(|services| host::Context::new(services.clone(), persistent_ctx, false));
+        let handler: Arc<dyn HostHandler> = match &host_context {
+            Some(ctx) => ctx.clone(),
+            None => Arc::new(NoCapabilities),
+        };
+        let swappable = Arc::new(pool::SwappableHost::new());
+        let binding = swappable.bind(handler, host_context.clone());
+        let runtime = Arc::new(
+            ConcurrentJsRuntime::from_script(source, swappable, binding.interrupt_flag())
+                .await
+                .map_err(|error| {
+                    log::error!(target: "nons::adapter", "js_persistent_failure reason={error}");
+                    if let Some(ctx) = &host_context {
+                        ctx.deactivate();
+                    }
+                    ErrorCode::Internal
+                })?,
+        );
+        if self.persistent_epoch.load(Ordering::Acquire) != epoch {
+            if let Some(ctx) = &host_context {
+                ctx.deactivate();
+            }
+            runtime.shutdown().await;
+            return Err(ErrorCode::StaleContext.into());
+        }
+        let previous = self
+            .persistent
+            .lock()
+            .map_err(|_| ErrorCode::Internal)?
+            .replace(PersistentInstance {
+                runtime: Arc::clone(&runtime),
+                _binding: binding,
+                context: host_context,
+                scope: scope.clone(),
+            });
+        if let Some(prev) = previous {
+            if let Some(ctx) = &prev.context {
+                ctx.deactivate();
+            }
+            tokio::spawn(async move {
+                prev.runtime.shutdown().await;
+            });
+        }
+        Ok(runtime)
+    }
+
+    async fn invoke_persistent<T: DeserializeOwned>(
+        &self,
+        source: &Arc<str>,
+        method: &str,
+        args: &str,
+        context: &RequestContext,
+    ) -> MusicResult<T> {
+        let scope = pool::InstanceScope {
+            session: context.session.clone(),
+            adapter_generation: context.adapter_generation,
+        };
+        let runtime = self.ensure_persistent(source, &scope).await?;
+        let reply: Reply<T> = match runtime.call_typed(method, args).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                if !runtime.is_alive() {
+                    let removed = self.persistent.lock().ok().and_then(|mut slot| {
+                        if slot
+                            .as_ref()
+                            .is_some_and(|inst| Arc::ptr_eq(&inst.runtime, &runtime))
+                        {
+                            slot.take()
+                        } else {
+                            None
+                        }
+                    });
+                    drop(removed);
+                }
+                log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+                if let Some(services) = &self.services {
+                    if let Some(manager) = services.adapters.upgrade() {
+                        manager.record_diagnostic(
+                            services.descriptor.source.as_str(),
+                            "runtime",
+                            "error",
+                            method,
+                            None,
+                            false,
+                            &error,
+                        );
+                    }
+                }
+                return Err(ErrorCode::Internal.into());
+            }
+        };
+        if context.cancellation.is_cancelled() {
+            return Err(ErrorCode::Cancelled.into());
+        }
+        match reply {
+            Reply::Ok(value) => Ok(value),
+            Reply::Error(error) => Err(error),
+        }
+    }
+
     async fn invoke<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -424,6 +631,13 @@ impl ExternalAdapter {
             .is_some_and(|deadline| std::time::Instant::now() >= deadline)
         {
             return Err(ErrorCode::DeadlineExceeded.into());
+        }
+        // JS adapters opting into `lifecycle: "persistent"` keep a single concurrent runtime
+        // scoped to (session, adapter_generation). WASM adapters declaring "persistent" stay pooled.
+        if self.lifecycle == AdapterLifecycle::Persistent {
+            if let AdapterBackend::Js { source } = &self.backend {
+                return self.invoke_persistent(source, method, args, context).await;
+            }
         }
         // Reuse warm Stores scoped by (session, adapter_generation) with a swappable per-call
         // HostHandler. Cancellation, traps, errors, open sockets, or generation changes drop the
@@ -563,6 +777,7 @@ impl ExternalAdapter {
             })
             .map_err(|_| ErrorCode::Internal)? = values.clone();
         self.pool.clear();
+        self.clear_persistent();
         Ok(())
     }
     fn wire_resource(&self, wire: WireResource, operation: &str) -> MusicResult<PlaybackResource> {
@@ -618,6 +833,22 @@ impl ResourceComponent {
         services: Arc<host::Services>,
         settings: Option<super::settings::AdapterSettingsDefinition>,
     ) -> MusicResult<Self> {
+        Self::load_with_lifecycle(
+            path,
+            descriptor,
+            services,
+            settings,
+            AdapterLifecycle::Pooled,
+        )
+        .await
+    }
+    pub(crate) async fn load_with_lifecycle(
+        path: &Path,
+        descriptor: super::provider::ResourceProviderDescriptor,
+        services: Arc<host::Services>,
+        settings: Option<super::settings::AdapterSettingsDefinition>,
+        lifecycle: AdapterLifecycle,
+    ) -> MusicResult<Self> {
         descriptor.validate()?;
         if services.permissions.credentials {
             return Err(ErrorCode::PermissionDenied.into());
@@ -629,6 +860,7 @@ impl ResourceComponent {
             Some(&descriptor),
             settings,
             vec![],
+            lifecycle,
         )
         .await?;
         Ok(Self {
@@ -780,6 +1012,7 @@ impl MusicAdapter for ExternalAdapter {
     fn revoke(&self) {
         self.sessions.revoke();
         self.pool.clear();
+        self.clear_persistent();
         if let AdapterBackend::Wasm { component, .. } = &self.backend {
             if let Ok(mut slot) = component.try_write() {
                 *slot = None;
