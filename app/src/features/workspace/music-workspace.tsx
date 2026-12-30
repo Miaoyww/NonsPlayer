@@ -295,8 +295,12 @@ export function MusicWorkspace({
   })
   useEffect(() => {
     const openDownloads = () => {
-      downloadOpenedFromOutside.current = true
-      navigate('settings', 'download-manager')
+      if (isAndroid()) {
+        downloadOpenedFromOutside.current = true
+        navigate('settings', 'download-manager')
+      } else {
+        navigate('downloads')
+      }
     }
     window.addEventListener('nons-open-download-manager', openDownloads)
     return () => window.removeEventListener('nons-open-download-manager', openDownloads)

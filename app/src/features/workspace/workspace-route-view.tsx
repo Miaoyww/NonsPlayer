@@ -6,6 +6,7 @@ import { MusicPageSkeleton, LibraryPageSkeleton } from '@/components/music/loadi
 import { ActionButton } from '@/components/music/action-button'
 import { MusicPage } from '@/components/music/music-page'
 import { QueuePage } from '@/features/queue/queue-page'
+import { DownloadsPage } from '@/features/downloads/downloads-page'
 import { ToolsPage } from '@/features/tools/tools-page'
 import { PluginPageHost } from '@/plugins/host'
 import { useMusicSources } from '@/features/music/use-music-sources'
@@ -187,6 +188,10 @@ export function WorkspaceRouteView({
 
   if (view === 'queue') {
     return <QueuePage key={queueVisit} onError={onError} />
+  }
+
+  if (view === 'downloads' && !isAndroid()) {
+    return <DownloadsPage />
   }
 
   if (view === 'settings') {

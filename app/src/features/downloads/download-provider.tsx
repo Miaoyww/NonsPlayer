@@ -3,8 +3,6 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { listen } from '@tauri-apps/api/event'
 import type { Track } from '@/lib/player'
 import { nativeCall } from '@/lib/player'
-import { isAndroid } from '@/lib/platform'
-import { DownloadDialog } from './download-dialog'
 
 export type DownloadState = 'waiting' | 'running' | 'completed' | 'failed' | 'cancelled'
 export type DownloadSkipReason = 'alreadyQueued' | 'alreadyDownloaded'
@@ -49,11 +47,12 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
   const [tasks, setTasks] = useState<DownloadTask[]>([])
   const [open, setOpenState] = useState(false)
   const setOpen = (next: boolean) => {
-    if (isAndroid() && next) {
+    if (next) {
       window.dispatchEvent(new CustomEvent('nons-open-download-manager'))
+      setOpenState(false)
       return
     }
-    setOpenState(next)
+    setOpenState(false)
   }
 
   useEffect(() => {
@@ -143,7 +142,6 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
-      <DownloadDialog />
     </DownloadContext.Provider>
   )
 }

@@ -4,14 +4,18 @@ import { test } from 'node:test'
 import { runInNewContext } from './helpers/diagnostic-vm.mjs'
 import ts from 'typescript'
 
-function renderButton({ desktop = true, tasks = [] } = {}) {
+function renderButton({ desktop = true, tasks = [], view = 'library' } = {}) {
   const events = []
   const jsx = (type, props) => ({ type, props })
   const modules = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'lucide-react': { Download: 'download-icon' },
     '@/components/ui/button': { Button: 'button' },
+    '@/features/workspace/music-navigation': {
+      useMusicNavigation: () => ({ page: { view } })
+    },
     '@/lib/platform': { isDesktop: () => desktop },
+    '@/lib/utils': { cn: (...classes) => classes.filter(Boolean).join(' ') },
     './download-provider': {
       useDownloads: () => ({
         tasks,
@@ -53,4 +57,11 @@ test('desktop reflects active download count in label', () => {
 test('non-desktop hides download progress button', () => {
   const { element } = renderButton({ desktop: false, tasks: [{ state: 'running' }] })
   assert.equal(element, null)
+})
+
+test('desktop marks download button active when on downloads page', () => {
+  const { element, events } = renderButton({ desktop: true, view: 'downloads' })
+  assert.equal(element.props['aria-current'], 'page')
+  element.props.onClick()
+  assert.deepEqual(events, [])
 })

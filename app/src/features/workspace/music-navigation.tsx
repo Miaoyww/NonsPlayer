@@ -23,6 +23,7 @@ export type SimpleMusicView =
   | 'search'
   | 'settings'
   | 'queue'
+  | 'downloads'
   | 'tools'
   | 'plugin'
 
@@ -78,6 +79,7 @@ export type SimpleRoute =
   | { view: 'search'; query: string }
   | { view: 'settings'; query: string }
   | { view: 'queue'; query: string }
+  | { view: 'downloads'; query: string }
   | { view: 'tools'; query: string }
   | { view: 'plugin'; query: string }
 
