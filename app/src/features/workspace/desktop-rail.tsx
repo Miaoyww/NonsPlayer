@@ -19,8 +19,8 @@ import { BrandLogo } from './brand-logo'
 import { useMusicNavigation, type MusicView } from './music-navigation'
 
 const RAIL_ITEMS = [
-  { view: 'discover', label: '发现', icon: Compass },
   { view: 'library', label: '音乐库', icon: Library },
+  { view: 'discover', label: '发现', icon: Compass },
   { view: 'local', label: '媒体库', icon: HardDrive }
 ] as const
 
