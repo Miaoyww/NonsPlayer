@@ -727,6 +727,7 @@ test('double-click next reports success through song notices only after adding t
   await harness(
     async ({
       dom,
+      plays,
       notices,
       nativeCalls,
       setDoubleClickSettings,
@@ -757,7 +758,10 @@ test('double-click next reports success through song notices only after adding t
       assert.equal(notices.length, 2)
       setDoubleClickSettings({ action: 'next', scope: 'queue' })
       await doubleClick()
-      assert.equal(nativeCalls.at(-1)[0], 'play_queue')
+      assert.equal(plays.length, 1)
+      assert.equal(plays[0][0], 0)
+      assert.equal(plays[0][1][0].title, 'Zulu')
+      assert.equal(nativeCalls.at(-1)[0], 'append_queue')
       assert.equal(notices.length, 2)
     }
   )

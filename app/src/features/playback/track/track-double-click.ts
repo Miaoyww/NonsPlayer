@@ -3,10 +3,14 @@ import { getTrackDoubleClickSettings } from './use-track-double-click'
 
 export async function playTrackOnDoubleClick(
   track: Track,
-  queue?: { tracks: Track[]; index: number }
+  queue?: { tracks: Track[]; index: number; onReplaceQueue?: () => void | Promise<void> }
 ): Promise<string | undefined> {
   const { action, scope } = getTrackDoubleClickSettings()
   if (scope === 'queue' && queue?.tracks[queue.index] === track) {
+    if (queue.onReplaceQueue) {
+      await queue.onReplaceQueue()
+      return
+    }
     await nativeCall('play_queue', {
       keys: queue.tracks.map((item) => item.key),
       index: queue.index

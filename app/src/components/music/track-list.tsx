@@ -243,7 +243,11 @@ export const TrackList = memo(function TrackList({
       doubleClickBusy.current = true
       songActions.run(
         () =>
-          playTrackOnDoubleClick(track, { tracks: currentTracks, index }).finally(() => {
+          playTrackOnDoubleClick(track, {
+            tracks: currentTracks,
+            index,
+            onReplaceQueue: () => onPlay(index, currentTracks)
+          }).finally(() => {
             doubleClickBusy.current = false
           }),
         (message) => (typeof message === 'string' ? message : undefined)
