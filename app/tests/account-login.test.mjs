@@ -198,9 +198,10 @@ test('aggregate login switches adapters, discards old QR and poll responses, and
   })
 })
 
-test('logged-in platform shows the connected hint and does not start another login', async () => {
+test('logged-in platform shows logout directly on the card and does not start another login', async () => {
   await withDom(async (root) => {
     const requests = []
+    let refreshed = 0
     const adapters = [
       {
         descriptor: {
@@ -217,7 +218,12 @@ test('logged-in platform shows the connected hint and does not start another log
       {
         ...base,
         './use-account-adapters': {
-          useAccountAdapters: () => ({ adapters, loading: false, error: '', refresh() {} })
+          useAccountAdapters: () => ({
+            adapters,
+            loading: false,
+            error: '',
+            refresh: () => refreshed++
+          })
         },
         '@/features/workspace/music-navigation': {
           useMusicNavigation: () => ({ page: { view: 'accounts', query: 'other' }, navigate() {} })
@@ -227,6 +233,11 @@ test('logged-in platform shows the connected hint and does not start another log
             cancelLogin: async () => {},
             account: async (source, request) => {
               requests.push({ source, request })
+              if (request.operation === 'logout')
+                return {
+                  type: 'logout',
+                  data: { localCleared: true, localError: null, remoteError: null }
+                }
               return {
                 type: 'challenge',
                 data: { key: 'new', image: 'data:image/png;base64,bmV3' }
@@ -239,17 +250,24 @@ test('logged-in platform shows the connected hint and does not start another log
     ).default
     await act(async () => root.render(React.createElement(Page)))
     assert.equal(requests.length, 0)
-    const manage = [
+    const buttons = [
       ...document.querySelector('article[aria-label="Other"]').querySelectorAll('button')
-    ].find((item) => item.textContent.includes('管理'))
-    await act(async () => manage.click())
-    assert.equal(requests.length, 0)
-    assert.equal(document.querySelector('[alt="Other登录二维码"]'), null)
-    assert.match(document.body.textContent, /当前平台已登录/)
+    ]
+    assert.equal(
+      buttons.some((item) => /登录|管理/.test(item.textContent)),
+      false
+    )
+    const logout = buttons.find((item) => item.textContent.includes('登出'))
+    assert.ok(logout)
+    await act(async () => logout.click())
+    assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
+      { source: 'other', request: { operation: 'logout' } }
+    ])
+    assert.equal(refreshed, 1)
   })
 })
 
-test('logged-in adapter with settings shows its settings instead of the connected hint', async () => {
+test('logged-in adapter with settings shows settings and logout buttons', async () => {
   await withDom(async (root) => {
     let accountCalls = 0
     const adapters = [
@@ -309,10 +327,13 @@ test('logged-in adapter with settings shows its settings instead of the connecte
       { setTimeout, clearTimeout }
     ).default
     await act(async () => root.render(React.createElement(Page)))
-    const manage = [
+    const cardButtons = [
       ...document.querySelector('article[aria-label="Subsonic"]').querySelectorAll('button')
-    ].find((item) => item.textContent.includes('管理'))
-    await act(async () => manage.click())
+    ]
+    assert.ok(cardButtons.some((item) => item.textContent.includes('登出')))
+    const settingsButton = cardButtons.find((item) => item.textContent.includes('设置'))
+    assert.ok(settingsButton)
+    await act(async () => settingsButton.click())
     assert.equal(accountCalls, 0)
     assert.doesNotMatch(document.body.textContent, /当前平台已登录/)
     assert.match(document.body.textContent, /subsonic:播放码率/)

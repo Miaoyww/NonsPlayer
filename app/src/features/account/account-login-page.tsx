@@ -549,7 +549,10 @@ function AdapterSourceCard({
   isCurrent,
   highlighted,
   switching,
+  loggingOut,
+  logoutError,
   onUseSource,
+  onLogout,
   onManage
 }: {
   adapter: AccountAdapter
@@ -557,10 +560,15 @@ function AdapterSourceCard({
   isCurrent: boolean
   highlighted: boolean
   switching: boolean
+  loggingOut: boolean
+  logoutError?: string
   onUseSource: () => void
+  onLogout: () => void
   onManage: () => void
 }) {
   const { displayName } = adapter.descriptor
+  const needsLogin = !adapter.current || !!adapter.accountExpired
+  const hasSettings = !!adapter.settings
   const statusText = !adapter.enabled
     ? '已停用'
     : adapter.accountExpired
@@ -568,14 +576,7 @@ function AdapterSourceCard({
       : adapter.current
         ? adapter.current.displayName
         : '未登录'
-  const manageLabel =
-    !adapter.current || adapter.accountExpired
-      ? personal
-        ? '登录'
-        : '连接'
-      : adapter.settings
-        ? '管理与设置'
-        : '管理'
+  const loginLabel = personal ? '登录' : '连接'
 
   return (
     <article
@@ -613,20 +614,31 @@ function AdapterSourceCard({
               设为当前来源
             </ActionButton>
           )}
-          <ActionButton
-            variant={!adapter.current || adapter.accountExpired ? 'default' : 'outline'}
-            size="sm"
-            onClick={onManage}
-          >
-            {!adapter.current || adapter.accountExpired ? (
-              <UserPlus className="size-3.5" aria-hidden="true" />
-            ) : (
+          {!needsLogin && hasSettings && (
+            <ActionButton variant="outline" size="sm" onClick={onManage}>
               <Settings2 className="size-3.5" aria-hidden="true" />
-            )}
-            {manageLabel}
-          </ActionButton>
+              设置
+            </ActionButton>
+          )}
+          {needsLogin ? (
+            <ActionButton variant="default" size="sm" onClick={onManage}>
+              <UserPlus className="size-3.5" aria-hidden="true" />
+              {loginLabel}
+            </ActionButton>
+          ) : (
+            <ActionButton
+              variant="outline"
+              size="sm"
+              disabled={!adapter.enabled || loggingOut}
+              onClick={onLogout}
+            >
+              <LogOut className="size-3.5" aria-hidden="true" />
+              登出
+            </ActionButton>
+          )}
         </div>
       </div>
+      {logoutError && <ErrorNotice error={logoutError} />}
     </article>
   )
 }
@@ -640,6 +652,8 @@ export default function AccountLoginPage() {
   const [dialogSource, setDialogSource] = useState<string | null>(null)
   const [switchingSource, setSwitchingSource] = useState<string | null>(null)
   const [switchError, setSwitchError] = useState('')
+  const [loggingOutSource, setLoggingOutSource] = useState<string | null>(null)
+  const [logoutErrors, setLogoutErrors] = useState<Record<string, string>>({})
 
   const adapters = allAdapters.filter(
     (item) => item.descriptor.capabilities.includes('account') || !!item.connectionMethods?.length
@@ -672,6 +686,31 @@ export default function AccountLoginPage() {
       }
     },
     [switchingSource, onChanged]
+  )
+
+  const logoutSource = useCallback(
+    async (source: string) => {
+      if (loggingOutSource) return
+      setLoggingOutSource(source)
+      setLogoutErrors((previous) => {
+        if (!(source in previous)) return previous
+        const next = { ...previous }
+        delete next[source]
+        return next
+      })
+      try {
+        const result = await musicClient.account(source, { operation: 'logout' })
+        if (result.type !== 'logout' || !result.data.localCleared)
+          throw new Error('退出当前账号失败，请重试。')
+        onChanged()
+      } catch (cause) {
+        reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
+        setLogoutErrors((previous) => ({ ...previous, [source]: errorText(cause) }))
+      } finally {
+        setLoggingOutSource(null)
+      }
+    },
+    [loggingOutSource, onChanged]
   )
 
   return (
@@ -718,7 +757,10 @@ export default function AccountLoginPage() {
                     isCurrent={currentSource === source}
                     highlighted={highlightSource === source}
                     switching={switchingSource !== null}
+                    loggingOut={loggingOutSource === source}
+                    logoutError={logoutErrors[source]}
                     onUseSource={() => void useSource(source)}
+                    onLogout={() => void logoutSource(source)}
                     onManage={() => setDialogSource(source)}
                   />
                 )
@@ -746,7 +788,10 @@ export default function AccountLoginPage() {
                     isCurrent={false}
                     highlighted={highlightSource === source}
                     switching={switchingSource !== null}
+                    loggingOut={loggingOutSource === source}
+                    logoutError={logoutErrors[source]}
                     onUseSource={() => {}}
+                    onLogout={() => void logoutSource(source)}
                     onManage={() => setDialogSource(source)}
                   />
                 )
