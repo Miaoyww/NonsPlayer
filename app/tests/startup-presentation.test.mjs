@@ -99,7 +99,6 @@ test('unresolved startup source renders the actual library shell instead of the 
       globalOverlayStack: { dismissTop: () => false },
       OVERLAY_PRIORITY: { drawer: 20, pushPage: 30, sheet: 40, sheetPanel: 50, dialog: 60 }
     },
-    '@/features/mobile/tab-pager': { TabPager: 'TabPager' },
     '@/features/mobile/tab-root-slot': {
       TabRootSlot: 'TabRootSlot',
       scheduleDesktopPreload() {}

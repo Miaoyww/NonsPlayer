@@ -60,10 +60,7 @@ function harness({ intersecting = true, tauri = true, cached = false, slot = nul
       useRef(initial) {
         const i = cursor++
         return (slots[i] ??= {
-          current:
-            initial === null
-              ? { closest: (selector) => (selector === '.tab-pager-slot' ? slot : null) }
-              : (initial ?? {})
+          current: initial === null ? { closest: () => null } : (initial ?? {})
         })
       },
       useEffect(fn, deps) {

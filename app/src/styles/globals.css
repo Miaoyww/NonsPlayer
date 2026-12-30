@@ -22,8 +22,6 @@
 @import './features/onboarding/welcome.css';
 @import './layout/density.css';
 @import './platform/android.css';
-/* After android.css so the pager can override its #music-content touch-action. */
-@import './platform/tab-pager.css';
 @import './platform/drawer.css';
 @import './shared/glass.css';
 

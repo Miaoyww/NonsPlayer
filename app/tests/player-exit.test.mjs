@@ -176,7 +176,6 @@ function harness(initialMode = 'collapsible', storage) {
     './use-primary-music-page': { usePrimaryMusicPage: () => true },
     './mobile-page-header': { MobilePageHeader: 'MobilePageHeader' },
     './mobile-navigation': { MobileNavigation: 'MobileNavigation' },
-    '@/features/mobile/tab-pager': { TabPager: 'TabPager' },
     '@/features/mobile/tab-root-slot': {
       TabRootSlot: 'TabRootSlot',
       scheduleDesktopPreload() {}
