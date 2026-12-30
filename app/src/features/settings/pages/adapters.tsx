@@ -715,22 +715,22 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
                         <Settings aria-hidden="true" />
                       </Button>
                     )}
-                    {installed && (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`卸载${row.name}`}
-                        title="卸载"
-                        disabled={busy || loading || pending}
-                        onClick={() => {
-                          setError(undefined)
-                          setRemoveData(false)
-                          setRemoving(installed)
-                        }}
-                      >
-                        <Trash2 aria-hidden="true" />
-                      </Button>
-                    )}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      aria-label={`卸载${row.name}`}
+                      title={installed ? '卸载' : '内置适配器无法卸载'}
+                      disabled={busy || loading || pending || !installed}
+                      onClick={() => {
+                        if (!installed) return
+                        setError(undefined)
+                        setRemoveData(false)
+                        setRemoving(installed)
+                      }}
+                    >
+                      <Trash2 aria-hidden="true" />
+                    </Button>
                     <Switch
                       checked={enabled}
                       disabled={busy || loading || pending || !!loadError}
