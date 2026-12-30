@@ -1,6 +1,8 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -17,9 +19,12 @@ import {
   usePlayer,
   useProgress
 } from '@/lib/player'
+import { findLyricTextAt, mediaLyricLines } from '@/features/lyrics/media-lyric-lines'
+import { usePlaybackLyricsSnapshot } from '@/features/lyrics/use-lyrics-playback'
 import {
   WAVEFORM_DEBOUNCE_MS,
   barCountForWidth,
+  clampTooltipCenter,
   interpolateBarHeight,
   resamplePeaks,
   waveformAnimationDone,
@@ -56,6 +61,12 @@ export function WaveformTimeline({
   const actualQuality = player.actualQuality ?? undefined
 
   const progress = useProgress(active)
+  const playbackLyrics = usePlaybackLyricsSnapshot()
+  const hoverLines = useMemo(
+    () => (playbackLyrics ? mediaLyricLines(playbackLyrics.lines) : []),
+    [playbackLyrics?.lines]
+  )
+  const lyricsOffsetMs = playbackLyrics?.offsetMs ?? 0
   const [drag, setDrag] = useState<number | null>(null)
   const [hover, setHover] = useState<number | null>(null)
   const [focused, setFocused] = useState(false)
@@ -68,6 +79,7 @@ export function WaveformTimeline({
 
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const tooltipRef = useRef<HTMLSpanElement>(null)
   const rawPeaksRef = useRef<number[]>([])
   const barCountRef = useRef(0)
   const widthRef = useRef(0)
@@ -530,6 +542,18 @@ export function WaveformTimeline({
     tooltipValue !== null && durationMs > 0
       ? Math.max(0, Math.min(100, (tooltipValue / durationMs) * 100))
       : 0
+  const tooltipLyric =
+    tooltipValue !== null && durationMs > 0
+      ? findLyricTextAt(hoverLines, tooltipValue, lyricsOffsetMs)
+      : ''
+
+  useLayoutEffect(() => {
+    const el = tooltipRef.current
+    if (!el || tooltipValue === null || durationMs <= 0) return
+    const width = widthRef.current || containerRef.current?.getBoundingClientRect().width || 0
+    const desiredX = (tooltipRatio / 100) * width
+    el.style.left = `${clampTooltipCenter(desiredX, width, el.offsetWidth)}px`
+  }, [tooltipValue, tooltipRatio, tooltipLyric, durationMs])
 
   return (
     <div className="waveform-timeline text-xs tabular-nums text-muted-foreground">
@@ -571,13 +595,22 @@ export function WaveformTimeline({
         <canvas ref={canvasRef} className="waveform-canvas" aria-hidden="true" />
         {tooltipValue !== null && durationMs > 0 && (
           <span
-            className="timeline-tooltip glass-surface"
+            ref={tooltipRef}
+            className={
+              tooltipLyric
+                ? 'timeline-tooltip timeline-tooltip-lyric glass-surface'
+                : 'timeline-tooltip glass-surface'
+            }
             aria-hidden="true"
-            style={{
-              left: `clamp(52px, ${tooltipRatio}%, calc(100% - 52px))`
-            }}
           >
-            {formatTime(tooltipValue)} / {formatTime(durationMs)}
+            {tooltipLyric ? (
+              <>
+                <span className="timeline-tooltip-text">{tooltipLyric}</span>
+                <span className="timeline-tooltip-time">{formatTime(tooltipValue)}</span>
+              </>
+            ) : (
+              formatTime(tooltipValue)
+            )}
           </span>
         )}
       </div>

@@ -36,3 +36,23 @@ test('background lines do not replace the main line; fractional times become nat
   assert.equal(value[0].startTime, 1000)
   assert.equal(value[0].endTime, 1500)
 })
+
+test('findLyricTextAt matches active lines, clears gaps, and applies offsets with zero clamping', () => {
+  const lines = [
+    { startTime: 1000, endTime: 2500, text: 'First' },
+    { startTime: 4000, endTime: 6000, text: 'Second' }
+  ]
+  assert.equal(exports.findLyricTextAt(lines, 500), '')
+  assert.equal(exports.findLyricTextAt(lines, 1000), 'First')
+  assert.equal(exports.findLyricTextAt(lines, 2499), 'First')
+  assert.equal(exports.findLyricTextAt(lines, 2500), '')
+  assert.equal(exports.findLyricTextAt(lines, 3500), '')
+  assert.equal(exports.findLyricTextAt(lines, 4000), 'Second')
+  assert.equal(exports.findLyricTextAt(lines, 6000), '')
+  assert.equal(exports.findLyricTextAt(lines, Number.NaN), '')
+  assert.equal(exports.findLyricTextAt([], 1500), '')
+  assert.equal(exports.findLyricTextAt(lines, 1500, 500), 'First')
+  assert.equal(exports.findLyricTextAt(lines, 1499, 500), '')
+  assert.equal(exports.findLyricTextAt(lines, 3000, 500), '')
+  assert.equal(exports.findLyricTextAt(lines, 0, -1500), 'First')
+})

@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode
+} from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { isTauri } from '@tauri-apps/api/core'
 import type { LyricLine } from '@applemusic-like-lyrics/core'
@@ -28,7 +38,7 @@ function isCurrentPlayback(key: string, revision: number, version: string) {
   )
 }
 
-export function useLyricsPlayback(isPresent: boolean) {
+function useLyricsPlaybackState(isPresent: boolean, active = true) {
   const openRef = useRef(isPresent)
   openRef.current = isPresent
 
@@ -42,14 +52,14 @@ export function useLyricsPlayback(isPresent: boolean) {
     'revision',
     'status'
   )
-  const track = state.index !== null ? state.queue[state.index] : undefined
+  const track = active && state.index !== null ? state.queue[state.index] : undefined
   const trackVersion = useMemo(() => lyricTrackVersion(track), [track])
   const aliasText = track
     ? [...new Set(track.aliases?.map((alias) => alias.trim()) ?? [])]
         .filter((alias) => alias && alias !== track.title)
         .join(' / ')
     : ''
-  const { sources } = useLyricSources()
+  const { sources, ready: sourcesReady } = useLyricSources()
   const { lyricsOffsetMs } = useLyricsSettings()
   const { options: localPreferences } = useLocalPreferences()
 
@@ -141,7 +151,11 @@ export function useLyricsPlayback(isPresent: boolean) {
 
   const requestLyrics = useCallback(
     async (refresh = false, reuse = false) => {
-      if (!openRef.current) return
+      if (!active || !openRef.current) return
+      if (sourcesReady === false) {
+        if (track && isTauri()) setLoading(true)
+        return
+      }
       if (getLyricSources() !== sources) return
       if (track && !isCurrentPlayback(track.key, state.revision, trackVersion)) return
       const previous = reusable.current
@@ -219,18 +233,18 @@ export function useLyricsPlayback(isPresent: boolean) {
         if (isCurrent()) setLoading(false)
       }
     },
-    [trackVersion, state.revision, apply, sources, localPreferences]
+    [active, trackVersion, state.revision, apply, sources, sourcesReady, localPreferences]
   )
 
   useEffect(() => {
-    if (isPresent) void requestLyrics(false, true)
+    if (active && isPresent) void requestLyrics(false, true)
     return () => {
       generation.current++
     }
-  }, [requestLyrics, isPresent])
+  }, [requestLyrics, active, isPresent])
 
   useEffect(() => {
-    if (!isTauri() || !track) return
+    if (!active || !isTauri() || !track) return
     let disposed = false
     let stop: (() => void) | undefined
     void listen<{ key: string; lyrics: Lyrics; track?: Track }>('lyrics-updated', ({ payload }) => {
@@ -274,10 +288,10 @@ export function useLyricsPlayback(isPresent: boolean) {
       disposed = true
       stop?.()
     }
-  }, [trackVersion, state.revision, apply, sources, localPreferences])
+  }, [active, trackVersion, state.revision, apply, sources, localPreferences])
 
   useEffect(() => {
-    if (!isTauri()) return
+    if (!active || !isTauri()) return
     let disposed = false
     let stop: (() => void) | undefined
     void listen<string>('lyric-correction-changed', ({ payload }) => {
@@ -298,10 +312,10 @@ export function useLyricsPlayback(isPresent: boolean) {
       disposed = true
       stop?.()
     }
-  }, [requestLyrics, track?.key])
+  }, [active, requestLyrics, track?.key])
 
   useEffect(() => {
-    if (!isTauri() || !track) return
+    if (!active || !isTauri() || !track) return
     let disposed = false
     let stop: (() => void) | undefined
     void listen<{ key: string; offsetMs: number }>('lyric-offset-changed', ({ payload }) => {
@@ -333,7 +347,7 @@ export function useLyricsPlayback(isPresent: boolean) {
       disposed = true
       stop?.()
     }
-  }, [trackVersion, state.revision])
+  }, [active, trackVersion, state.revision])
 
   const saveOffset = useCallback(
     async (nextOffsetMs: number) => {
@@ -390,4 +404,29 @@ export function useLyricsPlayback(isPresent: boolean) {
     requestLyrics,
     saveOffset
   }
+}
+
+export type PlaybackLyricsValue = ReturnType<typeof useLyricsPlaybackState>
+
+const PlaybackLyricsContext = createContext<PlaybackLyricsValue | null>(null)
+
+export function PlaybackLyricsProvider({
+  active = true,
+  children
+}: {
+  active?: boolean
+  children: ReactNode
+}) {
+  const value = useLyricsPlaybackState(active, active)
+  return createElement(PlaybackLyricsContext.Provider, { value: active ? value : null }, children)
+}
+
+export function usePlaybackLyricsSnapshot() {
+  return useContext(PlaybackLyricsContext)
+}
+
+export function useLyricsPlayback(isPresent: boolean): PlaybackLyricsValue {
+  const shared = useContext(PlaybackLyricsContext)
+  const local = useLyricsPlaybackState(shared ? false : isPresent, !shared)
+  return shared ?? local
 }

@@ -50,6 +50,12 @@ async function harness(track, settle = true, localSource = 'local', offsetMs = n
     '@/lib/runtime-cache': { requestCache: cache, RUNTIME_TTL: 600000 },
     '@/lib/platform': { isAndroid: () => false },
     react: {
+      createContext: (fallback) => ({
+        fallback,
+        Provider: 'ContextProvider'
+      }),
+      createElement: (type, props, children) => ({ type, props: { ...props, children } }),
+      useContext: (context) => context.fallback,
       useState(initial) {
         const index = cursor++
         states[index] ??= { value: typeof initial === 'function' ? initial() : initial }

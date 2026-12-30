@@ -7,6 +7,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { isTauri } from '@tauri-apps/api/core'
 import { ErrorNotice } from '@/components/error-notice'
 import { FullscreenPlayer } from '@/features/lyrics/fullscreen-player'
+import { PlaybackLyricsProvider } from '@/features/lyrics/use-lyrics-playback'
 import { restoreDesktopLyrics } from '@/features/desktop-lyrics/state'
 import { connectPlayer, errorText, usePlayer } from '@/lib/player'
 import { PlaybackBar } from '@/features/playback/bar/playback-bar'
@@ -259,7 +260,7 @@ export function MusicWorkspace({
       page.view === 'settings' &&
       page.query === 'download-manager' &&
       downloadOpenedFromOutside.current
-    const isSettings = page.view === 'settings' && !isExternalDownload
+    const isSettings = isAndroid() && page.view === 'settings' && !isExternalDownload
     const result = back()
     if (isSettings && result !== false) {
       requestSettingsSheet()
@@ -273,7 +274,8 @@ export function MusicWorkspace({
       previousPageView.current === 'settings' &&
       previousPageQuery.current === 'download-manager' &&
       downloadOpenedFromOutside.current
-    const wasSettings = previousPageView.current === 'settings' && !wasExternalDownload
+    const wasSettings =
+      isAndroid() && previousPageView.current === 'settings' && !wasExternalDownload
     if (wasExternalDownload && !(page.view === 'settings' && page.query === 'download-manager')) {
       downloadOpenedFromOutside.current = false
     }
@@ -374,190 +376,257 @@ export function MusicWorkspace({
   )
 
   return (
-    <CollectionActionsProvider onError={onError} onNotice={showNotice}>
-      <ErrorNotice key={operationError?.id} error={operationError?.message} />
-      {window.__NONS_PERFORMANCE__ && (
-        <Suspense fallback={null}>
-          <PerformanceProbe openLyrics={onNowPlayingChange} />
-        </Suspense>
-      )}
-      <PlaybackShortcuts onError={onError} />
-      <ErrorNotice error={['stopped', 'error'].includes(state.status) ? undefined : state.error} />
-      <ErrorNotice error={state.mediaError} />
-      <MusicSourcesErrorNotice />
-      <SongActionsProvider onError={onError} onNotice={showNotice}>
-        <PlaybackRecovery
-          fallback={barMode === 'off' && !playerVisible}
-          onAccount={() => onNowPlayingChange(false)}
+    <PlaybackLyricsProvider active={!isAndroid()}>
+      <CollectionActionsProvider onError={onError} onNotice={showNotice}>
+        <ErrorNotice key={operationError?.id} error={operationError?.message} />
+        {window.__NONS_PERFORMANCE__ && (
+          <Suspense fallback={null}>
+            <PerformanceProbe openLyrics={onNowPlayingChange} />
+          </Suspense>
+        )}
+        <PlaybackShortcuts onError={onError} />
+        <ErrorNotice
+          error={['stopped', 'error'].includes(state.status) ? undefined : state.error}
         />
-        <ListFindProvider
-          playerVisible={playerVisible}
-          onGlobalSearch={() => {
-            onNowPlayingChange(false)
-            requestAnimationFrame(() =>
-              document.querySelector<HTMLInputElement>('[data-global-music-search]')?.focus()
-            )
-          }}
-        >
-          <div
-            className={`music-workspace relative flex min-h-0 flex-1 flex-col ${isAndroid() ? '' : 'pt-12'}`}
-            data-playback-bar={barMode}
-            data-density={density}
-            data-mobile-nav={isAndroid() && primaryPage ? 'visible' : 'hidden'}
+        <ErrorNotice error={state.mediaError} />
+        <MusicSourcesErrorNotice />
+        <SongActionsProvider onError={onError} onNotice={showNotice}>
+          <PlaybackRecovery
+            fallback={barMode === 'off' && !playerVisible}
+            onAccount={() => onNowPlayingChange(false)}
+          />
+          <ListFindProvider
+            playerVisible={playerVisible}
+            onGlobalSearch={() => {
+              onNowPlayingChange(false)
+              requestAnimationFrame(() =>
+                document.querySelector<HTMLInputElement>('[data-global-music-search]')?.focus()
+              )
+            }}
           >
-            {!isAndroid() && playerVisible && (
-              <motion.div
-                aria-hidden="true"
-                className="pointer-events-none fixed inset-0 z-[30] bg-black"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: nowPlaying ? 0.28 : 0 }}
-                transition={desktopSheetTransition(motionMode, nowPlaying)}
-              />
-            )}
-            <FullscreenPlayer
-              open={nowPlaying}
-              onQueue={openQueue}
-              notice={notice}
-              onClose={() => onNowPlayingChange(false)}
-              onEnterComplete={onPlayerEnterComplete}
-              onExitComplete={onPlayerExitComplete}
-            />
-            <TrackSearchContext.Provider
-              value={isAndroid() && canSearchList ? listQuery : undefined}
+            <div
+              className={`music-workspace relative flex min-h-0 flex-1 flex-col ${isAndroid() ? '' : 'pt-12'}`}
+              data-playback-bar={barMode}
+              data-density={density}
+              data-mobile-nav={isAndroid() && primaryPage ? 'visible' : 'hidden'}
             >
-              <div
-                className="flex min-h-0 flex-1"
-                aria-hidden={nowPlaying}
-                inert={nowPlaying}
-                style={playerCovered ? { visibility: 'hidden', pointerEvents: 'none' } : undefined}
+              {!isAndroid() && playerVisible && (
+                <motion.div
+                  aria-hidden="true"
+                  className="pointer-events-none fixed inset-0 z-[30] bg-black"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: nowPlaying ? 0.28 : 0 }}
+                  transition={desktopSheetTransition(motionMode, nowPlaying)}
+                />
+              )}
+              <FullscreenPlayer
+                open={nowPlaying}
+                onQueue={openQueue}
+                notice={notice}
+                onClose={() => onNowPlayingChange(false)}
+                onEnterComplete={onPlayerEnterComplete}
+                onExitComplete={onPlayerExitComplete}
+              />
+              <TrackSearchContext.Provider
+                value={isAndroid() && canSearchList ? listQuery : undefined}
               >
-                <main
-                  id="music-content"
-                  className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-                  aria-label="音乐工作区"
+                <div
+                  className="flex min-h-0 flex-1"
+                  aria-hidden={nowPlaying}
+                  inert={nowPlaying}
                   style={
-                    isAndroid() ? { isolation: 'isolate', zIndex: SURFACE_Z.pager } : undefined
+                    playerCovered ? { visibility: 'hidden', pointerEvents: 'none' } : undefined
                   }
                 >
-                  {isAndroid() ? (
-                    <>
-                      <motion.div
-                        className="relative flex min-h-0 flex-1 flex-col"
-                        initial={false}
-                        animate={{
-                          x:
-                            pagerVisible || view === 'settings' || motionMode === 'off'
-                              ? 0
-                              : motionMode === 'low'
-                                ? '-12%'
-                                : '-26%'
-                        }}
-                        transition={pagePushTransition(motionMode, direction === 'pop')}
-                        style={{
-                          willChange: motionMode === 'off' ? undefined : 'transform',
-                          contain: 'layout paint'
-                        }}
-                      >
-                        <TabPager
-                          tabs={pagerTabs}
-                          activeIndex={Math.max(0, pagerIndex)}
-                          visible={pagerVisible}
-                          renderTab={renderTabRoot}
-                        />
+                  <main
+                    id="music-content"
+                    className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                    aria-label="音乐工作区"
+                    style={
+                      isAndroid() ? { isolation: 'isolate', zIndex: SURFACE_Z.pager } : undefined
+                    }
+                  >
+                    {isAndroid() ? (
+                      <>
                         <motion.div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 bg-black"
-                          style={{ zIndex: SURFACE_Z.pagerScrim }}
+                          className="relative flex min-h-0 flex-1 flex-col"
                           initial={false}
                           animate={{
-                            opacity:
-                              pagerVisible || motionMode === 'off'
+                            x:
+                              pagerVisible || view === 'settings' || motionMode === 'off'
                                 ? 0
-                                : view === 'settings'
-                                  ? 0.38
-                                  : 0.16
+                                : motionMode === 'low'
+                                  ? '-12%'
+                                  : '-26%'
                           }}
                           transition={pagePushTransition(motionMode, direction === 'pop')}
-                        />
-                      </motion.div>
-                      {/* Secondary detail pages render inside AnimatePresence with functional
-                          variants + custom={direction} so exit ALWAYS reads live pop/push direction. */}
-                      <AnimatePresence initial={false} custom={direction}>
-                        {!pagerVisible && (
-                          <WorkspacePageLayer
-                            key={`${view}:${page.view === 'discover' && page.query === 'daily' ? 'daily' : ''}:${page.collection?.localId ?? page.collection?.id ?? ''}`}
-                            direction={direction}
-                            className="absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background"
-                            variants={{
-                              enter: (dir: string) => ({
-                                x: motionMode === 'off' ? 0 : dir === 'pop' ? '-26%' : '100%'
-                              }),
-                              center: { x: 0 },
-                              exit: (dir: string) => ({
-                                x: motionMode === 'off' ? 0 : dir === 'pop' ? '100%' : '-26%'
-                              })
+                          style={{
+                            willChange: motionMode === 'off' ? undefined : 'transform',
+                            contain: 'layout paint'
+                          }}
+                        >
+                          <TabPager
+                            tabs={pagerTabs}
+                            activeIndex={Math.max(0, pagerIndex)}
+                            visible={pagerVisible}
+                            renderTab={renderTabRoot}
+                          />
+                          <motion.div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 bg-black"
+                            style={{ zIndex: SURFACE_Z.pagerScrim }}
+                            initial={false}
+                            animate={{
+                              opacity:
+                                pagerVisible || motionMode === 'off'
+                                  ? 0
+                                  : view === 'settings'
+                                    ? 0.38
+                                    : 0.16
                             }}
-                            initial={motionMode !== 'off' ? 'enter' : false}
-                            animate="center"
-                            exit={motionMode !== 'off' ? 'exit' : undefined}
                             transition={pagePushTransition(motionMode, direction === 'pop')}
-                            willChange={motionMode !== 'off' ? 'transform' : undefined}
-                          >
-                            {motionMode !== 'off' && (
-                              <div
-                                aria-hidden="true"
-                                className="pointer-events-none absolute inset-y-0 -left-4 w-4 bg-gradient-to-l from-black/20 to-transparent"
-                              />
-                            )}
+                          />
+                        </motion.div>
+                        {/* Secondary detail pages render inside AnimatePresence with functional
+                          variants + custom={direction} so exit ALWAYS reads live pop/push direction. */}
+                        <AnimatePresence initial={false} custom={direction}>
+                          {!pagerVisible && (
+                            <WorkspacePageLayer
+                              key={`${view}:${page.view === 'discover' && page.query === 'daily' ? 'daily' : ''}:${page.collection?.localId ?? page.collection?.id ?? ''}`}
+                              direction={direction}
+                              className="absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background"
+                              variants={{
+                                enter: (dir: string) => ({
+                                  x: motionMode === 'off' ? 0 : dir === 'pop' ? '-26%' : '100%'
+                                }),
+                                center: { x: 0 },
+                                exit: (dir: string) => ({
+                                  x: motionMode === 'off' ? 0 : dir === 'pop' ? '100%' : '-26%'
+                                })
+                              }}
+                              initial={motionMode !== 'off' ? 'enter' : false}
+                              animate="center"
+                              exit={motionMode !== 'off' ? 'exit' : undefined}
+                              transition={pagePushTransition(motionMode, direction === 'pop')}
+                              willChange={motionMode !== 'off' ? 'transform' : undefined}
+                            >
+                              {motionMode !== 'off' && (
+                                <div
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-y-0 -left-4 w-4 bg-gradient-to-l from-black/20 to-transparent"
+                                />
+                              )}
+                              <PageErrorBoundary
+                                resetKey={`${view}:${page.query}:${page.collection?.localId ?? page.collection?.id ?? ''}`}
+                                onBack={handleBack}
+                              >
+                                {!primaryPage && (
+                                  <MobilePageHeader
+                                    title={
+                                      page.view === 'settings'
+                                        ? (settingsSection?.label ?? '设置')
+                                        : page.view === 'recognize'
+                                          ? '听歌识曲'
+                                          : page.view === 'search'
+                                            ? '搜索'
+                                            : (page.collection?.name ??
+                                              (
+                                                {
+                                                  accounts: '音乐账号',
+                                                  queue: '播放队列',
+                                                  discover:
+                                                    page.query === 'daily' ? '每日推荐' : '发现',
+                                                  local: '媒体库',
+                                                  'local-artist': '艺人',
+                                                  'local-album': '专辑',
+                                                  'local-playlist': '歌单',
+                                                  'aggregate-playlist': '聚合歌单',
+                                                  'streaming-playlist': '歌单'
+                                                } as Record<string, string>
+                                              )[page.view] ??
+                                              '音乐')
+                                    }
+                                    description={
+                                      page.view === 'settings'
+                                        ? (settingsSection?.description ?? '个性化与全局设置')
+                                        : undefined
+                                    }
+                                    onBack={handleBack}
+                                    search={
+                                      canSearchList
+                                        ? {
+                                            open: listSearchOpen,
+                                            query: listQuery,
+                                            onOpen: () => setListSearchOpen(true),
+                                            onClose: closeListSearch,
+                                            onChange: setListQuery
+                                          }
+                                        : undefined
+                                    }
+                                  />
+                                )}
+                                {!isTauri() && (
+                                  <p
+                                    role="status"
+                                    className="border-b border-border bg-muted/50 px-8 py-3 text-sm text-muted-foreground"
+                                  >
+                                    这是界面预览。播放、搜索和导入功能需要在桌面应用中使用。
+                                  </p>
+                                )}
+                                <WorkspaceRouteView
+                                  view={view}
+                                  query={page.query}
+                                  collection={page.collection}
+                                  refresh={refresh}
+                                  importing={importing}
+                                  queueVisit={queueVisit}
+                                  onImport={() => void importMusic(false)}
+                                  onError={onError}
+                                  onNotice={showNotice}
+                                />
+                              </PageErrorBoundary>
+                            </WorkspacePageLayer>
+                          )}
+                        </AnimatePresence>
+                      </>
+                    ) : (
+                      <>
+                        {DESKTOP_PRIMARY_TABS.map((tab) => {
+                          if (!visitedDesktopTabsRef.current.has(tab)) return null
+                          const tabQuery = tab === 'local' ? desktopLocalQueryRef.current : ''
+                          return (
+                            <DesktopKeepAliveSlot key={tab} active={activePrimaryTab === tab}>
+                              <ScopedMusicPage view={tab} query={tabQuery}>
+                                <PageErrorBoundary resetKey={tab} onBack={handleBack}>
+                                  {!isTauri() && (
+                                    <p
+                                      role="status"
+                                      className="border-b border-border bg-muted/50 px-8 py-3 text-sm text-muted-foreground"
+                                    >
+                                      这是界面预览。播放、搜索和导入功能需要在桌面应用中使用。
+                                    </p>
+                                  )}
+                                  <WorkspaceRouteView
+                                    view={tab}
+                                    query={tabQuery}
+                                    refresh={refresh}
+                                    importing={importing}
+                                    queueVisit={queueVisit}
+                                    onImport={() => void importMusic(false)}
+                                    onError={onError}
+                                    onNotice={showNotice}
+                                  />
+                                </PageErrorBoundary>
+                              </ScopedMusicPage>
+                            </DesktopKeepAliveSlot>
+                          )
+                        })}
+                        {!activePrimaryTab && (
+                          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                             <PageErrorBoundary
                               resetKey={`${view}:${page.query}:${page.collection?.localId ?? page.collection?.id ?? ''}`}
                               onBack={handleBack}
                             >
-                              {!primaryPage && (
-                                <MobilePageHeader
-                                  title={
-                                    page.view === 'settings'
-                                      ? (settingsSection?.label ?? '设置')
-                                      : page.view === 'recognize'
-                                        ? '听歌识曲'
-                                        : page.view === 'search'
-                                          ? '搜索'
-                                          : (page.collection?.name ??
-                                            (
-                                              {
-                                                accounts: '音乐账号',
-                                                queue: '播放队列',
-                                                discover:
-                                                  page.query === 'daily' ? '每日推荐' : '发现',
-                                                local: '媒体库',
-                                                'local-artist': '艺人',
-                                                'local-album': '专辑',
-                                                'local-playlist': '歌单',
-                                                'aggregate-playlist': '聚合歌单',
-                                                'streaming-playlist': '歌单'
-                                              } as Record<string, string>
-                                            )[page.view] ??
-                                            '音乐')
-                                  }
-                                  description={
-                                    page.view === 'settings'
-                                      ? (settingsSection?.description ?? '个性化与全局设置')
-                                      : undefined
-                                  }
-                                  onBack={handleBack}
-                                  search={
-                                    canSearchList
-                                      ? {
-                                          open: listSearchOpen,
-                                          query: listQuery,
-                                          onOpen: () => setListSearchOpen(true),
-                                          onClose: closeListSearch,
-                                          onChange: setListQuery
-                                        }
-                                      : undefined
-                                  }
-                                />
-                              )}
                               {!isTauri() && (
                                 <p
                                   role="status"
@@ -578,107 +647,46 @@ export function MusicWorkspace({
                                 onNotice={showNotice}
                               />
                             </PageErrorBoundary>
-                          </WorkspacePageLayer>
+                          </div>
                         )}
-                      </AnimatePresence>
-                    </>
-                  ) : (
-                    <>
-                      {DESKTOP_PRIMARY_TABS.map((tab) => {
-                        if (!visitedDesktopTabsRef.current.has(tab)) return null
-                        const tabQuery = tab === 'local' ? desktopLocalQueryRef.current : ''
-                        return (
-                          <DesktopKeepAliveSlot key={tab} active={activePrimaryTab === tab}>
-                            <ScopedMusicPage view={tab} query={tabQuery}>
-                              <PageErrorBoundary resetKey={tab} onBack={handleBack}>
-                                {!isTauri() && (
-                                  <p
-                                    role="status"
-                                    className="border-b border-border bg-muted/50 px-8 py-3 text-sm text-muted-foreground"
-                                  >
-                                    这是界面预览。播放、搜索和导入功能需要在桌面应用中使用。
-                                  </p>
-                                )}
-                                <WorkspaceRouteView
-                                  view={tab}
-                                  query={tabQuery}
-                                  refresh={refresh}
-                                  importing={importing}
-                                  queueVisit={queueVisit}
-                                  onImport={() => void importMusic(false)}
-                                  onError={onError}
-                                  onNotice={showNotice}
-                                />
-                              </PageErrorBoundary>
-                            </ScopedMusicPage>
-                          </DesktopKeepAliveSlot>
-                        )
-                      })}
-                      {!activePrimaryTab && (
-                        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                          <PageErrorBoundary
-                            resetKey={`${view}:${page.query}:${page.collection?.localId ?? page.collection?.id ?? ''}`}
-                            onBack={handleBack}
-                          >
-                            {!isTauri() && (
-                              <p
-                                role="status"
-                                className="border-b border-border bg-muted/50 px-8 py-3 text-sm text-muted-foreground"
-                              >
-                                这是界面预览。播放、搜索和导入功能需要在桌面应用中使用。
-                              </p>
-                            )}
-                            <WorkspaceRouteView
-                              view={view}
-                              query={page.query}
-                              collection={page.collection}
-                              refresh={refresh}
-                              importing={importing}
-                              queueVisit={queueVisit}
-                              onImport={() => void importMusic(false)}
-                              onError={onError}
-                              onNotice={showNotice}
-                            />
-                          </PageErrorBoundary>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </main>
-              </div>
-            </TrackSearchContext.Provider>
-            {barMode === 'persistent' ? (
-              isAndroid() ? (
-                <PersistentPlaybackBar
-                  notice={notice}
-                  navVisible={primaryPage && !nowPlaying}
-                  hidden={view === 'settings' || nowPlaying || mobileBatchActive}
-                  onLyrics={() => onNowPlayingChange(true)}
-                  onQueue={openQueue}
-                  onError={onError}
-                />
-              ) : !playerVisible ? (
-                <PersistentPlaybackBar
+                      </>
+                    )}
+                  </main>
+                </div>
+              </TrackSearchContext.Provider>
+              {barMode === 'persistent' ? (
+                isAndroid() ? (
+                  <PersistentPlaybackBar
+                    notice={notice}
+                    navVisible={primaryPage && !nowPlaying}
+                    hidden={view === 'settings' || nowPlaying || mobileBatchActive}
+                    onLyrics={() => onNowPlayingChange(true)}
+                    onQueue={openQueue}
+                    onError={onError}
+                  />
+                ) : !playerVisible ? (
+                  <PersistentPlaybackBar
+                    notice={notice}
+                    onLyrics={() => onNowPlayingChange(true)}
+                    onQueue={openQueue}
+                    onError={onError}
+                  />
+                ) : null
+              ) : !playerVisible &&
+                !(isAndroid() && view === 'settings') &&
+                barMode === 'collapsible' ? (
+                <PlaybackBar
                   notice={notice}
                   onLyrics={() => onNowPlayingChange(true)}
                   onQueue={openQueue}
                   onError={onError}
                 />
-              ) : null
-            ) : !playerVisible &&
-              !(isAndroid() && view === 'settings') &&
-              barMode === 'collapsible' ? (
-              <PlaybackBar
-                notice={notice}
-                onLyrics={() => onNowPlayingChange(true)}
-                onQueue={openQueue}
-                onError={onError}
-              />
-            ) : null}
-            {isAndroid() && <MobileNavigation visible={primaryPage} />}
-          </div>
-        </ListFindProvider>
-      </SongActionsProvider>
-    </CollectionActionsProvider>
+              ) : null}
+              {isAndroid() && <MobileNavigation visible={primaryPage} />}
+            </div>
+          </ListFindProvider>
+        </SongActionsProvider>
+      </CollectionActionsProvider>
+    </PlaybackLyricsProvider>
   )
 }

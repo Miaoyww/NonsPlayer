@@ -1175,6 +1175,35 @@ button.now-playing-tag:focus-visible {
   color: var(--foreground);
   font-size: 12px;
 }
+.timeline-tooltip-lyric {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: max-content;
+  max-width: min(300px, calc(100% + 96px));
+  padding: 7px 12px 6px;
+  border-radius: 11px;
+  text-align: center;
+}
+.timeline-tooltip-text {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timeline-tooltip-time {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
 .persistent-playback .playback-notice-slot {
   bottom: calc(100% + 12px);
 }

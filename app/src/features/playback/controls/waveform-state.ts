@@ -102,3 +102,21 @@ export function barCountForWidth(width: number, barWidth = 2.5, gap = 2.5): numb
   const step = barWidth + gap
   return Math.max(8, Math.floor((width + gap) / step))
 }
+
+/**
+ * Clamps a centered tooltip anchor inside the waveform track while allowing wide cards to
+ * overhang gently into the surrounding time-label margin inside the glass block.
+ */
+export function clampTooltipCenter(
+  desiredX: number,
+  trackWidth: number,
+  tooltipWidth: number,
+  overhang = 48
+): number {
+  if (trackWidth <= 0 || tooltipWidth <= 0) return desiredX
+  const half = tooltipWidth / 2
+  const minX = Math.max(0, half - overhang)
+  const maxX = Math.min(trackWidth, trackWidth + overhang - half)
+  if (minX > maxX) return trackWidth / 2
+  return Math.max(minX, Math.min(maxX, desiredX))
+}

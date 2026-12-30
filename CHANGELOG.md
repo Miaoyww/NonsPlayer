@@ -6,6 +6,7 @@
 
 ### 新功能
 
+- 桌面常驻播放栏的波形进度条悬停提示改为极简双行磨砂卡片：悬停到有歌词的时间点时上方显示对应歌词（单行省略，边缘自动防裁剪），下方显示当前指示时间；前奏、间奏或无歌词时仅显示时间。同时桌面端改为在切歌／起播后自动后台加载并解析当前曲目歌词，由常驻播放栏与全屏播放器共享同一份状态，减少打开全屏播放器时的等待时间。
 - Windows 新增可选的 **WASAPI 独占模式**（设置 → 播放设置 → 输出设备，默认关闭）：基于原生 Win32 WASAPI 绕过系统混音器并保留应用内音量、响度均衡与 DSP 管线；起播前探测曲目原生采样率与声道数按同族整数倍与最高精度位深（`I32` → `I24-in-32` → `I24 packed` → `F32` → `I16`）自动协商，优先事件驱动并支持缓冲区对齐重激活与高分辨率定时器轮询降级；跨采样率切歌自动跳过交叉淡入淡出并切换硬件采样率，暂停淡出完成后与听歌识曲前自动释放硬件句柄；遇到占用（支持短暂重激活重试并诊断占用进程）、系统禁止或运行中被抢占时自动临时回退共享模式并提示，不改写独占开关偏好。
 - 宿主内置原生 QuickJS（QuickJS-NG / `rquickjs`）运行时，同时支持外部音乐适配器（`adapter.js` / `dist/adapter.js`）与桌面功能插件后端（`manifest.backend` 为 `.js`，插件 API / UI API 升至 3.5.0）：预置标准 Web/WinterCG 核心子集（`fetch`/`Headers`/`Request`/`Response`、`URL`/`URLSearchParams`、`TextEncoder`/`TextDecoder`、`AbortController`/`AbortSignal`、`atob`/`btoa`、`queueMicrotask`、`performance.now`、`crypto.getRandomValues`/`randomUUID` 与 Tokio 定时器）与结构化 `NonsHostError.code`；功能插件后端采用常驻模式并额外开放二进制 `nonsHost.httpRequest`；同步提供 `@nonsplayer/music-adapter-sdk` 与 `@nonsplayer/plugin-sdk` 3.5.0（类型、运行时辅助、Manifest Schema、单文件打包 CLI 与沙箱测试 Harness），并取消 WASM 与 QuickJS 对基础时钟和 64 KiB 安全随机数的 `permissions.system` 门禁（保留旧包兼容）。
 - 新增原生无锁实时 DSP 管线与响度均衡（桌面端与 Android 共用）：播放设置新增「响度均衡」选项（关闭／单曲／专辑，默认关闭），支持标签优先、本地/缓存曲目后台 EBU R128 测量缓存与在线歌曲缓存完成后自动补算并平滑应用；扩展音乐适配器契约支持可选 `ResourceMetadata.loudness` 透传作为兜底，并在「本地与缓存 → 其它缓存」中接入「响度分析缓存」统计与清理（不影响当前播放）；同时提供防削波 True Peak 上限与零延迟软 Limiter、最多 16 段通用 biquad 参数 EQ 与滤波（peak/lowShelf/highShelf/lowPass/highPass/bandPass/notch）、自定义交叉淡入淡出时长（0–15000ms）与曲线（linear/equalPower/sCurve），以及一次性过渡计划（支持可选 3 段过渡 EQ 包络与 Cue 点起播）。

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   barCountForWidth,
+  clampTooltipCenter,
   enhancePeakContrast,
   interpolateBarHeight,
   resamplePeaks,
@@ -66,4 +67,13 @@ test('barCountForWidth enforces minimum bar count for positive widths', () => {
   assert.equal(barCountForWidth(0), 0)
   assert.equal(barCountForWidth(10), 8)
   assert.ok(barCountForWidth(300, 2.5, 2.5) >= 50)
+})
+
+test('clampTooltipCenter clamps wide tooltips within overhang bounds while keeping small pills in range', () => {
+  assert.equal(clampTooltipCenter(150, 300, 200, 48), 150)
+  assert.equal(clampTooltipCenter(0, 300, 260, 48), 82)
+  assert.equal(clampTooltipCenter(300, 300, 260, 48), 218)
+  assert.equal(clampTooltipCenter(0, 300, 56, 48), 0)
+  assert.equal(clampTooltipCenter(300, 300, 56, 48), 300)
+  assert.equal(clampTooltipCenter(10, 100, 260, 48), 50)
 })
