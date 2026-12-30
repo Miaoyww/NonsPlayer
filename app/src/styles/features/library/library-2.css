@@ -88,7 +88,7 @@
 }
 
 .library-grid-pane {
-  padding: var(--music-page-top) var(--music-page-inline) var(--music-page-bottom);
+  padding: calc(var(--music-page-top) + 32px) var(--music-page-inline) var(--music-page-bottom);
 }
 
 .playlist-carousel-shell {
