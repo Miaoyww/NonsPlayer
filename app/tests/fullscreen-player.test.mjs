@@ -83,9 +83,22 @@ async function harness(t, delayed = false) {
           })
         )
       ),
+    renderSync: (open) =>
+      act(() => {
+        root.render(
+          React.createElement(exports.FullscreenPlayer, {
+            open,
+            onExitComplete,
+            onClose() {},
+            onQueue() {}
+          })
+        )
+      }),
+    preload: () => act(async () => exports.preloadFullscreenPlayer()),
     release: () => act(async () => release(playerModule)),
     counts: () => ({ mounts, unmounts, loads, exits }),
-    player: () => document.querySelector('[data-player]')
+    player: () => document.querySelector('[data-player]'),
+    text: () => document.body.textContent ?? ''
   }
 }
 
@@ -106,13 +119,29 @@ test('fullscreen loads on first open and keeps exactly one mounted player across
   assert.deepEqual(h.counts(), { mounts: 1, unmounts: 0, loads: 1, exits: 0 })
 })
 
-test('closing while the first module is loading releases fullscreen ownership without waiting for it', async (t) => {
+test('closing while the first module is loading releases fullscreen ownership without rendering a loading screen', async (t) => {
   const h = await harness(t, true)
   await h.render(true)
   assert.equal(h.player(), null)
+  assert.equal(h.text(), '')
+  assert.equal(document.querySelector('[aria-label="正在加载播放器"]'), null)
   await h.render(false)
   assert.equal(h.counts().exits, 1)
   await h.release()
   assert.equal(h.player().dataset.open, 'false')
   assert.equal(h.counts().mounts, 1)
+})
+
+test('preloading fullscreen player renders synchronously on first open without loading fallback', async (t) => {
+  const h = await harness(t)
+  await h.render(false)
+  assert.equal(h.counts().loads, 0)
+  await h.preload()
+  assert.equal(h.counts().loads, 1)
+  assert.equal(h.player(), null)
+  h.renderSync(true)
+  const player = h.player()
+  assert.ok(player)
+  assert.equal(player.dataset.open, 'true')
+  assert.deepEqual(h.counts(), { mounts: 1, unmounts: 0, loads: 1, exits: 0 })
 })
