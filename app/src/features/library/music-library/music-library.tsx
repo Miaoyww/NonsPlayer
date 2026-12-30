@@ -17,7 +17,7 @@ import { TrackList } from '@/components/music/track-list'
 import { InfiniteLoad } from '@/components/music/infinite-load'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
 import { cn } from '@/lib/utils'
-import { useMotionPolicy } from '@/motion'
+import { pageSlideMotionProps, useMotionPolicy } from '@/motion'
 import { useLibraryViewState } from './library-view-state'
 import { LibraryCollectionCards } from './music-library-parts'
 import { PlaylistCarousel } from './playlist-carousel'
@@ -45,7 +45,7 @@ export default function MusicLibrary({
 }) {
   const { tab, setTab, viewMode, setReadOnly } = useLibraryViewState()
   const { mode: motionMode } = useMotionPolicy()
-  const reducedMotion = motionMode === 'off'
+  const slideProps = pageSlideMotionProps(motionMode)
 
   useEffect(() => {
     setReadOnly(readOnly)
@@ -208,21 +208,7 @@ export default function MusicLibrary({
           <motion.div
             key={tabContentKey}
             className={cn(isCarouselView ? 'library-carousel-pane' : 'library-grid-pane')}
-            initial={reducedMotion ? false : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={
-              reducedMotion
-                ? { opacity: 0, transition: { duration: 0 } }
-                : {
-                    opacity: 0,
-                    y: -12,
-                    transition: { duration: 0.14, ease: [0.4, 0, 1, 1] }
-                  }
-            }
-            transition={
-              reducedMotion ? { duration: 0 } : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
-            }
-            style={{ willChange: reducedMotion ? undefined : 'transform, opacity' }}
+            {...slideProps}
           >
             {(accountError || summaryError || aggregate.error) && (
               <div className="px-6 pt-2">

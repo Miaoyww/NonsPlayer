@@ -31,10 +31,12 @@ import { TrackSearchContext } from '@/components/music/track-search-context'
 import { MobileNavigation } from './mobile-navigation'
 import { PageErrorBoundary } from './page-error-boundary'
 import {
+  MOTION_EASE,
   OVERLAY_PRIORITY,
   SURFACE_Z,
   desktopSheetTransition,
   pagePushTransition,
+  pageSlideMetrics,
   useMotionPolicy,
   useOverlayLayer
 } from '@/motion'
@@ -71,6 +73,12 @@ function desktopPrimaryTab(page: Page): DesktopPrimaryTab | null {
   if (page.view === 'discover' && page.query !== 'daily') return 'discover'
   if (page.view === 'local') return 'local'
   return null
+}
+
+function desktopRouteKey(page: Page, primaryTab: DesktopPrimaryTab | null): string {
+  if (primaryTab) return `tab:${primaryTab}`
+  if (page.view === 'settings') return 'route:settings'
+  return `route:${page.view}:${page.query}:${page.collection?.localId ?? page.collection?.id ?? ''}`
 }
 
 function DesktopKeepAliveSlot({
@@ -190,12 +198,49 @@ export function MusicWorkspace({
   const viewRef = useRef(view)
   viewRef.current = view
   const activePrimaryTab = !isAndroid() ? desktopPrimaryTab(page) : null
+  const currentDesktopKey = !isAndroid() ? desktopRouteKey(page, activePrimaryTab) : ''
+  const slideMetrics = pageSlideMetrics(motionMode)
+  const [shownDesktopPage, setShownDesktopPage] = useState<Page>(page)
+  const [desktopPhase, setDesktopPhase] = useState<'idle' | 'exit' | 'prep' | 'enter'>('idle')
+  const latestDesktopPageRef = useRef(page)
+  latestDesktopPageRef.current = page
+  const shownDesktopTab = !isAndroid() ? desktopPrimaryTab(shownDesktopPage) : null
+  const shownDesktopKey = !isAndroid() ? desktopRouteKey(shownDesktopPage, shownDesktopTab) : ''
   const visitedDesktopTabsRef = useRef<Set<DesktopPrimaryTab>>(
-    new Set(activePrimaryTab ? [activePrimaryTab] : [])
+    new Set(shownDesktopTab ? [shownDesktopTab] : [])
   )
-  if (activePrimaryTab) visitedDesktopTabsRef.current.add(activePrimaryTab)
+  if (shownDesktopTab) visitedDesktopTabsRef.current.add(shownDesktopTab)
   const desktopLocalQueryRef = useRef(page.view === 'local' ? page.query : '')
   if (page.view === 'local') desktopLocalQueryRef.current = page.query
+
+  useEffect(() => {
+    if (isAndroid()) return
+    if (currentDesktopKey === shownDesktopKey) {
+      // 同路由内数据变化（如媒体库搜索关键词、设置子项）直接同步，不触发整页退场。
+      setShownDesktopPage(page)
+      return
+    }
+    if (motionMode === 'off') {
+      setShownDesktopPage(page)
+      setDesktopPhase('idle')
+      return
+    }
+    setDesktopPhase('exit')
+    const timer = window.setTimeout(() => {
+      setShownDesktopPage(latestDesktopPageRef.current)
+      setDesktopPhase('prep')
+    }, slideMetrics.exitDuration * 1000)
+    return () => window.clearTimeout(timer)
+  }, [currentDesktopKey, motionMode, page, shownDesktopKey, slideMetrics.exitDuration])
+
+  useEffect(() => {
+    if (isAndroid() || desktopPhase !== 'prep') return
+    const frame = requestAnimationFrame(() => {
+      setDesktopPhase('enter')
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [desktopPhase])
+
   useEffect(() => {
     if (!isAndroid()) scheduleDesktopPreload(view)
   }, [view])
@@ -598,12 +643,33 @@ export function MusicWorkspace({
                         </AnimatePresence>
                       </>
                     ) : (
-                      <>
+                      <motion.div
+                        className="flex min-h-0 min-w-0 flex-1 flex-col"
+                        initial={false}
+                        animate={
+                          desktopPhase === 'exit'
+                            ? { opacity: 0, y: slideMetrics.exitY }
+                            : desktopPhase === 'prep'
+                              ? { opacity: 0, y: slideMetrics.enterY }
+                              : { opacity: 1, y: 0 }
+                        }
+                        transition={
+                          desktopPhase === 'exit'
+                            ? { duration: slideMetrics.exitDuration, ease: MOTION_EASE.exit }
+                            : desktopPhase === 'prep' || motionMode === 'off'
+                              ? { duration: 0 }
+                              : { duration: slideMetrics.enterDuration, ease: MOTION_EASE.push }
+                        }
+                        style={{
+                          willChange: motionMode === 'off' ? undefined : 'transform, opacity',
+                          pointerEvents: desktopPhase === 'exit' ? 'none' : undefined
+                        }}
+                      >
                         {DESKTOP_PRIMARY_TABS.map((tab) => {
                           if (!visitedDesktopTabsRef.current.has(tab)) return null
                           const tabQuery = tab === 'local' ? desktopLocalQueryRef.current : ''
                           return (
-                            <DesktopKeepAliveSlot key={tab} active={activePrimaryTab === tab}>
+                            <DesktopKeepAliveSlot key={tab} active={shownDesktopTab === tab}>
                               <ScopedMusicPage view={tab} query={tabQuery}>
                                 <PageErrorBoundary resetKey={tab} onBack={handleBack}>
                                   {!isTauri() && (
@@ -629,10 +695,10 @@ export function MusicWorkspace({
                             </DesktopKeepAliveSlot>
                           )
                         })}
-                        {!activePrimaryTab && (
+                        {!shownDesktopTab && (
                           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                             <PageErrorBoundary
-                              resetKey={`${view}:${page.query}:${page.collection?.localId ?? page.collection?.id ?? ''}`}
+                              resetKey={`${shownDesktopPage.view}:${shownDesktopPage.query}:${shownDesktopPage.collection?.localId ?? shownDesktopPage.collection?.id ?? ''}`}
                               onBack={handleBack}
                             >
                               {!isTauri() && (
@@ -644,9 +710,9 @@ export function MusicWorkspace({
                                 </p>
                               )}
                               <WorkspaceRouteView
-                                view={view}
-                                query={page.query}
-                                collection={page.collection}
+                                view={shownDesktopPage.view}
+                                query={shownDesktopPage.query}
+                                collection={shownDesktopPage.collection}
                                 refresh={refresh}
                                 importing={importing}
                                 queueVisit={queueVisit}
@@ -657,7 +723,7 @@ export function MusicWorkspace({
                             </PageErrorBoundary>
                           </div>
                         )}
-                      </>
+                      </motion.div>
                     )}
                   </main>
                 </div>

@@ -44,3 +44,4 @@ export {
 } from './surfaces/dismissible-sheet'
 export { DrawerSurface, type DrawerSurfaceProps } from './surfaces/drawer'
 export { FloatingChromeSurface, type FloatingChromeSurfaceProps } from './surfaces/floating-chrome'
+export { pageSlideMetrics, pageSlideMotionProps } from './surfaces/page-slide-fade'
