@@ -28,7 +28,8 @@ const desktopSectionIds = new Set<SettingsSection>(
 function MobileSettingsPage() {
   const { page, navigate } = useMusicNavigation()
   const [theme, setTheme] = useTheme()
-  const [sectionId, ...pluginParts] = page.query.split('/')
+  const [sectionId, ...sectionParts] = page.query.split('/')
+  const detailId = sectionParts.join('/') || undefined
   const section = settingsSections.find(
     (item) =>
       item.id === sectionId &&
@@ -44,7 +45,8 @@ function MobileSettingsPage() {
           section={section.id}
           theme={theme}
           onThemeChange={setTheme}
-          pluginId={pluginParts.join('/') || undefined}
+          pluginId={section.id === 'plugins' ? detailId : undefined}
+          adapterSource={section.id === 'adapters' ? detailId : undefined}
         />
       ) : (
         <SettingsHome
@@ -66,11 +68,13 @@ function DesktopSettingsPage() {
   const [searchTarget, setSearchTarget] = useState<SettingsSearchTarget>()
   const searchRequest = useRef(0)
   const mainScrollRef = useRef<HTMLDivElement>(null)
-  const [rawSectionId, ...pluginParts] = page.query.split('/')
+  const [rawSectionId, ...sectionParts] = page.query.split('/')
+  const detailId = sectionParts.join('/') || undefined
   const activeSection =
     settingsSections.find((item) => item.id === rawSectionId && desktopSectionIds.has(item.id)) ??
     settingsSections.find((item) => item.id === 'general')!
-  const pluginId = activeSection.id === 'plugins' ? pluginParts.join('/') || undefined : undefined
+  const pluginId = activeSection.id === 'plugins' ? detailId : undefined
+  const adapterSource = activeSection.id === 'adapters' ? detailId : undefined
 
   const selectSection = (sectionId: SettingsSection) => {
     setSearchTarget(undefined)
@@ -90,7 +94,7 @@ function DesktopSettingsPage() {
               className="h-[34px] rounded-[10px] border-0 bg-muted shadow-none focus-within:ring-2 focus-within:ring-ring/60"
               onSelect={(item) => {
                 setSearchTarget({ ...item, request: ++searchRequest.current })
-                if (activeSection.id !== item.section || pluginId) {
+                if (activeSection.id !== item.section || pluginId || adapterSource) {
                   navigate('settings', item.section)
                 }
               }}
@@ -141,6 +145,7 @@ function DesktopSettingsPage() {
                 theme={theme}
                 onThemeChange={setTheme}
                 pluginId={pluginId}
+                adapterSource={adapterSource}
               />
             </SettingsSearchDestination>
           </motion.div>

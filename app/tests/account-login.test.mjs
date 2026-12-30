@@ -267,9 +267,10 @@ test('logged-in platform shows logout directly on the card and does not start an
   })
 })
 
-test('logged-in adapter with settings shows settings and logout buttons', async () => {
+test('logged-in adapter with settings opens the standalone adapter settings page', async () => {
   await withDom(async (root) => {
     let accountCalls = 0
+    const navigations = []
     const adapters = [
       {
         descriptor: {
@@ -311,7 +312,7 @@ test('logged-in adapter with settings shows settings and logout buttons', async 
         '@/features/workspace/music-navigation': {
           useMusicNavigation: () => ({
             page: { view: 'accounts', query: 'subsonic' },
-            navigate() {}
+            navigate: (...args) => navigations.push(args)
           })
         },
         '@/features/music/client': {
@@ -335,12 +336,8 @@ test('logged-in adapter with settings shows settings and logout buttons', async 
     assert.ok(settingsButton)
     await act(async () => settingsButton.click())
     assert.equal(accountCalls, 0)
-    assert.doesNotMatch(document.body.textContent, /当前平台已登录/)
-    assert.match(document.body.textContent, /subsonic:播放码率/)
-    assert.equal(
-      document.querySelector('[aria-label="Subsonic设置"]').getAttribute('data-embedded'),
-      'true'
-    )
+    assert.equal(document.querySelector('[role="dialog"]'), null)
+    assert.deepEqual(navigations, [['settings', 'adapters/subsonic']])
   })
 })
 

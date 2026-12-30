@@ -553,7 +553,8 @@ function AdapterSourceCard({
   logoutError,
   onUseSource,
   onLogout,
-  onManage
+  onLogin,
+  onSettings
 }: {
   adapter: AccountAdapter
   personal: boolean
@@ -564,7 +565,8 @@ function AdapterSourceCard({
   logoutError?: string
   onUseSource: () => void
   onLogout: () => void
-  onManage: () => void
+  onLogin: () => void
+  onSettings: () => void
 }) {
   const { displayName } = adapter.descriptor
   const needsLogin = !adapter.current || !!adapter.accountExpired
@@ -615,13 +617,13 @@ function AdapterSourceCard({
             </ActionButton>
           )}
           {!needsLogin && hasSettings && (
-            <ActionButton variant="outline" size="sm" onClick={onManage}>
+            <ActionButton variant="outline" size="sm" onClick={onSettings}>
               <Settings2 className="size-3.5" aria-hidden="true" />
               设置
             </ActionButton>
           )}
           {needsLogin ? (
-            <ActionButton variant="default" size="sm" onClick={onManage}>
+            <ActionButton variant="default" size="sm" onClick={onLogin}>
               <UserPlus className="size-3.5" aria-hidden="true" />
               {loginLabel}
             </ActionButton>
@@ -644,7 +646,7 @@ function AdapterSourceCard({
 }
 
 export default function AccountLoginPage() {
-  const { page } = useMusicNavigation()
+  const { page, navigate } = useMusicNavigation()
   const { adapters: allAdapters, loading, error, refresh } = useAccountAdapters()
   const { preferences, error: sourceError, refresh: refreshSources } = useMusicSources()
   const currentSource = preferences?.current
@@ -761,7 +763,8 @@ export default function AccountLoginPage() {
                     logoutError={logoutErrors[source]}
                     onUseSource={() => void useSource(source)}
                     onLogout={() => void logoutSource(source)}
-                    onManage={() => setDialogSource(source)}
+                    onLogin={() => setDialogSource(source)}
+                    onSettings={() => navigate('settings', `adapters/${source}`)}
                   />
                 )
               })}
@@ -792,7 +795,8 @@ export default function AccountLoginPage() {
                     logoutError={logoutErrors[source]}
                     onUseSource={() => {}}
                     onLogout={() => void logoutSource(source)}
-                    onManage={() => setDialogSource(source)}
+                    onLogin={() => setDialogSource(source)}
+                    onSettings={() => navigate('settings', `adapters/${source}`)}
                   />
                 )
               })}
@@ -814,7 +818,7 @@ export default function AccountLoginPage() {
             <>
               <DialogHeader className="sr-only">
                 <DialogTitle>{dialogAdapter.descriptor.displayName}</DialogTitle>
-                <DialogDescription>登录、管理账号或调整适配器设置。</DialogDescription>
+                <DialogDescription>登录或连接适配器账号。</DialogDescription>
               </DialogHeader>
               <AdapterLoginCard
                 key={dialogAdapter.descriptor.source}

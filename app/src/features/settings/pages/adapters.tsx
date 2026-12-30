@@ -125,11 +125,18 @@ function permissionLabels(permissions: AdapterPermissions) {
   ].filter((value): value is string => !!value)
 }
 
-export function AdaptersPage() {
+export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: string } = {}) {
   const mobile = isAndroid()
   const [storeBusy, setStoreBusy] = useState(false)
   const storeRunning = useRef(false)
-  const [settingsSource, setSettingsSource] = useState<string>()
+  const normalizeSettingsKey = (value?: string) =>
+    value ? (value.includes('/') ? value : `platform/${value}`) : undefined
+  const [settingsSource, setSettingsSource] = useState<string | undefined>(
+    normalizeSettingsKey(initialAdapterSource)
+  )
+  useEffect(() => {
+    if (initialAdapterSource) setSettingsSource(normalizeSettingsKey(initialAdapterSource))
+  }, [initialAdapterSource])
   const [diagnosticsAdapter, setDiagnosticsAdapter] = useState<{ id: string; name: string }>()
   const [adapters, setAdapters] = useState<AdapterStatus[]>([])
   const [providers, setProviders] = useState<ResourceProviderStatus[]>([])

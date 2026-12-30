@@ -18,12 +18,14 @@ export function SettingsContent({
   section,
   theme,
   onThemeChange,
-  pluginId
+  pluginId,
+  adapterSource
 }: {
   section: SettingsSection
   theme: Theme
   onThemeChange: (theme: Theme) => void
   pluginId?: string
+  adapterSource?: string
 }) {
   switch (section) {
     case 'general':
@@ -43,7 +45,7 @@ export function SettingsContent({
     case 'local-library':
       return <LocalLibraryPage />
     case 'adapters':
-      return <AdaptersPage />
+      return <AdaptersPage initialAdapterSource={adapterSource} />
     case 'plugins':
       return <PluginsPage initialPluginId={pluginId} />
     case 'shortcuts':
