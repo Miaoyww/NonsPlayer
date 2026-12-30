@@ -150,6 +150,12 @@ export function MusicWorkspace({
   if (shownPrimaryTab) visitedTabsRef.current.add(shownPrimaryTab)
   const localQueryRef = useRef(page.view === 'local' ? page.query : '')
   if (page.view === 'local') localQueryRef.current = page.query
+  const discoverQueryRef = useRef(
+    page.view === 'discover' && page.query !== 'daily' ? page.query : ''
+  )
+  if (page.view === 'discover' && page.query !== 'daily') {
+    discoverQueryRef.current = page.query
+  }
 
   useEffect(() => {
     if (currentRouteKey === shownRouteKey) {
@@ -425,7 +431,12 @@ export function MusicWorkspace({
                     >
                       {PRIMARY_TABS.map((tab) => {
                         if (!visitedTabsRef.current.has(tab)) return null
-                        const tabQuery = tab === 'local' ? localQueryRef.current : ''
+                        const tabQuery =
+                          tab === 'local'
+                            ? localQueryRef.current
+                            : tab === 'discover'
+                              ? discoverQueryRef.current
+                              : ''
                         return (
                           <KeepAliveTabSlot key={tab} active={shownPrimaryTab === tab}>
                             <ScopedMusicPage view={tab} query={tabQuery}>
