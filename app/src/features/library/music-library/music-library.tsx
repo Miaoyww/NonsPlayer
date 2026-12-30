@@ -257,6 +257,7 @@ export default function MusicLibrary({
               isCarouselView ? (
                 <PlaylistCarousel
                   items={playlistItems}
+                  centerFirst={!!liked}
                   busy={playing}
                   hasMore={!!profile && list.more}
                   loadingMore={listBusy}

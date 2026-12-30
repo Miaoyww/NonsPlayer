@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Play } from 'lucide-react'
 import { AggregateCover } from '@/features/aggregate/aggregate-cover'
 import {
@@ -13,14 +13,42 @@ import { useMotionPolicy } from '@/motion'
 import { cn } from '@/lib/utils'
 
 const VISIBLE_RADIUS = 3
-const RULER_TICK_COUNT = 39
+const RULER_TICK_RADIUS = 19
 const TICKS_PER_ITEM = 3
 const TICK_SPACING = 12
 const DRAG_THRESHOLD = 6
 const SNAP_DELAY_MS = 130
 
-function wrapIndex(slot: number, count: number) {
-  return ((slot % count) + count) % count
+function collectionIdentity(item: MusicCollection) {
+  if (item.reference) {
+    return `${item.reference.source}:${item.reference.kind}:${item.reference.id}`
+  }
+  return `${item.kind}:${String(item.id)}`
+}
+
+/**
+ * 将「我喜欢的音乐」（数组首项）放在正中，其余歌单交替排布在左右两侧：
+ * 例如 [L, 1, 2, 3, 4] -> [3, 1, L, 2, 4]，确保最靠前的歌单紧邻中心两侧。
+ */
+function arrangeAroundCenter(items: MusicCollection[], anchorLiked: boolean) {
+  if (items.length <= 1) {
+    return { ordered: items, centerIndex: 0 }
+  }
+  if (!anchorLiked) {
+    return { ordered: items, centerIndex: Math.floor((items.length - 1) / 2) }
+  }
+  const [center, ...rest] = items
+  const left: MusicCollection[] = []
+  const right: MusicCollection[] = []
+  rest.forEach((item, index) => {
+    if (index % 2 === 0) right.push(item)
+    else left.push(item)
+  })
+  left.reverse()
+  return {
+    ordered: [...left, center, ...right],
+    centerIndex: left.length
+  }
 }
 
 function cardScale(absD: number) {
@@ -129,6 +157,7 @@ function CarouselCard({
 
 export function PlaylistCarousel({
   items,
+  centerFirst = false,
   busy,
   hasMore = false,
   loadingMore = false,
@@ -137,6 +166,7 @@ export function PlaylistCarousel({
   onPlay
 }: {
   items: MusicCollection[]
+  centerFirst?: boolean
   busy: boolean
   hasMore?: boolean
   loadingMore?: boolean
@@ -146,15 +176,24 @@ export function PlaylistCarousel({
 }) {
   const { mode: motionMode } = useMotionPolicy()
   const reducedMotion = motionMode === 'off'
-  const count = items.length
-  const looping = count > 2
+
+  const { ordered, centerIndex } = useMemo(
+    () => arrangeAroundCenter(items, centerFirst),
+    [centerFirst, items]
+  )
+  const count = ordered.length
+  const maxIndex = Math.max(0, count - 1)
+  const homeKey = ordered[centerIndex] ? collectionIdentity(ordered[centerIndex]) : ''
 
   const stageRef = useRef<HTMLDivElement | null>(null)
   const slotRefs = useRef<Map<number, HTMLDivElement>>(new Map())
   const tickRefs = useRef<(HTMLSpanElement | null)[]>([])
 
-  const positionRef = useRef(0)
-  const targetRef = useRef(0)
+  const initializedRef = useRef(false)
+  const prevCenterRef = useRef(centerIndex)
+  const prevHomeKeyRef = useRef(homeKey)
+  const positionRef = useRef(centerIndex)
+  const targetRef = useRef(centerIndex)
   const stepRef = useRef(220)
   const rafRef = useRef<number | null>(null)
   const snapTimerRef = useRef<number | null>(null)
@@ -162,43 +201,56 @@ export function PlaylistCarousel({
   const draggingStageRef = useRef(false)
   const draggingRulerRef = useRef(false)
   const dragStartXRef = useRef(0)
-  const dragStartPosRef = useRef(0)
+  const dragStartPosRef = useRef(centerIndex)
   const dragMovedRef = useRef(false)
   const lastDragXRef = useRef(0)
   const lastDragTimeRef = useRef(0)
   const velocityRef = useRef(0)
 
-  const [anchorSlot, setAnchorSlot] = useState(0)
+  const [anchorIndex, setAnchorIndex] = useState(centerIndex)
 
-  const clampTarget = useCallback(
-    (value: number) => {
-      if (looping) return value
-      return Math.max(0, Math.min(Math.max(0, count - 1), value))
-    },
-    [count, looping]
+  const clampIndex = useCallback(
+    (value: number) => Math.max(0, Math.min(maxIndex, value)),
+    [maxIndex]
   )
 
-  const activeIndex = count > 0 ? wrapIndex(anchorSlot, count) : 0
+  const activeIndex = clampIndex(anchorIndex)
 
+  // 当首次加载或切账号导致中心歌单变化时回到中心；分页追加时按中心偏移量平移，避免画面跳动。
   useEffect(() => {
-    if (!looping && count > 0) {
-      const clamped = Math.max(0, Math.min(count - 1, positionRef.current))
-      positionRef.current = clamped
-      targetRef.current = clamped
-      setAnchorSlot(Math.round(clamped))
+    if (!count) return
+    if (!initializedRef.current || prevHomeKeyRef.current !== homeKey) {
+      initializedRef.current = true
+      prevHomeKeyRef.current = homeKey
+      prevCenterRef.current = centerIndex
+      positionRef.current = centerIndex
+      targetRef.current = centerIndex
+      setAnchorIndex(centerIndex)
+      return
     }
-  }, [count, looping])
+    const delta = centerIndex - prevCenterRef.current
+    prevCenterRef.current = centerIndex
+    if (delta !== 0) {
+      positionRef.current = clampIndex(positionRef.current + delta)
+      targetRef.current = clampIndex(targetRef.current + delta)
+      setAnchorIndex((prev) => clampIndex(prev + delta))
+    } else if (positionRef.current > maxIndex || targetRef.current > maxIndex) {
+      positionRef.current = clampIndex(positionRef.current)
+      targetRef.current = clampIndex(targetRef.current)
+      setAnchorIndex((prev) => clampIndex(prev))
+    }
+  }, [centerIndex, clampIndex, count, homeKey, maxIndex])
 
   useEffect(() => {
     if (!hasMore || loadingMore || !onLoadMore || count === 0) return
-    if (activeIndex >= count - 6) onLoadMore()
-  }, [activeIndex, count, hasMore, loadingMore, onLoadMore])
+    if (activeIndex <= 4 || activeIndex >= maxIndex - 4) onLoadMore()
+  }, [activeIndex, count, hasMore, loadingMore, maxIndex, onLoadMore])
 
   const applyFrame = useCallback(() => {
     const pos = positionRef.current
     const step = stepRef.current
-    slotRefs.current.forEach((el, slot) => {
-      const d = slot - pos
+    slotRefs.current.forEach((el, index) => {
+      const d = index - pos
       const absD = Math.abs(d)
       const x = cardOffsetX(d, step)
       const scale = cardScale(absD)
@@ -211,28 +263,40 @@ export function PlaylistCarousel({
       el.style.pointerEvents = absD > 3.1 ? 'none' : 'auto'
     })
 
-    const half = (RULER_TICK_COUNT - 1) / 2
+    const maxTick = Math.max(0, (count - 1) * TICKS_PER_ITEM)
+    const homeTick = centerIndex * TICKS_PER_ITEM
     const phase = pos * TICKS_PER_ITEM
-    const shiftFrac = phase - Math.round(phase)
-    const centerTickIndex = Math.round(phase)
+    const centerTick = Math.round(phase)
+    const shiftFrac = phase - centerTick
+    const tickCount = RULER_TICK_RADIUS * 2 + 1
 
-    for (let i = 0; i < RULER_TICK_COUNT; i++) {
+    for (let i = 0; i < tickCount; i++) {
       const el = tickRefs.current[i]
       if (!el) continue
-      const visualOffset = i - half - shiftFrac
+      const tickIndex = centerTick + (i - RULER_TICK_RADIUS)
+      if (tickIndex < 0 || tickIndex > maxTick) {
+        el.style.opacity = '0'
+        el.style.height = '0px'
+        el.dataset.major = 'false'
+        el.dataset.center = 'false'
+        el.dataset.home = 'false'
+        continue
+      }
+      const visualOffset = i - RULER_TICK_RADIUS - shiftFrac
       const absDist = Math.abs(visualOffset)
       const bell = Math.exp(-(absDist * absDist) / 22)
-      const isMajor =
-        (((centerTickIndex + (i - half)) % TICKS_PER_ITEM) + TICKS_PER_ITEM) % TICKS_PER_ITEM === 0
-      const height = 5 + bell * (isMajor ? 21 : 17)
-      const opacity = isMajor ? 0.42 + bell * 0.58 : 0.2 + bell * 0.62
+      const isMajor = tickIndex % TICKS_PER_ITEM === 0
+      const isHome = tickIndex === homeTick
+      const height = 5 + bell * (isHome ? 23 : isMajor ? 21 : 17)
+      const opacity = isHome ? 0.65 + bell * 0.35 : isMajor ? 0.42 + bell * 0.58 : 0.2 + bell * 0.62
       el.style.transform = `translateX(${(visualOffset * TICK_SPACING).toFixed(2)}px)`
       el.style.height = `${height.toFixed(2)}px`
       el.style.opacity = opacity.toFixed(3)
       el.dataset.major = isMajor ? 'true' : 'false'
       el.dataset.center = absDist < 0.45 ? 'true' : 'false'
+      el.dataset.home = isHome ? 'true' : 'false'
     }
-  }, [])
+  }, [centerIndex, count])
 
   const scheduleAnimation = useCallback(() => {
     if (rafRef.current !== null) return
@@ -246,19 +310,19 @@ export function PlaylistCarousel({
           diff * (draggingStageRef.current || draggingRulerRef.current ? 0.35 : 0.16)
         rafRef.current = requestAnimationFrame(tick)
       }
-      const nextAnchor = Math.round(positionRef.current)
-      setAnchorSlot((prev) => (prev === nextAnchor ? prev : nextAnchor))
+      const nextAnchor = clampIndex(Math.round(positionRef.current))
+      setAnchorIndex((prev) => (prev === nextAnchor ? prev : nextAnchor))
       applyFrame()
     }
     rafRef.current = requestAnimationFrame(tick)
-  }, [applyFrame, reducedMotion])
+  }, [applyFrame, clampIndex, reducedMotion])
 
   const setTarget = useCallback(
     (next: number) => {
-      targetRef.current = clampTarget(next)
+      targetRef.current = clampIndex(next)
       scheduleAnimation()
     },
-    [clampTarget, scheduleAnimation]
+    [clampIndex, scheduleAnimation]
   )
 
   const scheduleSnap = useCallback(() => {
@@ -288,7 +352,7 @@ export function PlaylistCarousel({
 
   useEffect(() => {
     applyFrame()
-  }, [applyFrame, anchorSlot, count])
+  }, [applyFrame, activeIndex, count])
 
   useEffect(() => {
     return () => {
@@ -298,13 +362,13 @@ export function PlaylistCarousel({
   }, [])
 
   const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
-    if (!looping && count <= 1) return
+    if (count <= 1) return
     const primary = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
     if (Math.abs(primary) < 0.5) return
     event.preventDefault()
     event.stopPropagation()
     const delta = Math.max(-1.6, Math.min(1.6, primary / 260))
-    targetRef.current = clampTarget(targetRef.current + delta)
+    targetRef.current = clampIndex(targetRef.current + delta)
     scheduleAnimation()
     scheduleSnap()
   }
@@ -341,7 +405,7 @@ export function PlaylistCarousel({
     lastDragXRef.current = event.clientX
     lastDragTimeRef.current = now
     const next = dragStartPosRef.current - dx / stepRef.current
-    targetRef.current = clampTarget(next)
+    targetRef.current = clampIndex(next)
     scheduleAnimation()
   }
 
@@ -362,7 +426,7 @@ export function PlaylistCarousel({
   }
 
   const startRulerDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || (!looping && count <= 1)) return
+    if (event.button !== 0 || count <= 1) return
     if (snapTimerRef.current !== null) {
       window.clearTimeout(snapTimerRef.current)
       snapTimerRef.current = null
@@ -379,7 +443,7 @@ export function PlaylistCarousel({
     const dx = event.clientX - dragStartXRef.current
     if (!dragMovedRef.current && Math.abs(dx) > 3) dragMovedRef.current = true
     const next = dragStartPosRef.current - dx / (TICK_SPACING * TICKS_PER_ITEM)
-    targetRef.current = clampTarget(next)
+    targetRef.current = clampIndex(next)
     scheduleAnimation()
   }
 
@@ -406,9 +470,12 @@ export function PlaylistCarousel({
     } else if (event.key === 'ArrowRight') {
       event.preventDefault()
       setTarget(Math.round(targetRef.current) + 1)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      setTarget(centerIndex)
     } else if (event.key === 'Enter' || event.key === ' ') {
       if ((event.target as HTMLElement).closest('button')) return
-      const active = items[activeIndex]
+      const active = ordered[activeIndex]
       if (active) {
         event.preventDefault()
         onOpen(active)
@@ -418,15 +485,12 @@ export function PlaylistCarousel({
 
   if (!count) return null
 
-  const visibleSlots: number[] = []
-  if (looping) {
-    for (let slot = anchorSlot - VISIBLE_RADIUS; slot <= anchorSlot + VISIBLE_RADIUS; slot++) {
-      visibleSlots.push(slot)
-    }
-  } else {
-    for (let i = 0; i < count; i++) visibleSlots.push(i)
-  }
+  const start = Math.max(0, activeIndex - VISIBLE_RADIUS)
+  const end = Math.min(maxIndex, activeIndex + VISIBLE_RADIUS)
+  const visibleIndices: number[] = []
+  for (let i = start; i <= end; i++) visibleIndices.push(i)
 
+  const tickCount = RULER_TICK_RADIUS * 2 + 1
   const isClickAllowed = () => !dragSuppressClickRef.current
 
   return (
@@ -438,20 +502,20 @@ export function PlaylistCarousel({
         aria-roledescription="歌单轮播"
         aria-label="歌单列表"
         tabIndex={0}
-        onPointerDown={looping || count > 1 ? startStageDrag : undefined}
-        onPointerMove={looping || count > 1 ? moveStageDrag : undefined}
-        onPointerUp={looping || count > 1 ? endStageDrag : undefined}
-        onPointerCancel={looping || count > 1 ? endStageDrag : undefined}
+        onPointerDown={count > 1 ? startStageDrag : undefined}
+        onPointerMove={count > 1 ? moveStageDrag : undefined}
+        onPointerUp={count > 1 ? endStageDrag : undefined}
+        onPointerCancel={count > 1 ? endStageDrag : undefined}
       >
-        {visibleSlots.map((slot) => {
-          const item = items[wrapIndex(slot, count)]
-          const isCenter = slot === anchorSlot
+        {visibleIndices.map((index) => {
+          const item = ordered[index]
+          const isCenter = index === activeIndex
           return (
             <div
-              key={looping ? slot : item.id}
+              key={collectionIdentity(item)}
               ref={(node) => {
-                if (node) slotRefs.current.set(slot, node)
-                else slotRefs.current.delete(slot)
+                if (node) slotRefs.current.set(index, node)
+                else slotRefs.current.delete(index)
               }}
               className="playlist-carousel-slot"
             >
@@ -460,7 +524,7 @@ export function PlaylistCarousel({
                 busy={busy}
                 isCenter={isCenter}
                 onOpen={onOpen}
-                onFocus={() => setTarget(slot)}
+                onFocus={() => setTarget(index)}
                 onPlay={onPlay}
                 isClickAllowed={isClickAllowed}
               />
@@ -469,16 +533,16 @@ export function PlaylistCarousel({
         })}
       </div>
 
-      {(looping || count > 1) && (
+      {count > 1 && (
         <div
           className="playlist-ruler"
           role="slider"
           tabIndex={0}
-          aria-label="歌单轮播定位"
+          aria-label="歌单定位刻度尺"
           aria-valuemin={1}
           aria-valuemax={count}
           aria-valuenow={activeIndex + 1}
-          aria-valuetext={items[activeIndex]?.name}
+          aria-valuetext={ordered[activeIndex]?.name}
           onPointerDown={startRulerDrag}
           onPointerMove={moveRulerDrag}
           onPointerUp={endRulerDrag}
@@ -486,7 +550,7 @@ export function PlaylistCarousel({
         >
           <span className="playlist-ruler-pointer" aria-hidden="true" />
           <div className="playlist-ruler-track" aria-hidden="true">
-            {Array.from({ length: RULER_TICK_COUNT }, (_, i) => (
+            {Array.from({ length: tickCount }, (_, i) => (
               <span
                 key={i}
                 ref={(node) => {

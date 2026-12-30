@@ -145,7 +145,7 @@
 }
 
 .playlist-carousel-card.is-center .playlist-carousel-art {
-  box-shadow: 0 22px 48px rgb(0 0 0 / 28%);
+  box-shadow: none;
 }
 
 .playlist-carousel-open {
@@ -275,6 +275,10 @@
 
 .playlist-ruler-tick[data-major='true'] {
   background: color-mix(in oklch, var(--foreground) 72%, transparent);
+}
+
+.playlist-ruler-tick[data-home='true'] {
+  background: #245df1;
 }
 
 .playlist-ruler-tick[data-center='true'] {
