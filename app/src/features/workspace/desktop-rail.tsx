@@ -11,6 +11,8 @@ import { hasPersonalPages, supportsMusicPage } from '@/features/music/source-cap
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { SearchCommandDialog } from '@/features/search/search-command-dialog'
 import { SettingsNavButton } from '@/features/settings/shell/settings-nav-button'
+import { ToolsDialog } from '@/features/tools/tools-dialog'
+import { useMusicTools } from '@/features/tools/use-music-tools'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { isMacos } from '@/lib/platform'
 import { cn } from '@/lib/utils'
@@ -51,6 +53,7 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
   const { page, navigate } = useMusicNavigation()
   const sources = useMusicSources()
   const { adapters } = useAccountAdapters()
+  const hasTools = useMusicTools().length > 0
   const [searchOpen, setSearchOpen] = useState(false)
   const currentSource = sources.preferences?.current
   const currentStatus = sources.statuses.find(
@@ -180,6 +183,13 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
         </nav>
 
         <div className="flex shrink-0 flex-col items-center gap-2.5">
+          {hasTools && (
+            <RailTooltip label="工具">
+              <span className="flex">
+                <ToolsDialog />
+              </span>
+            </RailTooltip>
+          )}
           <RailTooltip label="设置">
             <span className="flex">
               <SettingsNavButton />
