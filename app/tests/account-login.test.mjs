@@ -76,9 +76,7 @@ const base = {
   'lucide-react': Object.fromEntries(
     [
       'Check',
-      'ChevronDown',
       'ChevronRight',
-      'ChevronUp',
       'QrCode',
       'RefreshCw',
       'Settings2',
@@ -97,7 +95,6 @@ const base = {
   './account-avatar': {
     AccountAvatar: ({ avatar }) => React.createElement('img', { src: avatar || undefined, alt: '' })
   },
-  './saved-accounts': { SavedAccounts: () => null },
   '@/features/settings/adapters/adapter-settings-page': {
     AdapterSettingsPage: ({ source, name, definition, embedded }) =>
       React.createElement(

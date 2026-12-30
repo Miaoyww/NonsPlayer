@@ -4,17 +4,7 @@ import { hasPersonalPages } from '@/features/music/source-capabilities'
 import { TextSkeleton } from '@/components/music/loading'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import {
-  Check,
-  ChevronDown,
-  ChevronUp,
-  LogOut,
-  PowerOff,
-  QrCode,
-  RefreshCw,
-  Settings2,
-  UserPlus
-} from 'lucide-react'
+import { Check, LogOut, PowerOff, QrCode, RefreshCw, Settings2, UserPlus } from 'lucide-react'
 import { MusicPage, MusicPageHeader } from '@/components/music/music-page'
 import { ActionButton } from '@/components/music/action-button'
 import {
@@ -44,7 +34,6 @@ import { cn } from '@/lib/utils'
 import { AccountAvatar } from './account-avatar'
 import { ListeningHistorySection } from './listening-history-section'
 import { NonsAccountSection } from './nons-account-section'
-import { SavedAccounts } from './saved-accounts'
 import { useAccountAdapters, type AccountAdapter } from './use-account-adapters'
 
 const noLoginMethods: { id: string; label: string }[] = []
@@ -559,25 +548,19 @@ function AdapterSourceCard({
   personal,
   isCurrent,
   highlighted,
-  expanded,
   switching,
-  onToggleAccounts,
   onUseSource,
-  onManage,
-  onChanged
+  onManage
 }: {
   adapter: AccountAdapter
   personal: boolean
   isCurrent: boolean
   highlighted: boolean
-  expanded: boolean
   switching: boolean
-  onToggleAccounts: () => void
   onUseSource: () => void
   onManage: () => void
-  onChanged: () => void
 }) {
-  const { source, displayName } = adapter.descriptor
+  const { displayName } = adapter.descriptor
   const statusText = !adapter.enabled
     ? '已停用'
     : adapter.accountExpired
@@ -631,20 +614,6 @@ function AdapterSourceCard({
             </ActionButton>
           )}
           <ActionButton
-            variant="ghost"
-            size="sm"
-            aria-expanded={expanded}
-            disabled={!adapter.enabled && !adapter.current}
-            onClick={onToggleAccounts}
-          >
-            切换账号
-            {expanded ? (
-              <ChevronUp className="size-4" aria-hidden="true" />
-            ) : (
-              <ChevronDown className="size-4" aria-hidden="true" />
-            )}
-          </ActionButton>
-          <ActionButton
             variant={!adapter.current || adapter.accountExpired ? 'default' : 'outline'}
             size="sm"
             onClick={onManage}
@@ -658,18 +627,6 @@ function AdapterSourceCard({
           </ActionButton>
         </div>
       </div>
-
-      {expanded && (
-        <SavedAccounts
-          open={expanded}
-          source={source}
-          sourceName={displayName}
-          switchPageSource={personal}
-          current={adapter.current?.reference}
-          enabled={adapter.enabled && !switching}
-          onChanged={onChanged}
-        />
-      )}
     </article>
   )
 }
@@ -680,22 +637,9 @@ export default function AccountLoginPage() {
   const { preferences, error: sourceError, refresh: refreshSources } = useMusicSources()
   const currentSource = preferences?.current
   const highlightSource = page.view === 'accounts' ? page.query : ''
-  const [expandedSources, setExpandedSources] = useState<ReadonlySet<string>>(() =>
-    highlightSource ? new Set([highlightSource]) : new Set()
-  )
   const [dialogSource, setDialogSource] = useState<string | null>(null)
   const [switchingSource, setSwitchingSource] = useState<string | null>(null)
   const [switchError, setSwitchError] = useState('')
-
-  useEffect(() => {
-    if (!highlightSource) return
-    setExpandedSources((previous) => {
-      if (previous.has(highlightSource)) return previous
-      const next = new Set(previous)
-      next.add(highlightSource)
-      return next
-    })
-  }, [highlightSource])
 
   const adapters = allAdapters.filter(
     (item) => item.descriptor.capabilities.includes('account') || !!item.connectionMethods?.length
@@ -710,15 +654,6 @@ export default function AccountLoginPage() {
     void refresh()
     void refreshSources()
   }, [refresh, refreshSources])
-
-  const toggleExpanded = useCallback((source: string) => {
-    setExpandedSources((previous) => {
-      const next = new Set(previous)
-      if (next.has(source)) next.delete(source)
-      else next.add(source)
-      return next
-    })
-  }, [])
 
   const useSource = useCallback(
     async (source: string) => {
@@ -742,7 +677,7 @@ export default function AccountLoginPage() {
   return (
     <MusicPage aria-label="账号" className="account-login-page">
       <MusicPageHeader title="账号">
-        <p>管理 Nons 账号、音乐来源、已保存账号与听歌记录。</p>
+        <p>管理 Nons 账号、音乐来源与听歌记录。</p>
       </MusicPageHeader>
 
       <div className="mt-6 flex flex-col gap-8">
@@ -782,12 +717,9 @@ export default function AccountLoginPage() {
                     personal
                     isCurrent={currentSource === source}
                     highlighted={highlightSource === source}
-                    expanded={expandedSources.has(source)}
                     switching={switchingSource !== null}
-                    onToggleAccounts={() => toggleExpanded(source)}
                     onUseSource={() => void useSource(source)}
                     onManage={() => setDialogSource(source)}
-                    onChanged={onChanged}
                   />
                 )
               })}
@@ -813,12 +745,9 @@ export default function AccountLoginPage() {
                     personal={false}
                     isCurrent={false}
                     highlighted={highlightSource === source}
-                    expanded={expandedSources.has(source)}
                     switching={switchingSource !== null}
-                    onToggleAccounts={() => toggleExpanded(source)}
                     onUseSource={() => {}}
                     onManage={() => setDialogSource(source)}
-                    onChanged={onChanged}
                   />
                 )
               })}

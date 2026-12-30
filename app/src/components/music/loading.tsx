@@ -333,7 +333,7 @@ export function MusicPageSkeleton({
     return (
       <MusicPage className="account-login-page" aria-busy="true">
         <MusicPageHeader title="账号">
-          <p>管理 Nons 账号、音乐来源、已保存账号与听歌记录。</p>
+          <p>管理 Nons 账号、音乐来源与听歌记录。</p>
         </MusicPageHeader>
         <div className="mt-6 flex flex-col gap-6">
           <Skeleton className="h-28 w-full rounded-2xl" />
