@@ -253,7 +253,7 @@
 }
 .desktop-settings-page .settings-rail-group-label {
   padding: 0 10px 5px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--muted-foreground);
@@ -270,7 +270,7 @@
   border-radius: 9px;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
