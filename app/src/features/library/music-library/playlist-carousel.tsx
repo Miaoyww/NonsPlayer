@@ -13,11 +13,23 @@ import { useMotionPolicy } from '@/motion'
 import { cn } from '@/lib/utils'
 
 const VISIBLE_RADIUS = 4
-const RULER_TICK_RADIUS = 19
 const TICKS_PER_ITEM = 3
 const TICK_SPACING = 12
 const DRAG_THRESHOLD = 6
 const RULER_BASE_HEIGHT = 28
+const ORIGINAL_RULER_WIDTH = 490
+const BASE_RULER_WIDTH = 540
+const MAX_RULER_WIDTH = Math.round(BASE_RULER_WIDTH * 1.5)
+const RULER_WIDTH_RATIO = 0.42
+const BASE_BELL_VARIANCE = 22
+const MAX_RULER_TICK_RADIUS = Math.ceil(MAX_RULER_WIDTH / 2 / TICK_SPACING)
+const MIN_CARD_SIZE = 152
+const BASE_MAX_CARD_SIZE = 248
+const MAX_CARD_SIZE = Math.round(BASE_MAX_CARD_SIZE * 1.2)
+const CARD_WIDTH_RATIO = 0.185
+// 与 library-2.css 中 .playlist-carousel-stage 的 height 计算保持一致
+const STAGE_HEIGHT_SCALE = 1.28
+const STAGE_HEIGHT_OFFSET = 68
 
 // 近似临界阻尼弹簧参数（临界阻尼 = 2 * sqrt(stiffness) ≈ 27.6），丝滑收敛且无多余回弹。
 const SPRING_STIFFNESS = 190
@@ -191,6 +203,7 @@ export function PlaylistCarousel({
   const maxIndex = Math.max(0, count - 1)
   const homeKey = ordered[centerIndex] ? collectionIdentity(ordered[centerIndex]) : ''
 
+  const shellRef = useRef<HTMLDivElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const slotRefs = useRef<Map<number, HTMLDivElement>>(new Map())
   const tickRefs = useRef<(HTMLSpanElement | null)[]>([])
@@ -202,6 +215,10 @@ export function PlaylistCarousel({
   const targetRef = useRef(centerIndex)
   const velocityRef = useRef(0)
   const stepRef = useRef(220)
+  const rulerWidthRef = useRef(BASE_RULER_WIDTH)
+  const bellVarianceRef = useRef(
+    BASE_BELL_VARIANCE * (BASE_RULER_WIDTH / ORIGINAL_RULER_WIDTH) ** 2
+  )
   const rafRef = useRef<number | null>(null)
   const lastFrameTimeRef = useRef<number | null>(null)
   const dragSuppressClickRef = useRef(false)
@@ -276,23 +293,25 @@ export function PlaylistCarousel({
     const phase = pos * TICKS_PER_ITEM
     const centerTick = Math.round(phase)
     const shiftFrac = phase - centerTick
-    const tickCount = RULER_TICK_RADIUS * 2 + 1
+    const tickCount = MAX_RULER_TICK_RADIUS * 2 + 1
+    const bellVariance = bellVarianceRef.current
+    const halfTickRadius = rulerWidthRef.current / 2 / TICK_SPACING
 
     for (let i = 0; i < tickCount; i++) {
       const el = tickRefs.current[i]
       if (!el) continue
-      const tickIndex = centerTick + (i - RULER_TICK_RADIUS)
-      if (tickIndex < 0 || tickIndex > maxTick) {
+      const tickIndex = centerTick + (i - MAX_RULER_TICK_RADIUS)
+      const visualOffset = i - MAX_RULER_TICK_RADIUS - shiftFrac
+      if (tickIndex < 0 || tickIndex > maxTick || Math.abs(visualOffset) > halfTickRadius) {
         el.style.opacity = '0'
-        el.style.transform = `translateX(${((i - RULER_TICK_RADIUS - shiftFrac) * TICK_SPACING).toFixed(2)}px) scaleY(0)`
+        el.style.transform = `translateX(${(visualOffset * TICK_SPACING).toFixed(2)}px) scaleY(0)`
         el.dataset.major = 'false'
         el.dataset.center = 'false'
         el.dataset.home = 'false'
         continue
       }
-      const visualOffset = i - RULER_TICK_RADIUS - shiftFrac
       const absDist = Math.abs(visualOffset)
-      const bell = Math.exp(-(absDist * absDist) / 22)
+      const bell = Math.exp(-(absDist * absDist) / bellVariance)
       const isMajor = tickIndex % TICKS_PER_ITEM === 0
       const isHome = tickIndex === homeTick
       const height = 5 + bell * (isHome ? 23 : isMajor ? 21 : 17)
@@ -368,18 +387,49 @@ export function PlaylistCarousel({
   const isClickAllowed = useCallback(() => !dragSuppressClickRef.current, [])
 
   useLayoutEffect(() => {
+    const shell = shellRef.current
     const stage = stageRef.current
-    if (!stage) return
+    if (!shell || !stage) return
+    const pane = shell.parentElement
+    const viewport = pane?.parentElement
     const updateSize = () => {
       const width = stage.clientWidth
-      const cardWidth = Math.max(152, Math.min(248, width * 0.185))
+      let maxByHeight = MAX_CARD_SIZE
+      if (pane && viewport && viewport.clientHeight > 0) {
+        const paneStyle = window.getComputedStyle(pane)
+        const panePaddingY =
+          (parseFloat(paneStyle.paddingTop) || 0) + (parseFloat(paneStyle.paddingBottom) || 0)
+        const shellStyle = window.getComputedStyle(shell)
+        const shellGap = parseFloat(shellStyle.rowGap || shellStyle.gap) || 0
+        const rulerEl = shell.querySelector<HTMLElement>('.playlist-ruler')
+        const rulerHeight = rulerEl ? rulerEl.offsetHeight : 0
+        const availableStageHeight = viewport.clientHeight - panePaddingY - rulerHeight - shellGap
+        maxByHeight = Math.max(
+          MIN_CARD_SIZE,
+          (availableStageHeight - STAGE_HEIGHT_OFFSET) / STAGE_HEIGHT_SCALE
+        )
+      }
+      const cardWidth = Math.max(
+        MIN_CARD_SIZE,
+        Math.min(MAX_CARD_SIZE, width * CARD_WIDTH_RATIO, maxByHeight)
+      )
       stage.style.setProperty('--carousel-card-size', `${Math.round(cardWidth)}px`)
       stepRef.current = cardWidth * 1.06
+      const targetRulerWidth = Math.max(
+        BASE_RULER_WIDTH,
+        Math.min(MAX_RULER_WIDTH, width * RULER_WIDTH_RATIO)
+      )
+      const rulerWidth = Math.max(0, Math.min(targetRulerWidth, width - 48))
+      rulerWidthRef.current = rulerWidth
+      const rulerScale = rulerWidth / ORIGINAL_RULER_WIDTH
+      bellVarianceRef.current = BASE_BELL_VARIANCE * rulerScale * rulerScale
+      shell.style.setProperty('--carousel-ruler-width', `${Math.round(rulerWidth)}px`)
       applyFrame()
     }
     updateSize()
     const observer = new ResizeObserver(updateSize)
     observer.observe(stage)
+    if (viewport && viewport !== stage) observer.observe(viewport)
     return () => observer.disconnect()
   }, [applyFrame, count])
 
@@ -520,10 +570,15 @@ export function PlaylistCarousel({
   const visibleIndices: number[] = []
   for (let i = start; i <= end; i++) visibleIndices.push(i)
 
-  const tickCount = RULER_TICK_RADIUS * 2 + 1
+  const tickCount = MAX_RULER_TICK_RADIUS * 2 + 1
 
   return (
-    <div className="playlist-carousel-shell" onWheel={handleWheel} onKeyDown={handleKeyDown}>
+    <div
+      ref={shellRef}
+      className="playlist-carousel-shell"
+      onWheel={handleWheel}
+      onKeyDown={handleKeyDown}
+    >
       <div
         ref={stageRef}
         className="playlist-carousel-stage"

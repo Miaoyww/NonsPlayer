@@ -235,7 +235,7 @@
 .playlist-ruler {
   position: relative;
   display: flex;
-  width: min(490px, calc(100% - 48px));
+  width: min(var(--carousel-ruler-width, 540px), calc(100% - 48px));
   height: 46px;
   align-items: flex-end;
   justify-content: center;
