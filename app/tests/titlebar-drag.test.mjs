@@ -64,6 +64,7 @@ function harness(playerMode = false, initialFullscreen = false) {
     'lucide-react': {},
     '@/components/ui/button': { Button: 'button' },
     '@/features/settings/shell/settings-dialog': { SettingsDialog: 'settings' },
+    '@/features/settings/shell/settings-nav-button': { SettingsNavButton: 'settings-nav' },
     '@/features/tools/tools-dialog': { ToolsDialog: 'tools' },
     '@/features/downloads/download-progress-button': { DownloadProgressButton: () => null },
     '@/features/account/account-menu': { AccountMenu: 'account' },

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SettingsDialog } from '@/features/settings/shell/settings-dialog'
+import { SettingsNavButton } from '@/features/settings/shell/settings-nav-button'
 import { ToolsDialog } from '@/features/tools/tools-dialog'
 import { DownloadProgressButton } from '@/features/downloads/download-progress-button'
 import { AccountMenu } from '@/features/account/account-menu'
@@ -272,7 +273,7 @@ export function Titlebar({
                 </Button>
               )}
               {!isAndroid() && hasTools && <ToolsDialog />}
-              {!isAndroid() && <SettingsDialog />}
+              {!isAndroid() && <SettingsNavButton />}
             </div>
 
             {!playerMode && !macos && (

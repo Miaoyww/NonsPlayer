@@ -162,3 +162,276 @@
 .settings-dialog section::-webkit-scrollbar {
   display: none;
 }
+
+/* Desktop settings page (Variant B inside MusicPage shell) */
+.desktop-settings-page.music-page {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.desktop-settings-page .settings-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+  gap: clamp(28px, 4vw, 56px);
+  overflow: hidden;
+}
+.desktop-settings-page .settings-rail {
+  width: 224px;
+  height: 100%;
+  min-height: 0;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--music-page-top);
+  padding-right: 18px;
+  border-right: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+  overflow: hidden;
+}
+.desktop-settings-page .settings-rail-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
+  padding-bottom: 10px;
+}
+.desktop-settings-page .settings-rail-account .nons-account-card {
+  padding: 10px;
+  background: color-mix(in oklch, var(--muted) 28%, var(--background));
+  transition:
+    background-color 140ms,
+    border-color 140ms;
+}
+.desktop-settings-page .settings-rail-account .nons-account-card:hover {
+  background: var(--muted);
+}
+.desktop-settings-page .settings-rail-account[data-active='true'] .nons-account-card {
+  border-color: var(--music-accent);
+  background: var(--library-primary-bg);
+}
+.desktop-settings-page .settings-rail-account .nons-account-avatar {
+  width: 36px;
+  height: 36px;
+}
+.desktop-settings-page .settings-rail-nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding-bottom: 16px;
+}
+.desktop-settings-page .settings-rail-nav::-webkit-scrollbar {
+  display: none;
+}
+.desktop-settings-page .settings-rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 14px;
+}
+.desktop-settings-page .settings-rail-group:first-child {
+  margin-top: 4px;
+}
+.desktop-settings-page .settings-rail-group-label {
+  padding: 0 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted-foreground);
+}
+.desktop-settings-page .settings-rail-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms,
+    color 140ms;
+}
+.desktop-settings-page .settings-rail-item:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.desktop-settings-page .settings-rail-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.desktop-settings-page .settings-rail-item.is-active {
+  background: var(--library-primary-bg);
+  color: var(--music-accent);
+}
+.desktop-settings-page .settings-rail-footer {
+  flex-shrink: 0;
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 10px 20px;
+  border-top: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.music-workspace[data-playback-bar='persistent'] .desktop-settings-page .settings-rail-footer {
+  padding-bottom: 84px;
+}
+.desktop-settings-page .settings-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  margin-inline: -2px;
+  padding: var(--music-page-top) 2px var(--music-page-bottom);
+}
+.desktop-settings-page .settings-main::-webkit-scrollbar {
+  display: none;
+}
+.desktop-settings-page .settings-content {
+  width: 100%;
+  min-width: 0;
+}
+.desktop-settings-page .settings-content > div > div > div:first-child > h2 {
+  font-size: clamp(26px, 2.4vw, 32px);
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+.desktop-settings-page .settings-content :is(section, .flex.flex-col):has(> .settings-card) {
+  gap: 0;
+}
+.desktop-settings-page .settings-content section:has(> .settings-card) > h3,
+.desktop-settings-page .settings-content section:has(> .settings-card) > div:first-child:has(> h3) {
+  margin-bottom: 10px;
+  padding-left: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.desktop-settings-page
+  .settings-content
+  section:has(> .settings-card)
+  > div:first-child:has(> h3)
+  > h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.desktop-settings-page .settings-content section:has(> .settings-card) > p:not([role='status']),
+.desktop-settings-page .settings-content section:has(> .settings-card) > div:first-child > p {
+  margin-top: 4px;
+  font-size: 12.5px;
+}
+.desktop-settings-page
+  .settings-content
+  section:has(> .settings-card)
+  > :not(.settings-card):not(:first-child) {
+  margin-top: 12px;
+}
+.desktop-settings-page
+  .settings-content
+  > div
+  > div:has(> .settings-card)
+  > :not(.settings-card):not(:first-child) {
+  margin-top: 24px;
+}
+.desktop-settings-page
+  .settings-content
+  > div
+  > div:has(> .settings-card)
+  > :not(.settings-card)
+  + .settings-card {
+  margin-top: 24px;
+}
+.desktop-settings-page
+  .settings-content
+  > div
+  > div:has(> .settings-card)
+  > div:first-child
+  + .settings-card {
+  margin-top: 24px;
+}
+.desktop-settings-page
+  .settings-content
+  > div
+  > div
+  > .flex.flex-col:has(> .settings-card)
+  > :not(.settings-card):not(:first-child),
+.desktop-settings-page
+  .settings-content
+  > div
+  > div
+  > .flex.flex-col:has(> .settings-card)
+  > :not(.settings-card)
+  + .settings-card {
+  margin-top: 12px;
+}
+.desktop-settings-page .settings-content section:has(> .settings-card) > .lyrics-font-preview {
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in oklch, var(--muted) 28%, var(--background));
+}
+.desktop-settings-page
+  .settings-content
+  section:has(> .settings-card)
+  > :not(.settings-card):not(:first-child)
+  + .settings-card {
+  margin-top: 12px;
+}
+.desktop-settings-page .settings-content .settings-card {
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-top-width: 0;
+  border-radius: 0;
+  background: color-mix(in oklch, var(--muted) 28%, var(--background));
+  transition: background-color 140ms;
+}
+.desktop-settings-page .settings-content .settings-card:hover {
+  background: color-mix(in oklch, var(--muted) 46%, var(--background));
+}
+.desktop-settings-page .settings-content .settings-card:not(.settings-card + .settings-card) {
+  border-top-width: 1px;
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+}
+.desktop-settings-page .settings-content .settings-card:not(:has(+ .settings-card)) {
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+}
+.desktop-settings-page .settings-content .settings-card[data-search-highlighted] {
+  background: var(--library-primary-bg);
+  box-shadow: inset 3px 0 0 var(--music-accent);
+  --tw-ring-color: transparent;
+}
+.desktop-settings-page .settings-content .settings-card-description {
+  margin-top: 3px;
+  font-size: 12.5px;
+}
+:where(.music-workspace[data-density='compact'])
+  .desktop-settings-page
+  .settings-content
+  .settings-card {
+  padding: 10px 15px;
+}
+@media (max-width: 820px) {
+  .desktop-settings-page .settings-layout {
+    gap: 20px;
+  }
+  .desktop-settings-page .settings-rail {
+    width: 192px;
+    padding-right: 12px;
+  }
+}

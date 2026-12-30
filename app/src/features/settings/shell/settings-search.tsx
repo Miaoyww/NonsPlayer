@@ -14,11 +14,18 @@ import {
   getAutostartEnabled,
   subscribeAutostartEnabled
 } from '@/features/settings/general/autostart-status'
+import { cn } from '@/lib/utils'
 import { getSettingsSearchItems, type SettingsSearchItem } from './settings-search-index'
 
 const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().trim()
 
-export function SettingsSearch({ onSelect }: { onSelect: (item: SettingsSearchItem) => void }) {
+export function SettingsSearch({
+  onSelect,
+  className
+}: {
+  onSelect: (item: SettingsSearchItem) => void
+  className?: string
+}) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const { settings } = useSyncExternalStore(subscribeShortcuts, getShortcutStatus)
@@ -56,7 +63,7 @@ export function SettingsSearch({ onSelect }: { onSelect: (item: SettingsSearchIt
         placeholder="搜索设置"
         showTrigger={false}
         autoComplete="off"
-        className="h-8 w-full rounded-lg bg-background/70 [&_input]:text-xs"
+        className={cn('h-8 w-full rounded-lg bg-background/70 [&_input]:text-xs', className)}
       >
         <InputGroupAddon align="inline-start">
           <Search aria-hidden="true" className="size-3.5" />
