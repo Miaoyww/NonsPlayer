@@ -17,6 +17,17 @@
 
 插件列表 [插件仓库](https://github.com/NonsPlayer/plugins)，开发与安装说明 [插件开发与使用](docs/plugins.md)。
 
+## 核心功能
+
+- **多来源聚合**：支持扩展音乐适配器，提供聚合搜索与跨来源歌单。
+- **原生播放**：跨平台原生播放核心，支持独占模式、响度均衡与系统媒体控制。
+- **歌词与 MV**：AMLL 歌词与多种动态背景，面端支持桌面歌词与歌曲 MV。
+- **媒体库与本地音乐**：统一浏览本机与 NAS 等媒体库，支持 CUE / NCM、标签编辑、原生下载与分级缓存。
+- **听歌识曲**：录制机内音频，自动匹配已启用来源并播放。
+- **账号与同步**：统一管理各平台登录，Nons 账号可同步聚合歌单与听歌热力图。
+- **插件与开放 API**：桌面端支持功能插件、扩展商店与开放 API。
+- **全平台**：覆盖 Windows、Linux、macOS、Android。
+
 ## 灵感来源
 
 NonsPlayer的诞生离不开以下优秀产品的启发：
@@ -41,7 +52,7 @@ NonsPlayer的诞生离不开以下优秀产品的启发：
 
 ## 开源许可与隐私
 
-Copyright Miaoyww 2026.
+Copyright Miaoyww 2026-2027.
 
 Distributed under the terms of the [GPL-3.0 license](https://github.com/Miaoyww/Nons/blob/main/LICENSE).
 
