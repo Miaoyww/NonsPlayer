@@ -25,16 +25,23 @@
   --music-page-inline: clamp(32px, 8vw, 160px);
   padding-bottom: 0;
 }
-/* Shared page gutters and vertical clearance for the floating player. */
+/* Shared page gutters and vertical clearance for the transparent titlebar and floating player. */
 .music-page {
   --music-page-top: 40px;
   --music-page-bottom: 112px;
   padding: var(--music-page-top) var(--music-page-inline) var(--music-page-bottom);
 }
+:root:not([data-platform='android']) .music-page {
+  --music-page-top: 72px;
+}
 :root:not([data-platform='android'])
   :is(.music-page.discovery, .music-page.media-library-page) {
-  --music-page-top: 0px;
+  --music-page-top: 32px;
   --music-page-inline: clamp(16px, 2.5vw, 36px);
+}
+:root:not([data-platform='android']) .music-workspace #music-content {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, black 32px, black 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, black 32px, black 100%);
 }
 .music-page.account-login-page {
   display: flex;
