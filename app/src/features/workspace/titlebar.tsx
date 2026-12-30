@@ -223,16 +223,18 @@ export function Titlebar({
               {!macos && (
                 <>
                   <MusicSearch />
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="ml-1"
-                    aria-label="听歌识曲"
-                    title="听歌识曲"
-                    onClick={() => navigate('recognize')}
-                  >
-                    <Mic aria-hidden="true" />
-                  </Button>
+                  <div className="ml-1 flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="听歌识曲"
+                      title="听歌识曲"
+                      onClick={() => navigate('recognize')}
+                    >
+                      <Mic aria-hidden="true" />
+                    </Button>
+                    {hasTools && <ToolsDialog />}
+                  </div>
                 </>
               )}
               <div className="h-full min-w-2 flex-1" onMouseDown={drag} />
@@ -250,15 +252,18 @@ export function Titlebar({
           <div className="flex h-full shrink-0 items-center gap-1 pr-1.5">
             <div className={playerMode ? 'hidden' : 'flex items-center gap-1'}>
               {!isAndroid() && macos && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="听歌识曲"
-                  title="听歌识曲"
-                  onClick={() => navigate('recognize')}
-                >
-                  <Mic aria-hidden="true" />
-                </Button>
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="听歌识曲"
+                    title="听歌识曲"
+                    onClick={() => navigate('recognize')}
+                  >
+                    <Mic aria-hidden="true" />
+                  </Button>
+                  {hasTools && <ToolsDialog />}
+                </>
               )}
               {!isAndroid() && !macos && <AccountMenu />}
               <DownloadProgressButton />
@@ -272,7 +277,6 @@ export function Titlebar({
                   <Search aria-hidden="true" />
                 </Button>
               )}
-              {!isAndroid() && hasTools && <ToolsDialog />}
               {!isAndroid() && <SettingsNavButton />}
             </div>
 
