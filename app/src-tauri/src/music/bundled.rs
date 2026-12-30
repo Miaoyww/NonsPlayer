@@ -367,7 +367,6 @@ impl ProviderState for HostState {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct HostDiagnostics {
     adapters: Weak<AdapterManager>,
     source: SourceId,
@@ -375,7 +374,6 @@ pub(crate) struct HostDiagnostics {
 }
 
 impl HostDiagnostics {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(adapters: Weak<AdapterManager>, source: SourceId) -> Self {
         Self {
             adapters,
@@ -460,20 +458,21 @@ fn service_inner(
         Arc::new(HostState {
             store,
             adapters: Arc::downgrade(&adapters),
-            source,
+            source: source.clone(),
             lock: std::sync::Mutex::new(()),
         }) as Arc<dyn ProviderState>
     });
+    let diagnostics = Arc::new(HostDiagnostics::new(Arc::downgrade(&adapters), source));
     let client = Arc::new(nons_adapter_netease::platform::Netease::with_accounts(
         bridge,
     ));
     let session_client = client.clone();
     adapters
         .register(
-            Arc::new(nons_adapter_netease::NeteaseAdapter::with_state(
-                client.clone(),
-                state,
-            )),
+            Arc::new(
+                nons_adapter_netease::NeteaseAdapter::with_state(client.clone(), state)
+                    .with_diagnostics(diagnostics),
+            ),
             Arc::new(move || nons_adapter_netease::session(&session_client)),
         )
         .map_err(|e| e.to_string())?;
