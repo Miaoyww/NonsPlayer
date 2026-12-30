@@ -36,6 +36,68 @@
 .music-tabs [data-slot='tabs-highlight-item'] {
   display: flex;
 }
+:root:not([data-platform='android']) .music-tabs:not(.local-search-nav) {
+  height: 36px;
+  padding: 3px;
+  gap: 2px;
+  align-items: stretch;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 7%, transparent);
+  background: color-mix(in oklch, var(--foreground) 4.5%, transparent);
+}
+:root:not([data-platform='android'])
+  .music-tabs:not(.local-search-nav)
+  [data-slot='tabs-highlight-item'] {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  flex: 0 0 auto;
+}
+:root:not([data-platform='android'])
+  .music-tabs:not(.local-search-nav)
+  :is([data-slot='tabs-highlight'], [data-slot='motion-highlight']) {
+  z-index: 0 !important;
+  border-radius: 999px !important;
+  border: 1px solid color-mix(in oklch, var(--foreground) 6%, transparent) !important;
+  background: var(--background) !important;
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 8%),
+    0 1px 1px rgb(0 0 0 / 4%) !important;
+}
+:root.dark:not([data-platform='android'])
+  .music-tabs:not(.local-search-nav)
+  :is([data-slot='tabs-highlight'], [data-slot='motion-highlight']) {
+  border-color: color-mix(in oklch, var(--foreground) 12%, transparent) !important;
+  background: color-mix(in oklch, var(--foreground) 14%, var(--background)) !important;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 28%) !important;
+}
+:root:not([data-platform='android']) .music-tabs:not(.local-search-nav) [role='tab'] {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  padding: 0 14px;
+  gap: 6px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--muted-foreground) !important;
+  transition: color 160ms ease;
+}
+:root:not([data-platform='android'])
+  .music-tabs:not(.local-search-nav)
+  [role='tab']:hover:not([aria-selected='true']) {
+  color: var(--foreground) !important;
+}
+:root:not([data-platform='android'])
+  .music-tabs:not(.local-search-nav)
+  [role='tab'][aria-selected='true'] {
+  color: var(--foreground) !important;
+}
+:root:not([data-platform='android']) .music-tabs:not(.local-search-nav) [role='tab'] > svg {
+  width: 14px;
+  height: 14px;
+}
 @media (prefers-reduced-motion: reduce) {
   .music-tabs * {
     transition-duration: 0s !important;
