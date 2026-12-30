@@ -1197,6 +1197,9 @@ button.now-playing-tag:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.timeline-tooltip-interlude {
+  color: var(--muted-foreground);
+}
 .timeline-tooltip-time {
   color: var(--muted-foreground);
   font-size: 11px;

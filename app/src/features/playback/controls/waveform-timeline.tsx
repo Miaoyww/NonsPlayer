@@ -546,6 +546,9 @@ export function WaveformTimeline({
     tooltipValue !== null && durationMs > 0
       ? findLyricTextAt(hoverLines, tooltipValue, lyricsOffsetMs)
       : ''
+  const tooltipInterlude =
+    tooltipValue !== null && durationMs > 0 && hoverLines.length > 0 && !tooltipLyric
+  const showTwoLineTooltip = !!tooltipLyric || tooltipInterlude
 
   useLayoutEffect(() => {
     const el = tooltipRef.current
@@ -553,7 +556,7 @@ export function WaveformTimeline({
     const width = widthRef.current || containerRef.current?.getBoundingClientRect().width || 0
     const desiredX = (tooltipRatio / 100) * width
     el.style.left = `${clampTooltipCenter(desiredX, width, el.offsetWidth)}px`
-  }, [tooltipValue, tooltipRatio, tooltipLyric, durationMs])
+  }, [tooltipValue, tooltipRatio, tooltipLyric, tooltipInterlude, durationMs])
 
   return (
     <div className="waveform-timeline text-xs tabular-nums text-muted-foreground">
@@ -597,15 +600,23 @@ export function WaveformTimeline({
           <span
             ref={tooltipRef}
             className={
-              tooltipLyric
+              showTwoLineTooltip
                 ? 'timeline-tooltip timeline-tooltip-lyric glass-surface'
                 : 'timeline-tooltip glass-surface'
             }
             aria-hidden="true"
           >
-            {tooltipLyric ? (
+            {showTwoLineTooltip ? (
               <>
-                <span className="timeline-tooltip-text">{tooltipLyric}</span>
+                <span
+                  className={
+                    tooltipInterlude
+                      ? 'timeline-tooltip-text timeline-tooltip-interlude'
+                      : 'timeline-tooltip-text'
+                  }
+                >
+                  {tooltipLyric || '间奏'}
+                </span>
                 <span className="timeline-tooltip-time">{formatTime(tooltipValue)}</span>
               </>
             ) : (
