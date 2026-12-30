@@ -103,6 +103,7 @@ cpal = { version = "0.18.2", default-features = false, features = ["realtime"] }
 webpki-root-certs = "1"
 jni = "0.22"
 rustls-platform-verifier = "0.7"
+rquickjs = { version = "0.15.0", features = ["bindgen"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 notify = "8"
