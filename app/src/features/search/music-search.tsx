@@ -34,6 +34,89 @@ function readHistory(limit = 10): string[] {
   }
 }
 
+export function recordSearchHistory(value: string, current: string[], limit: number): string[] {
+  const trimmed = value.trim()
+  if (!trimmed) return current
+  const next = [trimmed, ...current.filter((item) => item !== trimmed)].slice(0, limit)
+  void setSetting(historyKey, JSON.stringify(next))
+  return next
+}
+
+export function removeSearchHistoryItem(value: string, current: string[]): string[] {
+  const next = current.filter((item) => item !== value)
+  if (next.length) {
+    void setSetting(historyKey, JSON.stringify(next))
+  } else {
+    void removeSetting(historyKey)
+  }
+  return next
+}
+
+export function clearSearchHistory(): void {
+  void removeSetting(historyKey)
+}
+
+export function useSearchHistory(limit: number) {
+  const [history, setHistory] = useState(() => readHistory(limit))
+  useEffect(() => {
+    setHistory(readHistory(limit))
+    return subscribeSetting(historyKey, () => setHistory(readHistory(limit)))
+  }, [limit])
+  return [history, setHistory] as const
+}
+
+export function useSearchSuggestions({
+  keyword,
+  enabled,
+  source,
+  revision,
+  limit
+}: {
+  keyword: string
+  enabled: boolean
+  source: string | undefined
+  revision: number
+  limit: number
+}) {
+  const [suggestions, setSuggestions] = useState<string[]>([])
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    let disposed = false
+    const trimmed = keyword.trim()
+    setSuggestions([])
+    if (!trimmed || !enabled || !isTauri() || !source) {
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    const timer = window.setTimeout(() => {
+      void musicClient
+        .query(source, { operation: 'suggestions', keyword: trimmed })
+        .then((response) => {
+          const items = response.type === 'suggestions' ? response.data : []
+          if (!disposed) {
+            setSuggestions([...new Set(items)].slice(0, limit))
+            setLoading(false)
+          }
+        })
+        .catch((cause) => {
+          reportCaughtError('app/src/features/search/music-search.tsx', cause)
+          if (!disposed) {
+            setSuggestions([])
+            setLoading(false)
+          }
+        })
+    }, 250)
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+    }
+  }, [keyword, enabled, source, revision, limit])
+
+  return { suggestions, loading }
+}
+
 export function MusicSearch({
   pageMode = false,
   className = 'ml-2',
@@ -52,15 +135,17 @@ export function MusicSearch({
   const { preferences, revision } = useMusicSources()
   const source = preferences?.current
   const [keyword, setKeyword] = useState(page.view === 'search' ? page.query : '')
-  const [suggestions, setSuggestions] = useState<string[]>([])
-  const [history, setHistory] = useState(() => readHistory(historyLimit))
-  useEffect(() => {
-    setHistory(readHistory(historyLimit))
-    return subscribeSetting(historyKey, () => setHistory(readHistory(historyLimit)))
-  }, [historyLimit])
+  const [history, setHistory] = useSearchHistory(historyLimit)
   const [focused, setFocused] = useState(false)
   const [open, setOpen] = useState(false)
   const [composing, setComposing] = useState(false)
+  const { suggestions } = useSearchSuggestions({
+    keyword,
+    enabled: focused && !composing,
+    source,
+    revision,
+    limit: pageMode ? 10 : 5
+  })
   const input = useRef<HTMLInputElement>(null)
   const anchor = useRef<HTMLFormElement>(null)
   const showingHistory = !keyword.trim()
@@ -70,34 +155,12 @@ export function MusicSearch({
     setOpen(false)
   }, [page])
   useEffect(() => {
-    let disposed = false
-    setSuggestions([])
     if (!keyword.trim()) {
       setOpen(focused && !composing)
       return
     }
-    if (!focused || composing || !keyword.trim() || !isTauri() || !source) return
-    const timer = window.setTimeout(() => {
-      void musicClient
-        .query(source, { operation: 'suggestions', keyword: keyword.trim() })
-        .then((response) => {
-          const items = response.type === 'suggestions' ? response.data : []
-          if (!disposed) {
-            setSuggestions([...new Set(items)].slice(0, pageMode ? 10 : 5))
-            setOpen(items.length > 0)
-          }
-        })
-        .catch((cause) => {
-          reportCaughtError('app/src/features/search/music-search.tsx', cause)
-
-          if (!disposed) setSuggestions([])
-        })
-    }, 250)
-    return () => {
-      disposed = true
-      window.clearTimeout(timer)
-    }
-  }, [keyword, focused, composing, source, revision, pageMode])
+    setOpen(focused && !composing && suggestions.length > 0)
+  }, [keyword, focused, composing, suggestions.length])
   useEffect(() => {
     if (!autoFocus) return
     const frame = requestAnimationFrame(() => {
@@ -107,12 +170,7 @@ export function MusicSearch({
   }, [autoFocus])
   function search(value: string) {
     if (!value.trim() || composing) return
-    const next = [value.trim(), ...history.filter((item) => item !== value.trim())].slice(
-      0,
-      historyLimit
-    )
-    setHistory(next)
-    void setSetting(historyKey, JSON.stringify(next))
+    setHistory(recordSearchHistory(value, history, historyLimit))
     setKeyword(value)
     setOpen(false)
     input.current?.blur()

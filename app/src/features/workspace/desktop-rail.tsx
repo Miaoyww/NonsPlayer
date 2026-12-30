@@ -1,5 +1,4 @@
 import { useEffect, useState, type MouseEvent } from 'react'
-import { Popover } from '@base-ui/react/popover'
 import { Tooltip } from '@base-ui/react/tooltip'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -10,7 +9,7 @@ import { useAccountAdapters } from '@/features/account/use-account-adapters'
 import { preloadTabRoot } from '@/features/mobile/tab-root-slot'
 import { hasPersonalPages, supportsMusicPage } from '@/features/music/source-capabilities'
 import { useMusicSources } from '@/features/music/use-music-sources'
-import { MusicSearch } from '@/features/search/music-search'
+import { SearchCommandDialog } from '@/features/search/search-command-dialog'
 import { SettingsNavButton } from '@/features/settings/shell/settings-nav-button'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { isMacos } from '@/lib/platform'
@@ -103,50 +102,25 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
             <BrandLogo className="size-6" />
           </button>
 
-          <Popover.Root open={searchOpen} onOpenChange={setSearchOpen}>
-            <Tooltip.Root>
-              <Tooltip.Trigger
-                render={
-                  <Popover.Trigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="搜索音乐"
-                        aria-current={searchSelected ? 'page' : undefined}
-                        className={cn(
-                          'size-10 cursor-pointer rounded-xl transition-colors',
-                          searchSelected || searchOpen
-                            ? 'bg-accent text-[var(--music-accent)] hover:bg-accent hover:text-[var(--music-accent)]'
-                            : 'text-muted-foreground hover:text-foreground'
-                        )}
-                      />
-                    }
-                  >
-                    <Search className="size-5" aria-hidden="true" />
-                  </Popover.Trigger>
-                }
-              />
-              <Tooltip.Portal>
-                <Tooltip.Positioner side="right" sideOffset={10} className="z-50">
-                  <Tooltip.Popup className="rounded-lg border border-border bg-popover px-2.5 py-1 text-xs font-medium text-popover-foreground shadow-md outline-none">
-                    搜索音乐
-                  </Tooltip.Popup>
-                </Tooltip.Positioner>
-              </Tooltip.Portal>
-            </Tooltip.Root>
-            <Popover.Portal>
-              <Popover.Positioner side="right" align="start" sideOffset={12} className="z-50">
-                <Popover.Popup className="glass-surface w-80 max-w-[calc(100vw-6rem)] rounded-2xl p-2 outline-none">
-                  <MusicSearch
-                    className="ml-0 w-full! max-w-none!"
-                    autoFocus
-                    onSearched={() => setSearchOpen(false)}
-                  />
-                </Popover.Popup>
-              </Popover.Positioner>
-            </Popover.Portal>
-          </Popover.Root>
+          <RailTooltip label="搜索音乐">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="搜索音乐"
+              aria-current={searchSelected ? 'page' : undefined}
+              aria-pressed={searchOpen}
+              onClick={() => setSearchOpen(true)}
+              className={cn(
+                'size-10 cursor-pointer rounded-xl transition-colors',
+                searchSelected || searchOpen
+                  ? 'bg-accent text-[var(--music-accent)] hover:bg-accent hover:text-[var(--music-accent)]'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <Search className="size-5" aria-hidden="true" />
+            </Button>
+          </RailTooltip>
+          <SearchCommandDialog open={searchOpen} onOpenChange={setSearchOpen} />
         </div>
 
         <nav
