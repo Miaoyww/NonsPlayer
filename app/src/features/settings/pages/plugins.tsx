@@ -436,18 +436,6 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    disabled={busy}
-                    aria-label={`诊断日志 ${plugin.manifest.name}`}
-                    title="诊断日志"
-                    onClick={() =>
-                      setDiagnosticsPlugin({ id: plugin.manifest.id, name: plugin.manifest.name })
-                    }
-                  >
-                    <ScrollText aria-hidden="true" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
                     disabled={
                       busy ||
                       !(
@@ -462,6 +450,18 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
                     onClick={() => setConfiguring(plugin.manifest.id)}
                   >
                     <Settings aria-hidden="true" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={busy}
+                    aria-label={`诊断日志 ${plugin.manifest.name}`}
+                    title="诊断日志"
+                    onClick={() =>
+                      setDiagnosticsPlugin({ id: plugin.manifest.id, name: plugin.manifest.name })
+                    }
+                  >
+                    <ScrollText aria-hidden="true" />
                   </Button>
                   <Button
                     disabled={busy}

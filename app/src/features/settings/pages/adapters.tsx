@@ -693,16 +693,6 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      disabled={busy}
-                      aria-label={`诊断日志 ${row.name}`}
-                      title="诊断日志"
-                      onClick={() => setDiagnosticsAdapter({ id: row.id, name: row.name })}
-                    >
-                      <ScrollText aria-hidden="true" />
-                    </Button>
                     {row.settings && !row.provider && (
                       <Button
                         variant="ghost"
@@ -715,6 +705,16 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
                         <Settings aria-hidden="true" />
                       </Button>
                     )}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={busy}
+                      aria-label={`诊断日志 ${row.name}`}
+                      title="诊断日志"
+                      onClick={() => setDiagnosticsAdapter({ id: row.id, name: row.name })}
+                    >
+                      <ScrollText aria-hidden="true" />
+                    </Button>
                     <Button
                       variant="ghost"
                       size="icon-sm"
