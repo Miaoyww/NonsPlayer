@@ -171,7 +171,7 @@ function updateHeaderSvg(source, values) {
     'title',
     `NonsPlayer ${values.displayVersion} 发布头图`
   )
-  const description = `蓝白扁平设计，${values.displayVersion}，${values.subtitle}，${values.platform}，${values.releaseKind}`
+  const description = `极简留白风格，${values.displayVersion}，${values.subtitle}，${values.platform}，${values.releaseKind}`
   result = replaceElementText(result, 'desc', 'desc', description)
   result = replaceElementText(result, 'text', 'version', values.displayVersion)
   result = replaceElementText(result, 'text', 'subtitle', values.subtitle)
@@ -263,7 +263,7 @@ async function renderHeaderPng(svg, output) {
       deviceScaleFactor: 1
     })
     await page.setContent(
-      `<!doctype html><html><head><style>html,body{margin:0;padding:0;background:#F5F8FC}svg{display:block}</style></head><body>${svg}</body></html>`,
+      `<!doctype html><html><head><style>html,body{margin:0;padding:0;background:#FFFFFF}svg{display:block}</style></head><body>${svg}</body></html>`,
       { waitUntil: 'load' }
     )
     await page.evaluate(async () => {
