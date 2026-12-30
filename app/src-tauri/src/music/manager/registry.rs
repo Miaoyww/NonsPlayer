@@ -203,6 +203,15 @@ impl AdapterManager {
                 status.load_error = Some(crate::infrastructure::diagnostics::redact(reason));
             }
         }
+        self.record_diagnostic(
+            source.as_str(),
+            "lifecycle",
+            "error",
+            "load",
+            None,
+            false,
+            reason,
+        );
     }
     pub fn register(
         &self,
@@ -274,6 +283,15 @@ impl AdapterManager {
             })
             .map_err(|_| ErrorCode::Internal)?
             .remove(&source);
+        self.record_diagnostic(
+            source.as_str(),
+            "lifecycle",
+            "info",
+            "register",
+            None,
+            true,
+            "",
+        );
         Ok(())
     }
     /// Replace a runtime adapter while retaining old resource tickets. The old
@@ -335,6 +353,15 @@ impl AdapterManager {
             .lock()
             .map_err(|_| ErrorCode::Internal)?
             .remove(&source);
+        self.record_diagnostic(
+            source.as_str(),
+            "lifecycle",
+            "info",
+            "replace",
+            None,
+            true,
+            "",
+        );
         Ok(())
     }
     /// Remove an adapter from new request routing. Existing resource tickets
@@ -368,6 +395,15 @@ impl AdapterManager {
             .map_err(|_| ErrorCode::Internal)?
             .remove(source);
         if had_entry || had_provider {
+            self.record_diagnostic(
+                source.as_str(),
+                "lifecycle",
+                "info",
+                "remove",
+                None,
+                true,
+                "",
+            );
             Ok(())
         } else {
             Err(ErrorCode::NotFound.into())
@@ -391,6 +427,15 @@ impl AdapterManager {
                 .map_err(|_| ErrorCode::Internal)?
                 .clear();
         }
+        self.record_diagnostic(
+            source.as_str(),
+            "lifecycle",
+            "info",
+            if enabled { "enable" } else { "disable" },
+            None,
+            true,
+            "",
+        );
         Ok(())
     }
     /// Internal built-in reload; package loading is introduced with external ABI.
@@ -407,6 +452,15 @@ impl AdapterManager {
             })
             .map_err(|_| ErrorCode::Internal)?
             .clear();
+        self.record_diagnostic(
+            source.as_str(),
+            "lifecycle",
+            "info",
+            "reload",
+            None,
+            true,
+            "",
+        );
         Ok(())
     }
 }

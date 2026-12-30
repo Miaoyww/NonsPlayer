@@ -8,8 +8,11 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 mod files;
+mod ring;
 #[path = "diagnostics/tracing.rs"]
 mod trace_transport;
+
+pub use ring::{DiagnosticEntry, DiagnosticStore};
 
 const MAX_RECORD_BYTES: usize = 64 * 1024;
 static SESSION_LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();

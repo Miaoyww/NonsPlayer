@@ -297,6 +297,22 @@ pub async fn adapter_list(
 }
 
 #[tauri::command]
+pub fn adapter_diagnostics_list(
+    id: SourceId,
+    settings: tauri::State<'_, Arc<AdapterSettings>>,
+) -> AppResult<Vec<crate::infrastructure::diagnostics::DiagnosticEntry>> {
+    settings.adapters.list_diagnostics(id.as_str())
+}
+
+#[tauri::command]
+pub fn adapter_diagnostics_clear(
+    id: SourceId,
+    settings: tauri::State<'_, Arc<AdapterSettings>>,
+) -> AppResult<()> {
+    settings.adapters.clear_diagnostics(id.as_str())
+}
+
+#[tauri::command]
 pub async fn adapter_set_enabled(
     source: SourceId,
     enabled: bool,

@@ -385,6 +385,19 @@ impl ExternalAdapter {
             .await?;
         let reply: Reply<T> = runtime.call_typed(method, args).await.map_err(|error| {
             log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+            if let Some(services) = &self.services {
+                if let Some(manager) = services.adapters.upgrade() {
+                    manager.record_diagnostic(
+                        services.descriptor.source.as_str(),
+                        "runtime",
+                        "error",
+                        method,
+                        None,
+                        false,
+                        &error,
+                    );
+                }
+            }
             ErrorCode::Internal
         })?;
         match reply {
@@ -455,6 +468,19 @@ impl ExternalAdapter {
                 }
                 self.pool.record_discard();
                 log::error!(target: "nons::adapter", "runtime_failure reason={error}");
+                if let Some(services) = &self.services {
+                    if let Some(manager) = services.adapters.upgrade() {
+                        manager.record_diagnostic(
+                            services.descriptor.source.as_str(),
+                            "runtime",
+                            "error",
+                            method,
+                            None,
+                            false,
+                            &error,
+                        );
+                    }
+                }
                 return Err(ErrorCode::Internal.into());
             }
         };

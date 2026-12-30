@@ -418,6 +418,7 @@ impl AdapterInstaller {
             self.store
                 .remove_setting(&format!("adapterPreferencesV1:{}", id.as_str()))?;
             self.music.adapters.clear_configuration(&id);
+            let _ = self.music.adapters.clear_diagnostics(id.as_str());
         }
         self.store.remove_setting(&auth_key(&id))?;
         self.store

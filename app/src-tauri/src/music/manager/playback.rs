@@ -6,27 +6,23 @@ impl AdapterManager {
         request: &ResolveRequest,
         playback_generation: u64,
     ) -> MusicResult<Arc<ResourceTicket>> {
-        crate::infrastructure::diagnostics::observe(
-            request.track.source.as_str(),
-            "resolvePlayback",
-            async {
-                let entry = self.entry(&request.track.source)?;
-                let context = Self::context(&entry);
-                self.run(
-                    &entry,
-                    &context,
-                    retry::rate_limited(|| {
-                        self.resolve_playback_inner(
-                            entry.clone(),
-                            context.clone(),
-                            request,
-                            playback_generation,
-                        )
-                    }),
-                )
-                .await
-            },
-        )
+        self.observe(request.track.source.as_str(), "resolvePlayback", async {
+            let entry = self.entry(&request.track.source)?;
+            let context = Self::context(&entry);
+            self.run(
+                &entry,
+                &context,
+                retry::rate_limited(|| {
+                    self.resolve_playback_inner(
+                        entry.clone(),
+                        context.clone(),
+                        request,
+                        playback_generation,
+                    )
+                }),
+            )
+            .await
+        })
         .await
     }
     async fn resolve_playback_inner(

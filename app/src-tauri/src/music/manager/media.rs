@@ -27,7 +27,7 @@ impl AdapterManager {
         source: &SourceId,
         request: &MvSearchRequest,
     ) -> MusicResult<Page<MvCandidate>> {
-        crate::infrastructure::diagnostics::observe(source.as_str(), "searchMvs", async {
+        self.observe(source.as_str(), "searchMvs", async {
             request.validate()?;
             let entry = self.entry(source)?;
             let context = Self::context(&entry);
@@ -116,27 +116,23 @@ impl AdapterManager {
         request: &MvResolveRequest,
         playback_generation: u64,
     ) -> MusicResult<Arc<ResourceTicket>> {
-        crate::infrastructure::diagnostics::observe(
-            request.mv.source.as_str(),
-            "resolveMv",
-            async {
-                let entry = self.entry(&request.mv.source)?;
-                let context = Self::context(&entry);
-                self.run(
-                    &entry,
-                    &context,
-                    retry::rate_limited(|| {
-                        self.resolve_mv_inner(
-                            entry.clone(),
-                            context.clone(),
-                            request,
-                            playback_generation,
-                        )
-                    }),
-                )
-                .await
-            },
-        )
+        self.observe(request.mv.source.as_str(), "resolveMv", async {
+            let entry = self.entry(&request.mv.source)?;
+            let context = Self::context(&entry);
+            self.run(
+                &entry,
+                &context,
+                retry::rate_limited(|| {
+                    self.resolve_mv_inner(
+                        entry.clone(),
+                        context.clone(),
+                        request,
+                        playback_generation,
+                    )
+                }),
+            )
+            .await
+        })
         .await
     }
     async fn resolve_mv_inner(

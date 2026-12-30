@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { Blocks, ExternalLink, RefreshCw, Settings2, Trash2 } from 'lucide-react'
+import { Blocks, ExternalLink, RefreshCw, ScrollText, Settings, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -42,6 +42,7 @@ import {
 } from '../extensions/extension-store'
 import { unavailableReason } from '../extensions/extension-store-state'
 import { AdapterSettingsPage } from '../adapters/adapter-settings-page'
+import { ExtensionDiagnosticsDialog } from '../extensions/diagnostics-dialog'
 
 interface AdapterStatus {
   descriptor: SourceDescriptor
@@ -129,6 +130,7 @@ export function AdaptersPage() {
   const [storeBusy, setStoreBusy] = useState(false)
   const storeRunning = useRef(false)
   const [settingsSource, setSettingsSource] = useState<string>()
+  const [diagnosticsAdapter, setDiagnosticsAdapter] = useState<{ id: string; name: string }>()
   const [adapters, setAdapters] = useState<AdapterStatus[]>([])
   const [providers, setProviders] = useState<ResourceProviderStatus[]>([])
   const [installedPackages, setInstalledPackages] = useState<InstalledAdapterPackage[]>([])
@@ -487,6 +489,13 @@ export function AdaptersPage() {
         </div>
       )}
       {loading && <TextSkeleton />}
+      <ExtensionDiagnosticsDialog
+        target={diagnosticsAdapter}
+        listCommand="adapter_diagnostics_list"
+        clearCommand="adapter_diagnostics_clear"
+        logScope="settings.adapters.diagnostics"
+        onClose={() => setDiagnosticsAdapter(undefined)}
+      />
       <ExtensionTabs
         noun="适配器"
         value={tab}
@@ -575,6 +584,16 @@ export function AdaptersPage() {
                     {item.loadError && <ErrorNotice error={item.loadError} />}
                   </div>
                   <div className="flex items-center gap-2">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={busy}
+                      aria-label={`诊断日志 ${item.name}`}
+                      title="诊断日志"
+                      onClick={() => setDiagnosticsAdapter({ id: item.id, name: item.name })}
+                    >
+                      <ScrollText aria-hidden="true" />
+                    </Button>
                     <Button
                       variant="ghost"
                       size="icon-sm"
@@ -667,6 +686,16 @@ export function AdaptersPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={busy}
+                      aria-label={`诊断日志 ${row.name}`}
+                      title="诊断日志"
+                      onClick={() => setDiagnosticsAdapter({ id: row.id, name: row.name })}
+                    >
+                      <ScrollText aria-hidden="true" />
+                    </Button>
                     {row.settings && !row.provider && (
                       <Button
                         variant="ghost"
@@ -676,7 +705,7 @@ export function AdaptersPage() {
                         title="适配器设置"
                         onClick={() => setSettingsSource(row.key)}
                       >
-                        <Settings2 aria-hidden="true" />
+                        <Settings aria-hidden="true" />
                       </Button>
                     )}
                     {installed && (

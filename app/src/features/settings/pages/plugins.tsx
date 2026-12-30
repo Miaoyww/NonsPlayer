@@ -18,7 +18,7 @@ import { errorText, nativeCall } from '@/lib/player'
 import { usePlugins } from '@/plugins/host'
 import type { PluginDescriptor, PluginManifest } from '@/plugins/types'
 import { PluginConfigurationPage } from '../plugins/configuration-page'
-import { PluginDiagnosticsDialog } from '../plugins/diagnostics-dialog'
+import { ExtensionDiagnosticsDialog } from '../extensions/diagnostics-dialog'
 import {
   ExtensionAutoUpdateToggle,
   ExtensionStore,
@@ -292,8 +292,11 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
           })
         }
       />
-      <PluginDiagnosticsDialog
-        plugin={diagnosticsPlugin}
+      <ExtensionDiagnosticsDialog
+        target={diagnosticsPlugin}
+        listCommand="plugin_diagnostics_list"
+        clearCommand="plugin_diagnostics_clear"
+        logScope="settings.plugins.diagnostics"
         onClose={() => setDiagnosticsPlugin(undefined)}
       />
       <ExtensionTabs

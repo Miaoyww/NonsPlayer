@@ -218,6 +218,15 @@ impl AdapterManager {
                 status.load_error = Some(crate::infrastructure::diagnostics::redact(error));
             }
         }
+        self.record_diagnostic(
+            id.as_str(),
+            "lifecycle",
+            "error",
+            "load",
+            None,
+            false,
+            error,
+        );
     }
     pub fn register_resource_provider(
         &self,
@@ -258,6 +267,7 @@ impl AdapterManager {
             .lock()
             .map_err(|_| ErrorCode::Internal)?
             .remove(&id);
+        self.record_diagnostic(id.as_str(), "lifecycle", "info", "register", None, true, "");
         Ok(())
     }
     pub(crate) fn replace_resource_provider_with_enabled(
@@ -295,6 +305,7 @@ impl AdapterManager {
             .lock()
             .map_err(|_| ErrorCode::Internal)?
             .remove(&id);
+        self.record_diagnostic(id.as_str(), "lifecycle", "info", "replace", None, true, "");
         Ok(())
     }
     pub(crate) fn remove_resource_provider(&self, id: &SourceId) -> MusicResult<()> {
@@ -312,6 +323,7 @@ impl AdapterManager {
             .map_err(|_| ErrorCode::Internal)?
             .remove(id);
         if had_removed {
+            self.record_diagnostic(id.as_str(), "lifecycle", "info", "remove", None, true, "");
             Ok(())
         } else {
             Err(ErrorCode::NotFound.into())
@@ -359,6 +371,15 @@ impl AdapterManager {
         if !enabled {
             entry.adapter.revoke();
         }
+        self.record_diagnostic(
+            id.as_str(),
+            "lifecycle",
+            "info",
+            if enabled { "enable" } else { "disable" },
+            None,
+            true,
+            "",
+        );
         Ok(())
     }
     pub(super) fn provider_stamp(
@@ -453,13 +474,23 @@ impl AdapterManager {
             deadline: None,
             cancellation: Default::default(),
         };
-        self.run_provider(
-            &entry,
-            &context,
-            None,
-            retry::rate_limited(|| {
-                self.search_resource_provider_inner(&entry, &context, id, request, rewrite_covers)
-            }),
+        self.observe(
+            id.as_str(),
+            "searchResources",
+            self.run_provider(
+                &entry,
+                &context,
+                None,
+                retry::rate_limited(|| {
+                    self.search_resource_provider_inner(
+                        &entry,
+                        &context,
+                        id,
+                        request,
+                        rewrite_covers,
+                    )
+                }),
+            ),
         )
         .await
     }
@@ -704,7 +735,27 @@ impl AdapterManager {
                 }),
             )
             .await;
-        diagnostic.finish(&result);
+        let (summary, elapsed_ms) = diagnostic.finish(&result);
+        let (level, ok) = match &result {
+            Ok(_) => ("info", true),
+            Err(error) if matches!(error.code, ErrorCode::Cancelled | ErrorCode::StaleContext) => {
+                ("info", false)
+            }
+            Err(_) => ("warn", false),
+        };
+        self.record_diagnostic(
+            entry.adapter.descriptor().id.as_str(),
+            "call",
+            level,
+            if request.track.reference.source == entry.adapter.descriptor().id {
+                "resolvePlayback"
+            } else {
+                "resolveResource"
+            },
+            Some(elapsed_ms),
+            ok,
+            &summary,
+        );
         result
     }
     async fn resolve_provider_inner(

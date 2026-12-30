@@ -52,7 +52,7 @@ impl<'a> Attempt<'a> {
             .unwrap_or(("diagnostics", "stage_unavailable"));
         format!("operation=resource_resolve request={} attempt={} provider_try={} source={} provider={} stage={} elapsed_ms={} code={} reason={} track_kind={:?} track_id={}", self.request, self.attempt, self.provider_try.load(Ordering::Relaxed), crate::infrastructure::diagnostics::field(self.track.source.as_str()), crate::infrastructure::diagnostics::field(self.provider), if success { "complete" } else { stage }, self.started.elapsed().as_millis(), code, if success { "resolved" } else { reason }, self.track.kind, crate::infrastructure::diagnostics::field(self.track.id.as_str()))
     }
-    pub(super) fn finish<T>(&self, result: &MusicResult<T>) {
+    pub(super) fn finish<T>(&self, result: &MusicResult<T>) -> (String, u64) {
         let (code, level) = match result {
             Ok(_) => ("ok".to_owned(), log::Level::Info),
             Err(error) => (
@@ -64,8 +64,20 @@ impl<'a> Attempt<'a> {
                 },
             ),
         };
+        let elapsed_ms = self.started.elapsed().as_millis() as u64;
         log::log!(target: "nons::music", level, "{}", self.message(&code, result.is_ok()));
         self.finished.store(true, Ordering::Relaxed);
+        let (stage, reason) = self
+            .stage
+            .lock()
+            .map(|v| *v)
+            .unwrap_or(("diagnostics", "stage_unavailable"));
+        let summary = if result.is_ok() {
+            String::new()
+        } else {
+            format!("{code}: stage={stage} reason={reason}")
+        };
+        (summary, elapsed_ms)
     }
 }
 impl Drop for Attempt<'_> {

@@ -1452,3 +1452,47 @@ async fn connection_form_requires_submission_and_publishes_credentials() {
         ErrorCode::StaleContext
     );
 }
+
+#[tokio::test]
+async fn adapter_diagnostics_records_lifecycle_calls_and_clears_per_source() {
+    let manager = AdapterManager::default();
+    let src = source();
+    manager
+        .register(
+            Arc::new(adapter(false)),
+            Arc::new(move || SessionContext {
+                source: source(),
+                account: None,
+                generation: 1,
+            }),
+        )
+        .unwrap();
+    manager.set_enabled(&src, false).unwrap();
+    manager.set_enabled(&src, true).unwrap();
+    let _ = manager
+        .read_track(&EntityRef {
+            source: src.clone(),
+            kind: EntityKind::Track,
+            id: OpaqueId::try_from("track-1".to_owned()).unwrap(),
+        })
+        .await;
+    manager.record_diagnostic("other", "lifecycle", "info", "register", None, true, "");
+
+    let entries = manager.list_diagnostics(src.as_str()).unwrap();
+    assert!(entries
+        .iter()
+        .any(|entry| entry.kind == "lifecycle" && entry.operation == "register" && entry.ok));
+    assert!(entries
+        .iter()
+        .any(|entry| entry.kind == "lifecycle" && entry.operation == "disable"));
+    assert!(entries
+        .iter()
+        .any(|entry| entry.kind == "lifecycle" && entry.operation == "enable"));
+    assert!(entries
+        .iter()
+        .any(|entry| entry.kind == "call" && entry.operation == "readTrack"));
+
+    manager.clear_diagnostics(src.as_str()).unwrap();
+    assert!(manager.list_diagnostics(src.as_str()).unwrap().is_empty());
+    assert_eq!(manager.list_diagnostics("other").unwrap().len(), 1);
+}

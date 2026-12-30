@@ -237,7 +237,21 @@ impl HostHandler for Context {
                 return Err("rateLimited".into());
             }
             budget.1 += 1;
-            log::warn!(target: "nons::adapter", "source={} stage={} class={} code={}", self.services.descriptor.source.as_str(), value.get("stage").map(String::as_str).unwrap_or("-"), value.get("class").map(String::as_str).unwrap_or("-"), value.get("code").map(String::as_str).unwrap_or("-"));
+            let stage = value.get("stage").map(String::as_str).unwrap_or("-");
+            let class = value.get("class").map(String::as_str).unwrap_or("-");
+            let code = value.get("code").map(String::as_str).unwrap_or("-");
+            log::warn!(target: "nons::adapter", "source={} stage={} class={} code={}", self.services.descriptor.source.as_str(), stage, class, code);
+            if let Some(manager) = self.services.adapters.upgrade() {
+                manager.record_diagnostic(
+                    self.services.descriptor.source.as_str(),
+                    "report",
+                    "warn",
+                    stage,
+                    None,
+                    false,
+                    &format!("class={class} code={code}"),
+                );
+            }
             Ok("null".into())
         })
     }
@@ -247,7 +261,8 @@ impl HostHandler for Context {
     ) -> Pin<Box<dyn Future<Output = AppResult<host_io::Response>> + Send + '_>> {
         Box::pin(async move {
             self.check()?;
-            let response = self
+            let started = std::time::Instant::now();
+            let result = self
                 .services
                 .http
                 .binary_request(
@@ -265,18 +280,48 @@ impl HostHandler for Context {
                     },
                     &self.cancel,
                 )
-                .await?;
-            self.check()?;
-            Ok(host_io::Response {
-                status: response.status,
-                headers: response
-                    .headers
-                    .into_iter()
-                    .map(|(name, value)| host_io::Header { name, value })
-                    .collect(),
-                body: response.body,
-                url: response.url,
-            })
+                .await;
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            match result {
+                Ok(response) => {
+                    self.check()?;
+                    if let Some(manager) = self.services.adapters.upgrade() {
+                        manager.record_diagnostic(
+                            self.services.descriptor.source.as_str(),
+                            "host",
+                            "info",
+                            "http.request",
+                            Some(elapsed_ms),
+                            true,
+                            "",
+                        );
+                    }
+                    Ok(host_io::Response {
+                        status: response.status,
+                        headers: response
+                            .headers
+                            .into_iter()
+                            .map(|(name, value)| host_io::Header { name, value })
+                            .collect(),
+                        body: response.body,
+                        url: response.url,
+                    })
+                }
+                Err(error) => {
+                    if let Some(manager) = self.services.adapters.upgrade() {
+                        manager.record_diagnostic(
+                            self.services.descriptor.source.as_str(),
+                            "host",
+                            "warn",
+                            "http.request",
+                            Some(elapsed_ms),
+                            false,
+                            &error,
+                        );
+                    }
+                    Err(error)
+                }
+            }
         })
     }
     fn websocket_open(

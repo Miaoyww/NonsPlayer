@@ -27,7 +27,7 @@ impl AdapterManager {
             .reports
             .try_acquire()
             .map_err(|_| ErrorCode::RateLimited)?;
-        crate::infrastructure::diagnostics::observe(source.as_str(), "reportPlayback", async {
+        self.observe(source.as_str(), "reportPlayback", async {
             let result = tokio::time::timeout(
                 REPORT_TIMEOUT,
                 self.run(

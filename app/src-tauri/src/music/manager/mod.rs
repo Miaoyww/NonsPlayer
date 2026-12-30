@@ -179,10 +179,78 @@ pub struct AdapterManager {
     preference_store: Mutex<Option<Arc<crate::storage::Store>>>,
     cache_invalidator: Mutex<Option<CacheInvalidator>>,
     cover_handles: super::cover_handles::CoverHandleRegistry,
+    diagnostics: Arc<crate::infrastructure::diagnostics::DiagnosticStore>,
     next_handle: AtomicU64,
 }
 
 impl AdapterManager {
+    pub(crate) fn record_diagnostic(
+        &self,
+        id: &str,
+        kind: &str,
+        level: &str,
+        operation: &str,
+        duration_ms: Option<u64>,
+        ok: bool,
+        message: &str,
+    ) {
+        self.diagnostics
+            .record(id, kind, level, operation, duration_ms, ok, message);
+    }
+    pub(crate) fn list_diagnostics(
+        &self,
+        id: &str,
+    ) -> crate::model::AppResult<Vec<crate::infrastructure::diagnostics::DiagnosticEntry>> {
+        self.diagnostics.list(id)
+    }
+    pub(crate) fn clear_diagnostics(&self, id: &str) -> crate::model::AppResult<()> {
+        self.diagnostics.clear(id)
+    }
+    pub(super) async fn observe<T>(
+        &self,
+        source: &str,
+        operation: &str,
+        future: impl Future<Output = MusicResult<T>>,
+    ) -> MusicResult<T> {
+        let started = Instant::now();
+        let result = crate::infrastructure::diagnostics::observe(source, operation, future).await;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        match &result {
+            Ok(_) => self.record_diagnostic(
+                source,
+                "call",
+                "info",
+                operation,
+                Some(elapsed_ms),
+                true,
+                "",
+            ),
+            Err(error) => {
+                let level = if matches!(error.code, ErrorCode::Cancelled | ErrorCode::StaleContext)
+                {
+                    "info"
+                } else {
+                    "warn"
+                };
+                let message = match error.retry_after_ms {
+                    Some(retry_ms) => {
+                        format!("{:?} (retryAfterMs={retry_ms}): {error}", error.code)
+                    }
+                    None => format!("{:?}: {error}", error.code),
+                };
+                self.record_diagnostic(
+                    source,
+                    "call",
+                    level,
+                    operation,
+                    Some(elapsed_ms),
+                    false,
+                    &message,
+                );
+            }
+        }
+        result
+    }
     pub fn set_cache_invalidator(&self, handler: CacheInvalidator) {
         if let Ok(mut guard) = self.cache_invalidator.lock() {
             *guard = Some(handler);

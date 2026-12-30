@@ -93,13 +93,45 @@ impl AdapterManager {
             size: path.size,
         };
         request.validate()?;
+        let started = Instant::now();
         let resource = self
             .run(
                 &entry,
                 &context,
                 entry.adapter.resolve_cover(&request, &context),
             )
-            .await?;
+            .await;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let resource = match resource {
+            Ok(resource) => {
+                self.record_diagnostic(
+                    handle.source.as_str(),
+                    "call",
+                    "info",
+                    "resolveCover",
+                    Some(elapsed_ms),
+                    true,
+                    "",
+                );
+                resource
+            }
+            Err(error) => {
+                self.record_diagnostic(
+                    handle.source.as_str(),
+                    "call",
+                    if matches!(error.code, ErrorCode::Cancelled | ErrorCode::StaleContext) {
+                        "info"
+                    } else {
+                        "warn"
+                    },
+                    "resolveCover",
+                    Some(elapsed_ms),
+                    false,
+                    &format!("{:?}: {error}", error.code),
+                );
+                return Err(error);
+            }
+        };
         validate_cover_resource(&resource)?;
         entry.check(&context)?;
         Ok(resource)

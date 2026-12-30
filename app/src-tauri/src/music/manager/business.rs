@@ -61,7 +61,7 @@ impl AdapterManager {
         request: &super::super::business::BusinessRequest,
         rewrite_covers: bool,
     ) -> MusicResult<super::super::business::BusinessResponse> {
-        crate::infrastructure::diagnostics::observe(source.as_str(), request.operation(), async {
+        self.observe(source.as_str(), request.operation(), async {
             let entry = self.entry(source)?;
             let context = Self::context(&entry);
             if request.is_write() {
@@ -217,7 +217,7 @@ impl AdapterManager {
             AccountRequest::Profile => "profile",
             AccountRequest::Logout => "logout",
         };
-        crate::infrastructure::diagnostics::observe(
+        self.observe(
             source.as_str(),
             operation,
             self.account_inner(source, request, accounts),
@@ -696,7 +696,7 @@ impl AdapterManager {
         reference: &EntityRef,
         rewrite_covers: bool,
     ) -> MusicResult<MusicTrack> {
-        crate::infrastructure::diagnostics::observe(reference.source.as_str(), "readTrack", async {
+        self.observe(reference.source.as_str(), "readTrack", async {
             let entry = self.entry(&reference.source)?;
             let context = Self::context(&entry);
             self.run(

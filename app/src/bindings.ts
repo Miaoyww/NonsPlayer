@@ -245,7 +245,7 @@ export const commands = {
   pluginDialogRespond: (id: number, confirmed: boolean, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('plugin_dialog_respond', { id, confirmed }, options),
   pluginDiagnosticsList: (id: string, options?: InvokeOptions) =>
-    __TAURI_INVOKE<PluginDiagnosticEntry_Serialize[]>('plugin_diagnostics_list', { id }, options),
+    __TAURI_INVOKE<DiagnosticEntry_Serialize[]>('plugin_diagnostics_list', { id }, options),
   pluginDiagnosticsClear: (id: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('plugin_diagnostics_clear', { id }, options),
   downloadsAddMany: (tracks: Track_Deserialize[], options?: InvokeOptions) =>
@@ -280,6 +280,10 @@ export const commands = {
     __TAURI_INVOKE<ListeningStatistics>('listening_statistics', undefined, options),
   adapterList: (options?: InvokeOptions) =>
     __TAURI_INVOKE<AdapterStatus_Serialize[]>('adapter_list', undefined, options),
+  adapterDiagnosticsList: (id: SourceId_Deserialize, options?: InvokeOptions) =>
+    __TAURI_INVOKE<DiagnosticEntry_Serialize[]>('adapter_diagnostics_list', { id }, options),
+  adapterDiagnosticsClear: (id: SourceId_Deserialize, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>('adapter_diagnostics_clear', { id }, options),
   adapterSetEnabled: (source: SourceId_Deserialize, enabled: boolean, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('adapter_set_enabled', { source, enabled }, options),
   adapterReload: (source: SourceId_Deserialize, options?: InvokeOptions) =>
@@ -616,6 +620,10 @@ export const commands = {
     __TAURI_INVOKE<OutputDevice[]>('player_devices', undefined, options),
   setPlaybackOptions: (options: PlaybackOptions_Deserialize, _options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('set_playback_options', { options }, _options),
+  playerLoudnessMode: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<LoudnessMode>('player_loudness_mode', undefined, options),
+  setPlayerLoudnessMode: (mode: LoudnessMode, options?: InvokeOptions) =>
+    __TAURI_INVOKE<LoudnessMode>('set_player_loudness_mode', { mode }, options),
   trackLyrics: (
     key: string,
     refresh: boolean,
@@ -1119,6 +1127,30 @@ export type ArtistAvatarProgress_Serialize = {
 
 export type ArtistAvatarStatus = 'auto' | 'manual' | 'notFound' | 'pending' | 'default' | 'failed'
 
+export type AudioOutputMode = 'shared' | 'wasapiExclusive'
+
+export type AudioOutputStatus = AudioOutputStatus_Serialize | AudioOutputStatus_Deserialize
+
+export type AudioOutputStatus_Deserialize = {
+  mode: AudioOutputMode
+  sampleRate?: number | null
+  channels?: number | null
+  bitDepth?: number | null
+  sampleFormat?: string | null
+  fallbackReason?: string | null
+  fallbackSeq: number
+}
+
+export type AudioOutputStatus_Serialize = {
+  mode: AudioOutputMode
+  sampleRate: number | null
+  channels: number | null
+  bitDepth: number | null
+  sampleFormat: string | null
+  fallbackReason: string | null
+  fallbackSeq: number
+}
+
 export type AutoUpdateSkip = {
   kind: ExtensionStoreKind
   id: string
@@ -1531,6 +1563,8 @@ export type CoverVariants = {
   exlarge: string
 }
 
+export type CrossfadeCurve = 'linear' | 'equalPower' | 'sCurve'
+
 export type CueTrack = {
   sheetPath: string
   trackNumber: number
@@ -1573,6 +1607,30 @@ export type DesktopLyricsHoverState = {
 export type DesktopLyricsState = {
   enabled: boolean
   locked: boolean
+}
+
+export type DiagnosticEntry = DiagnosticEntry_Serialize | DiagnosticEntry_Deserialize
+
+export type DiagnosticEntry_Deserialize = {
+  timestampMs: number
+  kind: string
+  level: string
+  operation: string
+  durationMs?: number | null
+  ok: boolean
+  message: string
+  count: number
+}
+
+export type DiagnosticEntry_Serialize = {
+  timestampMs: number
+  kind: string
+  level: string
+  operation: string
+  durationMs?: number
+  ok: boolean
+  message: string
+  count: number
 }
 
 export type DownloadEnqueueResult =
@@ -2079,6 +2137,8 @@ export type LogoutReport_Serialize = {
   remoteError: MusicError_Serialize | null
 }
 
+export type LoudnessMode = 'off' | 'track' | 'album'
+
 export type LyricIdentifier = LyricIdentifier_Serialize | LyricIdentifier_Deserialize
 
 export type LyricIdentifier_Deserialize = {
@@ -2451,13 +2511,14 @@ export type OpenApiStatus_Serialize = {
 }
 
 export type OtherCacheKind =
-  'covers' | 'collections' | 'metadata' | 'waveforms' | 'compiled' | 'logs'
+  'covers' | 'collections' | 'metadata' | 'waveforms' | 'loudness' | 'compiled' | 'logs'
 
 export type OtherCacheStatus = {
   covers: OtherCacheUsage
   collections: OtherCacheUsage
   metadata: OtherCacheUsage
   waveforms: OtherCacheUsage
+  loudness: OtherCacheUsage
   compiled: OtherCacheUsage
   logs: OtherCacheUsage
 }
@@ -2509,17 +2570,23 @@ export type PlaybackOptions = PlaybackOptions_Serialize | PlaybackOptions_Deseri
 export type PlaybackOptions_Deserialize = {
   fades?: boolean
   crossfade?: boolean
+  crossfadeMs?: number
+  crossfadeCurve?: CrossfadeCurve
   taskbarCover?: boolean
   autoplay?: boolean
   streamUseSystemProxy?: boolean
+  exclusiveMode?: boolean
 }
 
 export type PlaybackOptions_Serialize = {
   fades: boolean
   crossfade: boolean
+  crossfadeMs: number
+  crossfadeCurve: CrossfadeCurve
   taskbarCover: boolean
   autoplay: boolean
   streamUseSystemProxy: boolean
+  exclusiveMode: boolean
 }
 
 export type PlaybackOrigin = PlaybackOrigin_Serialize | PlaybackOrigin_Deserialize
@@ -2621,6 +2688,7 @@ export type PlayerState_Deserialize = {
   status: PlaybackStatus
   volume: number | null
   deviceId?: string | null
+  outputStatus: AudioOutputStatus_Deserialize
   actualQuality?: string | null
   playbackMode?: PlaybackMode | null
   localPlaybackAvailable: boolean
@@ -2641,6 +2709,7 @@ export type PlayerState_Serialize = {
   status: PlaybackStatus
   volume: number | null
   deviceId: string | null
+  outputStatus: AudioOutputStatus_Serialize
   actualQuality: string | null
   playbackSource: PlaybackSource_Serialize | null
   playbackMode: PlaybackMode | null
@@ -2670,31 +2739,6 @@ export type Playlist_Serialize = {
   covers: string[]
   trackCount: number
   link: Link_Serialize | null
-}
-
-export type PluginDiagnosticEntry =
-  PluginDiagnosticEntry_Serialize | PluginDiagnosticEntry_Deserialize
-
-export type PluginDiagnosticEntry_Deserialize = {
-  timestampMs: number
-  kind: string
-  level: string
-  operation: string
-  durationMs?: number | null
-  ok: boolean
-  message: string
-  count: number
-}
-
-export type PluginDiagnosticEntry_Serialize = {
-  timestampMs: number
-  kind: string
-  level: string
-  operation: string
-  durationMs?: number
-  ok: boolean
-  message: string
-  count: number
 }
 
 export type PluginDialogView = PluginDialogView_Serialize | PluginDialogView_Deserialize
