@@ -46,6 +46,7 @@ test('adapter settings persist changes and guard package operations and drag lif
   const selectContext = React.createContext(null)
   const dialogContext = React.createContext(null)
   const modules = {
+    '../extensions/diagnostics-dialog': { ExtensionDiagnosticsDialog: () => null },
     '../extensions/extension-store-state': {
       unavailableReason: (entry) => entry.unavailableReason
     },
@@ -149,8 +150,11 @@ test('adapter settings persist changes and guard package operations and drag lif
     },
     'lucide-react': {
       Blocks: () => null,
+      ExternalLink: () => null,
       RefreshCw: () => null,
+      ScrollText: () => null,
       Search: () => null,
+      Settings: () => null,
       RotateCw: () => null,
       Trash2: () => null,
       UserRound: () => null,
@@ -321,7 +325,11 @@ test('adapter settings persist changes and guard package operations and drag lif
     assert.match(gd.textContent, /播放解析.*搜索/)
     assert.match(gd.textContent, /星海提供 MP3 备用音源/)
     assert.doesNotMatch(gd.textContent, /单曲读取|账号|收藏/)
-    assert.equal(gd.querySelectorAll('button').length, 1)
+    assert.equal(gd.querySelectorAll('button').length, 3)
+    assert.ok(gd.querySelector('[aria-label="诊断日志 GD音乐台（星海）"]'))
+    const gdUninstall = gd.querySelector('[aria-label="卸载GD音乐台（星海）"]')
+    assert.ok(gdUninstall)
+    assert.equal(gdUninstall.disabled, true)
     assert.equal(document.querySelector('[aria-label="更新GD音乐台（星海）"]'), null)
     storeIndex = {
       source: 'cdn',

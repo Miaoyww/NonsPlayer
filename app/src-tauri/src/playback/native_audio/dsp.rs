@@ -39,33 +39,7 @@ pub(super) trait EffectSlot: Send {
     fn process_frame(&mut self, frame: &mut [f32], channels: usize);
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub enum CrossfadeCurve {
-    Linear,
-    #[default]
-    EqualPower,
-    SCurve,
-}
-
-impl CrossfadeCurve {
-    /// Returns `(outgoing_gain, incoming_gain)` for normalized progress `p` in `[0.0, 1.0]`.
-    pub fn gains(self, progress: f32) -> (f32, f32) {
-        let p = progress.clamp(0.0, 1.0);
-        match self {
-            Self::Linear => (1.0 - p, p),
-            Self::EqualPower => {
-                let theta = p * std::f32::consts::FRAC_PI_2;
-                (theta.cos(), theta.sin())
-            }
-            Self::SCurve => {
-                let u = p * p * (3.0 - 2.0 * p);
-                let theta = u * std::f32::consts::FRAC_PI_2;
-                (theta.cos(), theta.sin())
-            }
-        }
-    }
-}
+pub use crate::model::CrossfadeCurve;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

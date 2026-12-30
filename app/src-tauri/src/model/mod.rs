@@ -51,6 +51,34 @@ pub struct AudioOutputStatus {
     pub fallback_seq: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CrossfadeCurve {
+    Linear,
+    #[default]
+    EqualPower,
+    SCurve,
+}
+
+impl CrossfadeCurve {
+    /// Returns `(outgoing_gain, incoming_gain)` for normalized progress `p` in `[0.0, 1.0]`.
+    pub fn gains(self, progress: f32) -> (f32, f32) {
+        let p = progress.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => (1.0 - p, p),
+            Self::EqualPower => {
+                let theta = p * std::f32::consts::FRAC_PI_2;
+                (theta.cos(), theta.sin())
+            }
+            Self::SCurve => {
+                let u = p * p * (3.0 - 2.0 * p);
+                let theta = u * std::f32::consts::FRAC_PI_2;
+                (theta.cos(), theta.sin())
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlaybackOptions {
@@ -58,7 +86,7 @@ pub struct PlaybackOptions {
     pub crossfade: bool,
     #[serde(default = "default_crossfade_ms")]
     pub crossfade_ms: u32,
-    pub crossfade_curve: crate::playback::native_audio::dsp::CrossfadeCurve,
+    pub crossfade_curve: CrossfadeCurve,
     pub taskbar_cover: bool,
     pub autoplay: bool,
     #[serde(default = "default_true")]
@@ -72,7 +100,7 @@ impl Default for PlaybackOptions {
             fades: false,
             crossfade: false,
             crossfade_ms: default_crossfade_ms(),
-            crossfade_curve: crate::playback::native_audio::dsp::CrossfadeCurve::EqualPower,
+            crossfade_curve: CrossfadeCurve::EqualPower,
             taskbar_cover: false,
             autoplay: false,
             stream_use_system_proxy: true,

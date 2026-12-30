@@ -40,6 +40,7 @@ async function harness(track, settle = true, localSource = 'local', offsetMs = n
   const parsed = []
   const requests = []
   const savedOffsets = []
+  const animations = []
   let saveError
   const localPreferences = {}
   const cache = { revision: 0 }
@@ -153,9 +154,24 @@ async function harness(track, settle = true, localSource = 'local', offsetMs = n
         return () => {}
       }
     },
+    '@/motion': {
+      DismissibleSheetSurface: 'DismissibleSheetSurface',
+      desktopSheetSpring: () => ({}),
+      useMotionPolicy: () => ({ mode: 'full' })
+    },
     'motion/react': {
+      animate: (_value, target, options) => {
+        const entry = {
+          target,
+          complete: () => options?.onComplete?.()
+        }
+        animations.push(entry)
+        return { stop() {} }
+      },
       motion: { section: 'section' },
       useIsPresent: () => present,
+      useMotionValue: (initial) => ({ current: initial, set() {} }),
+      useTransform: () => '0%',
       useReducedMotion: () => false
     },
     './panel-visibility': {
@@ -206,11 +222,14 @@ async function harness(track, settle = true, localSource = 'local', offsetMs = n
     })
   }
   const initial = render()
-  if (settle) initial.props.onAnimationComplete?.('open')
   let cleanups = effects.map((fn) => fn()).filter((fn) => typeof fn === 'function')
+  const initialAnimation = animations.at(-1)
+  if (settle) initialAnimation?.complete()
   await new Promise(setImmediate)
   return {
     initial,
+    completeLatestAnimation: () => animations.at(-1)?.complete(),
+    latestAnimation: () => animations.at(-1),
     setGlobalOffset: (value) => {
       globalOffsetMs = value
     },
@@ -379,7 +398,7 @@ test('lyrics and renderer load during entry and ready lyrics render before anima
       .reduce((sum, child) => sum + count(child), 0)
   }
   assert.equal(count(app.render()), 1, 'ready lyrics render without waiting for entry animation')
-  app.initial.props.onAnimationComplete('open')
+  app.completeLatestAnimation()
   assert.equal(count(app.render()), 1)
   app.setPresent(false)
   assert.equal(count(app.render()), 1, 'retain the existing AMLL instance while closing')
@@ -522,12 +541,13 @@ test('reopening reuses current lyrics without requesting or parsing them again',
   app.pending[0](streamLyrics)
   await Promise.resolve()
   const closing = await app.transition(false)
+  const closingAnimation = app.latestAnimation()
   assert.equal(closing.props.inert, true)
-  closing.props.onAnimationComplete('closed')
+  closingAnimation.complete()
   assert.equal(app.exits(), 1)
   assert.equal(app.render().props.style.visibility, 'hidden')
   await app.transition(true)
-  closing.props.onAnimationComplete('closed')
+  closingAnimation.complete()
   assert.equal(app.exits(), 1, 'an old exit completion cannot hide a reopened player')
   assert.equal(app.render().props.style.visibility, undefined)
   assert.equal(app.requests.length, 1)

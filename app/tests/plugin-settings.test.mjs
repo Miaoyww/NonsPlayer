@@ -143,7 +143,7 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
           onChange: (event) => onCheckedChange(event.target.checked)
         })
     },
-    '../plugins/diagnostics-dialog': { PluginDiagnosticsDialog: () => null },
+    '../extensions/diagnostics-dialog': { ExtensionDiagnosticsDialog: () => null },
     '@/plugins/host': { usePlugins: () => ({ plugins }) },
     '@/lib/player': {
       errorText: (error) => error.message,

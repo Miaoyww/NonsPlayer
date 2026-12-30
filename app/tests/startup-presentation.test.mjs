@@ -122,6 +122,7 @@ test('unresolved startup source renders the actual library shell instead of the 
     '@/features/playback/bar/use-playback-bar-mode': { usePlaybackBarMode: () => ['off'] },
     '@/features/playback/shortcuts/use-playback-shortcuts': { usePlaybackShortcuts() {} },
     '@/features/lyrics/fullscreen-player': { FullscreenPlayer: 'FullscreenPlayer' },
+    '@/features/lyrics/use-lyrics-playback': { PlaybackLyricsProvider: 'PlaybackLyricsProvider' },
     '@/features/library/collection/collection-actions': {
       CollectionActionsProvider: 'Collections'
     },
