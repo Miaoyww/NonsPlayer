@@ -11,7 +11,7 @@ import {
 } from './playlist-targets'
 import { useMusicSources } from '@/features/music/use-music-sources'
 import { useAggregateReplacement } from './aggregate-library'
-import { writeAggregate, useAggregateLibrary } from '@/features/aggregate/aggregate-library'
+import { useAggregateLibrary } from '@/features/aggregate/aggregate-library'
 import { presentationKey } from '@/lib/runtime-cache'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
@@ -232,11 +232,9 @@ export function AggregatePlaylistPicker({
       setBusy(false)
     }
   }
-  const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   useEffect(() => {
-    setName('')
     setQuery('')
     setError(undefined)
   }, [track, tracks])
@@ -306,19 +304,14 @@ export function AggregatePlaylistPicker({
   useEffect(() => {
     scroll.current?.scrollTo({ top: 0 })
   }, [query])
-  async function add(id?: string, targetName?: string, contains?: boolean[]) {
+  async function add(id: string, targetName: string, contains?: boolean[]) {
     if ((!track && !tracks?.length) || busy) return
     setBusy(true)
     setError(undefined)
     try {
-      let result: PlaylistAddResult
-      if (id) result = await addToAggregatePlaylist(id, selected, contains)
-      else {
-        await writeAggregate({ operation: 'create', name, keys: selected.map((item) => item.key) })
-        result = { added: selected.length, skipped: 0 }
-      }
+      const result = await addToAggregatePlaylist(id, selected, contains)
       await reload()
-      onNotice(addMessage(targetName ?? name.trim(), selected, result))
+      onNotice(addMessage(targetName, selected, result))
       onClose()
     } catch (cause) {
       reportCaughtError('app/src/features/aggregate/aggregate-playlist-picker.tsx', cause)
@@ -334,33 +327,14 @@ export function AggregatePlaylistPicker({
         if (!value && !busy) onClose()
       }}
     >
-      <DialogContent className="max-h-[80dvh] overflow-auto">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[80dvh] flex-col overflow-hidden">
+        <DialogHeader className="shrink-0">
           <DialogTitle>添加到歌单</DialogTitle>
           <DialogDescription>
             {tracks?.length ? `${tracks[0].album} · ${tracks.length} 首` : track?.title}
           </DialogDescription>
         </DialogHeader>
-        <form
-          className="flex gap-2"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void add()
-          }}
-        >
-          <Input
-            aria-label="新歌单名称"
-            placeholder="新聚合歌单名称"
-            value={name}
-            maxLength={100}
-            disabled={busy}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <ActionButton type="submit" variant="outline" disabled={busy || !name.trim()}>
-            创建并添加
-          </ActionButton>
-        </form>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Input
             aria-label="搜索歌单"
             placeholder="搜索歌单"
@@ -382,10 +356,18 @@ export function AggregatePlaylistPicker({
               />
             )}
         </div>
-        {loadingTargets && <p role="status">正在读取平台歌单…</p>}
-        {busy && <p role="status">正在添加…</p>}
+        {loadingTargets && (
+          <p role="status" className="shrink-0">
+            正在读取平台歌单…
+          </p>
+        )}
+        {busy && (
+          <p role="status" className="shrink-0">
+            正在添加…
+          </p>
+        )}
         {targetError && (
-          <div className="flex gap-2">
+          <div className="flex shrink-0 gap-2">
             <ErrorNotice error={targetError} />
             <ActionButton
               variant="ghost"
@@ -396,7 +378,12 @@ export function AggregatePlaylistPicker({
             </ActionButton>
           </div>
         )}
-        <div ref={scroll} className="h-80 overflow-auto" aria-label="选择目标歌单" aria-busy={busy}>
+        <div
+          ref={scroll}
+          className="no-scrollbar h-80 min-h-0 shrink overflow-y-auto"
+          aria-label="选择目标歌单"
+          aria-busy={busy}
+        >
           <div style={{ height: virtual.getTotalSize(), position: 'relative' }}>
             {virtual.getVirtualItems().map((row) => {
               const item = rows[row.index]
@@ -422,9 +409,13 @@ export function AggregatePlaylistPicker({
           />
         </div>
         {!list.busy && !list.items.length && (
-          <p className="text-sm text-muted-foreground">还没有本机歌单，可以在上方创建。</p>
+          <p className="shrink-0 text-sm text-muted-foreground">还没有本机歌单。</p>
         )}
-        {error && <ErrorNotice error={error} />}
+        {error && (
+          <div className="shrink-0">
+            <ErrorNotice error={error} />
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   )
