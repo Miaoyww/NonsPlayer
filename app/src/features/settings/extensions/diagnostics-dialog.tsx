@@ -5,12 +5,10 @@ import { Copy, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
-  DialogFooter,
-  DialogHeader,
   DialogTitle
-} from '@/components/ui/dialog'
+} from '@/components/animate-ui/components/base/dialog'
+import { WorkspaceDialogShell } from '@/components/workspace-dialog'
 import { ErrorNotice } from '@/components/error-notice'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { errorText, nativeCall } from '@/lib/player'
@@ -114,62 +112,63 @@ export function ExtensionDiagnosticsDialog({
     }
   }
 
+  const title = target ? `${target.name} · 诊断日志` : '诊断日志'
+
   return (
     <Dialog open={!!target} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[82dvh] max-w-2xl flex-col">
-        <DialogHeader>
-          <DialogTitle>{target?.name} · 诊断日志</DialogTitle>
-          <DialogDescription>
-            仅保存在本次运行内存中（上限 300 条 / 256KiB），不记录调用参数或返回值。
-          </DialogDescription>
-        </DialogHeader>
-        <ErrorNotice error={error} />
-        <div className="min-h-48 flex-1 overflow-auto rounded-lg border border-border bg-muted/40 p-3">
-          {entries.length ? (
-            <pre className="select-text whitespace-pre-wrap break-words font-mono text-xs leading-5 text-foreground">
-              {formatted}
-            </pre>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {loading ? '正在加载诊断日志…' : '暂无诊断记录。'}
-            </p>
-          )}
-        </div>
-        <DialogFooter className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={loading || !target}
-              onClick={() => target && void load(target.id)}
-            >
-              <RefreshCw aria-hidden="true" />
-              刷新
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!formatted}
-              onClick={() => void copyAll()}
-            >
-              <Copy aria-hidden="true" />
-              {copied ? '已复制' : '复制全部'}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={loading || !entries.length}
-              onClick={() => void clearAll()}
-            >
-              <Trash2 aria-hidden="true" />
-              清空
-            </Button>
+      <WorkspaceDialogShell title={title}>
+        <div className="flex h-full min-h-0 flex-col gap-4 bg-background p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3 pr-10">
+            <div className="min-w-0 space-y-1">
+              <DialogTitle className="text-xl font-bold leading-7">{title}</DialogTitle>
+              <DialogDescription>
+                仅保存在本次运行内存中（上限 300 条 / 256KiB），不记录调用参数或返回值。
+              </DialogDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={loading || !target}
+                onClick={() => target && void load(target.id)}
+              >
+                <RefreshCw aria-hidden="true" />
+                刷新
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!formatted}
+                onClick={() => void copyAll()}
+              >
+                <Copy aria-hidden="true" />
+                {copied ? '已复制' : '复制全部'}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={loading || !entries.length}
+                onClick={() => void clearAll()}
+              >
+                <Trash2 aria-hidden="true" />
+                清空
+              </Button>
+            </div>
           </div>
-          <Button size="sm" onClick={onClose}>
-            关闭
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+          <ErrorNotice error={error} />
+          <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-muted/40 p-4">
+            {entries.length ? (
+              <pre className="select-text whitespace-pre-wrap break-words font-mono text-xs leading-5 text-foreground">
+                {formatted}
+              </pre>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {loading ? '正在加载诊断日志…' : '暂无诊断记录。'}
+              </p>
+            )}
+          </div>
+        </div>
+      </WorkspaceDialogShell>
     </Dialog>
   )
 }
