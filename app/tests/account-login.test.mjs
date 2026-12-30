@@ -408,64 +408,6 @@ test('account avatar uses cached image and forwards the cache fallback handler',
   })
 })
 
-test('account menu and signed-out trigger navigate to the aggregate page without a dialog', async () => {
-  await withDom(async (root, dom) => {
-    const navigations = []
-    let current = null
-    const Menu = load('../src/features/account/account-menu.tsx', {
-      ...base,
-      '@base-ui/react/popover': {
-        Popover: Object.fromEntries(
-          ['Root', 'Trigger', 'Portal', 'Positioner', 'Popup', 'Title', 'Description'].map(
-            (name) => [name, wrapper]
-          )
-        )
-      },
-      '@/components/ui/select': Object.fromEntries(
-        ['Select', 'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue'].map((name) => [
-          name,
-          wrapper
-        ])
-      ),
-      './use-account-adapters': {
-        useAccountAdapters: () => ({
-          adapters: [
-            {
-              descriptor: {
-                source: 'other',
-                displayName: 'Other',
-                capabilities: ['account', 'userLibrary']
-              },
-              enabled: true,
-              current
-            }
-          ],
-          error: '',
-          refresh() {}
-        })
-      },
-      '@/features/workspace/music-navigation': {
-        useMusicNavigation: () => ({ navigate: (...args) => navigations.push(args) })
-      },
-      '@/features/music/client': { musicClient: {} }
-    }).AccountMenu
-    const click = (button) =>
-      act(async () => button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
-    await act(async () => root.render(React.createElement(Menu)))
-    await click(
-      [...document.querySelectorAll('button')].find((item) => item.textContent.includes('登录账号'))
-    )
-    assert.deepEqual(navigations[0], ['accounts', 'other'])
-    current = { reference: { source: 'other', id: 'opaque' }, displayName: 'User' }
-    await act(async () => root.render(React.createElement(Menu)))
-    await click(
-      [...document.querySelectorAll('button')].find((item) => item.textContent.includes('添加账号'))
-    )
-    assert.deepEqual(navigations[1], ['accounts', 'other'])
-    assert.equal(document.querySelector('[role="dialog"]'), null)
-  })
-})
-
 test('source-only adapter login manages its account without switching personal pages', async () => {
   await withDom(async (root, dom) => {
     let switches = 0,

@@ -9,8 +9,6 @@ interface LibraryViewState {
   viewMode: LibraryViewMode
   setViewMode: (mode: LibraryViewMode) => void
   toggleViewMode: () => void
-  readOnly: boolean
-  setReadOnly: (value: boolean) => void
 }
 
 const LibraryViewContext = createContext<LibraryViewState | null>(null)
@@ -18,7 +16,6 @@ const LibraryViewContext = createContext<LibraryViewState | null>(null)
 export function LibraryViewProvider({ children }: { children: ReactNode }) {
   const [tab, setTab] = useState<LibraryTab>('playlist')
   const [viewMode, setViewMode] = useState<LibraryViewMode>('carousel')
-  const [readOnly, setReadOnly] = useState(false)
 
   const toggleViewMode = useCallback(() => {
     setViewMode((current) => (current === 'carousel' ? 'grid' : 'carousel'))
@@ -30,11 +27,9 @@ export function LibraryViewProvider({ children }: { children: ReactNode }) {
       setTab,
       viewMode,
       setViewMode,
-      toggleViewMode,
-      readOnly,
-      setReadOnly
+      toggleViewMode
     }),
-    [readOnly, tab, toggleViewMode, viewMode]
+    [tab, toggleViewMode, viewMode]
   )
 
   return <LibraryViewContext.Provider value={value}>{children}</LibraryViewContext.Provider>

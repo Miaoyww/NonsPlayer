@@ -76,7 +76,12 @@ test('unresolved startup source renders the actual library shell instead of the 
         tokens: { noticeTransition: { duration: 0 }, islandSpring: { duration: 0 } }
       }),
       pagePushTransition: () => ({ duration: 0 }),
-      MOTION_EASE: { push: [0.22, 1, 0.36, 1], pop: [0.25, 0.9, 0.3, 1] },
+      pageSlideMetrics: () => ({ enterY: 0, exitY: 0, enterDuration: 0, exitDuration: 0 }),
+      MOTION_EASE: {
+        push: [0.22, 1, 0.36, 1],
+        pop: [0.25, 0.9, 0.3, 1],
+        exit: [0.4, 0, 1, 1]
+      },
       SURFACE_Z: {
         pager: 0,
         pagerScrim: 5,

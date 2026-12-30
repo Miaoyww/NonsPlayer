@@ -185,6 +185,19 @@ for (const changedMetadata of [false, true])
       '../src/features/library/music-library/use-music-library-controller.ts',
       modules
     )
+    modules['./library-view-state'] = {
+      useLibraryViewState: () => ({
+        tab: 'playlist',
+        setTab() {},
+        viewMode: 'carousel',
+        setViewMode() {},
+        toggleViewMode() {}
+      })
+    }
+    modules['@/motion'] = {
+      useMotionPolicy: () => ({ mode: 'off' }),
+      pageSlideMotionProps: () => ({})
+    }
     modules['./music-library-parts'] = load(
       '../src/features/library/music-library/music-library-parts.tsx',
       modules

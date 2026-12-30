@@ -31,10 +31,12 @@ function load(path, modules, storage) {
             tokens: { noticeTransition: { duration: 0 }, islandSpring: { duration: 0 } }
           }),
           pagePushTransition: () => ({ duration: 0 }),
+          pageSlideMetrics: () => ({ enterY: 0, exitY: 0, enterDuration: 0, exitDuration: 0 }),
           desktopSheetTransition: () => ({ duration: 0 }),
           MOTION_EASE: {
             push: [0.22, 1, 0.36, 1],
             pop: [0.25, 0.9, 0.3, 1],
+            exit: [0.4, 0, 1, 1],
             sheet: [0.2, 0.9, 0.25, 1]
           },
           SURFACE_Z: {

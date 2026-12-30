@@ -84,6 +84,19 @@ test('homepage allows a newer song selection while the previous collection is pr
     '@/features/workspace/music-navigation': {
       useMusicNavigation: () => ({ page: { view: 'library' }, navigate() {} })
     },
+    './library-view-state': {
+      useLibraryViewState: () => ({
+        tab: 'playlist',
+        setTab() {},
+        viewMode: 'grid',
+        setViewMode() {},
+        toggleViewMode() {}
+      })
+    },
+    '@/motion': {
+      useMotionPolicy: () => ({ mode: 'off' }),
+      pageSlideMotionProps: () => ({})
+    },
     '@/lib/use-paged-list': { usePagedList: () => ({ items: [], more: false, busy: false }) },
     '@/features/music/change-events': { subscribeFavoriteChanges: () => () => {} },
     '@/features/library/shared/library-favorite': {

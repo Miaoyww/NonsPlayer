@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { PlaylistMenu } from '@/features/library/playlist/playlist-menu'
 import { ErrorNotice } from '@/components/error-notice'
@@ -43,17 +43,9 @@ export default function MusicLibrary({
   onNotice: (message: string) => void
   readOnly?: boolean
 }) {
-  const { tab, setTab, viewMode, setReadOnly } = useLibraryViewState()
+  const { tab, setTab, viewMode } = useLibraryViewState()
   const { mode: motionMode } = useMotionPolicy()
   const slideProps = pageSlideMotionProps(motionMode)
-
-  useEffect(() => {
-    setReadOnly(readOnly)
-  }, [readOnly, setReadOnly])
-
-  useEffect(() => {
-    if (tab === 'history') setTab('playlist')
-  }, [setTab, tab])
 
   const lib = useMusicLibraryController({
     onError,

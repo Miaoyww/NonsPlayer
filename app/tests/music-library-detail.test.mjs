@@ -87,9 +87,14 @@ test('favorite changes update one loaded playlist row without refetching or unmo
       useLibraryViewState: () => ({
         tab: 'playlist',
         setTab() {},
-        viewMode: 'carousel',
-        setReadOnly() {}
+        viewMode: 'grid',
+        setViewMode() {},
+        toggleViewMode() {}
       })
+    },
+    '@/motion': {
+      useMotionPolicy: () => ({ mode: 'off' }),
+      pageSlideMotionProps: () => ({})
     },
     '@/features/library/shared/library-api': {
       peekMusicLibrary: () => summary,
@@ -284,9 +289,14 @@ test('playlist detail siblings have distinct keys and search state resets when s
       useLibraryViewState: () => ({
         tab: 'playlist',
         setTab() {},
-        viewMode: 'carousel',
-        setReadOnly() {}
+        viewMode: 'grid',
+        setViewMode() {},
+        toggleViewMode() {}
       })
+    },
+    '@/motion': {
+      useMotionPolicy: () => ({ mode: 'off' }),
+      pageSlideMotionProps: () => ({})
     },
     '@/lib/use-paged-list': { usePagedList: () => ({ items: [], more: false, busy: false }) },
     '@/features/library/collection/collection-header': {
@@ -417,6 +427,19 @@ test('library home limits the featured preview to twelve without changing the fa
     },
     '@/features/workspace/music-navigation': {
       useMusicNavigation: () => ({ page: { view: 'library' } })
+    },
+    './library-view-state': {
+      useLibraryViewState: () => ({
+        tab: 'playlist',
+        setTab() {},
+        viewMode: 'grid',
+        setViewMode() {},
+        toggleViewMode() {}
+      })
+    },
+    '@/motion': {
+      useMotionPolicy: () => ({ mode: 'off' }),
+      pageSlideMotionProps: () => ({})
     },
     '@/lib/use-paged-list': { usePagedList: () => ({ items: [], more: false, busy: false }) },
     '@/features/library/shared/library-api': {

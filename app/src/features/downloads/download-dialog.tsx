@@ -6,11 +6,7 @@ import { TrackIdentity } from '@/components/music/track-identity'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  Dialog,
-  DialogDescription,
-  DialogTitle
-} from '@/components/animate-ui/components/base/dialog'
+import { DialogDescription, DialogTitle } from '@/components/animate-ui/components/base/dialog'
 import {
   Dialog as ConfirmDialog,
   DialogContent as ConfirmDialogContent,
@@ -18,7 +14,6 @@ import {
   DialogHeader as ConfirmDialogHeader,
   DialogTitle as ConfirmDialogTitle
 } from '@/components/ui/dialog'
-import { WorkspaceDialogShell } from '@/components/workspace-dialog'
 import {
   CheckCircle2,
   CircleAlert,
@@ -465,17 +460,5 @@ export function DownloadManagerContent({ embedded = false }: { embedded?: boolea
         </ConfirmDialogContent>
       </ConfirmDialog>
     </div>
-  )
-}
-
-export function DownloadDialog() {
-  const downloads = useDownloads()
-  if (isAndroid()) return null
-  return (
-    <Dialog open={downloads.open} onOpenChange={(open) => downloads.setOpen(open)}>
-      <WorkspaceDialogShell title="下载管理">
-        <DownloadManagerContent />
-      </WorkspaceDialogShell>
-    </Dialog>
   )
 }

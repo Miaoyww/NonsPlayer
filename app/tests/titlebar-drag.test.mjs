@@ -63,20 +63,10 @@ function harness(playerMode = false, initialFullscreen = false) {
     },
     'lucide-react': {},
     '@/components/ui/button': { Button: 'button' },
-    '@/features/settings/shell/settings-dialog': { SettingsDialog: 'settings' },
-    '@/features/settings/shell/settings-nav-button': { SettingsNavButton: 'settings-nav' },
-    '@/features/tools/tools-dialog': { ToolsDialog: 'tools' },
-    '@/features/downloads/download-progress-button': { DownloadProgressButton: () => null },
-    '@/features/account/account-menu': { AccountMenu: 'account' },
     '@/features/workspace/music-navigation': {
       useMusicNavigation: () => ({ page: { view: 'library' }, navigate() {} })
     },
-    '@/features/search/music-search': { MusicSearch: 'search' },
-    './music-nav-buttons': { MusicNavButtons: 'nav-buttons' },
-    './music-navigation-items': { MusicNavigationItems: 'navigation-items' },
-    './library-capsule-bar': { LibraryCapsuleBar: 'capsule-bar' },
-    '@/plugins/host': { usePlugins: () => ({ plugins: [], loaded: new Set() }) },
-    '@/plugins/types': {}
+    './library-capsule-bar': { LibraryCapsuleBar: 'capsule-bar' }
   }
   const exports = {}
   runInNewContext(
