@@ -799,40 +799,19 @@
   width: 100%;
   height: 44px;
   padding: 4px;
-  gap: 2px;
-  border-radius: 9999px;
-  border: 1px solid color-mix(in oklch, var(--foreground) 10%, transparent);
-  background: color-mix(in oklch, var(--foreground) 7%, transparent);
 }
 :root[data-platform='android'] .local-tabs-row .music-tabs [data-slot='tabs-highlight-item'] {
   flex: 1 1 0;
   min-width: 0;
 }
-:root[data-platform='android']
-  .local-tabs-row
-  .music-tabs
-  :is([data-slot='tabs-highlight'], [data-slot='motion-highlight']) {
-  border-radius: 9999px !important;
-}
 :root[data-platform='android'] .local-tabs-row .music-tabs [data-slot='tabs-tab'] {
   width: 100%;
-  height: 100%;
   padding: 0 8px;
   gap: 4px;
-  border-radius: 9999px;
-  font-size: 13px;
-  font-weight: 500;
   white-space: nowrap;
-  color: color-mix(in oklch, var(--foreground) 68%, transparent);
 }
 :root[data-platform='android'] .local-tabs-row .music-tabs [data-slot='tabs-tab'] > svg {
-  width: 14px;
-  height: 14px;
   flex-shrink: 0;
-}
-:root[data-platform='android'] .local-tabs-row .music-tabs [data-slot='tabs-tab'][data-active] {
-  color: var(--foreground);
-  font-weight: 600;
 }
 :root[data-platform='android'] .local-folder-actions {
   display: flex;
