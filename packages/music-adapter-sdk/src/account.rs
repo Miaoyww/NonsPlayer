@@ -88,3 +88,29 @@ pub trait ProviderState: Send + Sync {
     fn get(&self, key: &str) -> MusicResult<Option<String>>;
     fn set(&self, key: &str, value: &str) -> MusicResult<()>;
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum DiagnosticLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+impl DiagnosticLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// Trusted native backend bridge for non-sensitive diagnostic entries.
+/// Implementations redact and rate-limit entries; callers must never pass credentials,
+/// cookies, URLs, raw payloads, or account/device identifiers.
+pub trait ProviderDiagnostics: Send + Sync {
+    fn record(&self, level: DiagnosticLevel, operation: &str, ok: bool, message: &str);
+}

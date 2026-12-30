@@ -367,6 +367,70 @@ impl ProviderState for HostState {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct HostDiagnostics {
+    adapters: Weak<AdapterManager>,
+    source: SourceId,
+    budget: std::sync::Mutex<(std::time::Instant, u32)>,
+}
+
+impl HostDiagnostics {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn new(adapters: Weak<AdapterManager>, source: SourceId) -> Self {
+        Self {
+            adapters,
+            source,
+            budget: std::sync::Mutex::new((std::time::Instant::now(), 0)),
+        }
+    }
+}
+
+impl ProviderDiagnostics for HostDiagnostics {
+    fn record(&self, level: DiagnosticLevel, operation: &str, ok: bool, message: &str) {
+        if !super::external::host::valid_diagnostic_operation(operation) || message.len() > 4096 {
+            return;
+        }
+        {
+            let Ok(mut budget) = self.budget.lock() else {
+                return;
+            };
+            if budget.0.elapsed() >= std::time::Duration::from_secs(1) {
+                *budget = (std::time::Instant::now(), 0);
+            }
+            if budget.1 >= 16 {
+                return;
+            }
+            budget.1 += 1;
+        }
+        let redacted = crate::infrastructure::diagnostics::redact(message);
+        let log_level = match level {
+            DiagnosticLevel::Info => log::Level::Info,
+            DiagnosticLevel::Warn => log::Level::Warn,
+            DiagnosticLevel::Error => log::Level::Error,
+        };
+        log::log!(
+            target: "nons::adapter",
+            log_level,
+            "source={} operation={} ok={} reason={}",
+            self.source.as_str(),
+            operation,
+            ok,
+            redacted
+        );
+        if let Some(manager) = self.adapters.upgrade() {
+            manager.record_diagnostic(
+                self.source.as_str(),
+                "report",
+                level.as_str(),
+                operation,
+                None,
+                ok,
+                &redacted,
+            );
+        }
+    }
+}
+
 pub(crate) fn service(
     accounts: Arc<AccountManager>,
 ) -> crate::model::AppResult<(MusicService, Arc<nons_adapter_netease::platform::Netease>)> {

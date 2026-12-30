@@ -12,6 +12,8 @@ import {
   defineResourceProvider,
   normalizeErrorCode,
   readChunkedState,
+  reportDiagnostic,
+  reportDiagnosticEvent,
   writeChunkedState
 } from '../src/index.mjs'
 import {
@@ -141,6 +143,28 @@ test('runtime helpers handle envelopes, errors, and chunked state', async () => 
     }
     assert.equal(await writeChunkedState('k', payload, { maxChunkBytes: 1024, maxChunks: 8 }), true)
     assert.deepEqual(await readChunkedState('k', { maxChunks: 8 }), payload)
+
+    await reportDiagnostic('resolve', 'network', 'warn')
+    await reportDiagnosticEvent({
+      level: 'info',
+      operation: 'report.upload',
+      ok: true,
+      message: 'event=Ended outcome=accepted'
+    })
+    assert.equal(host.hostCalls.length, 2)
+    assert.equal(host.hostCalls[0].operation, 'diagnostic.report')
+    assert.deepEqual(JSON.parse(host.hostCalls[0].args), {
+      stage: 'resolve',
+      class: 'warn',
+      code: 'network'
+    })
+    assert.equal(host.hostCalls[1].operation, 'diagnostic.report')
+    assert.deepEqual(JSON.parse(host.hostCalls[1].args), {
+      level: 'info',
+      operation: 'report.upload',
+      ok: true,
+      message: 'event=Ended outcome=accepted'
+    })
   } finally {
     restore()
   }

@@ -198,10 +198,10 @@ impl HostHandler for Context {
                 }
                 return Ok("null".into());
             }
-            if operation != "diagnostic.report" || args.len() > 1024 {
+            if operation != "diagnostic.report" || args.len() > 8192 {
                 return Err("permissionDenied".into());
             }
-            let value: std::collections::BTreeMap<String, String> = serde_json::from_str(args)
+            let raw_value: serde_json::Value = serde_json::from_str(args)
                 .inspect_err(|error| {
                     crate::infrastructure::diagnostics::warn(
                         "adapter.host_diagnostic_decode",
@@ -209,6 +209,96 @@ impl HostHandler for Context {
                     );
                 })
                 .map_err(|_| "invalidData")?;
+            let Some(object) = raw_value.as_object() else {
+                return Err("invalidData".into());
+            };
+            if object.contains_key("operation") {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct StructuredDiagnostic {
+                    #[serde(default)]
+                    level: Option<String>,
+                    operation: String,
+                    #[serde(default)]
+                    ok: Option<bool>,
+                    #[serde(default)]
+                    message: Option<String>,
+                }
+                let entry: StructuredDiagnostic =
+                    serde_json::from_value(raw_value).map_err(|_| "invalidData")?;
+                let ok = entry.ok.unwrap_or(false);
+                let level = match entry.level.as_deref() {
+                    Some("info") => log::Level::Info,
+                    Some("warn") => log::Level::Warn,
+                    Some("error") => log::Level::Error,
+                    Some(_) => return Err("invalidData".into()),
+                    None if ok => log::Level::Info,
+                    None => log::Level::Warn,
+                };
+                if !valid_diagnostic_operation(&entry.operation)
+                    || entry.message.as_ref().is_some_and(|m| m.len() > 4096)
+                {
+                    return Err("invalidData".into());
+                }
+                let mut budget = self
+                    .diagnostics
+                    .lock()
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "adapter.host_diagnostic_budget_lock",
+                            error,
+                        );
+                    })
+                    .map_err(|_| "internal")?;
+                if budget.0.elapsed() >= std::time::Duration::from_secs(1) {
+                    *budget = (std::time::Instant::now(), 0);
+                }
+                if budget.1 >= 16 {
+                    return Err("rateLimited".into());
+                }
+                budget.1 += 1;
+                let redacted = crate::infrastructure::diagnostics::redact(
+                    entry.message.as_deref().unwrap_or(""),
+                );
+                let level_name = match level {
+                    log::Level::Info => "info",
+                    log::Level::Warn => "warn",
+                    _ => "error",
+                };
+                log::log!(
+                    target: "nons::adapter",
+                    level,
+                    "source={} operation={} ok={} reason={}",
+                    self.services.descriptor.source.as_str(),
+                    entry.operation,
+                    ok,
+                    redacted
+                );
+                if let Some(manager) = self.services.adapters.upgrade() {
+                    manager.record_diagnostic(
+                        self.services.descriptor.source.as_str(),
+                        "report",
+                        level_name,
+                        &entry.operation,
+                        None,
+                        ok,
+                        &redacted,
+                    );
+                }
+                return Ok("null".into());
+            }
+            if args.len() > 1024 {
+                return Err("permissionDenied".into());
+            }
+            let value: std::collections::BTreeMap<String, String> =
+                serde_json::from_value(raw_value)
+                    .inspect_err(|error| {
+                        crate::infrastructure::diagnostics::warn(
+                            "adapter.host_diagnostic_decode",
+                            error,
+                        );
+                    })
+                    .map_err(|_| "invalidData")?;
             if value.len() > 3
                 || value.iter().any(|(key, value)| {
                     !matches!(key.as_str(), "stage" | "class" | "code")
@@ -560,6 +650,14 @@ impl HostHandler for Context {
     }
 }
 
+pub(crate) fn valid_diagnostic_operation(operation: &str) -> bool {
+    !operation.is_empty()
+        && operation.len() <= 64
+        && operation
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,5 +671,14 @@ mod tests {
         assert!(!permissions.system);
         assert!(!permissions.state);
         assert!(!permissions.credentials);
+    }
+
+    #[test]
+    fn diagnostic_operation_validation_allows_dot_dash_underscore_only() {
+        assert!(valid_diagnostic_operation("report.upload"));
+        assert!(valid_diagnostic_operation("playback_report-v1"));
+        assert!(!valid_diagnostic_operation(""));
+        assert!(!valid_diagnostic_operation("bad\nline"));
+        assert!(!valid_diagnostic_operation(&"a".repeat(65)));
     }
 }

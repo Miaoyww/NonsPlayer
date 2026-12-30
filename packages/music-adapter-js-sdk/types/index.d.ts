@@ -2,7 +2,7 @@ export * from './host.js'
 export * from './music.js'
 export * from './manifest.js'
 
-import type { HostHttpRequest, QuickJsEntry } from './host.js'
+import type { DiagnosticReportPayload, HostHttpRequest, QuickJsEntry } from './host.js'
 import type {
   AccountPresentation,
   AccountRequest,
@@ -128,4 +128,5 @@ export declare function writeChunkedState(
 ): Promise<boolean>
 
 export declare function reportDiagnostic(stage: string, code: string, cls?: string): Promise<void>
+export declare function reportDiagnosticEvent(entry: DiagnosticReportPayload): Promise<void>
 export declare function invalidateCache(paths?: string[]): Promise<void>

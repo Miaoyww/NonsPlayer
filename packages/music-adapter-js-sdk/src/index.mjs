@@ -312,7 +312,7 @@ export async function writeChunkedState(prefix, value, options = {}) {
 
 function sanitizeToken(value, fallback) {
   return String(value || fallback)
-    .replace(/[^a-zA-Z0-9.-]/g, '-')
+    .replace(/[^a-zA-Z0-9._-]/g, '-')
     .slice(0, 64)
 }
 
@@ -322,6 +322,24 @@ export async function reportDiagnostic(stage, code, cls = 'error') {
       stage: sanitizeToken(stage, 'adapter'),
       class: sanitizeToken(cls, 'error'),
       code: sanitizeToken(code, 'internal')
+    })
+  } catch (_) {
+    /* diagnostics must never break business execution */
+  }
+}
+
+export async function reportDiagnosticEvent(entry) {
+  if (!entry || typeof entry !== 'object') return
+  const level = entry.level === 'info' || entry.level === 'error' ? entry.level : 'warn'
+  const operation = sanitizeToken(entry.operation, 'adapter')
+  const ok = Boolean(entry.ok)
+  const message = entry.message == null ? '' : String(entry.message).slice(0, 4096)
+  try {
+    await globalThis.nonsHost.call('diagnostic.report', {
+      level,
+      operation,
+      ok,
+      message
     })
   } catch (_) {
     /* diagnostics must never break business execution */

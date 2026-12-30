@@ -30,6 +30,7 @@ npx nons-adapter validate dist/manifest.json --root dist
 
 - 标准全局 API：`fetch`、`Headers`、`Request`、`Response`、`URL`、`URLSearchParams`、`TextEncoder`、`TextDecoder`、`AbortController`、`AbortSignal`、`atob`、`btoa`、`queueMicrotask`、`performance.now`、`crypto.getRandomValues`、`crypto.randomUUID`、`setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`、`console`（no-op）。
 - `globalThis.nonsHost`：`httpRequest`、`websocketOpen`/`websocketSend`/`websocketClose`/`nextEvent`、`credentialRead`/`credentialInvalidate`/`credentialReplace`/`credentialPublish`、`stateGet`/`stateSet`、`randomBytes`、`monotonicMs`、`utf8Encode`/`utf8Decode`、`sleep`、`call(operation, args)`。
+- `diagnostic.report` 同时支持结构化 `{ level?: 'info' | 'warn' | 'error', operation, ok?, message? }`（可直接使用 `reportDiagnosticEvent` 辅助函数）与既有 `{ stage, class, code }` 格式，宿主统一脱敏并限流写入该适配器的诊断日志（严禁携带凭据、Cookie、URL、响应正文或账号/设备标识）。
 - 结构化错误：所有 `nonsHost` 异常均附带稳定 `.code`（`timeout`、`cancelled`、`network`、`permissionDenied`、`rateLimited`、`staleContext`、`invalidData`、`internal` 等）与 `.message`。
 - 不提供 Node 专属 `Buffer`、`process`、`fs` 或 `crypto.subtle`；时钟与 64 KiB 安全随机数默认开放，`permissions.system` 为可选兼容字段。
 

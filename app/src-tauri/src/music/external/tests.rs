@@ -818,6 +818,124 @@ async fn swappable_host_rejects_unbound_calls_and_deactivates_context_on_drop() 
     );
 }
 
+#[tokio::test]
+async fn host_diagnostic_report_accepts_structured_and_legacy_shapes_with_redaction() {
+    use crate::music::accounts::{AccountManager, CredentialStore};
+
+    struct EmptySecrets;
+    impl CredentialStore for EmptySecrets {
+        fn read(&self, _: &str) -> MusicResult<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn write(&self, _: &str, _: &[u8]) -> MusicResult<()> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> MusicResult<()> {
+            Ok(())
+        }
+    }
+
+    struct Stub(SourceDescriptor);
+    impl MusicAdapter for Stub {
+        fn descriptor(&self) -> &SourceDescriptor {
+            &self.0
+        }
+        fn read_track<'a>(
+            &'a self,
+            _: &'a EntityRef,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, MusicTrack> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+        fn resolve_playback<'a>(
+            &'a self,
+            _: &'a ResolveRequest,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, PlaybackResource> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(crate::storage::Store::open(&dir.path().join("diag.sqlite3")).unwrap());
+    let manager = Arc::new(AdapterManager::default());
+    let accounts = Arc::new(AccountManager::new(store.clone(), Arc::new(EmptySecrets)).unwrap());
+    let session_source = source();
+    manager
+        .register(
+            Arc::new(Stub(descriptor())),
+            Arc::new(move || SessionContext {
+                source: session_source.clone(),
+                account: None,
+                generation: 1,
+            }),
+        )
+        .unwrap();
+    let services = Arc::new(
+        host::Services::new(
+            accounts,
+            Arc::downgrade(&manager),
+            store,
+            Arc::new(crate::infrastructure::http::Http::new().unwrap()),
+            host::Permissions {
+                system: false,
+                state: false,
+                credentials: false,
+            },
+            descriptor(),
+        )
+        .unwrap(),
+    );
+    let ctx = host::Context::new(
+        services,
+        RequestContext {
+            session: SessionContext {
+                source: source(),
+                account: None,
+                generation: 1,
+            },
+            adapter_generation: 1,
+            deadline: None,
+            cancellation: Cancellation::default(),
+        },
+        false,
+    );
+
+    ctx.call(
+        "diagnostic.report",
+        r#"{"stage":"fetch","class":"network","code":"timeout"}"#,
+    )
+    .await
+    .unwrap();
+    ctx.call(
+        "diagnostic.report",
+        r#"{"level":"info","operation":"report.upload","ok":true,"message":"event=Ended outcome=accepted token=SECRET"}"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ctx.call(
+            "diagnostic.report",
+            r#"{"level":"fatal","operation":"bad","ok":false}"#,
+        )
+        .await
+        .unwrap_err(),
+        "invalidData"
+    );
+
+    let entries = manager.list_diagnostics(source().as_str()).unwrap();
+    assert!(entries
+        .iter()
+        .any(|entry| entry.kind == "report" && entry.operation == "fetch" && !entry.ok));
+    let structured = entries
+        .iter()
+        .find(|entry| entry.kind == "report" && entry.operation == "report.upload")
+        .unwrap();
+    assert!(structured.ok);
+    assert_eq!(structured.level, "info");
+    assert!(structured.message.contains("outcome=accepted"));
+    assert!(!structured.message.contains("SECRET"));
+}
+
 const JS_FIXTURE_SCRIPT: &str = r#"
 const DESCRIPTOR = {
   source: "fixture-radio",

@@ -50,6 +50,20 @@ export interface HostHttpResponse {
 export type HostWebSocketEvent =
   { kind: 'binary'; socket: number; data: Uint8Array } | { kind: 'closed'; socket: number }
 
+export type DiagnosticLevel = 'info' | 'warn' | 'error'
+
+/**
+ * Structured payload for `nonsHost.call('diagnostic.report', payload)`.
+ * Legacy `{ stage, class, code }` remains accepted by the host.
+ * Never include credentials, cookies, URLs, raw payloads, or account/device IDs.
+ */
+export interface DiagnosticReportPayload {
+  level?: DiagnosticLevel
+  operation: string
+  ok?: boolean
+  message?: string
+}
+
 export interface NonsHost {
   sleep(ms?: number): Promise<void>
   utf8Encode(text: string): Uint8Array
