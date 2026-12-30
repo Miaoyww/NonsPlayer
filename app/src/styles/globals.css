@@ -9,6 +9,7 @@
 @import './features/playback/playback.css';
 @import './features/playback/lyrics.css';
 @import './features/library/library.css';
+@import './features/library/library-2.css';
 /* Entity links must follow library cards when both classes share an element. */
 @import './shared/music-controls.css';
 @import './shared/track-list.css';

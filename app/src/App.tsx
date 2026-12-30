@@ -1,6 +1,8 @@
 import { AggregateLibraryProvider } from '@/features/aggregate/aggregate-library'
 import { MotionPolicyProvider } from '@/motion'
 import { Titlebar } from '@/features/workspace/titlebar'
+import { DesktopRail } from '@/features/workspace/desktop-rail'
+import { LibraryViewProvider } from '@/features/library/music-library/library-view-state'
 import { AndroidTitlebar } from '@/features/workspace/android-titlebar'
 import { WelcomeTitlebar } from '@/features/onboarding/welcome-titlebar'
 import { MusicWorkspace } from '@/features/workspace/music-workspace'
@@ -69,50 +71,76 @@ function App() {
         <MusicOptionsProvider>
           <AggregateLibraryProvider>
             <MusicNavigationProvider>
-              <PluginProvider>
-                <DownloadProvider>
-                  <div
-                    className={`app-shell relative flex h-dvh flex-col overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell' : 'bg-background'}`}
-                  >
-                    {welcomeOpen ? (
-                      <>
-                        <WelcomeTitlebar />
-                        <WelcomePage onComplete={completeWelcome} />
-                      </>
-                    ) : (
-                      <>
-                        {isAndroid() ? (
+              <LibraryViewProvider>
+                <PluginProvider>
+                  <DownloadProvider>
+                    <div
+                      className={`app-shell relative flex h-dvh overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell flex-col' : isAndroid() ? 'flex-col bg-background' : 'flex-row bg-background'}`}
+                    >
+                      {welcomeOpen ? (
+                        <>
+                          <WelcomeTitlebar />
+                          <WelcomePage onComplete={completeWelcome} />
+                        </>
+                      ) : isAndroid() ? (
+                        <>
                           <AndroidTitlebar playerMode={nowPlaying} />
-                        ) : (
-                          <Titlebar playerMode={playerCovered} playerActive={nowPlaying} />
-                        )}
-                        <MusicWorkspace
-                          nowPlaying={nowPlaying}
-                          playerVisible={playerPhase !== 'closed'}
-                          playerCovered={playerCovered}
-                          onNowPlayingChange={setNowPlaying}
-                          onPlayerEnterComplete={() =>
-                            setPlayerPhase((phase) => (phase === 'entering' ? 'open' : phase))
-                          }
-                          onPlayerExitComplete={() =>
-                            setPlayerPhase((phase) => (phase === 'closing' ? 'closed' : phase))
-                          }
-                        />
-                        <div
-                          className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
-                          aria-hidden={playerPhase !== 'closed'}
-                          style={{
-                            visibility: playerPhase !== 'closed' ? 'hidden' : undefined
-                          }}
-                        >
-                          <PluginSlot name="main.overlay" />
-                        </div>
-                      </>
-                    )}
-                  </div>
-                  {isAndroid() && !welcomeOpen && <GlobalSettingsScrim />}
-                </DownloadProvider>
-              </PluginProvider>
+                          <MusicWorkspace
+                            nowPlaying={nowPlaying}
+                            playerVisible={playerPhase !== 'closed'}
+                            playerCovered={playerCovered}
+                            onNowPlayingChange={setNowPlaying}
+                            onPlayerEnterComplete={() =>
+                              setPlayerPhase((phase) => (phase === 'entering' ? 'open' : phase))
+                            }
+                            onPlayerExitComplete={() =>
+                              setPlayerPhase((phase) => (phase === 'closing' ? 'closed' : phase))
+                            }
+                          />
+                          <div
+                            className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
+                            aria-hidden={playerPhase !== 'closed'}
+                            style={{
+                              visibility: playerPhase !== 'closed' ? 'hidden' : undefined
+                            }}
+                          >
+                            <PluginSlot name="main.overlay" />
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <DesktopRail hidden={playerCovered} />
+                          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                            <Titlebar playerMode={playerCovered} playerActive={nowPlaying} />
+                            <MusicWorkspace
+                              nowPlaying={nowPlaying}
+                              playerVisible={playerPhase !== 'closed'}
+                              playerCovered={playerCovered}
+                              onNowPlayingChange={setNowPlaying}
+                              onPlayerEnterComplete={() =>
+                                setPlayerPhase((phase) => (phase === 'entering' ? 'open' : phase))
+                              }
+                              onPlayerExitComplete={() =>
+                                setPlayerPhase((phase) => (phase === 'closing' ? 'closed' : phase))
+                              }
+                            />
+                            <div
+                              className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
+                              aria-hidden={playerPhase !== 'closed'}
+                              style={{
+                                visibility: playerPhase !== 'closed' ? 'hidden' : undefined
+                              }}
+                            >
+                              <PluginSlot name="main.overlay" />
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    {isAndroid() && !welcomeOpen && <GlobalSettingsScrim />}
+                  </DownloadProvider>
+                </PluginProvider>
+              </LibraryViewProvider>
             </MusicNavigationProvider>
           </AggregateLibraryProvider>
         </MusicOptionsProvider>

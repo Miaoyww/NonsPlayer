@@ -1,48 +1,36 @@
-// Layout and interaction adapted from YesPlayMusic src/views/library.vue.
-// Copyright (c) 2020-2023 qier222, MIT. See notices/YesPlayMusic-LICENSE.txt.
-import { UserRound } from 'lucide-react'
+import { useEffect, useMemo } from 'react'
 import { PlaylistMenu } from '@/features/library/playlist/playlist-menu'
-import { CreateAggregatePlaylist } from '@/features/aggregate/aggregate-page'
 import { ErrorNotice } from '@/components/error-notice'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TrackListSkeleton, CollectionGridSkeleton } from '@/components/music/loading'
 import { CollectionContent } from '@/features/library/collection/collection-content'
 import { MusicPage } from '@/components/music/music-page'
 import { CollectionHeader } from '@/features/library/collection/collection-header'
-import { ListeningStatisticsCard } from '@/features/library/music-library/listening-statistics-card'
-import { CreatePlaylist } from '@/features/library/playlist/create-playlist'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select'
 import { ActionButton } from '@/components/music/action-button'
 import {
   BatchDownloadButton,
   BatchMenuButton,
   BatchToolbar
 } from '@/components/music/batch-toolbar'
-import { Cover } from '@/components/music/cover'
 import { TrackList } from '@/components/music/track-list'
 import { InfiniteLoad } from '@/components/music/infinite-load'
-import type { PlaylistFilter } from '@/features/library/shared/library-api'
-import { LikedMusicCard } from './liked-music-card'
-import {
-  LibraryCollectionCards,
-  LibraryFeaturedSongs,
-  PLAYLIST_FILTERS
-} from './music-library-parts'
+import type { MusicCollection } from '@/features/workspace/music-navigation'
+import { cn } from '@/lib/utils'
+import { useLibraryViewState } from './library-view-state'
+import { LibraryCollectionCards } from './music-library-parts'
+import { PlaylistCarousel } from './playlist-carousel'
 import { useMusicLibraryController } from './use-music-library-controller'
 
-const DESKTOP_TABS = [
-  { value: 'playlist', label: '歌单' },
-  { value: 'album', label: '专辑' },
-  { value: 'artist', label: '艺人' },
-  { value: 'history', label: '听歌记录' }
-] as const
+function isSameCollection(a: MusicCollection, b: MusicCollection) {
+  if (a.reference && b.reference) {
+    return (
+      a.reference.source === b.reference.source &&
+      a.reference.kind === b.reference.kind &&
+      a.reference.id === b.reference.id
+    )
+  }
+  return a.kind === b.kind && String(a.id) === String(b.id)
+}
 
 export default function MusicLibrary({
   onError,
@@ -53,10 +41,22 @@ export default function MusicLibrary({
   onNotice: (message: string) => void
   readOnly?: boolean
 }) {
+  const { tab, setTab, viewMode, setReadOnly } = useLibraryViewState()
+
+  useEffect(() => {
+    setReadOnly(readOnly)
+  }, [readOnly, setReadOnly])
+
+  useEffect(() => {
+    if (readOnly && tab === 'history') setTab('playlist')
+  }, [readOnly, setTab, tab])
+
   const lib = useMusicLibraryController({
     onError,
     onNotice,
     readOnly,
+    externalTab: tab,
+    onExternalTabChange: setTab,
     diagnosticTag: 'app/src/features/library/music-library/music-library.tsx'
   })
   const {
@@ -67,13 +67,8 @@ export default function MusicLibrary({
     aggregate,
     navigate,
     currentKey,
-    summary,
     summaryBusy,
     summaryError,
-    tab,
-    setTab,
-    filter,
-    setFilter,
     week,
     setWeek,
     collection,
@@ -89,21 +84,31 @@ export default function MusicLibrary({
     detailBusy,
     selection,
     liked,
-    featuredTracks,
     canEditCollection,
-    canEditLiked,
     openCollection,
     playCollection,
     playPage,
     append,
     removeFromPlaylist,
     removeSelected,
-    triggerRefresh,
     retrySummary
   } = lib
 
+  const playlistItems = useMemo(() => {
+    const base = collections.items
+    if (tab !== 'playlist' || !liked) return base
+    const likedItem: MusicCollection = {
+      ...liked,
+      name: liked.name || '我喜欢的音乐'
+    }
+    return [likedItem, ...base.filter((item) => !isSameCollection(item, likedItem))]
+  }, [collections.items, liked, tab])
+
+  const isCarouselView = !showingDetail && tab === 'playlist' && viewMode === 'carousel'
+  const showEmptyPlaylists = !playlistItems.length && !accountLoading && !summaryBusy && !listBusy
+
   return (
-    <MusicPage aria-label="音乐库">
+    <MusicPage aria-label="音乐库" className={cn(isCarouselView && 'library-carousel-page')}>
       {showingDetail && collection ? (
         <CollectionContent
           key={`${collection.kind}:${collection.id}`}
@@ -198,124 +203,17 @@ export default function MusicLibrary({
         </CollectionContent>
       ) : (
         <>
-          <header className="library-profile">
-            <div className="library-profile-main">
-              {profile?.avatarUrl ? (
-                <Cover
-                  size="small"
-                  cover={profile.avatarUrl}
-                  className="library-avatar rounded-full"
-                />
-              ) : (
-                <UserRound className="library-avatar bg-muted p-2" aria-hidden="true" />
+          {(accountError || summaryError || aggregate.error) && (
+            <div className="px-6 pt-2">
+              <ErrorNotice error={accountError ?? summaryError ?? aggregate.error} />
+              {summaryError && (
+                <ActionButton size="sm" variant="ghost" onClick={retrySummary}>
+                  重试
+                </ActionButton>
               )}
-              <h1 className="library-heading">
-                {profile ? `${profile.nickname}的音乐库` : '我的音乐库'}
-              </h1>
-            </div>
-            <ListeningStatisticsCard revision={currentKey} />
-          </header>
-          {(accountLoading || accountError) && (
-            <div
-              role={accountError ? 'alert' : 'status'}
-              className="mt-4 text-sm text-muted-foreground"
-            >
-              {accountError ?? <Skeleton className="h-4 w-32" />}
             </div>
           )}
-          <div className="library-featured">
-            <LikedMusicCard
-              liked={liked}
-              signedIn={!!profile}
-              summary={summary}
-              summaryBusy={summaryBusy}
-              summaryError={summaryError}
-              accountLoading={accountLoading}
-              featuredTracks={featuredTracks}
-              playing={playing}
-              onOpen={openCollection}
-              onPlay={(item, key) => void playCollection(item, key)}
-              onError={onError}
-            />
-            <div className="library-featured-songs">
-              <LibraryFeaturedSongs
-                signedIn={!!profile}
-                accountLoading={accountLoading}
-                summary={summary}
-                summaryBusy={summaryBusy}
-                summaryError={summaryError}
-                liked={liked}
-                featuredTracks={featuredTracks}
-                playing={playing}
-                currentKey={currentKey}
-                canEditLiked={canEditLiked}
-                onLogin={() => navigate('accounts')}
-                onRetry={retrySummary}
-                onPlay={(item, key) => void playCollection(item, key)}
-                onRemove={removeFromPlaylist}
-              />
-            </div>
-          </div>
-          <div className="library-tabs-row">
-            <div className="library-tabs" aria-label="音乐收藏分类">
-              <div className="library-playlist-tab" data-active={tab === 'playlist'}>
-                <ActionButton
-                  variant="ghost"
-                  className="library-tab"
-                  aria-pressed={tab === 'playlist'}
-                  onClick={() => setTab('playlist')}
-                >
-                  {PLAYLIST_FILTERS.find((item) => item.value === filter)?.label}
-                </ActionButton>
-                <Select
-                  items={PLAYLIST_FILTERS}
-                  value={filter}
-                  onValueChange={(value) => {
-                    if (value) {
-                      setFilter(value as PlaylistFilter)
-                      setTab('playlist')
-                    }
-                  }}
-                >
-                  <SelectTrigger size="sm" aria-label="筛选歌单" className="library-filter-trigger">
-                    <span className="sr-only">
-                      <SelectValue />
-                    </span>
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {PLAYLIST_FILTERS.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
-              {DESKTOP_TABS.slice(1)
-                .filter((item) => !readOnly || item.value !== 'history')
-                .map((item) => (
-                  <ActionButton
-                    key={item.value}
-                    variant="ghost"
-                    className="library-tab"
-                    data-active={tab === item.value}
-                    aria-pressed={tab === item.value}
-                    onClick={() => setTab(item.value)}
-                  >
-                    {item.label}
-                  </ActionButton>
-                ))}
-            </div>
-            <div className="flex items-center gap-2">
-              {tab === 'playlist' && <CreateAggregatePlaylist onError={onError} />}
-              {tab === 'playlist' && profile && !readOnly && (
-                <CreatePlaylist onCreated={triggerRefresh} />
-              )}
-            </div>
-          </div>
-          <ErrorNotice error={aggregate.error} />
+
           {tab === 'history' && (
             <div className="mb-5 flex gap-2">
               <ActionButton
@@ -336,12 +234,57 @@ export default function MusicLibrary({
               </ActionButton>
             </div>
           )}
-          {accountLoading && !profile ? (
-            <CollectionGridSkeleton />
-          ) : !profile && !collections.items.length ? (
-            <p className="library-empty text-muted-foreground">
-              登录后查看收藏的歌单、专辑和艺人。
-            </p>
+
+          {accountLoading && !profile && !playlistItems.length ? (
+            isCarouselView ? (
+              <div className="flex flex-1 items-center justify-center">
+                <Skeleton className="size-60 rounded-2xl" />
+              </div>
+            ) : (
+              <CollectionGridSkeleton />
+            )
+          ) : !profile &&
+            !playlistItems.length &&
+            (tab === 'playlist' ? showEmptyPlaylists : true) ? (
+            <div className={cn('library-empty text-muted-foreground', isCarouselView && 'flex-1')}>
+              <p>登录后查看收藏的歌单、专辑和艺人。</p>
+              <ActionButton variant="secondary" onClick={() => navigate('accounts')}>
+                登录账号
+              </ActionButton>
+            </div>
+          ) : tab === 'playlist' ? (
+            playlistItems.length ? (
+              isCarouselView ? (
+                <PlaylistCarousel
+                  items={playlistItems}
+                  busy={playing}
+                  hasMore={!!profile && list.more}
+                  loadingMore={listBusy}
+                  onLoadMore={list.loadMore}
+                  onOpen={openCollection}
+                  onPlay={(item) => void playCollection(item)}
+                />
+              ) : (
+                <LibraryCollectionCards
+                  items={playlistItems}
+                  busy={playing}
+                  onOpen={openCollection}
+                  onPlay={(item) => void playCollection(item)}
+                />
+              )
+            ) : listBusy || summaryBusy ? (
+              isCarouselView ? (
+                <div className="flex flex-1 items-center justify-center">
+                  <Skeleton className="size-60 rounded-2xl" />
+                </div>
+              ) : (
+                <CollectionGridSkeleton />
+              )
+            ) : (
+              <p className={cn('library-empty text-muted-foreground', isCarouselView && 'flex-1')}>
+                没有符合条件的歌单。
+              </p>
+            )
           ) : listBusy && !list.items.length && !collections.items.length ? (
             tab === 'history' ? (
               <TrackListSkeleton sortable={false} />
@@ -370,12 +313,11 @@ export default function MusicLibrary({
             />
           ) : (
             <p className="library-empty text-muted-foreground">
-              {tab === 'playlist'
-                ? '没有符合筛选条件的歌单。'
-                : `还没有收藏${tab === 'album' ? '专辑' : '艺人'}。`}
+              还没有收藏{tab === 'album' ? '专辑' : '艺人'}。
             </p>
           )}
-          {profile && (
+
+          {profile && !isCarouselView && (
             <InfiniteLoad
               more={list.more}
               busy={listBusy}

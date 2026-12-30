@@ -74,6 +74,7 @@ function harness(playerMode = false, initialFullscreen = false) {
     '@/features/search/music-search': { MusicSearch: 'search' },
     './music-nav-buttons': { MusicNavButtons: 'nav-buttons' },
     './music-navigation-items': { MusicNavigationItems: 'navigation-items' },
+    './library-capsule-bar': { LibraryCapsuleBar: 'capsule-bar' },
     '@/plugins/host': { usePlugins: () => ({ plugins: [], loaded: new Set() }) },
     '@/plugins/types': {}
   }

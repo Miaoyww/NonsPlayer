@@ -82,6 +82,15 @@ test('favorite changes update one loaded playlist row without refetching or unmo
     '@/features/workspace/music-navigation': {
       useMusicNavigation: () => ({ page: { view: 'collection', collection } })
     },
+    '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
+    './library-view-state': {
+      useLibraryViewState: () => ({
+        tab: 'playlist',
+        setTab() {},
+        viewMode: 'carousel',
+        setReadOnly() {}
+      })
+    },
     '@/features/library/shared/library-api': {
       peekMusicLibrary: () => summary,
       peekLibraryCollections: () => undefined,
@@ -269,6 +278,15 @@ test('playlist detail siblings have distinct keys and search state resets when s
     },
     '@/features/workspace/music-navigation': {
       useMusicNavigation: () => ({ page: { view: 'collection', collection } })
+    },
+    '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
+    './library-view-state': {
+      useLibraryViewState: () => ({
+        tab: 'playlist',
+        setTab() {},
+        viewMode: 'carousel',
+        setReadOnly() {}
+      })
     },
     '@/lib/use-paged-list': { usePagedList: () => ({ items: [], more: false, busy: false }) },
     '@/features/library/collection/collection-header': {

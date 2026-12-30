@@ -43,13 +43,17 @@ export interface MusicLibraryControllerOptions {
   onNotice: (message: string) => void
   readOnly?: boolean
   diagnosticTag: string
+  externalTab?: LibraryTab
+  onExternalTabChange?: (tab: LibraryTab) => void
 }
 
 export function useMusicLibraryController({
   onError,
   onNotice,
   readOnly = false,
-  diagnosticTag
+  diagnosticTag,
+  externalTab,
+  onExternalTabChange
 }: MusicLibraryControllerOptions) {
   const {
     profile,
@@ -80,7 +84,9 @@ export function useMusicLibraryController({
   }, [summary])
   const [summaryBusy, setSummaryBusy] = useState(false)
   const [summaryError, setSummaryError] = useState<string>()
-  const [tab, setTab] = useState<LibraryTab>('playlist')
+  const [internalTab, setInternalTab] = useState<LibraryTab>('playlist')
+  const tab = externalTab ?? internalTab
+  const setTab = onExternalTabChange ?? setInternalTab
   const [filter, setFilter] = useState<PlaylistFilter>('all')
   const [week, setWeek] = useState(true)
   const collection = page.collection

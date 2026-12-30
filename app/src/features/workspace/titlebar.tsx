@@ -4,29 +4,12 @@ import { useEffect, useState, type MouseEvent } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { UnlistenFn } from '@tauri-apps/api/event'
-import {
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Mic,
-  Maximize,
-  Minus,
-  Square,
-  Search,
-  X
-} from 'lucide-react'
+import { Copy, Maximize, Minus, Square, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { SettingsDialog } from '@/features/settings/shell/settings-dialog'
-import { SettingsNavButton } from '@/features/settings/shell/settings-nav-button'
-import { ToolsDialog } from '@/features/tools/tools-dialog'
-import { DownloadProgressButton } from '@/features/downloads/download-progress-button'
-import { AccountMenu } from '@/features/account/account-menu'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import { MusicSearch } from '@/features/search/music-search'
-import { usePlugins } from '@/plugins/host'
 import { isAndroid, isMacos } from '@/lib/platform'
-import { usePrimaryMusicPage } from './use-primary-music-page'
-import { MusicNavigationItems } from './music-navigation-items'
+import { LibraryCapsuleBar } from './library-capsule-bar'
 
 export function Titlebar({
   playerMode = false,
@@ -36,16 +19,10 @@ export function Titlebar({
   playerActive?: boolean
 }) {
   const shortcutsActive = playerActive ?? playerMode
-  const { plugins, loaded } = usePlugins()
-  const hasTools = plugins.some(
-    (plugin) =>
-      loaded.has(plugin.manifest.id) &&
-      plugin.manifest.contributes.navigation.some((item) => item.category === 'tool')
-  )
   const native = isTauri() && !isAndroid()
   const macos = native && isMacos()
-  const primaryPage = usePrimaryMusicPage()
-  const { navigate, back, forward, canBack, canForward } = useMusicNavigation()
+  const { page } = useMusicNavigation()
+  const showLibraryCapsule = !playerMode && !isAndroid() && page.view === 'library'
   const [maximized, setMaximized] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [focused, setFocused] = useState(true)
@@ -178,111 +155,32 @@ export function Titlebar({
   return (
     <>
       <header
-        className={`titlebar absolute inset-x-0 top-0 h-12 shrink-0 select-none items-center ${playerMode ? 'z-[40] flex bg-transparent' : 'z-[25] bg-background grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]'}`}
+        className={`titlebar absolute inset-x-0 top-0 h-14 shrink-0 select-none items-center ${playerMode ? 'z-[40] flex bg-transparent' : 'z-[25] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] bg-transparent'}`}
         data-focused={focused}
         data-player-mode={playerMode}
-        data-subpage={isAndroid() && !primaryPage && !playerMode}
       >
-        {isAndroid() && (
-          <SettingsDialog
-            onOpenPage={(section = '') => navigate('settings', section)}
-            onOpenRecognition={() => navigate('recognize')}
-          />
-        )}
         <div className={`flex h-full min-w-0 ${playerMode ? 'flex-1' : 'items-center'}`}>
           <div
             className={`flex h-full min-w-0 items-center gap-2.5 ${
-              playerMode ? 'flex-1' : 'pr-1'
-            } ${macos ? 'pl-[78px]' : playerMode ? '' : 'pl-4'}`}
+              playerMode ? 'flex-1' : macos ? 'pl-4' : 'pl-5'
+            }`}
             onMouseDown={playerMode ? drag : undefined}
           />
-
-          {!playerMode && !isAndroid() && (
+          {!playerMode && (
             <>
-              <div className="flex items-center gap-1">
-                {macos && <AccountMenu align="start" />}
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="后退"
-                  disabled={!canBack}
-                  onClick={back}
-                >
-                  <ChevronLeft aria-hidden="true" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="前进"
-                  disabled={!canForward}
-                  onClick={forward}
-                >
-                  <ChevronRight aria-hidden="true" />
-                </Button>
-              </div>
-              {!macos && (
-                <>
-                  <MusicSearch />
-                  <div className="ml-1 flex shrink-0 items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="听歌识曲"
-                      title="听歌识曲"
-                      onClick={() => navigate('recognize')}
-                    >
-                      <Mic aria-hidden="true" />
-                    </Button>
-                    {hasTools && <ToolsDialog />}
-                  </div>
-                </>
-              )}
+              <MusicSearch />
               <div className="h-full min-w-2 flex-1" onMouseDown={drag} />
             </>
           )}
         </div>
-        {!playerMode && (
-          <nav aria-label="音乐导航" className="flex shrink-0 items-center gap-1">
-            <MusicNavigationItems />
-          </nav>
-        )}
+
+        <div className="flex h-full shrink-0 items-center justify-center">
+          {showLibraryCapsule && <LibraryCapsuleBar />}
+        </div>
+
         <div className="flex h-full min-w-0 items-center justify-end pl-3">
           {!playerMode && <div className="h-full min-w-0 flex-1" onMouseDown={drag} />}
-          {!playerMode && macos && <MusicSearch className="mr-1" align="end" />}
-          <div className="flex h-full shrink-0 items-center gap-1 pr-1.5">
-            <div className={playerMode ? 'hidden' : 'flex items-center gap-1'}>
-              {!isAndroid() && macos && (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="听歌识曲"
-                    title="听歌识曲"
-                    onClick={() => navigate('recognize')}
-                  >
-                    <Mic aria-hidden="true" />
-                  </Button>
-                  {hasTools && <ToolsDialog />}
-                </>
-              )}
-              {!isAndroid() && !macos && <AccountMenu />}
-              <DownloadProgressButton />
-              {isAndroid() && !playerMode && (
-                <Button
-                  variant="ghost"
-                  size="icon-lg"
-                  aria-label="搜索音乐"
-                  onClick={() => navigate('search')}
-                >
-                  <Search aria-hidden="true" />
-                </Button>
-              )}
-              {!isAndroid() && <SettingsNavButton />}
-            </div>
-
-            {!playerMode && !macos && (
-              <span className="mx-1.5 h-4 w-px bg-border" aria-hidden="true" />
-            )}
+          <div className="flex h-full shrink-0 items-center gap-1 pr-2">
             {playerMode && (
               <Button
                 variant="ghost"

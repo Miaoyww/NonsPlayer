@@ -409,7 +409,7 @@ export function MusicWorkspace({
             }}
           >
             <div
-              className={`music-workspace relative flex min-h-0 flex-1 flex-col ${isAndroid() ? '' : 'pt-12'}`}
+              className={`music-workspace relative flex min-h-0 flex-1 flex-col ${isAndroid() ? '' : 'pt-14'}`}
               data-playback-bar={barMode}
               data-density={density}
               data-mobile-nav={isAndroid() && primaryPage ? 'visible' : 'hidden'}
