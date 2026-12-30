@@ -71,20 +71,46 @@ function App() {
         <MusicOptionsProvider>
           <AggregateLibraryProvider>
             <MusicNavigationProvider>
-              <LibraryViewProvider>
-                <PluginProvider>
-                  <DownloadProvider>
-                    <div
-                      className={`app-shell relative flex h-dvh overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell flex-col' : isAndroid() ? 'flex-col bg-background' : 'flex-row bg-background'}`}
-                    >
-                      {welcomeOpen ? (
-                        <>
-                          <WelcomeTitlebar />
-                          <WelcomePage onComplete={completeWelcome} />
-                        </>
-                      ) : isAndroid() ? (
-                        <>
-                          <AndroidTitlebar playerMode={nowPlaying} />
+              <PluginProvider>
+                <DownloadProvider>
+                  <div
+                    className={`app-shell relative flex h-dvh overflow-hidden text-foreground ${welcomeOpen ? 'welcome-app-shell flex-col' : isAndroid() ? 'flex-col bg-background' : 'flex-row bg-background'}`}
+                  >
+                    {welcomeOpen ? (
+                      <>
+                        <WelcomeTitlebar />
+                        <WelcomePage onComplete={completeWelcome} />
+                      </>
+                    ) : isAndroid() ? (
+                      <>
+                        <AndroidTitlebar playerMode={nowPlaying} />
+                        <MusicWorkspace
+                          nowPlaying={nowPlaying}
+                          playerVisible={playerPhase !== 'closed'}
+                          playerCovered={playerCovered}
+                          onNowPlayingChange={setNowPlaying}
+                          onPlayerEnterComplete={() =>
+                            setPlayerPhase((phase) => (phase === 'entering' ? 'open' : phase))
+                          }
+                          onPlayerExitComplete={() =>
+                            setPlayerPhase((phase) => (phase === 'closing' ? 'closed' : phase))
+                          }
+                        />
+                        <div
+                          className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
+                          aria-hidden={playerPhase !== 'closed'}
+                          style={{
+                            visibility: playerPhase !== 'closed' ? 'hidden' : undefined
+                          }}
+                        >
+                          <PluginSlot name="main.overlay" />
+                        </div>
+                      </>
+                    ) : (
+                      <LibraryViewProvider>
+                        <DesktopRail hidden={playerCovered} />
+                        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                          <Titlebar playerMode={playerCovered} playerActive={nowPlaying} />
                           <MusicWorkspace
                             nowPlaying={nowPlaying}
                             playerVisible={playerPhase !== 'closed'}
@@ -106,41 +132,13 @@ function App() {
                           >
                             <PluginSlot name="main.overlay" />
                           </div>
-                        </>
-                      ) : (
-                        <>
-                          <DesktopRail hidden={playerCovered} />
-                          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                            <Titlebar playerMode={playerCovered} playerActive={nowPlaying} />
-                            <MusicWorkspace
-                              nowPlaying={nowPlaying}
-                              playerVisible={playerPhase !== 'closed'}
-                              playerCovered={playerCovered}
-                              onNowPlayingChange={setNowPlaying}
-                              onPlayerEnterComplete={() =>
-                                setPlayerPhase((phase) => (phase === 'entering' ? 'open' : phase))
-                              }
-                              onPlayerExitComplete={() =>
-                                setPlayerPhase((phase) => (phase === 'closing' ? 'closed' : phase))
-                              }
-                            />
-                            <div
-                              className="pointer-events-none absolute inset-x-0 top-16 z-50 flex flex-col items-center gap-2"
-                              aria-hidden={playerPhase !== 'closed'}
-                              style={{
-                                visibility: playerPhase !== 'closed' ? 'hidden' : undefined
-                              }}
-                            >
-                              <PluginSlot name="main.overlay" />
-                            </div>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                    {isAndroid() && !welcomeOpen && <GlobalSettingsScrim />}
-                  </DownloadProvider>
-                </PluginProvider>
-              </LibraryViewProvider>
+                        </div>
+                      </LibraryViewProvider>
+                    )}
+                  </div>
+                  {isAndroid() && !welcomeOpen && <GlobalSettingsScrim />}
+                </DownloadProvider>
+              </PluginProvider>
             </MusicNavigationProvider>
           </AggregateLibraryProvider>
         </MusicOptionsProvider>
