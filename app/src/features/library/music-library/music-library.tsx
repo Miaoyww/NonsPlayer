@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { PlaylistMenu } from '@/features/library/playlist/playlist-menu'
 import { ErrorNotice } from '@/components/error-notice'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -16,6 +17,7 @@ import { TrackList } from '@/components/music/track-list'
 import { InfiniteLoad } from '@/components/music/infinite-load'
 import type { MusicCollection } from '@/features/workspace/music-navigation'
 import { cn } from '@/lib/utils'
+import { useMotionPolicy } from '@/motion'
 import { useLibraryViewState } from './library-view-state'
 import { LibraryCollectionCards } from './music-library-parts'
 import { PlaylistCarousel } from './playlist-carousel'
@@ -42,6 +44,8 @@ export default function MusicLibrary({
   readOnly?: boolean
 }) {
   const { tab, setTab, viewMode, setReadOnly } = useLibraryViewState()
+  const { mode: motionMode } = useMotionPolicy()
+  const reducedMotion = motionMode === 'off'
 
   useEffect(() => {
     setReadOnly(readOnly)
@@ -103,9 +107,10 @@ export default function MusicLibrary({
 
   const isCarouselView = !showingDetail && tab === 'playlist' && viewMode === 'carousel'
   const showEmptyPlaylists = !playlistItems.length && !accountLoading && !summaryBusy && !listBusy
+  const tabContentKey = tab === 'playlist' ? `playlist:${viewMode}` : tab
 
   return (
-    <MusicPage aria-label="音乐库" className={cn(isCarouselView && 'library-carousel-page')}>
+    <MusicPage aria-label="音乐库" className={cn(!showingDetail && 'library-home-page')}>
       {showingDetail && collection ? (
         <CollectionContent
           key={`${collection.kind}:${collection.id}`}
@@ -199,57 +204,38 @@ export default function MusicLibrary({
           )}
         </CollectionContent>
       ) : (
-        <>
-          {(accountError || summaryError || aggregate.error) && (
-            <div className="px-6 pt-2">
-              <ErrorNotice error={accountError ?? summaryError ?? aggregate.error} />
-              {summaryError && (
-                <ActionButton size="sm" variant="ghost" onClick={retrySummary}>
-                  重试
-                </ActionButton>
-              )}
-            </div>
-          )}
-
-          {accountLoading && !profile && !playlistItems.length ? (
-            isCarouselView ? (
-              <div className="flex flex-1 items-center justify-center">
-                <Skeleton className="size-60 rounded-2xl" />
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={tabContentKey}
+            className={cn(isCarouselView ? 'library-carousel-pane' : 'library-grid-pane')}
+            initial={reducedMotion ? false : { opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={
+              reducedMotion
+                ? { opacity: 0, transition: { duration: 0 } }
+                : {
+                    opacity: 0,
+                    y: -12,
+                    transition: { duration: 0.14, ease: [0.4, 0, 1, 1] }
+                  }
+            }
+            transition={
+              reducedMotion ? { duration: 0 } : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
+            }
+            style={{ willChange: reducedMotion ? undefined : 'transform, opacity' }}
+          >
+            {(accountError || summaryError || aggregate.error) && (
+              <div className="px-6 pt-2">
+                <ErrorNotice error={accountError ?? summaryError ?? aggregate.error} />
+                {summaryError && (
+                  <ActionButton size="sm" variant="ghost" onClick={retrySummary}>
+                    重试
+                  </ActionButton>
+                )}
               </div>
-            ) : (
-              <CollectionGridSkeleton />
-            )
-          ) : !profile &&
-            !playlistItems.length &&
-            (tab === 'playlist' ? showEmptyPlaylists : true) ? (
-            <div className={cn('library-empty text-muted-foreground', isCarouselView && 'flex-1')}>
-              <p>登录后查看收藏的歌单、专辑和艺人。</p>
-              <ActionButton variant="secondary" onClick={() => navigate('accounts')}>
-                登录账号
-              </ActionButton>
-            </div>
-          ) : tab === 'playlist' ? (
-            playlistItems.length ? (
-              isCarouselView ? (
-                <PlaylistCarousel
-                  items={playlistItems}
-                  centerFirst={!!liked}
-                  busy={playing}
-                  hasMore={!!profile && list.more}
-                  loadingMore={listBusy}
-                  onLoadMore={list.loadMore}
-                  onOpen={openCollection}
-                  onPlay={(item) => void playCollection(item)}
-                />
-              ) : (
-                <LibraryCollectionCards
-                  items={playlistItems}
-                  busy={playing}
-                  onOpen={openCollection}
-                  onPlay={(item) => void playCollection(item)}
-                />
-              )
-            ) : listBusy || summaryBusy ? (
+            )}
+
+            {accountLoading && !profile && !playlistItems.length ? (
               isCarouselView ? (
                 <div className="flex flex-1 items-center justify-center">
                   <Skeleton className="size-60 rounded-2xl" />
@@ -257,36 +243,79 @@ export default function MusicLibrary({
               ) : (
                 <CollectionGridSkeleton />
               )
+            ) : !profile &&
+              !playlistItems.length &&
+              (tab === 'playlist' ? showEmptyPlaylists : true) ? (
+              <div
+                className={cn('library-empty text-muted-foreground', isCarouselView && 'flex-1')}
+              >
+                <p>登录后查看收藏的歌单、专辑和艺人。</p>
+                <ActionButton variant="secondary" onClick={() => navigate('accounts')}>
+                  登录账号
+                </ActionButton>
+              </div>
+            ) : tab === 'playlist' ? (
+              playlistItems.length ? (
+                isCarouselView ? (
+                  <PlaylistCarousel
+                    items={playlistItems}
+                    centerFirst={!!liked}
+                    busy={playing}
+                    hasMore={!!profile && list.more}
+                    loadingMore={listBusy}
+                    onLoadMore={list.loadMore}
+                    onOpen={openCollection}
+                    onPlay={(item) => void playCollection(item)}
+                  />
+                ) : (
+                  <LibraryCollectionCards
+                    items={playlistItems}
+                    busy={playing}
+                    onOpen={openCollection}
+                    onPlay={(item) => void playCollection(item)}
+                  />
+                )
+              ) : listBusy || summaryBusy ? (
+                isCarouselView ? (
+                  <div className="flex flex-1 items-center justify-center">
+                    <Skeleton className="size-60 rounded-2xl" />
+                  </div>
+                ) : (
+                  <CollectionGridSkeleton />
+                )
+              ) : (
+                <p
+                  className={cn('library-empty text-muted-foreground', isCarouselView && 'flex-1')}
+                >
+                  没有符合条件的歌单。
+                </p>
+              )
+            ) : listBusy && !list.items.length && !collections.items.length ? (
+              <CollectionGridSkeleton artist={tab === 'artist'} />
+            ) : collections.items.length ? (
+              <LibraryCollectionCards
+                items={collections.items}
+                busy={playing}
+                includeArtists
+                onOpen={openCollection}
+                onPlay={(item) => void playCollection(item)}
+              />
             ) : (
-              <p className={cn('library-empty text-muted-foreground', isCarouselView && 'flex-1')}>
-                没有符合条件的歌单。
+              <p className="library-empty text-muted-foreground">
+                还没有收藏{tab === 'album' ? '专辑' : '艺人'}。
               </p>
-            )
-          ) : listBusy && !list.items.length && !collections.items.length ? (
-            <CollectionGridSkeleton artist={tab === 'artist'} />
-          ) : collections.items.length ? (
-            <LibraryCollectionCards
-              items={collections.items}
-              busy={playing}
-              includeArtists
-              onOpen={openCollection}
-              onPlay={(item) => void playCollection(item)}
-            />
-          ) : (
-            <p className="library-empty text-muted-foreground">
-              还没有收藏{tab === 'album' ? '专辑' : '艺人'}。
-            </p>
-          )}
+            )}
 
-          {profile && !isCarouselView && (
-            <InfiniteLoad
-              more={list.more}
-              busy={listBusy}
-              error={list.error}
-              onLoad={list.loadMore}
-            />
-          )}
-        </>
+            {profile && !isCarouselView && (
+              <InfiniteLoad
+                more={list.more}
+                busy={listBusy}
+                error={list.error}
+                onLoad={list.loadMore}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
       )}
     </MusicPage>
   )

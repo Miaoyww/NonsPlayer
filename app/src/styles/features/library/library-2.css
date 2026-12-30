@@ -72,11 +72,23 @@
 }
 
 /* Playlist-driven library viewport */
-.music-page.library-carousel-page {
+.music-page.library-home-page {
   display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+.library-carousel-pane {
+  display: flex;
+  flex: 1;
+  min-height: 100%;
   flex-direction: column;
   padding: 16px 0 96px;
   overflow: hidden;
+}
+
+.library-grid-pane {
+  padding: var(--music-page-top) var(--music-page-inline) var(--music-page-bottom);
 }
 
 .playlist-carousel-shell {
