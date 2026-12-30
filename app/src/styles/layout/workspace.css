@@ -35,9 +35,14 @@
   --music-page-top: 32px;
   --music-page-inline: clamp(16px, 2.5vw, 36px);
 }
-:root:not([data-platform='android']) .music-workspace #music-content {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, black 32px, black 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, black 32px, black 100%);
+:root:not([data-platform='android']) .music-workspace #music-content::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 32px;
+  z-index: 20;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--background) 0, transparent 100%);
 }
 .music-page.account-login-page {
   display: flex;

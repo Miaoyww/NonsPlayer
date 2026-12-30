@@ -424,8 +424,14 @@ export function MusicWorkspace({
                             ? { duration: 0 }
                             : { duration: slideMetrics.enterDuration, ease: MOTION_EASE.push }
                       }
+                      onAnimationComplete={() => {
+                        setTransitionPhase((current) => (current === 'enter' ? 'idle' : current))
+                      }}
                       style={{
-                        willChange: motionMode === 'off' ? undefined : 'transform, opacity',
+                        willChange:
+                          motionMode === 'off' || transitionPhase === 'idle'
+                            ? undefined
+                            : 'transform, opacity',
                         pointerEvents: transitionPhase === 'exit' ? 'none' : undefined
                       }}
                     >
