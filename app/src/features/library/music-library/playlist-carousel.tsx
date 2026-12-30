@@ -480,6 +480,10 @@ export function PlaylistCarousel({
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
     if (!dragMovedRef.current) {
+      if (event.detail >= 2) {
+        setTarget(centerIndex)
+        return
+      }
       const rect = event.currentTarget.getBoundingClientRect()
       const offsetPx = event.clientX - (rect.left + rect.width / 2)
       const slotDelta = Math.round(offsetPx / (TICK_SPACING * TICKS_PER_ITEM))
@@ -569,10 +573,15 @@ export function PlaylistCarousel({
           aria-valuemax={count}
           aria-valuenow={activeIndex + 1}
           aria-valuetext={ordered[activeIndex]?.name}
+          title={centerFirst ? '双击回到我喜欢的音乐' : '双击回到中心歌单'}
           onPointerDown={startRulerDrag}
           onPointerMove={moveRulerDrag}
           onPointerUp={endRulerDrag}
           onPointerCancel={endRulerDrag}
+          onDoubleClick={(event) => {
+            event.stopPropagation()
+            setTarget(centerIndex)
+          }}
         >
           <span className="playlist-ruler-pointer" aria-hidden="true" />
           <div className="playlist-ruler-track" aria-hidden="true">
