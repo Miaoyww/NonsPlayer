@@ -128,6 +128,7 @@ const defaultMotionModule = {
   applyMotionTokensToRoot: () => {},
   pagePushTransition: () => ({ duration: 0 }),
   desktopSheetTransition: () => ({ duration: 0 }),
+  desktopSheetSpring: () => ({ duration: 0 }),
   globalOverlayStack: createDefaultOverlayStack(),
   OverlayStack: class {},
   useMotionPolicy: () => ({ mode: 'full', tokens: DEFAULT_MOTION_TOKENS }),

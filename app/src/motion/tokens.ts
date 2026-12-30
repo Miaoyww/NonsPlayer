@@ -137,12 +137,41 @@ export function pagePushTransition(mode: MotionMode, isPop = false) {
 
 export function desktopSheetTransition(mode: MotionMode, opening: boolean) {
   if (mode === 'off') return { duration: 0 }
-  const duration = mode === 'low' ? (opening ? 0.18 : 0.15) : opening ? 0.26 : 0.2
+  const duration = mode === 'low' ? (opening ? 0.22 : 0.18) : opening ? 0.34 : 0.24
   return {
     type: 'tween' as const,
     duration,
-    ease: MOTION_EASE.sheet
+    ease: [0.32, 0.72, 0, 1] as const
   }
+}
+
+/** Critically damped spring for the desktop fullscreen player sheet (0 -> 1 progress). */
+export function desktopSheetSpring(mode: MotionMode, opening: boolean) {
+  if (mode === 'off') return { duration: 0 }
+  if (mode === 'low') {
+    return {
+      type: 'tween' as const,
+      duration: opening ? 0.22 : 0.18,
+      ease: [0.32, 0.72, 0, 1] as const
+    }
+  }
+  return opening
+    ? {
+        type: 'spring' as const,
+        stiffness: 240,
+        damping: 30,
+        mass: 0.9,
+        restDelta: 0.0008,
+        restSpeed: 0.005
+      }
+    : {
+        type: 'spring' as const,
+        stiffness: 320,
+        damping: 35,
+        mass: 0.85,
+        restDelta: 0.0008,
+        restSpeed: 0.005
+      }
 }
 
 /** Mirror the active motion tier to :root CSS custom properties. */

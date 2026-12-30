@@ -3,8 +3,8 @@ import { ErrorNotice } from '@/components/error-notice'
 import { TrackAlbum, TrackArtists } from '@/components/music/music-links'
 import type { LyricLine } from '@applemusic-like-lyrics/core'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { DismissibleSheetSurface, desktopSheetTransition, useMotionPolicy } from '@/motion'
-import { motion, useIsPresent } from 'motion/react'
+import { DismissibleSheetSurface, desktopSheetSpring, useMotionPolicy } from '@/motion'
+import { animate, motion, useIsPresent, useMotionValue, useTransform } from 'motion/react'
 import {
   AudioLines,
   Captions,
@@ -60,6 +60,7 @@ function LyricRenderer(props: {
   showTranslation: boolean
   showPronunciation: boolean
   active?: boolean
+  settling?: boolean
   retainWhenHidden?: boolean
   onError: (cause: unknown) => void
 }) {
@@ -96,21 +97,52 @@ export default function LyricsView({
   const onExitCompleteRef = useRef(onExitComplete)
   onExitCompleteRef.current = onExitComplete
   const [hidden, setHidden] = useState(false)
-  useEffect(() => {
-    if (open) setHidden(false)
-  }, [open])
   const mobile = isAndroid()
   const [entered, setEntered] = useState(!!reduced)
+  const [settledSession, setSettledSession] = useState(reduced ? 0 : -1)
+  const openSessionRef = useRef(0)
+  const prevOpenRef = useRef(open)
+  if (open !== prevOpenRef.current) {
+    prevOpenRef.current = open
+    if (open) openSessionRef.current++
+  }
+  const isSettled = mobile || !!reduced || (open && settledSession === openSessionRef.current)
+  const isHidden = !open && hidden
+  // 0 = closed off-screen below, 1 = fully open. Driven on a single MotionValue for pure GPU transform motion.
+  const desktopProgress = useMotionValue(reduced && open ? 1 : 0)
+  const desktopY = useTransform(desktopProgress, (p) => `${(1 - p) * 100}%`)
   useEffect(() => {
-    if (!reduced || mobile) return
-    if (open) {
-      setEntered(true)
-      onEnterCompleteRef.current?.()
-    } else {
-      setHidden(true)
-      onExitCompleteRef.current?.()
+    if (mobile) return
+    if (open) setHidden(false)
+    const target = open ? 1 : 0
+    if (reduced) {
+      desktopProgress.jump(target)
+      if (open) {
+        setEntered(true)
+        setSettledSession(openSessionRef.current)
+        onEnterCompleteRef.current?.()
+      } else {
+        setHidden(true)
+        onExitCompleteRef.current?.()
+      }
+      return
     }
-  }, [open, reduced, mobile])
+    const session = openSessionRef.current
+    const controls = animate(desktopProgress, target, {
+      ...desktopSheetSpring(motionMode, open),
+      onComplete: () => {
+        if (openRef.current && session === openSessionRef.current) {
+          setEntered(true)
+          setSettledSession(session)
+          onEnterCompleteRef.current?.()
+        } else if (!openRef.current) {
+          setHidden(true)
+          onExitCompleteRef.current?.()
+        }
+      }
+    })
+    return () => controls.stop()
+  }, [open, reduced, mobile, motionMode, desktopProgress])
   const rendering = isPresent
   useEffect(() => {
     // Load alongside the lyrics request, without waiting for data or entry animation.
@@ -229,6 +261,7 @@ export default function LyricsView({
         showTranslation={showTranslation}
         showPronunciation={showPronunciation}
         active={active && rendering && !mvActive}
+        settling={!isSettled}
         retainWhenHidden
         onError={(cause) => setError(errorText(cause))}
       />
@@ -273,7 +306,7 @@ export default function LyricsView({
     <AlbumBackground
       cover={track?.cover}
       hasLyrics={lines.length > 0}
-      active={rendering && !mvActive && (entered || !!reduced)}
+      active={rendering && !mvActive && (entered || !!reduced) && isSettled}
       enabled={entered || !!reduced}
       retainWhenInactive
     />
@@ -376,9 +409,6 @@ export default function LyricsView({
     )
   }
 
-  const sheetOpenTransition = desktopSheetTransition(motionMode, true)
-  const sheetCloseTransition = desktopSheetTransition(motionMode, false)
-
   return (
     <motion.section
       className="nons-lyrics now-playing now-playing-sheet fixed inset-0 z-[35] flex flex-col overflow-hidden pt-12"
@@ -386,39 +416,10 @@ export default function LyricsView({
       aria-hidden={!isPresent}
       inert={!isPresent}
       data-display-mode={mvActive ? 'mv' : 'lyrics'}
-      initial={{
-        y: reduced ? 0 : '100%',
-        borderTopLeftRadius: reduced ? 0 : 20,
-        borderTopRightRadius: reduced ? 0 : 20
-      }}
-      animate={open ? 'open' : 'closed'}
-      variants={{
-        open: {
-          y: 0,
-          borderTopLeftRadius: 0,
-          borderTopRightRadius: 0,
-          transition: sheetOpenTransition
-        },
-        closed: {
-          y: reduced ? 0 : '100%',
-          borderTopLeftRadius: reduced ? 0 : 20,
-          borderTopRightRadius: reduced ? 0 : 20,
-          transition: sheetCloseTransition
-        }
-      }}
-      onAnimationComplete={(definition) => {
-        if (definition === 'open' && openRef.current) {
-          setEntered(true)
-          onEnterCompleteRef.current?.()
-        }
-        if (definition === 'closed' && !openRef.current) {
-          setHidden(true)
-          onExitCompleteRef.current?.()
-        }
-      }}
       style={{
-        visibility: !open && hidden ? 'hidden' : undefined,
-        willChange: !open && hidden ? undefined : 'transform'
+        y: desktopY,
+        visibility: isHidden ? 'hidden' : undefined,
+        willChange: isHidden ? undefined : 'transform'
       }}
     >
       {mvStageNode}

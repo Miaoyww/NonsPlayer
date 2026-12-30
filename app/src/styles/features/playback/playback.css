@@ -16,7 +16,8 @@
   color: var(--foreground);
 }
 .now-playing-sheet {
-  box-shadow: 0 -16px 48px rgb(0 0 0 / 34%);
+  contain: layout paint style;
+  box-shadow: 0 -1px 0 rgb(255 255 255 / 8%);
 }
 
 .album-background {

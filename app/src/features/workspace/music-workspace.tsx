@@ -467,6 +467,7 @@ export function MusicWorkspace({
                 <motion.div
                   aria-hidden="true"
                   className="pointer-events-none fixed inset-0 z-[30] bg-black"
+                  style={{ willChange: 'opacity' }}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: nowPlaying ? 0.28 : 0 }}
                   transition={desktopSheetTransition(motionMode, nowPlaying)}

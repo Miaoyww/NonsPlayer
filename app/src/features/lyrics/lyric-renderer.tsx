@@ -21,6 +21,7 @@ export default function LyricRenderer({
   showPronunciation = true,
   onError,
   active = true,
+  settling = false,
   retainWhenHidden = false
 }: {
   lines: LyricLine[]
@@ -29,6 +30,7 @@ export default function LyricRenderer({
   showPronunciation?: boolean
   onError: (cause: unknown) => void
   active?: boolean
+  settling?: boolean
   retainWhenHidden?: boolean
 }) {
   const { fonts } = useFontSettings()
@@ -70,7 +72,7 @@ export default function LyricRenderer({
   const fontSignature = `${lyricFont}:${fontWeight}:${fontScale}`
   useEffect(() => {
     const player = renderer?.lyricPlayer
-    if (!enabled || !player || lastFont.current === fontSignature) return
+    if (!enabled || settling || !player || lastFont.current === fontSignature) return
     let disposed = false
     let frame = 0
     // Font metrics affect word masks as well as line positions, including while paused.
@@ -86,21 +88,29 @@ export default function LyricRenderer({
       disposed = true
       cancelAnimationFrame(frame)
     }
-  }, [fontSignature, renderer, enabled])
+  }, [fontSignature, renderer, enabled, settling])
   useEffect(() => {
     const changed = () => setVisible(document.visibilityState !== 'hidden')
     document.addEventListener('visibilitychange', changed)
     return () => document.removeEventListener('visibilitychange', changed)
   }, [])
   useEffect(() => {
-    if (!renderer?.wrapperEl || !enabled) return
+    if (!renderer?.wrapperEl || !enabled || settling) return
     const observer = new ResizeObserver(() => setLayoutVersion((version) => version + 1))
     observer.observe(renderer.wrapperEl)
     return () => observer.disconnect()
-  }, [renderer, enabled])
+  }, [renderer, enabled, settling])
   useEffect(() => {
     const player = renderer?.lyricPlayer
     if (!enabled || !player) return
+    if (settling) {
+      // Position the lyric view once without running the continuous blur/spring loop during sheet slide-in.
+      player.setCurrentTime(
+        (playing ? currentPosition(performance.now()) : pausedPosition) - offsetMs
+      )
+      player.update(0)
+      return
+    }
     let frame = 0
     let previous = performance.now()
     const started = previous
@@ -115,6 +125,7 @@ export default function LyricRenderer({
     return () => cancelAnimationFrame(frame)
   }, [
     enabled,
+    settling,
     playing,
     pausedPosition,
     offsetMs,
