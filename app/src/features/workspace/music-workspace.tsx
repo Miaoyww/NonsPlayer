@@ -482,7 +482,7 @@ export function MusicWorkspace({
                                         : (shownPage.collection?.name ??
                                           (
                                             {
-                                              accounts: '音乐账号',
+                                              accounts: '账号',
                                               queue: '播放队列',
                                               discover:
                                                 shownPage.query === 'daily' ? '每日推荐' : '发现',

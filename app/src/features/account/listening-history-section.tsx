@@ -1,0 +1,181 @@
+import { isTauri } from '@tauri-apps/api/core'
+import { useEffect, useMemo, useState } from 'react'
+import { ActivityCalendar, type Activity } from 'react-activity-calendar'
+import { formatListeningDuration } from '@/features/library/music-library/listening-statistics'
+import { ListeningStatisticsCard } from '@/features/library/music-library/listening-statistics-card'
+import { useTheme } from '@/features/settings/appearance/use-theme'
+import { reportCaughtError } from '@/lib/diagnostics'
+import { nativeCall } from '@/lib/player'
+import { useNonsAccount } from './nons-account-store'
+import { useNonsAccountSync, type ListeningDay } from './nons-sync-store'
+
+const calendarLabels = {
+  months: ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
+  weekdays: ['日', '一', '二', '三', '四', '五', '六'],
+  legend: { less: '少', more: '多' }
+}
+
+const calendarTheme = {
+  light: [
+    'oklch(0.94 0 0)',
+    'oklch(0.9 0.04 264)',
+    'oklch(0.82 0.08 264)',
+    'oklch(0.7 0.13 264)',
+    'oklch(0.56 0.2 264)'
+  ],
+  dark: [
+    'oklch(0.26 0 0)',
+    'oklch(0.32 0.06 264)',
+    'oklch(0.42 0.1 264)',
+    'oklch(0.56 0.14 264)',
+    'oklch(0.72 0.16 264)'
+  ]
+}
+
+function dayKey(date: Date) {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function activityLevel(plays: number) {
+  if (plays <= 0) return 0
+  if (plays <= 2) return 1
+  if (plays <= 5) return 2
+  if (plays <= 10) return 3
+  return 4
+}
+
+export function buildListeningCalendar(days: ListeningDay[]): Activity[] {
+  const byDay = new Map(days.map((item) => [item.day, item]))
+  const end = new Date()
+  end.setHours(12, 0, 0, 0)
+  const start = new Date(end)
+  start.setDate(end.getDate() - 364)
+  const activities: Activity[] = []
+  for (let index = 0; index < 365; index++) {
+    const date = new Date(start)
+    date.setDate(start.getDate() + index)
+    const key = dayKey(date)
+    const plays = byDay.get(key)?.plays ?? 0
+    activities.push({ date: key, count: plays, level: activityLevel(plays) })
+  }
+  return activities
+}
+
+function useCalendarColorScheme() {
+  const [theme] = useTheme()
+  const [systemDark, setSystemDark] = useState(false)
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const update = () => setSystemDark(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  return theme === 'dark' || (theme === 'system' && systemDark) ? 'dark' : 'light'
+}
+
+export function ListeningHistorySection() {
+  const native = isTauri()
+  const account = useNonsAccount()
+  const sync = useNonsAccountSync()
+  const colorScheme = useCalendarColorScheme()
+  const [localDays, setLocalDays] = useState<ListeningDay[]>([])
+  const [localError, setLocalError] = useState(false)
+
+  const useCloud = account.status === 'authenticated' && sync.data !== null
+
+  useEffect(() => {
+    if (!native || useCloud) return
+    let disposed = false
+    setLocalError(false)
+    void nativeCall<ListeningDay[]>('listening_days')
+      .then((values) => {
+        if (!disposed) setLocalDays(values)
+      })
+      .catch((cause) => {
+        reportCaughtError('app/src/features/account/listening-history-section.tsx', cause)
+        if (!disposed) setLocalError(true)
+      })
+    return () => {
+      disposed = true
+    }
+  }, [native, useCloud, sync.syncedAt])
+
+  const listeningDays = useCloud ? (sync.data?.listeningDays ?? []) : localDays
+  const calendar = useMemo(() => buildListeningCalendar(listeningDays), [listeningDays])
+  const secondsByDay = useMemo(
+    () => new Map(listeningDays.map((item) => [item.day, item.seconds])),
+    [listeningDays]
+  )
+  const calendarTotals = useMemo(
+    () =>
+      calendar.reduce(
+        (total, activity) => ({
+          plays: total.plays + activity.count,
+          seconds: total.seconds + (secondsByDay.get(activity.date) ?? 0)
+        }),
+        { plays: 0, seconds: 0 }
+      ),
+    [calendar, secondsByDay]
+  )
+
+  if (!native) return null
+
+  return (
+    <section aria-label="听歌记录" className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-lg font-semibold">听歌记录</h2>
+        <p className="text-xs text-muted-foreground">
+          {useCloud ? '已同步 Nons 云端记录' : '当前显示本机记录'}
+        </p>
+      </div>
+      <div className="flex flex-col gap-5 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-sm">
+        <ListeningStatisticsCard revision={String(sync.syncedAt ?? '')} />
+        <div className="border-t border-border/70 pt-4">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold">每日播放热力图</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">过去一年的每日播放记录</p>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {`过去一年共 ${calendarTotals.plays} 次播放，累计 ${formatListeningDuration(calendarTotals.seconds)}`}
+            </p>
+          </div>
+          {localError && !useCloud ? (
+            <p role="alert" className="mt-4 text-sm text-destructive">
+              暂时无法读取本机听歌热力图。
+            </p>
+          ) : (
+            <div className="mt-4 overflow-x-auto pb-1">
+              <ActivityCalendar
+                data={calendar}
+                colorScheme={colorScheme}
+                labels={calendarLabels}
+                theme={calendarTheme}
+                weekStart={1}
+                showWeekdayLabels={['mon', 'wed', 'fri']}
+                showTotalCount={false}
+                blockSize={12}
+                blockMargin={4}
+                blockRadius={3}
+                fontSize={12}
+                tooltips={{
+                  activity: {
+                    text: (activity) =>
+                      `${activity.date} · ${activity.count} 次播放 · ${formatListeningDuration(
+                        secondsByDay.get(activity.date) ?? 0
+                      )}`
+                  },
+                  colorLegend: { text: (level) => `活跃等级 ${level}` }
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}

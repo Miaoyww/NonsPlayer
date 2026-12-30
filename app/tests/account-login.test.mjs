@@ -56,18 +56,32 @@ const base = {
     sourcePreferences: { beginIntent: async () => 1, use: async () => {} }
   },
   '@/features/music/use-music-sources': {
-    useMusicSources: () => ({ preferences: { current: 'other' }, error: '' })
+    useMusicSources: () => ({ preferences: { current: 'other' }, error: '', refresh() {} })
   },
   '@/features/music/source-label': { sourceLabel: String },
+  '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
+  '@/components/ui/dialog': {
+    Dialog: ({ open, children }) =>
+      open ? React.createElement('div', { role: 'dialog' }, children) : null,
+    DialogContent: wrapper,
+    DialogHeader: wrapper,
+    DialogTitle: wrapper,
+    DialogDescription: wrapper
+  },
+  './nons-account-section': { NonsAccountSection: () => null },
+  './listening-history-section': { ListeningHistorySection: () => null },
   react: React,
   'react/jsx-runtime': jsx,
   '@tauri-apps/api/core': { isTauri: () => true },
   'lucide-react': Object.fromEntries(
     [
       'Check',
+      'ChevronDown',
       'ChevronRight',
+      'ChevronUp',
       'QrCode',
       'RefreshCw',
+      'Settings2',
       'UserPlus',
       'LogOut',
       'PowerOff',
@@ -140,15 +154,19 @@ test('aggregate login switches adapters, discards old QR and poll responses, and
         clearTimeout: (id) => timers.delete(id)
       }
     ).default
-    const clickSource = (source) =>
-      act(async () =>
-        [...document.querySelectorAll('nav button')]
-          .find((item) => item.textContent.includes(source))
-          .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
-      )
+    const openSource = (source) =>
+      act(async () => {
+        const card = document.querySelector(`article[aria-label="${source}"]`)
+        const manage = [...card.querySelectorAll('button')].find((item) =>
+          /登录|管理|连接/.test(item.textContent)
+        )
+        manage.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+      })
     await act(async () => root.render(React.createElement(Page)))
+    assert.equal(requests.length, 0, 'loading the account page must not auto-start login')
+    await openSource('netease')
     assert.equal(requests[0].source, 'netease')
-    await clickSource('other')
+    await openSource('other')
     assert.equal(requests[1].source, 'other')
     await act(async () =>
       requests[0].resolve({
@@ -170,7 +188,7 @@ test('aggregate login switches adapters, discards old QR and poll responses, and
       void poll()
     })
     assert.equal(requests[2].request.key, 'other')
-    await clickSource('disabled')
+    await openSource('disabled')
     assert.equal(requests.length, 3)
     assert.equal(timers.size, 0)
     await act(async () =>
@@ -178,7 +196,7 @@ test('aggregate login switches adapters, discards old QR and poll responses, and
     )
     assert.equal(refreshes, 0, 'unmounted source may not publish login completion')
     assert.match(document.body.textContent, /此适配器已停用/)
-    await clickSource('netease')
+    await openSource('netease')
     assert.equal(requests[3].source, 'netease')
   })
 })
@@ -223,6 +241,11 @@ test('logged-in platform shows the connected hint and does not start another log
       { setTimeout, clearTimeout }
     ).default
     await act(async () => root.render(React.createElement(Page)))
+    assert.equal(requests.length, 0)
+    const manage = [
+      ...document.querySelector('article[aria-label="Other"]').querySelectorAll('button')
+    ].find((item) => item.textContent.includes('管理'))
+    await act(async () => manage.click())
     assert.equal(requests.length, 0)
     assert.equal(document.querySelector('[alt="Other登录二维码"]'), null)
     assert.match(document.body.textContent, /当前平台已登录/)
@@ -289,6 +312,10 @@ test('logged-in adapter with settings shows its settings instead of the connecte
       { setTimeout, clearTimeout }
     ).default
     await act(async () => root.render(React.createElement(Page)))
+    const manage = [
+      ...document.querySelector('article[aria-label="Subsonic"]').querySelectorAll('button')
+    ].find((item) => item.textContent.includes('管理'))
+    await act(async () => manage.click())
     assert.equal(accountCalls, 0)
     assert.doesNotMatch(document.body.textContent, /当前平台已登录/)
     assert.match(document.body.textContent, /subsonic:播放码率/)
@@ -357,6 +384,11 @@ test('login switches source only after success and exposes a persisted-account s
       }
     ).default
     await act(async () => root.render(React.createElement(Page)))
+    assert.equal(switches.length, 0)
+    const login = [
+      ...document.querySelector('article[aria-label="Other"]').querySelectorAll('button')
+    ].find((item) => item.textContent.includes('登录'))
+    await act(async () => login.click())
     assert.equal(switches.length, 0)
     await act(async () =>
       requests[0].resolve({
@@ -795,5 +827,95 @@ test('failed connection begin shows error status without QR fallback copy', asyn
     )
     assert.match(document.body.textContent, /音乐来源繁忙，请稍后重试/)
     assert.doesNotMatch(document.body.textContent, /生成二维码后扫码登录/)
+  })
+})
+
+test('explicit source switching works for personal adapters while connection adapters stay separate', async () => {
+  await withDom(async (root, dom) => {
+    const switches = []
+    let refreshed = 0
+    let sourceRefreshed = 0
+    const adapters = [
+      {
+        descriptor: {
+          source: 'netease',
+          displayName: '网易云音乐',
+          capabilities: ['account', 'userLibrary']
+        },
+        enabled: true,
+        current: null
+      },
+      {
+        descriptor: {
+          source: 'other',
+          displayName: '其他平台',
+          capabilities: ['account', 'userLibrary']
+        },
+        enabled: true,
+        current: { reference: { source: 'other', id: '1' }, displayName: 'Listener' }
+      },
+      {
+        descriptor: {
+          source: 'nas',
+          displayName: 'NAS 媒体库',
+          capabilities: ['account', 'mediaLibrary']
+        },
+        connectionMethods: [{ id: 'password', label: '账号密码' }],
+        enabled: true,
+        current: null
+      }
+    ]
+    const Page = load('../src/features/account/account-login-page.tsx', {
+      ...base,
+      '@/features/music/source-preferences': {
+        sourcePreferences: {
+          beginIntent: async () => 7,
+          use: async (source, intent) => {
+            switches.push({ source, intent })
+          }
+        }
+      },
+      '@/features/music/use-music-sources': {
+        useMusicSources: () => ({
+          preferences: { current: 'other' },
+          error: '',
+          refresh: () => sourceRefreshed++
+        })
+      },
+      './use-account-adapters': {
+        useAccountAdapters: () => ({
+          adapters,
+          loading: false,
+          error: '',
+          refresh: () => refreshed++
+        })
+      },
+      '@/features/workspace/music-navigation': {
+        useMusicNavigation: () => ({ page: { view: 'accounts', query: '' }, navigate() {} })
+      },
+      '@/features/music/client': { musicClient: { cancelLogin: async () => {} } }
+    }).default
+
+    await act(async () => root.render(React.createElement(Page)))
+    const musicSection = document.querySelector('section[aria-label="音乐来源"]')
+    const connectionSection = document.querySelector('section[aria-label="其他连接"]')
+    assert.ok(musicSection)
+    assert.ok(connectionSection)
+    assert.ok(musicSection.querySelector('article[aria-label="网易云音乐"]'))
+    assert.ok(musicSection.querySelector('article[aria-label="其他平台"]'))
+    assert.ok(connectionSection.querySelector('article[aria-label="NAS 媒体库"]'))
+    assert.doesNotMatch(connectionSection.textContent, /设为当前来源/)
+
+    const neteaseCard = musicSection.querySelector('article[aria-label="网易云音乐"]')
+    const useButton = [...neteaseCard.querySelectorAll('button')].find((item) =>
+      item.textContent.includes('设为当前来源')
+    )
+    assert.ok(useButton)
+    await act(async () =>
+      useButton.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+    )
+    assert.deepEqual(switches, [{ source: 'netease', intent: 7 }])
+    assert.equal(refreshed, 1)
+    assert.equal(sourceRefreshed, 1)
   })
 })

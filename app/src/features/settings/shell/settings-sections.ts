@@ -9,17 +9,10 @@ import {
   Mic2,
   Settings,
   SlidersHorizontal,
-  UserRound,
   Volume2
 } from 'lucide-react'
 
 export const settingsSections = [
-  {
-    id: 'nons-account',
-    label: 'Nons 账号',
-    description: '管理你的 Nons 账号。',
-    icon: UserRound
-  },
   {
     id: 'general',
     label: '常规',

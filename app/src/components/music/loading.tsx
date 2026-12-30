@@ -332,12 +332,13 @@ export function MusicPageSkeleton({
   if (view === 'accounts')
     return (
       <MusicPage className="account-login-page" aria-busy="true">
-        <MusicPageHeader title="连接你的音乐">
-          <p>选择音乐来源，登录或切换保存的账号。</p>
+        <MusicPageHeader title="账号">
+          <p>管理 Nons 账号、音乐来源、已保存账号与听歌记录。</p>
         </MusicPageHeader>
-        <div className="mx-auto flex max-w-lg flex-col items-center gap-6 py-10">
-          <Skeleton className="size-48" />
-          <TextSkeleton />
+        <div className="mt-6 flex flex-col gap-6">
+          <Skeleton className="h-28 w-full rounded-2xl" />
+          <Skeleton className="h-20 w-full rounded-2xl" />
+          <Skeleton className="h-44 w-full rounded-2xl" />
         </div>
       </MusicPage>
     )

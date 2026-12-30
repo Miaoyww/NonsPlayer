@@ -35,7 +35,7 @@ export const SettingsHome = memo(function SettingsHome({
       <div className="settings-home-scroll">
         <section className="settings-home-group" aria-label="账号">
           <h2 className="settings-home-heading">账号</h2>
-          <NonsAccountCard onClick={() => onSelect('nons-account')} />
+          <NonsAccountCard onClick={() => onSelect('accounts')} />
         </section>
         <section className="settings-home-group" aria-label="一般设置">
           <h2 className="settings-home-heading">一般设置</h2>
@@ -43,7 +43,6 @@ export const SettingsHome = memo(function SettingsHome({
             {settingsSections
               .filter(
                 (item) =>
-                  item.id !== 'nons-account' &&
                   item.id !== 'plugins' &&
                   item.id !== 'download-manager' &&
                   (android || item.id !== 'about') &&

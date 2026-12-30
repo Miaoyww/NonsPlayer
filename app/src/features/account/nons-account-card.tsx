@@ -12,7 +12,7 @@ export function NonsAccountCard({ onClick }: { onClick: () => void }) {
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-semibold leading-5 tracking-tight">
-          {account?.displayName ?? '登录你的 Nons'}
+          {account?.displayName ?? '账号'}
         </span>
         {account ? (
           <span className="nons-account-meta">
@@ -20,7 +20,7 @@ export function NonsAccountCard({ onClick }: { onClick: () => void }) {
             {account.provider === 'google' ? 'Google' : 'Github'}
           </span>
         ) : (
-          <span className="nons-account-meta">同步歌单以及播放数据</span>
+          <span className="nons-account-meta">管理账号与听歌记录</span>
         )}
       </span>
     </button>

@@ -21,10 +21,9 @@ const desktopNavGroups: { label: string; sections: SettingsSection[] }[] = [
   { label: '系统', sections: ['network-services', 'about'] }
 ]
 
-const desktopSectionIds = new Set<SettingsSection>([
-  'nons-account',
-  ...desktopNavGroups.flatMap((group) => group.sections)
-])
+const desktopSectionIds = new Set<SettingsSection>(
+  desktopNavGroups.flatMap((group) => group.sections)
+)
 
 function MobileSettingsPage() {
   const { page, navigate } = useMusicNavigation()
@@ -49,7 +48,9 @@ function MobileSettingsPage() {
         />
       ) : (
         <SettingsHome
-          onSelect={(query) => navigate('settings', query)}
+          onSelect={(query) =>
+            query === 'accounts' ? navigate('accounts') : navigate('settings', query)
+          }
           onRecognize={() => navigate('recognize')}
         />
       )}
@@ -82,11 +83,8 @@ function DesktopSettingsPage() {
       <div className="settings-layout">
         <aside className="settings-rail" aria-label="设置导航">
           <div className="settings-rail-header">
-            <div
-              className="settings-rail-account"
-              data-active={activeSection.id === 'nons-account' ? 'true' : undefined}
-            >
-              <NonsAccountCard onClick={() => selectSection('nons-account')} />
+            <div className="settings-rail-account">
+              <NonsAccountCard onClick={() => navigate('accounts')} />
             </div>
             <SettingsSearch
               className="h-[34px] rounded-[10px] border-0 bg-muted shadow-none focus-within:ring-2 focus-within:ring-ring/60"

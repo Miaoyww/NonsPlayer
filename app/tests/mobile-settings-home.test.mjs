@@ -21,7 +21,6 @@ async function renderSettingsHome() {
   const selected = []
   const recognized = []
   const sections = [
-    { id: 'nons-account', label: 'Nons 账号', icon: () => null },
     { id: 'general', label: '常规设置', icon: () => null },
     { id: 'download-manager', label: '下载管理', icon: () => null },
     { id: 'download', label: '下载设置', icon: () => null },
@@ -84,19 +83,19 @@ async function renderSettingsHome() {
   }
 }
 
-test('mobile settings top card opens the Nons account page', async () => {
+test('mobile settings top card opens the unified account page', async () => {
   const view = await renderSettingsHome()
   try {
     const card = view.document.querySelector('[data-nons-account]')
     assert.ok(card)
     await React.act(async () => card.click())
-    assert.deepEqual(view.selected, ['nons-account'])
+    assert.deepEqual(view.selected, ['accounts'])
   } finally {
     await view.dispose()
   }
 })
 
-test('mobile settings list hides Nons account, downloads and plugins entries', async () => {
+test('mobile settings list hides downloads and plugins entries', async () => {
   const view = await renderSettingsHome()
   try {
     assert.ok(view.categories.some((item) => item.text === '常规设置'))

@@ -111,7 +111,6 @@ export function SettingsDialog({
     return () => window.removeEventListener('plugin-open-configuration', handler)
   }, [])
   const [section, setSection] = useState<
-    | 'nons-account'
     | 'general'
     | 'personalization'
     | 'playback'
@@ -267,9 +266,8 @@ export function SettingsDialog({
           <div className="flex flex-col gap-3">
             <NonsAccountCard
               onClick={() => {
-                setPluginId(undefined)
-                setSearchTarget(undefined)
-                setSection('nons-account')
+                setOpen(false)
+                openPage.current?.('accounts')
               }}
             />
             <SettingsSearch
@@ -428,29 +426,27 @@ export function SettingsDialog({
           </nav>
         }
         contentLabel={
-          section === 'nons-account'
-            ? 'Nons 账号'
-            : section === 'general'
-              ? '常规'
-              : section === 'personalization'
-                ? '个性化'
-                : section === 'playback'
-                  ? '播放'
-                  : section === 'network-services'
-                    ? '网络与服务'
-                    : section === 'download'
-                      ? '下载与缓存'
-                      : section === 'lyrics'
-                        ? '歌词'
-                        : section === 'local-library'
-                          ? '本地媒体库'
-                          : section === 'adapters'
-                            ? '适配器设置'
-                            : section === 'plugins'
-                              ? '插件设置'
-                              : section === 'shortcuts'
-                                ? '快捷键'
-                                : '关于 Nons'
+          section === 'general'
+            ? '常规'
+            : section === 'personalization'
+              ? '个性化'
+              : section === 'playback'
+                ? '播放'
+                : section === 'network-services'
+                  ? '网络与服务'
+                  : section === 'download'
+                    ? '下载与缓存'
+                    : section === 'lyrics'
+                      ? '歌词'
+                      : section === 'local-library'
+                        ? '本地媒体库'
+                        : section === 'adapters'
+                          ? '适配器设置'
+                          : section === 'plugins'
+                            ? '插件设置'
+                            : section === 'shortcuts'
+                              ? '快捷键'
+                              : '关于 Nons'
         }
       >
         <motion.div

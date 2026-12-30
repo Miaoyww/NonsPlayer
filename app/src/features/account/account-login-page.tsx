@@ -4,9 +4,26 @@ import { hasPersonalPages } from '@/features/music/source-capabilities'
 import { TextSkeleton } from '@/components/music/loading'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { ChevronRight, LogOut, PowerOff, QrCode, RefreshCw } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  LogOut,
+  PowerOff,
+  QrCode,
+  RefreshCw,
+  Settings2,
+  UserPlus
+} from 'lucide-react'
 import { MusicPage, MusicPageHeader } from '@/components/music/music-page'
 import { ActionButton } from '@/components/music/action-button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -19,11 +36,17 @@ import {
 import { musicClient } from '@/features/music/client'
 import type { ConnectionPresentation } from '@/features/music/types'
 import { sourcePreferences } from '@/features/music/source-preferences'
+import { useMusicSources } from '@/features/music/use-music-sources'
 import { AdapterSettingsPage } from '@/features/settings/adapters/adapter-settings-page'
 import { useMusicNavigation } from '@/features/workspace/music-navigation'
 import { errorText } from '@/lib/player'
+import { cn } from '@/lib/utils'
 import { AccountAvatar } from './account-avatar'
+import { ListeningHistorySection } from './listening-history-section'
+import { NonsAccountSection } from './nons-account-section'
+import { SavedAccounts } from './saved-accounts'
 import { useAccountAdapters, type AccountAdapter } from './use-account-adapters'
+
 const noLoginMethods: { id: string; label: string }[] = []
 type LoginForm = Extract<ConnectionPresentation, { type: 'form' }>['data']
 const isStaleContext = (cause: unknown): boolean =>
@@ -36,10 +59,12 @@ const isStaleContext = (cause: unknown): boolean =>
 
 export function AdapterLoginCard({
   adapter,
-  onChanged
+  onChanged,
+  embedded = false
 }: {
   adapter: AccountAdapter
   onChanged: () => void
+  embedded?: boolean
 }) {
   const { source, displayName } = adapter.descriptor
   const connectionMethods = adapter.connectionMethods ?? noLoginMethods
@@ -74,6 +99,8 @@ export function AdapterLoginCard({
     )
   }, [])
   const challenge = useRef<string | undefined>(undefined)
+  const onChangedRef = useRef(onChanged)
+  onChangedRef.current = onChanged
   const cancel = useCallback(() => {
     const key = challenge.current
     challenge.current = undefined
@@ -151,8 +178,7 @@ export function AdapterLoginCard({
         setMessage(result.data.message)
         if (result.data.code === 803) {
           try {
-            if (hasPersonalPages(adapter.descriptor))
-              await sourcePreferences.use(source, intent.current!)
+            if (personalPages) await sourcePreferences.use(source, intent.current!)
           } catch (cause) {
             reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
 
@@ -162,7 +188,7 @@ export function AdapterLoginCard({
           if (disposed || serial !== generation.current) return
           challenge.current = undefined
           setQr(undefined)
-          onChanged()
+          onChangedRef.current()
           return
         }
         if (result.data.code === 800) {
@@ -185,7 +211,7 @@ export function AdapterLoginCard({
       disposed = true
       clearTimeout(timer)
     }
-  }, [qr, adapter.enabled, source, onChanged, useConnectionApi])
+  }, [qr, adapter.enabled, personalPages, source, useConnectionApi])
 
   const submit = useCallback(async () => {
     if (!form || busy) return
@@ -468,7 +494,10 @@ export function AdapterLoginCard({
   return (
     <section
       aria-label={`${displayName}账号登录`}
-      className="flex flex-1 flex-col rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-sm"
+      className={cn(
+        'flex flex-1 flex-col text-card-foreground',
+        !embedded && 'rounded-2xl border border-border bg-card p-5 shadow-sm'
+      )}
     >
       <header className="flex items-center justify-between gap-4">
         <div className="min-w-0">
@@ -525,85 +554,304 @@ export function AdapterLoginCard({
   )
 }
 
+function AdapterSourceCard({
+  adapter,
+  personal,
+  isCurrent,
+  highlighted,
+  expanded,
+  switching,
+  onToggleAccounts,
+  onUseSource,
+  onManage,
+  onChanged
+}: {
+  adapter: AccountAdapter
+  personal: boolean
+  isCurrent: boolean
+  highlighted: boolean
+  expanded: boolean
+  switching: boolean
+  onToggleAccounts: () => void
+  onUseSource: () => void
+  onManage: () => void
+  onChanged: () => void
+}) {
+  const { source, displayName } = adapter.descriptor
+  const statusText = !adapter.enabled
+    ? '已停用'
+    : adapter.accountExpired
+      ? '登录已失效'
+      : adapter.current
+        ? adapter.current.displayName
+        : '未登录'
+  const manageLabel =
+    !adapter.current || adapter.accountExpired
+      ? personal
+        ? '登录'
+        : '连接'
+      : adapter.settings
+        ? '管理与设置'
+        : '管理'
+
+  return (
+    <article
+      aria-label={displayName}
+      className={cn(
+        'flex flex-col gap-3 rounded-2xl border bg-card p-4 text-card-foreground shadow-sm transition-colors',
+        highlighted || isCurrent ? 'border-primary/60' : 'border-border'
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <AccountAvatar avatar={adapter.current?.avatar} className="size-10" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="truncate text-sm font-semibold">{displayName}</h3>
+            {isCurrent && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                <Check className="size-3" aria-hidden="true" />
+                当前来源
+              </span>
+            )}
+          </div>
+          <p
+            className={cn(
+              'mt-0.5 truncate text-xs',
+              adapter.accountExpired ? 'text-destructive' : 'text-muted-foreground'
+            )}
+          >
+            {statusText}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {personal && adapter.enabled && !isCurrent && (
+            <ActionButton variant="outline" size="sm" disabled={switching} onClick={onUseSource}>
+              设为当前来源
+            </ActionButton>
+          )}
+          <ActionButton
+            variant="ghost"
+            size="sm"
+            aria-expanded={expanded}
+            disabled={!adapter.enabled && !adapter.current}
+            onClick={onToggleAccounts}
+          >
+            切换账号
+            {expanded ? (
+              <ChevronUp className="size-4" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="size-4" aria-hidden="true" />
+            )}
+          </ActionButton>
+          <ActionButton
+            variant={!adapter.current || adapter.accountExpired ? 'default' : 'outline'}
+            size="sm"
+            onClick={onManage}
+          >
+            {!adapter.current || adapter.accountExpired ? (
+              <UserPlus className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Settings2 className="size-3.5" aria-hidden="true" />
+            )}
+            {manageLabel}
+          </ActionButton>
+        </div>
+      </div>
+
+      {expanded && (
+        <SavedAccounts
+          open={expanded}
+          source={source}
+          sourceName={displayName}
+          switchPageSource={personal}
+          current={adapter.current?.reference}
+          enabled={adapter.enabled && !switching}
+          onChanged={onChanged}
+        />
+      )}
+    </article>
+  )
+}
+
 export default function AccountLoginPage() {
   const { page } = useMusicNavigation()
   const { adapters: allAdapters, loading, error, refresh } = useAccountAdapters()
-  const adapters = allAdapters.filter((item) => item.descriptor.capabilities.includes('account'))
-  const [source, setSource] = useState(page.view === 'accounts' ? page.query : '')
-  const selected = adapters.find((item) => item.descriptor.source === source) ?? adapters[0]
+  const { preferences, error: sourceError, refresh: refreshSources } = useMusicSources()
+  const currentSource = preferences?.current
+  const highlightSource = page.view === 'accounts' ? page.query : ''
+  const [expandedSources, setExpandedSources] = useState<ReadonlySet<string>>(() =>
+    highlightSource ? new Set([highlightSource]) : new Set()
+  )
+  const [dialogSource, setDialogSource] = useState<string | null>(null)
+  const [switchingSource, setSwitchingSource] = useState<string | null>(null)
+  const [switchError, setSwitchError] = useState('')
+
   useEffect(() => {
-    if (page.view === 'accounts' && page.query) setSource(page.query)
-  }, [page.view, page.query])
+    if (!highlightSource) return
+    setExpandedSources((previous) => {
+      if (previous.has(highlightSource)) return previous
+      const next = new Set(previous)
+      next.add(highlightSource)
+      return next
+    })
+  }, [highlightSource])
+
+  const adapters = allAdapters.filter(
+    (item) => item.descriptor.capabilities.includes('account') || !!item.connectionMethods?.length
+  )
+  const personalAdapters = adapters.filter((item) => hasPersonalPages(item.descriptor))
+  const connectionAdapters = adapters.filter((item) => !hasPersonalPages(item.descriptor))
+  const dialogAdapter = dialogSource
+    ? adapters.find((item) => item.descriptor.source === dialogSource)
+    : undefined
+
   const onChanged = useCallback(() => {
     void refresh()
-  }, [refresh])
+    void refreshSources()
+  }, [refresh, refreshSources])
+
+  const toggleExpanded = useCallback((source: string) => {
+    setExpandedSources((previous) => {
+      const next = new Set(previous)
+      if (next.has(source)) next.delete(source)
+      else next.add(source)
+      return next
+    })
+  }, [])
+
+  const useSource = useCallback(
+    async (source: string) => {
+      if (switchingSource) return
+      setSwitchingSource(source)
+      setSwitchError('')
+      try {
+        const intent = await sourcePreferences.beginIntent()
+        await sourcePreferences.use(source, intent)
+        onChanged()
+      } catch (cause) {
+        reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
+        setSwitchError(`切换来源失败：${errorText(cause)}`)
+      } finally {
+        setSwitchingSource(null)
+      }
+    },
+    [switchingSource, onChanged]
+  )
+
   return (
-    <MusicPage aria-label="音乐账号登录" className="account-login-page">
-      <MusicPageHeader title="连接你的音乐">
-        <p>选择音乐来源，登录或切换保存的账号。</p>
+    <MusicPage aria-label="账号" className="account-login-page">
+      <MusicPageHeader title="账号">
+        <p>管理 Nons 账号、音乐来源、已保存账号与听歌记录。</p>
       </MusicPageHeader>
-      {error && (
-        <div className="mt-6 flex items-center gap-3 text-sm text-destructive">
-          <ErrorNotice error={error} />
-          <ActionButton variant="ghost" onClick={() => void refresh()}>
-            重试
-          </ActionButton>
-        </div>
-      )}
-      {loading && !adapters.length ? (
-        <TextSkeleton />
-      ) : !adapters.length ? (
-        <p className="py-6 text-sm text-muted-foreground">暂无支持账号登录的音乐适配器。</p>
-      ) : (
-        <>
-          <div className="mt-6 flex w-full flex-1 flex-col gap-4">
-            <nav aria-label="音乐账号来源" className="flex shrink-0 gap-2 overflow-x-auto pb-1">
-              {adapters.map((item) => (
-                <ActionButton
-                  key={item.descriptor.source}
-                  variant="ghost"
-                  aria-pressed={selected?.descriptor.source === item.descriptor.source}
-                  onClick={() => setSource(item.descriptor.source)}
-                  className={`h-auto min-w-44 shrink-0 justify-start gap-2 whitespace-normal rounded-xl border bg-card p-3 text-left font-normal transition-colors ${selected?.descriptor.source === item.descriptor.source ? 'border-primary bg-primary/5 hover:bg-primary/5' : 'border-border hover:bg-accent'}`}
-                >
-                  <AccountAvatar
-                    avatar={item.current?.avatar}
-                    className="size-8"
-                    showPlaceholder={false}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">
-                      {item.descriptor.displayName}
-                    </span>
-                    <span className="mt-1 block truncate text-xs text-muted-foreground">
-                      {!item.enabled
-                        ? '已停用'
-                        : item.accountExpired
-                          ? '登录已失效'
-                          : item.current
-                            ? item.current.displayName
-                            : '未登录'}
-                    </span>
-                  </span>
-                  <ChevronRight
-                    className="size-4 shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
+
+      <div className="mt-6 flex flex-col gap-8">
+        <NonsAccountSection />
+
+        <section aria-label="音乐来源" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-lg font-semibold">音乐来源</h2>
+            <p className="text-xs text-muted-foreground">
+              切换音乐库与发现使用的当前来源，或管理各平台账号。
+            </p>
+          </div>
+          {(error || sourceError || switchError) && (
+            <div className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+              <ErrorNotice error={switchError || error || sourceError} />
+              {(error || sourceError) && (
+                <ActionButton variant="ghost" size="sm" onClick={onChanged}>
+                  重试
                 </ActionButton>
-              ))}
-            </nav>
-            <div className="flex min-w-0 flex-1 flex-col">
-              {selected && (
-                <AdapterLoginCard
-                  key={`${selected.descriptor.source}:${page.view}:${page.query}`}
-                  adapter={selected}
-                  onChanged={onChanged}
-                />
               )}
             </div>
-          </div>
-        </>
-      )}
+          )}
+          {loading && !adapters.length ? (
+            <TextSkeleton />
+          ) : !personalAdapters.length ? (
+            <p className="rounded-2xl border border-dashed border-border p-4 text-sm text-muted-foreground">
+              暂无支持账号或作为当前来源的音乐适配器。
+            </p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {personalAdapters.map((item) => {
+                const source = item.descriptor.source
+                return (
+                  <AdapterSourceCard
+                    key={source}
+                    adapter={item}
+                    personal
+                    isCurrent={currentSource === source}
+                    highlighted={highlightSource === source}
+                    expanded={expandedSources.has(source)}
+                    switching={switchingSource !== null}
+                    onToggleAccounts={() => toggleExpanded(source)}
+                    onUseSource={() => void useSource(source)}
+                    onManage={() => setDialogSource(source)}
+                    onChanged={onChanged}
+                  />
+                )
+              })}
+            </div>
+          )}
+        </section>
+
+        {connectionAdapters.length > 0 && (
+          <section aria-label="其他连接" className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-lg font-semibold">其他连接</h2>
+              <p className="text-xs text-muted-foreground">
+                媒体库或音源连接适配器，不影响当前音乐来源。
+              </p>
+            </div>
+            <div className="flex flex-col gap-3">
+              {connectionAdapters.map((item) => {
+                const source = item.descriptor.source
+                return (
+                  <AdapterSourceCard
+                    key={source}
+                    adapter={item}
+                    personal={false}
+                    isCurrent={false}
+                    highlighted={highlightSource === source}
+                    expanded={expandedSources.has(source)}
+                    switching={switchingSource !== null}
+                    onToggleAccounts={() => toggleExpanded(source)}
+                    onUseSource={() => {}}
+                    onManage={() => setDialogSource(source)}
+                    onChanged={onChanged}
+                  />
+                )
+              })}
+            </div>
+          </section>
+        )}
+
+        <ListeningHistorySection />
+      </div>
+
+      <Dialog
+        open={!!dialogAdapter}
+        onOpenChange={(open) => {
+          if (!open) setDialogSource(null)
+        }}
+      >
+        <DialogContent className="max-h-[85dvh] overflow-y-auto rounded-3xl p-5 sm:max-w-lg sm:p-6">
+          {dialogAdapter && (
+            <>
+              <DialogHeader className="sr-only">
+                <DialogTitle>{dialogAdapter.descriptor.displayName}</DialogTitle>
+                <DialogDescription>登录、管理账号或调整适配器设置。</DialogDescription>
+              </DialogHeader>
+              <AdapterLoginCard
+                key={dialogAdapter.descriptor.source}
+                adapter={dialogAdapter}
+                onChanged={onChanged}
+                embedded
+              />
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </MusicPage>
   )
 }

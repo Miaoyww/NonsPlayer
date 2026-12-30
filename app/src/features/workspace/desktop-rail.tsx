@@ -5,6 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Compass, HardDrive, Library, Mic, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { AccountAvatar } from '@/features/account/account-avatar'
+import { useNonsAccount } from '@/features/account/nons-account-store'
 import { useAccountAdapters } from '@/features/account/use-account-adapters'
 import { preloadTabRoot } from '@/features/mobile/tab-root-slot'
 import { hasPersonalPages, supportsMusicPage } from '@/features/music/source-capabilities'
@@ -53,6 +54,7 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
   const { page, navigate } = useMusicNavigation()
   const sources = useMusicSources()
   const { adapters } = useAccountAdapters()
+  const nons = useNonsAccount()
   const hasTools = useMusicTools().length > 0
   const [searchOpen, setSearchOpen] = useState(false)
   const currentSource = sources.preferences?.current
@@ -60,6 +62,9 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
     (item) => item.descriptor.source === currentSource && item.enabled
   )
   const adapter = adapters.find((item) => item.descriptor.source === currentSource)
+  const avatar =
+    adapter?.current?.avatar ??
+    (nons.status === 'authenticated' ? (nons.user.avatar ?? undefined) : undefined)
   const native = isTauri()
   const macos = native && isMacos()
   const accountsSelected = page.view === 'accounts'
@@ -195,10 +200,10 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
               <SettingsNavButton />
             </span>
           </RailTooltip>
-          <RailTooltip label="连接你的音乐">
+          <RailTooltip label="账号">
             <button
               type="button"
-              aria-label="连接你的音乐"
+              aria-label="账号"
               aria-current={accountsSelected ? 'page' : undefined}
               onClick={() =>
                 navigate(
@@ -211,7 +216,7 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
                 accountsSelected && 'ring-2 ring-[var(--music-accent)]'
               )}
             >
-              <AccountAvatar avatar={adapter?.current?.avatar} className="size-7" />
+              <AccountAvatar avatar={avatar} className="size-7" />
             </button>
           </RailTooltip>
         </div>
