@@ -115,6 +115,24 @@ export function TrackListSkeleton({
 
 export function LibraryPageSkeleton() {
   const profile = useAccountProfile()
+  if (!isAndroid()) {
+    return (
+      <MusicPage className="library-home-page" aria-label="正在加载音乐库" aria-busy="true">
+        <div className="library-carousel-pane">
+          <div className="flex flex-1 flex-col items-center justify-center gap-10 overflow-hidden">
+            <div className="flex items-center justify-center gap-8">
+              <Skeleton className="hidden size-44 rounded-2xl opacity-55 lg:block" />
+              <Skeleton className="size-52 rounded-2xl opacity-80" />
+              <Skeleton className="size-64 rounded-2xl" />
+              <Skeleton className="size-52 rounded-2xl opacity-80" />
+              <Skeleton className="hidden size-44 rounded-2xl opacity-55 lg:block" />
+            </div>
+            <Skeleton className="h-6 w-80 max-w-[calc(100%-48px)] rounded-full opacity-50" />
+          </div>
+        </div>
+      </MusicPage>
+    )
+  }
   return (
     <MusicPage aria-label="正在加载音乐库" aria-busy="true">
       <header className="library-profile">
@@ -302,25 +320,48 @@ export function MusicPageSkeleton({
         <CollectionGridSkeleton />
       </MusicPage>
     )
+  if (view === 'discover' && tracks)
+    return (
+      <MusicPage className="discovery" aria-busy="true">
+        <MusicPageHeader title={title ?? '每日推荐'}>
+          <p>根据你的音乐口味</p>
+        </MusicPageHeader>
+        <TrackListSkeleton sortable={false} />
+      </MusicPage>
+    )
   if (view === 'accounts')
     return (
-      <MusicPage aria-busy="true">
-        <MusicPageHeader title="音乐账号" />
+      <MusicPage className="account-login-page" aria-busy="true">
+        <MusicPageHeader title="连接你的音乐">
+          <p>选择音乐来源，登录或切换保存的账号。</p>
+        </MusicPageHeader>
         <div className="mx-auto flex max-w-lg flex-col items-center gap-6 py-10">
           <Skeleton className="size-48" />
           <TextSkeleton />
         </div>
       </MusicPage>
     )
+  if (view === 'local')
+    return (
+      <MusicPage className="local-page media-library-page" aria-busy="true">
+        <MusicPageHeader title={title ?? '媒体库'}>
+          <p>浏览本机与已连接服务器上的音乐。</p>
+        </MusicPageHeader>
+        <div className="music-page-section-bar">
+          <Skeleton className="h-9 w-64" />
+        </div>
+        <TrackListSkeleton online={false} sortable />
+      </MusicPage>
+    )
   return (
-    <MusicPage aria-busy="true">
-      <MusicPageHeader title={title ?? (view === 'local' ? '本地音乐' : '搜索音乐')}>
-        <p>{view === 'local' ? '熟悉的收藏，随时聆听。' : '网易云音乐搜索结果'}</p>
+    <MusicPage className="search-page" aria-busy="true">
+      <MusicPageHeader title={title || '搜索音乐'}>
+        <p>{title ? '聚合搜索' : '输入歌曲、歌手、歌单或专辑名称开始搜索。'}</p>
       </MusicPageHeader>
       <div className="music-page-section-bar">
         <Skeleton className="h-9 w-64" />
       </div>
-      <TrackListSkeleton online={view !== 'local'} sortable={view === 'local'} />
+      <TrackListSkeleton online sortable={false} />
     </MusicPage>
   )
 }
