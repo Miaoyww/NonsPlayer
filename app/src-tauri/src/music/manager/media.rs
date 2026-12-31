@@ -75,6 +75,86 @@ impl AdapterManager {
         entry.check(context)?;
         Ok(page)
     }
+    pub(crate) fn lyric_adapters(&self, platform: Option<&str>) -> Vec<LyricAdapterCandidate> {
+        let Ok(entries) = self.entries.lock().inspect_err(|error| {
+            crate::infrastructure::diagnostics::warn("music.lyric_adapters_lock", error);
+        }) else {
+            return Vec::new();
+        };
+        entries
+            .values()
+            .filter_map(|entry| {
+                let state = entry.lifecycle.snapshot();
+                if !state.enabled {
+                    return None;
+                }
+                let descriptor = entry.adapter.descriptor();
+                if !nons_music_adapter_sdk::lyric::supports_lyric_platform(
+                    &descriptor.source,
+                    &descriptor.capabilities,
+                    &entry.adapter.lyric_platforms(),
+                    platform,
+                ) {
+                    return None;
+                }
+                Some(LyricAdapterCandidate {
+                    source: descriptor.source.clone(),
+                    generation: state.generation,
+                })
+            })
+            .collect()
+    }
+    pub(crate) fn lyric_adapter_generation(&self, source: &str) -> Option<u64> {
+        let source = SourceId::try_from(source.to_owned()).ok()?;
+        let entry = self.entry(&source).ok()?;
+        let state = entry.lifecycle.snapshot();
+        if !state.enabled
+            || !entry
+                .adapter
+                .descriptor()
+                .capabilities
+                .contains(&Capability::Lyrics)
+        {
+            return None;
+        }
+        Some(state.generation)
+    }
+    pub(crate) async fn get_lyrics(
+        &self,
+        source: &str,
+        request: &nons_music_adapter_sdk::lyric::LyricRequest,
+    ) -> MusicResult<Option<crate::model::Lyrics>> {
+        let source = SourceId::try_from(source.to_owned())?;
+        request.validate()?;
+        let entry = self.entry(&source)?;
+        let context = Self::context(&entry);
+        let platform = request.track.as_ref().map(|t| t.reference.source.as_str());
+        self.observe(source.as_str(), "getLyrics", async {
+            self.run(&entry, &context, async {
+                entry.check(&context)?;
+                let descriptor = entry.adapter.descriptor();
+                if !nons_music_adapter_sdk::lyric::supports_lyric_platform(
+                    &descriptor.source,
+                    &descriptor.capabilities,
+                    &entry.adapter.lyric_platforms(),
+                    platform,
+                ) {
+                    return Err(ErrorCode::Unsupported.into());
+                }
+                let _permit = entry
+                    .admit(&entry.reads, &context, "music.get_lyrics_admission")
+                    .await?;
+                let mut result = entry.adapter.get_lyrics(request, &context).await?;
+                if let Some(lyrics) = result.as_mut() {
+                    nons_music_adapter_sdk::lyric::validate_adapter_lyrics(lyrics, &source)?;
+                }
+                entry.check(&context)?;
+                Ok(result)
+            })
+            .await
+        })
+        .await
+    }
     pub async fn lyric_match(
         &self,
         source: &str,

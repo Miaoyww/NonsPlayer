@@ -377,6 +377,18 @@ pub trait MusicAdapter: Send + Sync {
     ) -> AdapterFuture<'a, Page<super::mv::MvCandidate>> {
         Box::pin(async { Err(ErrorCode::Unsupported.into()) })
     }
+    /// Platforms whose tracks this adapter can supply lyrics for (empty means own platform only;
+    /// `"*"` matches all platforms including local tracks).
+    fn lyric_platforms(&self) -> BTreeSet<String> {
+        BTreeSet::new()
+    }
+    fn get_lyrics<'a>(
+        &'a self,
+        _request: &'a super::lyric::LyricRequest,
+        _context: &'a RequestContext,
+    ) -> AdapterFuture<'a, Option<super::queue::Lyrics>> {
+        Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+    }
     fn lyric_match<'a>(
         &'a self,
         _request: &'a super::lyric::LyricMatchRequest,

@@ -104,6 +104,7 @@ export interface SourceDescriptor {
   displayName: string
   description?: string | null
   platforms?: SourceId[]
+  lyricPlatforms?: string[]
   contractVersion: 2 | 3
   loginMethods?: LoginMethod[]
   capabilities: Capability[]
@@ -367,6 +368,22 @@ export interface MvCandidate {
 
 export interface MvResolveRequest {
   mv: EntityRef
+}
+
+export type LyricFormat = 'ttml' | 'yrc' | 'qrc' | 'lrc' | 'eslrc' | 'lys' | 'lqe'
+
+export interface Lyrics {
+  matchScore?: number | null
+  source: SourceId
+  format: LyricFormat
+  content: string
+  translation?: string | null
+  romanization?: string | null
+}
+
+export interface LyricRequest {
+  track: MusicTrack | null
+  subject: LyricMatchSubject
 }
 
 export interface LyricMatchRequest {

@@ -187,6 +187,14 @@
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/sourceId", "not": { "const": "local" } }
         },
+        "lyricPlatforms": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "anyOf": [{ "const": "*" }, { "$ref": "#/$defs/sourceId", "not": { "const": "local" } }]
+          }
+        },
         "contractVersion": { "type": "integer", "enum": [2, 3] },
         "loginMethods": {
           "type": "array",

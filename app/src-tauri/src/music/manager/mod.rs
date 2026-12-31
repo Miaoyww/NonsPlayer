@@ -533,6 +533,8 @@ impl AdapterManager {
 #[serde(rename_all = "camelCase")]
 pub struct AdapterStatus {
     pub descriptor: SourceDescriptor,
+    #[serde(default)]
+    pub lyric_platforms: std::collections::BTreeSet<String>,
     pub settings: Option<super::settings::AdapterSettingsDefinition>,
     pub connection_methods: Vec<LoginMethod>,
     pub enabled: bool,
@@ -540,4 +542,10 @@ pub struct AdapterStatus {
     pub load_error: Option<String>,
     /// 当前账号的凭据已被适配器拒绝，需要重新登录或切换账号。
     pub account_expired: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct LyricAdapterCandidate {
+    pub source: SourceId,
+    pub generation: u64,
 }

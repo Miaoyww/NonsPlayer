@@ -125,6 +125,7 @@ pub struct ExternalAdapter {
     configuration: std::sync::RwLock<serde_json::Map<String, serde_json::Value>>,
     settings: Option<super::settings::AdapterSettingsDefinition>,
     connection_methods: Vec<LoginMethod>,
+    lyric_platforms: std::collections::BTreeSet<String>,
 }
 const ADAPTER_IDLE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 
@@ -240,6 +241,7 @@ impl ExternalAdapter {
             None,
             vec![],
             AdapterLifecycle::Pooled,
+            Default::default(),
         )
         .await
     }
@@ -272,6 +274,24 @@ impl ExternalAdapter {
         connection_methods: Vec<LoginMethod>,
         lifecycle: AdapterLifecycle,
     ) -> MusicResult<Self> {
+        Self::load_with_host_lifecycle_and_lyrics(
+            path,
+            services,
+            settings,
+            connection_methods,
+            lifecycle,
+            Default::default(),
+        )
+        .await
+    }
+    pub(crate) async fn load_with_host_lifecycle_and_lyrics(
+        path: &Path,
+        services: Arc<host::Services>,
+        settings: Option<super::settings::AdapterSettingsDefinition>,
+        connection_methods: Vec<LoginMethod>,
+        lifecycle: AdapterLifecycle,
+        lyric_platforms: std::collections::BTreeSet<String>,
+    ) -> MusicResult<Self> {
         Self::load_inner(
             path,
             services.descriptor.clone(),
@@ -280,6 +300,7 @@ impl ExternalAdapter {
             settings,
             connection_methods,
             lifecycle,
+            lyric_platforms,
         )
         .await
     }
@@ -291,8 +312,10 @@ impl ExternalAdapter {
         settings: Option<super::settings::AdapterSettingsDefinition>,
         connection_methods: Vec<LoginMethod>,
         lifecycle: AdapterLifecycle,
+        expected_lyric_platforms: std::collections::BTreeSet<String>,
     ) -> MusicResult<Self> {
         expected.validate()?;
+        validate_lyric_platforms(&expected_lyric_platforms)?;
         // The initial external ABI has no login, lyrics or download methods.
         if services.is_none()
             && expected
@@ -379,6 +402,7 @@ impl ExternalAdapter {
             configuration: Default::default(),
             settings,
             connection_methods,
+            lyric_platforms: expected_lyric_platforms.clone(),
         };
         let initialize_started = std::time::Instant::now();
         let (actual, expected) = if let Some(descriptor) = resource_descriptor {
@@ -391,7 +415,30 @@ impl ExternalAdapter {
                 serde_json::to_value(descriptor),
             )
         } else {
-            let actual: SourceDescriptor = adapter.invoke("music.descriptor", "null", None).await?;
+            let mut raw: serde_json::Value =
+                adapter.invoke("music.descriptor", "null", None).await?;
+            let actual_lyric_platforms: std::collections::BTreeSet<String> = raw
+                .as_object_mut()
+                .and_then(|object| object.remove("lyricPlatforms"))
+                .map(serde_json::from_value)
+                .transpose()
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn(
+                        "adapter.descriptor_lyric_platforms",
+                        error,
+                    );
+                })
+                .map_err(|_| ErrorCode::InvalidData)?
+                .unwrap_or_default();
+            validate_lyric_platforms(&actual_lyric_platforms)?;
+            if actual_lyric_platforms != expected_lyric_platforms {
+                return Err(ErrorCode::InvalidData.into());
+            }
+            let actual: SourceDescriptor = serde_json::from_value(raw)
+                .inspect_err(|error| {
+                    crate::infrastructure::diagnostics::warn("adapter.descriptor_decode", error);
+                })
+                .map_err(|_| ErrorCode::InvalidData)?;
             actual.validate()?;
             (
                 serde_json::to_value(actual),
@@ -861,6 +908,7 @@ impl ResourceComponent {
             settings,
             vec![],
             lifecycle,
+            Default::default(),
         )
         .await?;
         Ok(Self {
@@ -1094,6 +1142,38 @@ impl MusicAdapter for ExternalAdapter {
                 candidate.cover.validate_adapter()?;
             }
             Ok(page)
+        })
+    }
+    fn lyric_platforms(&self) -> std::collections::BTreeSet<String> {
+        self.lyric_platforms.clone()
+    }
+    fn get_lyrics<'a>(
+        &'a self,
+        request: &'a LyricRequest,
+        context: &'a RequestContext,
+    ) -> AdapterFuture<'a, Option<crate::model::Lyrics>> {
+        Box::pin(async move {
+            request.validate()?;
+            let platform = request.track.as_ref().map(|t| t.reference.source.as_str());
+            if !supports_lyric_platform(
+                &self.descriptor.source,
+                &self.descriptor.capabilities,
+                &self.lyric_platforms,
+                platform,
+            ) {
+                return Err(ErrorCode::Unsupported.into());
+            }
+            let mut result: Option<crate::model::Lyrics> = self
+                .invoke(
+                    "music.get-lyrics",
+                    &self.arguments(request, context)?,
+                    Some(context),
+                )
+                .await?;
+            if let Some(lyrics) = result.as_mut() {
+                validate_adapter_lyrics(lyrics, &self.descriptor.source)?;
+            }
+            Ok(result)
         })
     }
     fn lyric_match<'a>(

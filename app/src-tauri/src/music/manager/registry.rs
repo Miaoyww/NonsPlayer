@@ -149,6 +149,7 @@ impl AdapterManager {
             .values()
             .map(|entry| AdapterStatus {
                 descriptor: entry.adapter.descriptor().clone(),
+                lyric_platforms: entry.adapter.lyric_platforms(),
                 settings: entry.adapter.settings(),
                 connection_methods: entry.adapter.connection_methods(),
                 enabled: entry.lifecycle.snapshot().enabled,
@@ -191,6 +192,7 @@ impl AdapterManager {
                 descriptor.source.clone(),
                 AdapterStatus {
                     descriptor,
+                    lyric_platforms: Default::default(),
                     settings,
                     connection_methods,
                     enabled: false,

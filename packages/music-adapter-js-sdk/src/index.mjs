@@ -170,6 +170,9 @@ export function defineMusicAdapter(handlers) {
           case 'music.resolve-mv':
             if (!handlers.resolveMv) return err('unsupported')
             return ok(await handlers.resolveMv(ctx))
+          case 'music.get-lyrics':
+            if (!handlers.getLyrics) return err('unsupported')
+            return ok((await handlers.getLyrics(ctx)) ?? null)
           case 'music.lyric-match':
             if (!handlers.lyricMatch) return err('unsupported')
             return ok(await handlers.lyricMatch(ctx))

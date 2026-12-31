@@ -19,6 +19,8 @@ import type {
   ErrorCode,
   LyricMatchRequest,
   LyricMatchSubject,
+  LyricRequest,
+  Lyrics,
   MusicError,
   MusicTrack,
   MvCandidate,
@@ -74,6 +76,7 @@ export interface MusicAdapterHandlers {
     ctx: AdapterCallContext<MvSearchRequest>
   ): Page<MvCandidate> | Promise<Page<MvCandidate>>
   resolveMv?(ctx: AdapterCallContext<MvResolveRequest>): WireResource | Promise<WireResource>
+  getLyrics?(ctx: AdapterCallContext<LyricRequest>): Lyrics | null | Promise<Lyrics | null>
   lyricMatch?(
     ctx: AdapterCallContext<LyricMatchRequest>
   ): LyricMatchSubject | Promise<LyricMatchSubject>

@@ -46,6 +46,8 @@ pub(crate) struct Package {
     #[serde(default)]
     pub(crate) lifecycle: super::external::AdapterLifecycle,
     pub(crate) permissions: Permissions,
+    #[serde(skip)]
+    pub(crate) lyric_platforms: std::collections::BTreeSet<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -657,12 +659,13 @@ impl AdapterInstaller {
                 package.permissions.clone(),
                 descriptor.clone(),
             )?);
-            let adapter = ExternalAdapter::load_with_host_lifecycle(
+            let adapter = ExternalAdapter::load_with_host_lifecycle_and_lyrics(
                 &component_path(directory)?,
                 services,
                 package.settings.clone(),
                 package.connection_methods.clone(),
                 package.lifecycle,
+                package.lyric_platforms.clone(),
             )
             .await
             .map_err(|e| e.to_string())?;
@@ -752,7 +755,17 @@ fn restore_setting(store: &Store, key: &str, value: Option<&str>) -> AppResult<(
 }
 
 pub(crate) fn parse_package(bytes: &[u8]) -> Result<Package, serde_json::Error> {
-    serde_json::from_slice(bytes)
+    let mut raw: serde_json::Value = serde_json::from_slice(bytes)?;
+    let lyric_platforms = raw
+        .get_mut("descriptor")
+        .and_then(|value| value.as_object_mut())
+        .and_then(|descriptor| descriptor.remove("lyricPlatforms"))
+        .map(serde_json::from_value)
+        .transpose()?
+        .unwrap_or_default();
+    let mut package: Package = serde_json::from_value(raw)?;
+    package.lyric_platforms = lyric_platforms;
+    Ok(package)
 }
 
 /// Reads inventory metadata without requiring the installed runtime contract or manifest attribution.
@@ -782,6 +795,8 @@ fn read_package_manifest(directory: &Path) -> AppResult<Package> {
         return Err("适配器描述过大".into());
     }
     let package = parse_package(&bytes).map_err(|_| "适配器描述无效")?;
+    nons_music_adapter_sdk::lyric::validate_lyric_platforms(&package.lyric_platforms)
+        .map_err(|_| "适配器歌词平台声明无效")?;
     if let Some(settings) = &package.settings {
         settings.validate().map_err(|_| "适配器设置声明无效")?;
     }

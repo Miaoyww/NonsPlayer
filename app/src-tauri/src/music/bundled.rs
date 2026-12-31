@@ -28,6 +28,8 @@ struct ComponentPackage {
     #[serde(default)]
     lifecycle: super::external::AdapterLifecycle,
     permissions: super::external::host::Permissions,
+    #[serde(skip)]
+    lyric_platforms: std::collections::BTreeSet<String>,
 }
 
 fn validate_package_version(version: Option<&str>) -> crate::model::AppResult<()> {
@@ -87,11 +89,30 @@ pub(crate) fn prepare_components(
         if bytes.len() > 65536 {
             return Err("随包适配器描述过大".into());
         }
-        let package: ComponentPackage = serde_json::from_slice(&bytes)
+        let mut raw: serde_json::Value = serde_json::from_slice(&bytes)
             .inspect_err(|error| {
                 crate::infrastructure::diagnostics::warn("adapter.manifest_decode", error);
             })
             .map_err(|_| "随包适配器描述无效")?;
+        let lyric_platforms: std::collections::BTreeSet<String> = raw
+            .get_mut("descriptor")
+            .and_then(|value| value.as_object_mut())
+            .and_then(|descriptor| descriptor.remove("lyricPlatforms"))
+            .map(serde_json::from_value)
+            .transpose()
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.manifest_lyric_platforms", error);
+            })
+            .map_err(|_| "随包适配器歌词平台声明无效")?
+            .unwrap_or_default();
+        nons_music_adapter_sdk::lyric::validate_lyric_platforms(&lyric_platforms)
+            .map_err(|_| "随包适配器歌词平台声明无效")?;
+        let mut package: ComponentPackage = serde_json::from_value(raw)
+            .inspect_err(|error| {
+                crate::infrastructure::diagnostics::warn("adapter.manifest_decode", error);
+            })
+            .map_err(|_| "随包适配器描述无效")?;
+        package.lyric_platforms = lyric_platforms;
         validate_package_version(package.version.as_deref())?;
         match (&package.descriptor, &package.resource_provider) {
             (Some(descriptor), None) => descriptor.validate(),
@@ -227,12 +248,13 @@ pub(crate) async fn load_components(
                 package.permissions,
                 descriptor,
             )?);
-            let adapter = super::external::ExternalAdapter::load_with_host_lifecycle(
+            let adapter = super::external::ExternalAdapter::load_with_host_lifecycle_and_lyrics(
                 &bundled_entry_path(&directory),
                 services,
                 package.settings,
                 package.connection_methods,
                 package.lifecycle,
+                package.lyric_platforms,
             )
             .await
             .map_err(|e| format!("随包适配器 {} 加载失败：{}", source.as_str(), e))?;
