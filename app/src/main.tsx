@@ -4,6 +4,7 @@ import App from './App'
 import '@/styles/globals.css'
 import { initializeFontSettings } from '@/features/settings/appearance/font-settings'
 import { initializeGlassEffect } from '@/features/settings/appearance/use-glass-effect'
+import { initializeTheme } from '@/features/settings/appearance/use-theme'
 import { mountWithSettings } from '@/lib/settings-store'
 import { installPluginBridge } from '@/plugins/host'
 import { isAndroid } from '@/lib/platform'
@@ -68,6 +69,7 @@ window.addEventListener(
 
 const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement)
 mountWithSettings(() => {
+  initializeTheme()
   initializeFontSettings()
   initializeGlassEffect()
   root.render(
