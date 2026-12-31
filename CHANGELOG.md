@@ -14,6 +14,7 @@
 - 修复 `ExternalAdapter` Host 在单次 HTTP 请求结束时误取消整个会话 `CancellationToken`（导致 Emby、Jellyfin 等连接会话在首次 HTTP 请求后立即失效，后续提交反复报 `staleContext` /「连接会话已过期，已重新准备连接，请重试。」）的问题。
 - 修复使用固定会话 key 的连接表单适配器在重连、关开弹窗或会话过期自动重建时，因未等待 `cancelLogin` 完成就发起新 `begin` 导致的取消竞态，并补充会话生命周期与 `staleContext` 原因日志及过期时间对齐。
 - 修复启动或多来源并发期间，前端全局 `contextRevision` 与账号状态刷新联动触发跨来源 `staleContext`（「账号或音乐来源状态已变化，请重试」）的问题：移除前端影子 `contextRevision` 与 `library-api` 全局可变账号单例，改为直接以 Rust 作用域隔离并按来源回收缓存。
+- 更新网易云适配器依赖，修复歌单首页（`offset=0`）因包含「我喜欢的音乐」导致第 31 条歌单被截断丢失及响应缺少 `more`/`hasMore` 时误判无更多分页的问题，并补充原始分页字段诊断日志。
 
 ## [2.0.0] - 2026-12-30
 
