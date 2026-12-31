@@ -7,11 +7,24 @@ import { errorText, getPlayer, nativeCall, usePlayer, type Lyrics, type Track } 
 import { isAndroid } from '@/lib/platform'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { cn } from '@/lib/utils'
+import { useMusicSources } from '@/features/music/use-music-sources'
 import { automaticLyrics, type LyricCorrection } from './correction'
 import { parseLyrics } from './parse-lyrics'
 
 function fileName(path: string) {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path
+}
+
+function adapterSupportsTrack(
+  source: string,
+  lyricPlatforms: string[] | undefined,
+  trackPlatform: string | null
+) {
+  if (!lyricPlatforms || lyricPlatforms.length === 0) return trackPlatform === source
+  if (lyricPlatforms.includes('*')) return true
+  return (
+    trackPlatform !== null && (trackPlatform === source || lyricPlatforms.includes(trackPlatform))
+  )
 }
 
 export function LyricCorrectionContent({
@@ -28,11 +41,22 @@ export function LyricCorrectionContent({
   const alive = useRef(true)
   const [choice, setChoice] = useState<LyricCorrection>(automaticLyrics)
   const [ready, setReady] = useState(false)
-  const [source, setSource] = useState<'qq' | 'netease' | 'local' | null>(null)
+  const [source, setSource] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()
-  const lyricSources: ('qq' | 'netease' | 'local')[] = isAndroid()
+  const { statuses } = useMusicSources()
+  const trackPlatform = track.source?.kind === 'online' ? track.source.track.reference.source : null
+  const lyricAdapters = statuses.filter(
+    (item) =>
+      item.enabled &&
+      !item.loading &&
+      !item.loadError &&
+      item.descriptor.capabilities.includes('lyrics') &&
+      !['qq', 'netease', 'local', 'amll'].includes(item.descriptor.source) &&
+      adapterSupportsTrack(item.descriptor.source, item.lyricPlatforms, trackPlatform)
+  )
+  const builtinSources: ('qq' | 'netease' | 'local')[] = isAndroid()
     ? ['qq', 'netease']
     : ['qq', 'netease', 'local']
   const current = () => alive.current && getPlayer().revision === openingRevision
@@ -44,7 +68,11 @@ export function LyricCorrectionContent({
         if (disposed || !current()) return
         setChoice(value)
         setReady(true)
-        setSource(value.localTtml ? 'local' : (value.source ?? value.candidate?.source ?? null))
+        setSource(
+          value.localTtml
+            ? 'local'
+            : (value.adapter ?? value.source ?? value.candidate?.source ?? null)
+        )
       })
       .catch((cause) => {
         reportCaughtError('lyrics.correction.read', cause)
@@ -59,11 +87,13 @@ export function LyricCorrectionContent({
     if (revision !== openingRevision) onClose()
   }, [revision, openingRevision, onClose])
 
-  function selectSource(value: 'qq' | 'netease' | 'local') {
+  function selectSource(value: string) {
     setSource(value)
+    const isBuiltin = value === 'qq' || value === 'netease'
     setChoice((previous) => ({
       ...previous,
-      source: value === 'local' ? null : value,
+      source: isBuiltin ? value : null,
+      adapter: isBuiltin || value === 'local' ? null : value,
       candidate: null,
       localTtml: value === 'local' ? previous.localTtml : null
     }))
@@ -82,6 +112,7 @@ export function LyricCorrectionContent({
       setChoice((previous) => ({
         ...previous,
         source: null,
+        adapter: null,
         candidate: null,
         localTtml: { path }
       }))
@@ -126,7 +157,7 @@ export function LyricCorrectionContent({
       </header>
       <div className="lyric-correction-content-scroll min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
         <div className="flex flex-wrap gap-2" role="group" aria-label="歌词来源">
-          {lyricSources.map((value) => (
+          {builtinSources.map((value) => (
             <Button
               key={value}
               type="button"
@@ -136,6 +167,18 @@ export function LyricCorrectionContent({
               onClick={() => selectSource(value)}
             >
               {value === 'qq' ? 'QQ 音乐' : value === 'netease' ? '网易云音乐' : '本地歌词'}
+            </Button>
+          ))}
+          {lyricAdapters.map((item) => (
+            <Button
+              key={item.descriptor.source}
+              type="button"
+              variant={source === item.descriptor.source ? 'secondary' : 'ghost'}
+              aria-pressed={source === item.descriptor.source}
+              disabled={!ready || saving || picking}
+              onClick={() => selectSource(item.descriptor.source)}
+            >
+              {item.descriptor.displayName}
             </Button>
           ))}
         </div>
@@ -219,7 +262,11 @@ export function LyricCorrectionContent({
           onClick={() =>
             void save({
               ...choice,
-              source: source === 'local' ? null : source,
+              source: source === 'qq' || source === 'netease' ? source : null,
+              adapter:
+                source && source !== 'local' && source !== 'qq' && source !== 'netease'
+                  ? source
+                  : null,
               candidate: source === null ? choice.candidate : null,
               localTtml: source === 'local' ? choice.localTtml : null
             })

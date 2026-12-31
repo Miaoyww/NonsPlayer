@@ -73,9 +73,18 @@ for (const { name, songOffset } of [
         }
       },
       '@/lib/platform': { isAndroid: () => false },
+      '@/features/music/use-music-sources': {
+        useMusicSources: () => ({ statuses: [] })
+      },
       './parse-lyrics': { parseLyrics: () => [{ words: [{ word: 'Validated TTML' }] }] },
       './correction': {
-        automaticLyrics: { source: null, candidate: null, localTtml: null, offsetMs: null }
+        automaticLyrics: {
+          source: null,
+          adapter: null,
+          candidate: null,
+          localTtml: null,
+          offsetMs: null
+        }
       }
     }
     const exports = {}

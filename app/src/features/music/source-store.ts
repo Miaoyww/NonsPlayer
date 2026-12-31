@@ -3,6 +3,7 @@ import type { SourcePreferences } from './source-preferences'
 import type { SourceDescriptor } from './types'
 export interface SourceStatus {
   descriptor: SourceDescriptor
+  lyricPlatforms?: string[]
   enabled: boolean
   loading?: boolean
   loadError?: string | null

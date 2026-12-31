@@ -66,12 +66,15 @@ function renderLyricsPage(android) {
     },
     '@/features/lyrics/use-lyric-sources': {
       useLyricSources: () => ({
-        sources: { amll: true, qq: true },
+        sources: { amll: true, qq: true, adapters: true, disabledAdapters: [] },
         ready: true,
         busy: false,
         error: null,
         setSources: noop
       })
+    },
+    '@/features/music/use-music-sources': {
+      useMusicSources: () => ({ statuses: [] })
     },
     '@/features/desktop-lyrics/desktop-lyrics-switch': {
       DesktopLyricsSwitch: 'DesktopLyricsSwitch'

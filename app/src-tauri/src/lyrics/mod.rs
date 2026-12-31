@@ -102,6 +102,10 @@ pub struct LyricUpdate {
 
 pub type LyricNotifier = Arc<dyn Fn(LyricUpdate) + Send + Sync>;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LyricSources {
@@ -109,6 +113,16 @@ pub struct LyricSources {
     pub local_source: LocalLyricSource,
     pub amll: bool,
     pub qq: bool,
+    #[serde(default = "default_true")]
+    pub adapters: bool,
+    #[serde(default)]
+    pub disabled_adapters: Vec<String>,
+}
+
+impl LyricSources {
+    pub fn adapter_enabled(&self, source: &str) -> bool {
+        self.adapters && !self.disabled_adapters.iter().any(|item| item == source)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
@@ -125,6 +139,8 @@ impl Default for LyricSources {
             local_source: LocalLyricSource::Online,
             amll: true,
             qq: true,
+            adapters: true,
+            disabled_adapters: Vec::new(),
         }
     }
 }
@@ -238,12 +254,22 @@ enum Lookup {
     Failed,
 }
 
-#[derive(Clone, Copy, Debug)]
+const ADAPTER_LYRIC_TIMEOUT: Duration = Duration::from_secs(4);
+const TOTAL_LYRIC_BUDGET: Duration = Duration::from_secs(12);
+
+#[derive(Clone, Debug, Default)]
 pub struct LyricSkips {
     pub amll: bool,
     pub qq: bool,
     pub qrc: bool,
     pub netease: bool,
+    pub adapters: Vec<String>,
+}
+
+impl LyricSkips {
+    fn skips_adapter(&self, source: &str) -> bool {
+        self.adapters.iter().any(|item| item == source)
+    }
 }
 
 impl LyricService {
@@ -347,6 +373,54 @@ impl LyricService {
             }
             return Ok(value);
         }
+        if let Some(ref adapter_source) = correction.adapter {
+            correction.validate()?;
+            let separators = if matches!(track.source, TrackSource::Local { .. }) {
+                crate::local_library::preferences(&self.store)?.artist_separators
+            } else {
+                vec![" / ".into()]
+            };
+            let subject = self.subject(&track, &separators).await;
+            let global_gen = self.cache.global_generation();
+            let local_gen = self.cache.generation();
+            let Some(adapter_gen) = self.adapters.lyric_adapter_generation(adapter_source) else {
+                return Ok(None);
+            };
+            let digest = Self::track_digest(&track, &separators, &subject)?;
+            let cache_key = Self::adapter_cache_key(adapter_source, adapter_gen, &digest);
+            if refresh {
+                self.cache.refresh_lyrics(&[cache_key.as_str()])?;
+                let mut retries = self
+                    .retry_after
+                    .lock()
+                    .inspect_err(|error| {
+                        diagnostics::warn("lyrics.refresh.retry_lock", error);
+                    })
+                    .map_err(|_| "歌词状态不可用")?;
+                retries.remove(&cache_key);
+            }
+            let value = self
+                .get_adapter_lyrics(
+                    adapter_source,
+                    &cache_key,
+                    &track,
+                    &subject,
+                    local_gen,
+                    global_gen,
+                    ADAPTER_LYRIC_TIMEOUT,
+                    on_update,
+                )
+                .await?;
+            if self.cache.global_generation() != global_gen
+                || self
+                    .cache
+                    .keys_refreshed_since(&[cache_key.as_str()], local_gen)
+                || self.correction(&track.key)?.adapter.as_deref() != Some(adapter_source.as_str())
+            {
+                return Ok(None);
+            }
+            return Ok(value);
+        }
         let separators = if matches!(track.source, TrackSource::Local { .. }) {
             crate::local_library::preferences(&self.store)?.artist_separators
         } else {
@@ -426,10 +500,7 @@ impl LyricService {
             )
         };
         // Metadata belongs in the key: local bindings and corrected tags can change matching.
-        let mut hasher = Sha256::new();
-        TrackFingerprint::of(&track).hash_into(&mut hasher)?;
-        hasher.update(serde_json::to_vec(&(&separators, &subject)).map_err(|e| e.to_string())?);
-        let digest = format!("{:x}", hasher.finalize());
+        let digest = Self::track_digest(&track, &separators, &subject)?;
         let mode = if qq_lyrics::has_exact_identity(&track) {
             "exact-v4"
         } else {
@@ -439,16 +510,33 @@ impl LyricService {
         let lrc_key = format!("qq:lrc-{mode}:{digest}");
         let search_key = format!("netease:search-v1:{digest}");
         let qq_key = if skips.qrc { &lrc_key } else { &qrc_key };
-        let track_keys = [
-            amll_key.as_str(),
-            ncm_key.as_str(),
-            qrc_key.as_str(),
-            lrc_key.as_str(),
-            search_key.as_str(),
+        let track_platform = match &track.source {
+            TrackSource::Online { track } => Some(track.reference.source.as_str()),
+            TrackSource::Local { .. } => None,
+        };
+        let adapter_candidates = if selected_source.is_none() && sources.adapters {
+            self.adapters.lyric_adapters(track_platform)
+        } else {
+            Vec::new()
+        };
+        let mut track_keys = vec![
+            amll_key.clone(),
+            ncm_key.clone(),
+            qrc_key.clone(),
+            lrc_key.clone(),
+            search_key.clone(),
         ];
+        for candidate in &adapter_candidates {
+            track_keys.push(Self::adapter_cache_key(
+                candidate.source.as_str(),
+                candidate.generation,
+                &digest,
+            ));
+        }
+        let track_key_refs: Vec<&str> = track_keys.iter().map(String::as_str).collect();
         let global_gen = self.cache.global_generation();
         if refresh {
-            self.cache.refresh_lyrics(&track_keys)?;
+            self.cache.refresh_lyrics(&track_key_refs)?;
             let mut retries = self
                 .retry_after
                 .lock()
@@ -456,10 +544,9 @@ impl LyricService {
                     diagnostics::warn("lyrics.refresh.retry_lock", error);
                 })
                 .map_err(|_| "歌词状态不可用")?;
-            retries.remove(&amll_key);
-            retries.remove(&qrc_key);
-            retries.remove(&lrc_key);
-            retries.remove(&search_key);
+            for key in &track_key_refs {
+                retries.remove(*key);
+            }
         }
         let local_gen = self.cache.generation();
 
@@ -534,119 +621,222 @@ impl LyricService {
         if preferred.as_ref().is_some_and(|value| {
             value.match_score.unwrap_or(0) >= lyric_matching::PREFERRED_MINIMUM_SCORE
         }) {
-            return self.guard_delivery(preferred, &track_keys, local_gen, global_gen);
-        }
-        if skips.netease {
-            return self.guard_delivery(preferred, &track_keys, local_gen, global_gen);
+            return self.guard_delivery(preferred, &track_key_refs, local_gen, global_gen);
         }
 
-        let fallback = if id.is_some() {
-            if !refresh {
-                if let Some(cached) = self.cache.get(&ncm_key)? {
-                    if cached.fresh {
-                        return self.guard_delivery(
-                            cached.value.or(preferred),
-                            &track_keys,
+        // Own track adapter runs after QQ (>=80 short-circuits above) and before Netease fallback.
+        let mut own_adapter_attempted: Option<String> = None;
+        if let Some(own_platform) = track_platform {
+            if selected_source.is_none()
+                && sources.adapter_enabled(own_platform)
+                && !skips.skips_adapter(own_platform)
+            {
+                if let Some(candidate) = adapter_candidates
+                    .iter()
+                    .find(|item| item.source.as_str() == own_platform)
+                {
+                    own_adapter_attempted = Some(own_platform.to_owned());
+                    let budget = TOTAL_LYRIC_BUDGET
+                        .saturating_sub(started.elapsed())
+                        .min(ADAPTER_LYRIC_TIMEOUT);
+                    if !budget.is_zero() {
+                        let adapter_key =
+                            Self::adapter_cache_key(own_platform, candidate.generation, &digest);
+                        if let Some(value) = self
+                            .get_adapter_lyrics(
+                                own_platform,
+                                &adapter_key,
+                                &track,
+                                &subject,
+                                local_gen,
+                                global_gen,
+                                budget,
+                                on_update.clone(),
+                            )
+                            .await
+                            .unwrap_or_else(|error| {
+                                diagnostics::warn("lyrics.adapter.own.lookup", error);
+                                None
+                            })
+                        {
+                            return self.guard_delivery(
+                                Some(value),
+                                &track_key_refs,
+                                local_gen,
+                                global_gen,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        let selected = if skips.netease {
+            preferred
+        } else {
+            let fallback = if id.is_some() {
+                if !refresh {
+                    if let Some(cached) = self.cache.get(&ncm_key)? {
+                        if cached.fresh {
+                            return self.guard_delivery(
+                                cached.value.or(preferred),
+                                &track_key_refs,
+                                local_gen,
+                                global_gen,
+                            );
+                        }
+                    }
+                }
+                let budget = TOTAL_LYRIC_BUDGET
+                    .saturating_sub(started.elapsed())
+                    .min(Duration::from_secs(6));
+                let fetch = async {
+                    let mut failed = false;
+                    for id in &netease_ids {
+                        match self.netease.lyrics(*id).await {
+                            Ok(Some(value)) => return Ok(Some(value)),
+                            Ok(None) => {}
+                            Err(error) => {
+                                diagnostics::warn("lyrics.netease.fetch", error);
+                                failed = true;
+                            }
+                        }
+                    }
+                    if failed {
+                        Err("网易云精准歌词查询失败".to_string())
+                    } else {
+                        Ok(None)
+                    }
+                };
+                match tokio::time::timeout(budget, fetch).await {
+                    Ok(Ok(value)) => {
+                        let outcome = match value {
+                            Some(lyrics) => Lookup::Found(lyrics),
+                            None => Lookup::Missing,
+                        };
+                        self.finish_fetch(
+                            &ncm_key,
                             local_gen,
                             global_gen,
-                        );
+                            outcome,
+                            "lyrics.netease",
+                        )?
+                    }
+                    Ok(Err(error)) => {
+                        diagnostics::warn("lyrics.netease.fetch", error);
+                        None
+                    }
+                    Err(error) => {
+                        diagnostics::warn("lyrics.netease.timeout", error);
+                        None
                     }
                 }
-            }
-            let budget = Duration::from_secs(12)
-                .saturating_sub(started.elapsed())
-                .min(Duration::from_secs(6));
-            let fetch = async {
-                let mut failed = false;
-                for id in &netease_ids {
-                    match self.netease.lyrics(*id).await {
-                        Ok(Some(value)) => return Ok(Some(value)),
-                        Ok(None) => {}
-                        Err(error) => {
-                            diagnostics::warn("lyrics.netease.fetch", error);
-                            failed = true;
-                        }
-                    }
-                }
-                if failed {
-                    Err("网易云精准歌词查询失败".to_string())
-                } else {
-                    Ok(None)
-                }
+            } else {
+                let budget = TOTAL_LYRIC_BUDGET
+                    .saturating_sub(started.elapsed())
+                    .min(Duration::from_secs(6));
+                let ncm_track = track.clone();
+                let ncm_subject = subject.clone();
+                let ncm_search_key = search_key.clone();
+                let ncm_separators = separators.clone();
+                tokio::time::timeout(
+                    budget,
+                    self.get_cached_or_fetch(
+                        &search_key,
+                        &track,
+                        local_gen,
+                        global_gen,
+                        false,
+                        on_update.clone(),
+                        "lyrics.netease.search",
+                        move |service| {
+                            let ncm_track = ncm_track.clone();
+                            let ncm_subject = ncm_subject.clone();
+                            let ncm_search_key = ncm_search_key.clone();
+                            let ncm_separators = ncm_separators.clone();
+                            async move {
+                                service
+                                    .update_searched_netease(
+                                        &ncm_track,
+                                        &ncm_subject,
+                                        &ncm_search_key,
+                                        &ncm_separators,
+                                    )
+                                    .await
+                            }
+                        },
+                    ),
+                )
+                .await
+                .inspect_err(|error| {
+                    diagnostics::warn("lyrics.netease.search.timeout", error);
+                })
+                .ok()
+                .and_then(|result| {
+                    result
+                        .inspect_err(|error| diagnostics::warn("lyrics.netease.search", error))
+                        .ok()
+                })
+                .flatten()
             };
-            match tokio::time::timeout(budget, fetch).await {
-                Ok(Ok(value)) => {
-                    let outcome = match value {
-                        Some(lyrics) => Lookup::Found(lyrics),
-                        None => Lookup::Missing,
-                    };
-                    self.finish_fetch(&ncm_key, local_gen, global_gen, outcome, "lyrics.netease")?
-                }
-                Ok(Err(error)) => {
-                    diagnostics::warn("lyrics.netease.fetch", error);
-                    None
-                }
-                Err(error) => {
-                    diagnostics::warn("lyrics.netease.timeout", error);
-                    None
-                }
+
+            // Known playback/bound ID overrides scores; otherwise compare scores with QQ winning ties.
+            if id.is_some() {
+                fallback.or(preferred)
+            } else {
+                lyric_matching::select(preferred, fallback)
             }
-        } else {
-            let budget = Duration::from_secs(12)
-                .saturating_sub(started.elapsed())
-                .min(Duration::from_secs(6));
-            let ncm_track = track.clone();
-            let ncm_subject = subject.clone();
-            let ncm_search_key = search_key.clone();
-            let ncm_separators = separators.clone();
-            tokio::time::timeout(
-                budget,
-                self.get_cached_or_fetch(
-                    &search_key,
-                    &track,
-                    local_gen,
-                    global_gen,
-                    false,
-                    on_update,
-                    "lyrics.netease.search",
-                    move |service| {
-                        let ncm_track = ncm_track.clone();
-                        let ncm_subject = ncm_subject.clone();
-                        let ncm_search_key = ncm_search_key.clone();
-                        let ncm_separators = ncm_separators.clone();
-                        async move {
-                            service
-                                .update_searched_netease(
-                                    &ncm_track,
-                                    &ncm_subject,
-                                    &ncm_search_key,
-                                    &ncm_separators,
-                                )
-                                .await
-                        }
-                    },
-                ),
-            )
-            .await
-            .inspect_err(|error| {
-                diagnostics::warn("lyrics.netease.search.timeout", error);
-            })
-            .ok()
-            .and_then(|result| {
-                result
-                    .inspect_err(|error| diagnostics::warn("lyrics.netease.search", error))
-                    .ok()
-            })
-            .flatten()
         };
 
-        // Known playback/bound ID overrides scores; otherwise compare scores with QQ winning ties.
-        let selected = if id.is_some() {
-            fallback.or(preferred)
-        } else {
-            lyric_matching::select(preferred, fallback)
-        };
-        self.guard_delivery(selected, &track_keys, local_gen, global_gen)
+        if selected.is_some() {
+            return self.guard_delivery(selected, &track_key_refs, local_gen, global_gen);
+        }
+
+        // Cross-platform lyric adapters act as the final fallback in lexicographical source order.
+        if selected_source.is_none() && sources.adapters {
+            for candidate in &adapter_candidates {
+                let source = candidate.source.as_str();
+                if own_adapter_attempted.as_deref() == Some(source)
+                    || !sources.adapter_enabled(source)
+                    || skips.skips_adapter(source)
+                {
+                    continue;
+                }
+                let budget = TOTAL_LYRIC_BUDGET
+                    .saturating_sub(started.elapsed())
+                    .min(ADAPTER_LYRIC_TIMEOUT);
+                if budget.is_zero() {
+                    break;
+                }
+                let adapter_key = Self::adapter_cache_key(source, candidate.generation, &digest);
+                if let Some(value) = self
+                    .get_adapter_lyrics(
+                        source,
+                        &adapter_key,
+                        &track,
+                        &subject,
+                        local_gen,
+                        global_gen,
+                        budget,
+                        on_update.clone(),
+                    )
+                    .await
+                    .unwrap_or_else(|error| {
+                        diagnostics::warn("lyrics.adapter.cross.lookup", error);
+                        None
+                    })
+                {
+                    return self.guard_delivery(
+                        Some(value),
+                        &track_key_refs,
+                        local_gen,
+                        global_gen,
+                    );
+                }
+            }
+        }
+
+        self.guard_delivery(None, &track_key_refs, local_gen, global_gen)
     }
 
     fn guard_delivery(
@@ -939,6 +1129,123 @@ impl LyricService {
         self.finish_fetch(&key, local_gen, global_gen, outcome, "lyrics.amll")
     }
 
+    fn track_digest(
+        track: &Track,
+        separators: &[String],
+        subject: &lyric_matching::Subject,
+    ) -> AppResult<String> {
+        let mut hasher = Sha256::new();
+        TrackFingerprint::of(track).hash_into(&mut hasher)?;
+        hasher.update(serde_json::to_vec(&(separators, subject)).map_err(|e| e.to_string())?);
+        Ok(format!("{:x}", hasher.finalize()))
+    }
+
+    fn adapter_cache_key(source: &str, adapter_generation: u64, digest: &str) -> String {
+        format!("adapter:v1:{source}:{adapter_generation}:{digest}")
+    }
+
+    fn lyric_request(
+        track: &Track,
+        subject: &lyric_matching::Subject,
+    ) -> nons_music_adapter_sdk::lyric::LyricRequest {
+        let title_source = if subject.title.trim().is_empty() {
+            track.title.trim()
+        } else {
+            subject.title.trim()
+        };
+        let title: String = title_source.chars().take(256).collect();
+        let artists: Vec<String> = subject
+            .artists
+            .iter()
+            .filter(|artist| !artist.trim().is_empty())
+            .take(8)
+            .map(|artist| artist.trim().chars().take(128).collect())
+            .collect();
+        let album = (!subject.album.trim().is_empty())
+            .then(|| subject.album.trim().chars().take(256).collect());
+        nons_music_adapter_sdk::lyric::LyricRequest {
+            track: match &track.source {
+                TrackSource::Online { track: online } => Some((**online).clone()),
+                TrackSource::Local { .. } => None,
+            },
+            subject: nons_music_adapter_sdk::lyric::LyricMatchSubject {
+                title,
+                artists,
+                album,
+                duration_ms: (subject.duration_ms > 0).then_some(subject.duration_ms),
+            },
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn get_adapter_lyrics(
+        self: &Arc<Self>,
+        source: &str,
+        cache_key: &str,
+        track: &Track,
+        subject: &lyric_matching::Subject,
+        local_gen: u64,
+        global_gen: u64,
+        budget: Duration,
+        on_update: Option<LyricNotifier>,
+    ) -> AppResult<Option<Lyrics>> {
+        let source_owned = source.to_owned();
+        let key_owned = cache_key.to_owned();
+        let request = Self::lyric_request(track, subject);
+        tokio::time::timeout(
+            budget,
+            self.get_cached_or_fetch(
+                cache_key,
+                track,
+                local_gen,
+                global_gen,
+                true,
+                on_update,
+                "lyrics.adapter",
+                move |service| {
+                    let source = source_owned.clone();
+                    let key = key_owned.clone();
+                    let request = request.clone();
+                    async move { service.update_adapter(&source, &key, &request).await }
+                },
+            ),
+        )
+        .await
+        .inspect_err(|error| {
+            diagnostics::warn("lyrics.adapter.timeout", error);
+        })
+        .unwrap_or_else(|_| Ok(None))
+    }
+
+    async fn update_adapter(
+        &self,
+        source: &str,
+        key: &str,
+        request: &nons_music_adapter_sdk::lyric::LyricRequest,
+    ) -> AppResult<Option<Lyrics>> {
+        let local_gen = self.cache.generation();
+        let global_gen = self.cache.global_generation();
+        if self.is_in_backoff(key, "lyrics.adapter")? {
+            return Ok(None);
+        }
+        let outcome = match self.adapters.get_lyrics(source, request).await {
+            Ok(Some(lyrics)) => {
+                if lyrics.format == "ttml" && !valid_ttml(&lyrics.content) {
+                    diagnostics::warn("lyrics.adapter.invalid_ttml", format!("source={source}"));
+                    Lookup::Failed
+                } else {
+                    Lookup::Found(lyrics)
+                }
+            }
+            Ok(None) => Lookup::Missing,
+            Err(error) => {
+                diagnostics::warn("lyrics.adapter.fetch", format!("source={source}: {error}"));
+                Lookup::Failed
+            }
+        };
+        self.finish_fetch(key, local_gen, global_gen, outcome, "lyrics.adapter")
+    }
+
     fn emit_update(
         &self,
         track: &Track,
@@ -976,12 +1283,18 @@ mod tests {
     fn old_source_settings_keep_online_default_and_local_selection_roundtrips() {
         let old: LyricSources = serde_json::from_str(r#"{"amll":true,"qq":false}"#).unwrap();
         assert_eq!(old.local_source, LocalLyricSource::Online);
+        assert!(old.adapters);
+        assert!(old.disabled_adapters.is_empty());
+        assert!(old.adapter_enabled("custom"));
         let mut selected = old;
         selected.local_source = LocalLyricSource::Local;
+        selected.disabled_adapters.push("custom".into());
+        assert!(!selected.adapter_enabled("custom"));
         let restored: LyricSources =
             serde_json::from_str(&serde_json::to_string(&selected).unwrap()).unwrap();
         assert_eq!(restored.local_source, LocalLyricSource::Local);
-        assert!(restored.amll && !restored.qq);
+        assert!(restored.amll && !restored.qq && restored.adapters);
+        assert!(!restored.adapter_enabled("custom"));
     }
 
     #[test]

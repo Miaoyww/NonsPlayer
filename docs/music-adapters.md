@@ -48,6 +48,14 @@
 
 平台取词、评分、缓存和回退仍归独立歌词服务；本字段不表示适配器实现了 `Lyrics` 能力方法。配置和缓存失效见 [缓存约定](cache-and-local.md#运行时缓存的接入)。
 
+### 适配器歌词能力（`lyrics`）
+
+完整 `MusicAdapter` 可声明 `lyrics` 能力直接返回标准 `Lyrics`（纯音源 `ResourceProvider` 不支持该能力）。描述符可选 `lyricPlatforms`（最多 16 项）：省略或为空仅表示支持自身平台；指定 `SourceId` 列表支持对应在线平台；包含 `"*"` 表示支持任意平台（含本地曲目）。拒绝 `"local"`。外部适配器在 `manifest.json` 的 `descriptor.lyricPlatforms` 和 `music.descriptor` 返回的同名字段中必须保持一致。
+
+能力方法为 `music.get-lyrics`（JS SDK：`getLyrics`），输入 `{ track: MusicTrack | null, subject: LyricMatchSubject }`（在线曲目同时携带 `track` 与 `subject`；本地曲目 `track` 为 `null`），返回 `Lyrics | null`。主歌词 `format` 白名单为 `ttml`、`yrc`、`qrc`、`lrc`、`eslrc`、`lys`、`lqe`；附属轨 `translation` / `romanization` 沿用 `yrc` / `qrc` / `lrc` 自动识别。总字节上限为 `MAX_LYRIC_BYTES`（2 MiB），`ttml` 额外执行 `valid_ttml` 校验；宿主强制将返回的 `Lyrics.source` 覆盖为响应适配器的 `SourceId`，防止冒充保留来源。
+
+在线歌词自动查询顺序为：`AMLL → QQ（分数 ≥ 80 直接返回；60–79 或未命中继续）→ 曲目所属适配器 → 网易云（精确 ID / 搜索）→ 其他跨平台歌词适配器（按 source ID 字典序依次尝试）`。单次适配器调用预算 4 秒，共享整个查询的 12 秒总预算，沿用 `AdapterManager` 读取并发许可。返回 `null` 缓存 24 小时，失败/超时/校验失败退避 30 秒。缓存键包含适配器 `source`、`adapterGeneration` 与曲目指纹/`subject`，不绑定账号代次。设置「歌词 → 来源」提供总开关与每适配器开关，单曲纠错支持将匹配平台的适配器固定为该曲歌词来源。
+
 ### 歌词匹配主体
 
 描述符可声明可选 `lyricMatch` 能力，供平台把视频标题等容器元数据转换为真正的歌曲匹配输入。能力方法为 `music.lyric-match`，输入完整 `MusicTrack`，返回 `LyricMatchSubject { title, artists?, album?, durationMs? }`：`title` 必填且最多 256 字符，歌手最多 8 项、每项最多 128 字符，专辑最多 256 字符，`durationMs` 缺省表示沿用曲目时长。主体只用于查询和评分，不替换曲目引用、标题、歌手或关联。
@@ -170,6 +178,7 @@ URL 与请求头只供受控后端消费，不可序列化；`HttpAccess` 的 De
 | `music.search-mvs`                                           | 请求封套                                                      | MV 候选列表                                 |
 | `music.resolve-mv`                                           | 请求封套                                                      | MV 资源                                     |
 | `music.lyric-match`                                          | 请求封套，request 为 MusicTrack                               | `LyricMatchSubject`                         |
+| `music.get-lyrics`                                           | 请求封套，request 为 `{ track: MusicTrack \| null, subject }` | `Lyrics \| null`                            |
 | `music.prepare-login` / `music.account` / `music.connection` | 请求封套                                                      | 登录、账号或连接展示与结果                  |
 | `runtime:event`（可选，仅会话使用 WebSocket 时触发）         | 裸事件对象（无 `session` 封套）：`binary` / `closed` / `tick` | `null`                                      |
 

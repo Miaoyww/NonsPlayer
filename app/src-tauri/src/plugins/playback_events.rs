@@ -71,13 +71,7 @@ impl LyricsState {
             guard.track = Some(public.clone());
             guard.lyrics = None;
         }
-        let sources = lyrics_service
-            .sources()
-            .unwrap_or(crate::lyrics::LyricSources {
-                local_source: LocalLyricSource::Online,
-                amll: true,
-                qq: true,
-            });
+        let sources = lyrics_service.sources().unwrap_or_default();
         let lyrics = if matches!(track.source, TrackSource::Local { .. })
             && sources.local_source == LocalLyricSource::Local
         {
@@ -92,6 +86,7 @@ impl LyricsState {
                         qq: !sources.qq,
                         qrc: false,
                         netease: false,
+                        adapters: sources.disabled_adapters.clone(),
                     },
                     None,
                 )

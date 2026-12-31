@@ -72,6 +72,7 @@ pub(crate) async fn track_lyrics(
     skip_qq: bool,
     skip_qrc: Option<bool>,
     skip_netease: Option<bool>,
+    skip_adapters: Option<Vec<String>>,
     app: tauri::AppHandle,
     backend: State<'_, Backend>,
 ) -> AppResult<Option<Lyrics>> {
@@ -86,6 +87,7 @@ pub(crate) async fn track_lyrics(
                 qq: skip_qq,
                 qrc: skip_qrc.unwrap_or(false),
                 netease: skip_netease.unwrap_or(false),
+                adapters: skip_adapters.unwrap_or_default(),
             },
             Some(app_notifier(app)),
         )

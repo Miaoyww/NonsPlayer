@@ -32,9 +32,10 @@ export async function loadLyrics<T>(
   parse: (value: Lyrics | null) => T,
   isCurrent: () => boolean = () => true,
   manual = false,
-  selectedSource?: 'qq' | 'netease' | null
+  selectedSource?: 'qq' | 'netease' | null,
+  selectedAdapter?: string | null
 ) {
-  manual ||= !!selectedSource
+  manual ||= !!selectedSource || !!selectedAdapter
   if (!manual && track.source?.kind === 'local' && sources.localSource === 'local') {
     let skipEmbedded = false,
       skipTtml = false
@@ -62,11 +63,12 @@ export async function loadLyrics<T>(
     }
     return null
   }
-  let skipAmll = !!selectedSource || !sources.amll,
-    skipQq = selectedSource ? selectedSource !== 'qq' : !sources.qq,
+  let skipAmll = !!selectedSource || !!selectedAdapter || !sources.amll,
+    skipQq = selectedAdapter ? true : selectedSource ? selectedSource !== 'qq' : !sources.qq,
     skipQrc = false,
-    skipNetease = selectedSource === 'qq'
-  for (let attempt = 0; attempt < 5; attempt++) {
+    skipNetease = !!selectedAdapter || selectedSource === 'qq',
+    skipAdapters: string[] = []
+  for (let attempt = 0; attempt < 12; attempt++) {
     if (!isCurrent()) return null
     const lyrics = await nativeCall<Lyrics | null>('track_lyrics', {
       key: track.key,
@@ -76,7 +78,8 @@ export async function loadLyrics<T>(
       skipAmll,
       skipQq,
       skipQrc,
-      skipNetease
+      skipNetease,
+      skipAdapters
     })
     if (!isCurrent()) return null
     try {
@@ -89,7 +92,14 @@ export async function loadLyrics<T>(
       else if (lyrics?.source === 'qq' && lyrics.format === 'qrc' && !skipQrc) skipQrc = true
       else if (lyrics?.source === 'qq') skipQq = true
       else if (track.source.kind === 'local' && lyrics?.source === 'netease') skipNetease = true
-      else throw cause
+      else if (
+        lyrics?.source &&
+        lyrics.source !== 'netease' &&
+        lyrics.source !== 'local' &&
+        !skipAdapters.includes(lyrics.source)
+      ) {
+        skipAdapters = [...skipAdapters, lyrics.source]
+      } else throw cause
     }
   }
   return null

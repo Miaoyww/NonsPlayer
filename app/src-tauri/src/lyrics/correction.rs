@@ -33,6 +33,7 @@ impl Source {
     pub(super) fn select(self, sources: &mut super::LyricSources, skips: &mut super::LyricSkips) {
         sources.amll = false;
         sources.qq = self == Source::Qq;
+        sources.adapters = false;
         skips.amll = true;
         skips.qq = self != Source::Qq;
         skips.netease = self != Source::Netease;
@@ -50,6 +51,8 @@ pub struct LocalTtml {
 pub struct Correction {
     #[serde(default)]
     pub source: Option<Source>,
+    #[serde(default)]
+    pub adapter: Option<String>,
     #[serde(default)]
     pub candidate: Option<Candidate>,
     #[serde(default)]
@@ -91,11 +94,19 @@ impl LocalTtml {
 
 impl Correction {
     pub(super) fn validate(&self) -> AppResult<()> {
-        if self.source.is_some() && (self.candidate.is_some() || self.local_ttml.is_some()) {
+        let selected_count = usize::from(self.source.is_some())
+            + usize::from(self.adapter.is_some())
+            + usize::from(self.candidate.is_some())
+            + usize::from(self.local_ttml.is_some());
+        if selected_count > 1 {
             return Err("歌词来源选择无效".into());
         }
-        if self.candidate.is_some() && self.local_ttml.is_some() {
-            return Err("歌词来源选择无效".into());
+        if let Some(adapter) = &self.adapter {
+            let parsed = nons_music_adapter_sdk::identity::SourceId::try_from(adapter.clone())
+                .map_err(|_| "歌词适配器来源无效")?;
+            if matches!(parsed.as_str(), "local" | "amll" | "qq" | "netease") {
+                return Err("歌词适配器来源无效".into());
+            }
         }
         if let Some(candidate) = &self.candidate {
             candidate.validate()?;
@@ -410,6 +421,7 @@ mod tests {
         let path = dir.path().join("library.sqlite3");
         let choice = Correction {
             source: None,
+            adapter: None,
             candidate: Some(Candidate {
                 source: Source::Qq,
                 id: Some(123),
@@ -446,12 +458,14 @@ mod tests {
     fn correction_offset_preserves_zero_and_an_unset_adjustment() {
         let follows_global = Correction {
             source: None,
+            adapter: None,
             candidate: None,
             local_ttml: None,
             offset_ms: None,
         };
         let overrides_global = Correction {
             source: None,
+            adapter: None,
             candidate: None,
             local_ttml: None,
             offset_ms: Some(0),
@@ -520,9 +534,11 @@ mod tests {
                 qq: true,
                 netease: false,
                 qrc: true,
+                adapters: Vec::new(),
             };
             selected.select(&mut sources, &mut skips);
             assert!(!sources.amll);
+            assert!(!sources.adapters);
             assert!(skips.amll);
             assert_eq!(sources.qq, selected == Source::Qq);
             assert_eq!(skips.qq, selected != Source::Qq);
@@ -571,6 +587,7 @@ mod tests {
         .is_err());
         assert!(Correction {
             source: None,
+            adapter: None,
             candidate: Some(Candidate {
                 source: Source::Qq,
                 id: Some(1),

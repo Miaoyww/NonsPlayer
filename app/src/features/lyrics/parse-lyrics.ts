@@ -1,4 +1,12 @@
-import { parseLrc, parseQrc, parseTTML, parseYrc } from '@applemusic-like-lyrics/lyric'
+import {
+  parseEslrc,
+  parseLqe,
+  parseLrc,
+  parseLys,
+  parseQrc,
+  parseTTML,
+  parseYrc
+} from '@applemusic-like-lyrics/lyric'
 import type { LyricLine } from '@applemusic-like-lyrics/core'
 import type { Lyrics } from '@/lib/player'
 import { matchAuxiliary } from './auxiliary-matching'
@@ -17,6 +25,12 @@ export function parseLyricsContent(value: Lyrics): LyricLine[] {
       return parseYrc(stripNeteaseMetadata(value.content))
     case 'qrc':
       return parseQrc(value.content)
+    case 'eslrc':
+      return parseEslrc(value.content)
+    case 'lys':
+      return parseLys(value.content)
+    case 'lqe':
+      return parseLqe(value.content)
     case 'lrc':
       return value.source === 'local'
         ? parseLocalLrc(stripNeteaseMetadata(value.content))

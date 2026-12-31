@@ -8,10 +8,27 @@ export interface LyricSources {
   localSource: 'online' | 'local'
   amll: boolean
   qq: boolean
+  adapters: boolean
+  disabledAdapters: string[]
+}
+function normalizeLyricSources(value: Partial<LyricSources>): LyricSources {
+  return {
+    localSource: value.localSource === 'local' ? 'local' : 'online',
+    amll: value.amll ?? true,
+    qq: value.qq ?? true,
+    adapters: value.adapters ?? true,
+    disabledAdapters: Array.isArray(value.disabledAdapters) ? value.disabledAdapters : []
+  }
 }
 const listeners = new Set<() => void>()
 let state = {
-  sources: { localSource: 'online', amll: true, qq: true } as LyricSources,
+  sources: {
+    localSource: 'online',
+    amll: true,
+    qq: true,
+    adapters: true,
+    disabledAdapters: []
+  } as LyricSources,
   ready: false,
   busy: false,
   error: ''
@@ -49,7 +66,9 @@ export function useLyricSources() {
   useEffect(() => {
     if (!isTauri()) return
     initial ??= nativeCall<LyricSources>('lyric_sources')
-      .then((sources) => update({ sources, ready: true, error: '' }))
+      .then((sources) =>
+        update({ sources: normalizeLyricSources(sources), ready: true, error: '' })
+      )
       .catch((cause) => {
         reportCaughtError('app/src/features/lyrics/use-lyric-sources.ts', cause)
 
@@ -62,7 +81,7 @@ export function useLyricSources() {
     let disposed = false
     let unlisten: (() => void) | undefined
     void listen<LyricSources>('lyric-sources-changed', ({ payload }) =>
-      update({ sources: payload })
+      update({ sources: normalizeLyricSources(payload) })
     )
       .then((fn) => {
         if (disposed) fn()

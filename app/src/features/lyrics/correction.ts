@@ -14,12 +14,14 @@ export interface LocalTtml {
 }
 export interface LyricCorrection {
   source: 'qq' | 'netease' | null
+  adapter: string | null
   candidate: LyricCandidate | null
   localTtml: LocalTtml | null
   offsetMs: number | null
 }
 export const automaticLyrics: LyricCorrection = {
   source: null,
+  adapter: null,
   candidate: null,
   localTtml: null,
   offsetMs: null

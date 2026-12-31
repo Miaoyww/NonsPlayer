@@ -111,8 +111,8 @@ export interface Progress {
   receivedAt: number
 }
 export interface Lyrics {
-  source: 'amll' | 'qq' | 'netease' | 'local'
-  format: 'ttml' | 'yrc' | 'qrc' | 'lrc'
+  source: 'amll' | 'qq' | 'netease' | 'local' | (string & {})
+  format: 'ttml' | 'yrc' | 'qrc' | 'lrc' | 'eslrc' | 'lys' | 'lqe'
   content: string
   translation: string | null
   romanization: string | null

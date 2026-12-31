@@ -26,6 +26,7 @@ import {
   useLyricsSettings
 } from '@/features/lyrics/use-lyrics-settings'
 import { useLyricSources } from '@/features/lyrics/use-lyric-sources'
+import { useMusicSources } from '@/features/music/use-music-sources'
 import { DesktopLyricsSwitch } from '@/features/desktop-lyrics/desktop-lyrics-switch'
 import { SettingsCard } from '@/features/settings/shell/settings-card'
 import { FontPicker } from '@/features/settings/appearance/font-picker'
@@ -73,6 +74,15 @@ export function LyricsPage() {
     setDesktopLyricsSungColor
   } = useLyricsSettings()
   const { sources, ready, busy, error, setSources } = useLyricSources()
+  const { statuses: adapterStatuses } = useMusicSources()
+  const lyricAdapters = adapterStatuses.filter(
+    (item) =>
+      item.enabled &&
+      !item.loading &&
+      !item.loadError &&
+      item.descriptor.capabilities.includes('lyrics') &&
+      !['qq', 'netease', 'local', 'amll'].includes(item.descriptor.source)
+  )
   return (
     <div className="flex flex-col gap-8">
       <div>
@@ -359,7 +369,7 @@ export function LyricsPage() {
             来源
           </h3>
           <p className="mt-2 text-sm text-muted-foreground">
-            流媒体歌曲始终在线获取歌词，依次尝试 AMLL DB、QQ 音乐、网易云音乐。
+            在线歌词依次尝试 AMLL DB、QQ 音乐、曲目适配器、网易云音乐和跨平台适配器。
           </p>
         </div>
         <SettingsCard
@@ -377,7 +387,7 @@ export function LyricsPage() {
         <SettingsCard
           searchId="lyrics-qq"
           title="QQ 音乐"
-          description="匹配歌曲信息，未命中时使用网易云音乐。"
+          description="匹配歌曲信息，未命中或低分时继续尝试后续来源。"
         >
           <Switch
             aria-label="QQ 音乐"
@@ -386,6 +396,48 @@ export function LyricsPage() {
             onCheckedChange={(checked) => void setSources({ ...sources, qq: checked })}
           />
         </SettingsCard>
+        <SettingsCard
+          searchId="lyrics-adapters"
+          title="音乐适配器歌词"
+          description="允许声明歌词能力的适配器为自身或匹配平台提供歌词。"
+        >
+          <Switch
+            aria-label="音乐适配器歌词"
+            checked={sources.adapters}
+            disabled={!ready || busy}
+            onCheckedChange={(checked) => void setSources({ ...sources, adapters: checked })}
+          />
+        </SettingsCard>
+        {lyricAdapters.map((item) => {
+          const id = item.descriptor.source
+          const checked = !sources.disabledAdapters.includes(id)
+          const crossPlatform =
+            item.lyricPlatforms && item.lyricPlatforms.length > 0
+              ? item.lyricPlatforms.includes('*')
+                ? '支持所有平台与本地曲目。'
+                : `支持平台：${item.lyricPlatforms.join('、')}。`
+              : '仅支持该来源自身曲目。'
+          return (
+            <SettingsCard
+              key={id}
+              searchId={`lyrics-adapter-${id}`}
+              title={item.descriptor.displayName}
+              description={crossPlatform}
+            >
+              <Switch
+                aria-label={`${item.descriptor.displayName} 歌词`}
+                checked={checked}
+                disabled={!ready || busy || !sources.adapters}
+                onCheckedChange={(next) => {
+                  const disabledAdapters = next
+                    ? sources.disabledAdapters.filter((entry) => entry !== id)
+                    : [...new Set([...sources.disabledAdapters, id])]
+                  void setSources({ ...sources, disabledAdapters })
+                }}
+              />
+            </SettingsCard>
+          )
+        })}
         {error && <ErrorNotice error={error} />}
       </section>
     </div>

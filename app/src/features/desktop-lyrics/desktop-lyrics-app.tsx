@@ -105,8 +105,14 @@ function useDesktopLyrics(track: Track | undefined) {
                     )
                   : [],
               () => !disposed,
-              !!(correction.candidate || correction.localTtml || correction.source),
-              correction.source
+              !!(
+                correction.candidate ||
+                correction.localTtml ||
+                correction.source ||
+                correction.adapter
+              ),
+              correction.source,
+              correction.adapter
             )
       )
       .then((result) => {

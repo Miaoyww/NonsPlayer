@@ -204,7 +204,10 @@ function useLyricsPlaybackState(isPresent: boolean, active = true) {
           refresh || !!selected.localTtml,
           sources,
           (value) => {
-            if (!value && (selected.candidate || selected.localTtml || selected.source))
+            if (
+              !value &&
+              (selected.candidate || selected.localTtml || selected.source || selected.adapter)
+            )
               throw new Error('已选歌词版本暂不可用，请刷新重试或在歌词来源中恢复自动匹配。')
             return apply(
               value,
@@ -215,8 +218,9 @@ function useLyricsPlaybackState(isPresent: boolean, active = true) {
             )
           },
           isCurrent,
-          !!(selected.candidate || selected.localTtml || selected.source),
-          selected.source
+          !!(selected.candidate || selected.localTtml || selected.source || selected.adapter),
+          selected.source,
+          selected.adapter
         )
       } catch (cause) {
         reportCaughtError('app/src/features/lyrics/use-lyrics-playback.ts', cause)
@@ -253,11 +257,13 @@ function useLyricsPlaybackState(isPresent: boolean, active = true) {
         openRef.current &&
         !correction.current.candidate &&
         (!correction.current.source || payload.lyrics.source === correction.current.source) &&
+        (!correction.current.adapter || payload.lyrics.source === correction.current.adapter) &&
         getLyricSources() === sources &&
         !(
           track.source.kind === 'local' &&
           sources.localSource === 'local' &&
-          !correction.current.source
+          !correction.current.source &&
+          !correction.current.adapter
         ) &&
         payload.lyrics.source !== 'local' &&
         isCurrentPlayback(track.key, state.revision, trackVersion) &&
@@ -265,7 +271,10 @@ function useLyricsPlaybackState(isPresent: boolean, active = true) {
         payload.key === track.key &&
         (!payload.track || lyricTrackVersion(payload.track) === trackVersion) &&
         (payload.lyrics.source !== 'amll' || sources.amll) &&
-        (payload.lyrics.source !== 'qq' || sources.qq || correction.current.source === 'qq')
+        (payload.lyrics.source !== 'qq' || sources.qq || correction.current.source === 'qq') &&
+        (['amll', 'qq', 'netease', 'local'].includes(payload.lyrics.source) ||
+          correction.current.adapter === payload.lyrics.source ||
+          (sources.adapters && !sources.disabledAdapters.includes(payload.lyrics.source)))
       ) {
         try {
           apply(payload.lyrics, track.durationMs, track.key, state.revision)
