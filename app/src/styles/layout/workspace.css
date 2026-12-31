@@ -90,6 +90,20 @@
 .music-page-section-bar > button {
   margin-left: auto;
 }
+:root:not([data-platform='android']) .search-page {
+  --music-page-top: 20px;
+}
+:root:not([data-platform='android']) .search-page .music-page-heading {
+  margin-bottom: 12px;
+}
+.search-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
 @container (max-width: 560px) {
   .music-page-section-bar {
     gap: 12px;

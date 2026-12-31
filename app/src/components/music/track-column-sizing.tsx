@@ -33,7 +33,9 @@ export function useTrackColumnSizing(specs: ColumnSpec[]) {
     const fixed = specs
       .filter((column) => column.id !== 'title' && column.id !== 'album')
       .reduce((total, column) => total + column.size, 0)
-    const album = specs.some((column) => column.id === 'album') ? Math.max(100, width * 0.22) : 0
+    const album = specs.some((column) => column.id === 'album')
+      ? Math.min(320, Math.max(100, width * 0.24))
+      : 0
     return specs.map((column) => ({
       ...column,
       header: column.label,

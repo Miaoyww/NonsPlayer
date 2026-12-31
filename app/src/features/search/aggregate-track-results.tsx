@@ -48,6 +48,8 @@ export function AggregateTrackResults({
         tracks={groups.map((group) => group.representative)}
         hasMore={hasMore}
         busy={!isTauri()}
+        sortable={!isAndroid()}
+        sourceColumnSize={156}
         getRowKey={(track) => byTrack.get(track.key)!.id}
         isCurrentTrack={(track) =>
           byTrack.get(track.key)!.members.some((member) => member.track.key === currentKey)
@@ -60,10 +62,10 @@ export function AggregateTrackResults({
           return (
             <button
               type="button"
-              className="flex min-h-8 w-full cursor-pointer items-center gap-1 rounded-md px-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+              className="flex min-h-8 w-full cursor-pointer items-center gap-1 rounded-md px-1.5 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
               aria-label={`查看「${track.title}」的 ${group.sourceCount} 个来源，共 ${group.members.length} 首歌曲`}
               aria-haspopup="dialog"
-              title="查看已加载的来源歌曲"
+              title={`已加载 ${group.sourceCount} 个来源，共 ${group.members.length} 首歌曲；点击查看全部`}
               onClick={(event) => {
                 event.stopPropagation()
                 setSelected(group.id)
@@ -72,7 +74,7 @@ export function AggregateTrackResults({
               <span className="min-w-0 flex-1">
                 <TrackSourceLabel track={track} />
               </span>
-              <span className="flex size-5 shrink-0 items-center justify-center rounded-full border text-[11px] tabular-nums">
+              <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border border-border/80 px-1 text-[11px] leading-none tabular-nums text-muted-foreground">
                 {group.sourceCount}
               </span>
               <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />

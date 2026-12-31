@@ -108,6 +108,7 @@ interface Props {
   hasMore?: boolean
   showDuration?: boolean
   renderSource?: (track: Track) => ReactNode
+  sourceColumnSize?: number
   getRowKey?: (track: Track) => string
   isCurrentTrack?: (track: Track) => boolean
   fitContainer?: boolean
@@ -143,6 +144,7 @@ export const TrackList = memo(function TrackList({
   hasMore = false,
   showDuration: durationColumn = true,
   renderSource,
+  sourceColumnSize = 104,
   getRowKey,
   isCurrentTrack,
   fitContainer = false,
@@ -411,7 +413,16 @@ export const TrackList = memo(function TrackList({
       ...(!mobile || hasSelection ? [{ id: 'index', label: '序号', size: 48, minSize: 36 }] : []),
       { id: 'title', label: '标题', size: 480, minSize: mobile ? 0 : 180 },
       ...(!mobile ? [{ id: 'album', label: '专辑', size: 200, minSize: 100 }] : []),
-      ...(!mobile ? [{ id: 'source', label: '来源', size: 104, minSize: 64 }] : []),
+      ...(!mobile
+        ? [
+            {
+              id: 'source',
+              label: '来源',
+              size: sourceColumnSize,
+              minSize: sourceColumnSize > 104 ? 96 : 64
+            }
+          ]
+        : []),
       ...(showLikes ? [{ id: 'likes', label: '喜欢', size: 48, minSize: 40 }] : []),
       ...(showDuration ? [{ id: 'duration', label: '时长', size: 80, minSize: 64 }] : []),
       ...extraColumnLabels.map((label, index) => ({
@@ -423,7 +434,7 @@ export const TrackList = memo(function TrackList({
       ...(hasAppend ? [{ id: 'append', label: '加入队列', size: 48, minSize: 40 }] : []),
       ...(mobile ? [{ id: 'menu', label: '操作', size: 48, minSize: 48 }] : [])
     ],
-    [mobile, hasSelection, showLikes, showDuration, extraColumnLabels, hasAppend]
+    [mobile, hasSelection, showLikes, showDuration, extraColumnLabels, hasAppend, sourceColumnSize]
   )
   const columnSizing = useTrackColumnSizing(sizingSpecs)
   const columns =

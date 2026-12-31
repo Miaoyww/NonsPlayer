@@ -30,7 +30,6 @@ function isRailSelected(view: (typeof RAIL_ITEMS)[number]['view'], current: Musi
   return (
     current === view ||
     (view === 'library' && (current === 'collection' || current === 'streaming-playlist')) ||
-    (view === 'discover' && current === 'search') ||
     (view === 'local' && (current.startsWith('local-') || current === 'aggregate-playlist'))
   )
 }

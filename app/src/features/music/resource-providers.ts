@@ -58,15 +58,21 @@ export function providerSearchSources(
   return providers
     .filter((p) => p.enabled)
     .flatMap(({ descriptor }) =>
-      descriptor.searchPlatforms.map((platform) => ({
-        source: `resource/${descriptor.id}/${platform}`,
-        name:
-          descriptor.searchPlatforms.length === 1
-            ? descriptor.displayName
-            : `${descriptor.displayName} · ${statuses.find((s) => s.descriptor.source === platform)?.descriptor.displayName ?? platform}`,
-        provider: descriptor.id,
-        platform
-      }))
+      descriptor.searchPlatforms.map((platform) => {
+        const platformName =
+          statuses.find((s) => s.descriptor.source === platform)?.descriptor.displayName ?? platform
+        return {
+          source: `resource/${descriptor.id}/${platform}`,
+          name:
+            descriptor.searchPlatforms.length === 1
+              ? descriptor.displayName
+              : `${descriptor.displayName} · ${platformName}`,
+          provider: descriptor.id,
+          providerName: descriptor.displayName,
+          platform,
+          platformName
+        }
+      })
     )
 }
 export function searchResourceProvider(

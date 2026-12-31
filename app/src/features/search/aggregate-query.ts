@@ -7,7 +7,9 @@ export interface SearchBatch<T> {
 }
 export interface SearchSource {
   provider?: string
+  providerName?: string
   platform?: string
+  platformName?: string
   source: string
   name: string
   unavailable?: string
