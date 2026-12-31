@@ -212,10 +212,16 @@ impl AdapterManager {
         Ok(())
     }
     pub(crate) fn resource_loading_failed(&self, id: &SourceId, error: &str) {
+        let redacted = crate::infrastructure::diagnostics::redact(error);
+        log::warn!(
+            target: "nons::adapter",
+            "source={} stage=resource_load_failed reason={redacted}",
+            id.as_str()
+        );
         if let Ok(mut pending) = self.provider_loading.lock() {
             if let Some(status) = pending.get_mut(id) {
                 status.loading = false;
-                status.load_error = Some(crate::infrastructure::diagnostics::redact(error));
+                status.load_error = Some(redacted.clone());
             }
         }
         self.record_diagnostic(
@@ -225,7 +231,7 @@ impl AdapterManager {
             "load",
             None,
             false,
-            error,
+            &redacted,
         );
     }
     pub fn register_resource_provider(

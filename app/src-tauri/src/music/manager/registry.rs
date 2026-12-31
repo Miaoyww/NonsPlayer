@@ -204,12 +204,18 @@ impl AdapterManager {
         Ok(())
     }
     pub(crate) fn loading_failed(&self, source: &SourceId, reason: &str) {
+        let redacted = crate::infrastructure::diagnostics::redact(reason);
+        log::warn!(
+            target: "nons::adapter",
+            "source={} stage=load_failed reason={redacted}",
+            source.as_str()
+        );
         if let Ok(mut loading) = (self.loading.lock()).inspect_err(|error| {
             crate::infrastructure::diagnostics::warn("music.loading_failed_lock", error);
         }) {
             if let Some(status) = loading.get_mut(source) {
                 status.loading = false;
-                status.load_error = Some(crate::infrastructure::diagnostics::redact(reason));
+                status.load_error = Some(redacted.clone());
             }
         }
         self.record_diagnostic(
@@ -219,7 +225,7 @@ impl AdapterManager {
             "load",
             None,
             false,
-            reason,
+            &redacted,
         );
     }
     pub fn register(

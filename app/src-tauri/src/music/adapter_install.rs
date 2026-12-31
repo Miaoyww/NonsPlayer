@@ -188,10 +188,32 @@ impl AdapterInstaller {
                     );
                     continue;
                 }
-                let authorized = self.is_authorized(&source, &info.package).unwrap_or(false);
-                if !authorized {
-                    self.loading_failed(&info.package, &source, "适配器尚未获得安装授权");
-                    continue;
+                match self.authorization_status(&source, &info.package) {
+                    Ok(AuthorizationStatus::Current) => {}
+                    Ok(AuthorizationStatus::Legacy) => {
+                        match permission_fingerprint(&info.package.permissions).and_then(
+                            |fingerprint| self.store.set_setting(&auth_key(&source), &fingerprint),
+                        ) {
+                            Ok(()) => log::info!(
+                                target: "nons::adapter",
+                                "source={} stage=auth_migrate result=ok",
+                                source.as_str()
+                            ),
+                            Err(error) => crate::infrastructure::diagnostics::warn(
+                                "adapter.auth_migrate",
+                                error,
+                            ),
+                        }
+                    }
+                    Ok(AuthorizationStatus::Unauthorized) => {
+                        self.loading_failed(&info.package, &source, "适配器尚未获得安装授权");
+                        continue;
+                    }
+                    Err(error) => {
+                        crate::infrastructure::diagnostics::warn("adapter.auth_check", error);
+                        self.loading_failed(&info.package, &source, "适配器授权状态读取失败");
+                        continue;
+                    }
                 }
                 if let Err(error) = self.load_package(&info.path, &info.package, false).await {
                     self.loading_failed(&info.package, &source, &error);
@@ -591,9 +613,26 @@ impl AdapterInstaller {
                 .unwrap_or(false)
     }
 
+    fn authorization_status(
+        &self,
+        id: &SourceId,
+        package: &Package,
+    ) -> AppResult<AuthorizationStatus> {
+        let stored = self.store.setting(&auth_key(id))?;
+        let Some(stored) = stored.as_deref() else {
+            return Ok(AuthorizationStatus::Unauthorized);
+        };
+        if stored == permission_fingerprint(&package.permissions)? {
+            return Ok(AuthorizationStatus::Current);
+        }
+        if stored == legacy_permission_fingerprint(&package.permissions)? {
+            return Ok(AuthorizationStatus::Legacy);
+        }
+        Ok(AuthorizationStatus::Unauthorized)
+    }
+
     fn is_authorized(&self, id: &SourceId, package: &Package) -> AppResult<bool> {
-        Ok(self.store.setting(&auth_key(id))?.as_deref()
-            == Some(permission_fingerprint(&package.permissions)?.as_str()))
+        Ok(self.authorization_status(id, package)? != AuthorizationStatus::Unauthorized)
     }
 
     async fn load_package(
@@ -729,8 +768,25 @@ fn source_descriptor(package: &Package) -> Option<super::adapter::SourceDescript
 fn auth_key(id: &SourceId) -> String {
     format!("{AUTH_PREFIX}{}", id.as_str())
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AuthorizationStatus {
+    Unauthorized,
+    Current,
+    Legacy,
+}
+
 fn permission_fingerprint(permissions: &Permissions) -> AppResult<String> {
     let bytes = serde_json::to_vec(&serde_json::json!({
+        "state": permissions.state,
+        "credentials": permissions.credentials,
+    }))
+    .map_err(|e| e.to_string())?;
+    Ok(format!("sha256:{:x}", Sha256::digest(bytes)))
+}
+
+fn legacy_permission_fingerprint(permissions: &Permissions) -> AppResult<String> {
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "system": permissions.system,
         "state": permissions.state,
         "credentials": permissions.credentials,
     }))
@@ -1037,6 +1093,77 @@ mod tests {
             permission_fingerprint(&current).unwrap()
         );
         assert!(permission_changes(&legacy, &current).is_empty());
+    }
+
+    #[test]
+    fn legacy_stored_authorization_fingerprint_is_accepted_and_migrated_on_startup() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&directory.path().join("state.sqlite3")).unwrap());
+        let adapters = Arc::new(crate::music::manager::AdapterManager::default());
+        let installer = AdapterInstaller::new(
+            directory.path().join("adapters"),
+            Arc::new(crate::music::service::MusicService::new(adapters.clone())),
+            store.clone(),
+            Arc::new(Http::new().unwrap()),
+        )
+        .unwrap();
+        let package = installer.root.join("fixture");
+        fs::create_dir(&package).unwrap();
+        fs::write(
+            package.join("manifest.json"),
+            serde_json::json!({
+                "version": "1.0.0",
+                "authors": [{ "name": "Fixture" }],
+                "repository": "https://example.com/fixture",
+                "resourceProvider": {
+                    "id": "fixture",
+                    "displayName": "Fixture",
+                    "contractVersion": crate::music::CONTRACT_VERSION,
+                    "platforms": ["netease"],
+                    "searchPlatforms": []
+                },
+                "permissions": {
+                    "system": true,
+                    "state": true,
+                    "credentials": false
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(package.join("adapter.component.wasm"), b"invalid component").unwrap();
+        let parsed = read_package(&package).unwrap();
+        let id = source_of(&parsed.package).unwrap();
+        let legacy_hash = legacy_permission_fingerprint(&parsed.package.permissions).unwrap();
+        let current_hash = permission_fingerprint(&parsed.package.permissions).unwrap();
+        assert_ne!(legacy_hash, current_hash);
+
+        store.set_setting(&auth_key(&id), &legacy_hash).unwrap();
+        assert!(installer.is_authorized(&id, &parsed.package).unwrap());
+        assert_eq!(
+            installer
+                .authorization_status(&id, &parsed.package)
+                .unwrap(),
+            AuthorizationStatus::Legacy
+        );
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(installer.startup());
+        // Should pass authorization, migrate the stored hash, and fail only on component load.
+        assert_eq!(
+            store.setting(&auth_key(&id)).unwrap().as_deref(),
+            Some(current_hash.as_str())
+        );
+        let status = adapters
+            .resource_provider_statuses()
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert!(!status.load_error.unwrap().contains("授权"));
+
+        let mut changed = parsed.package.clone();
+        changed.permissions.state = false;
+        assert!(!installer.is_authorized(&id, &changed).unwrap());
     }
 
     #[test]
