@@ -205,6 +205,7 @@ pub(super) struct RtState {
     pub crossfade_curve: AtomicU8,
     pub output_failed: AtomicBool,
     pub latency_ms: AtomicU64,
+    pub output_ring_ms: AtomicU64,
 
     // RT plane -> Control plane telemetry
     pub current_id: AtomicU64,
@@ -248,6 +249,7 @@ impl RtState {
             crossfade_curve: AtomicU8::new(curve_to_u8(CrossfadeCurve::Linear)),
             output_failed: AtomicBool::new(false),
             latency_ms: AtomicU64::new(100),
+            output_ring_ms: AtomicU64::new(0),
             current_id: AtomicU64::new(current_id),
             current_position_ms: AtomicU64::new(start_ms),
             current_duration_ms: AtomicU64::new(duration_ms),
@@ -430,14 +432,6 @@ impl Mixer {
     pub fn with_rebuffer_ms(mut self, rebuffer_ms: u32) -> Self {
         self.rebuffer_ms = rebuffer_ms;
         self
-    }
-
-    pub fn current_rate(&self) -> u32 {
-        self.current.buffer.rate
-    }
-
-    pub fn current_channels(&self) -> usize {
-        self.current.buffer.channels
     }
 
     fn rebuffer_frames(&self) -> u64 {

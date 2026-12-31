@@ -189,6 +189,7 @@ fn in_place_seek_reuses_decoder_stream_and_preserves_preload() {
     engine.stream_opens = 1;
     engine.session = Some(Session {
         rt,
+        output_bridge: None,
         detached_mixer: Some(mixer),
         decoders: vec![(1, decoder), (2, next_decoder)],
         rate: 48000,
@@ -423,6 +424,7 @@ fn cancelling_preload_preserves_a_promoted_transition_and_its_gain() {
     engine.next_voice_id = None;
     engine.session = Some(Session {
         rt,
+        output_bridge: None,
         detached_mixer: Some(mixer),
         decoders: vec![],
         rate: 1000,
@@ -453,6 +455,7 @@ fn early_eof_waits_for_outgoing_and_drain_latency_accounts_for_block_size() {
     let mut engine = AudioEngine::new().unwrap();
     engine.session = Some(Session {
         rt,
+        output_bridge: None,
         detached_mixer: Some(mixer),
         decoders: vec![],
         rate: 1000,
@@ -481,6 +484,7 @@ fn pause_resume_does_not_falsely_trigger_output_stalled() {
     engine.last_consumed_at = Instant::now() - Duration::from_secs(5);
     engine.session = Some(Session {
         rt,
+        output_bridge: None,
         detached_mixer: Some(mixer),
         decoders: vec![],
         rate: 1000,
@@ -567,6 +571,7 @@ fn preload_reuses_decoded_pcm_and_poll_reports_transition_with_next_clock() {
     engine.next_voice_id = Some(2);
     engine.session = Some(Session {
         rt,
+        output_bridge: None,
         detached_mixer: Some(mixer),
         decoders: vec![(1, first), (2, second)],
         rate: 48000,
@@ -900,4 +905,120 @@ fn pending_decoder_activate_keeps_cancel_token_live_until_stopped() {
     assert!(decoder.buffer.done.load(Ordering::Acquire));
     assert!(!decoder.buffer.failed.load(Ordering::Acquire));
     assert!(decoder.buffer.buffered_samples.load(Ordering::Acquire) > 0);
+}
+
+#[test]
+fn output_bridge_switches_device_format_without_stopping_buffer_or_preload() {
+    let current = voice(1, 48_000, 2, 2000, 0, 0.5, 48_000);
+    let current_buffer = current.buffer.clone();
+    let next = voice(2, 48_000, 2, 2000, 0, 0.25, 24_000);
+    let next_buffer = next.buffer.clone();
+    let mut mixer = Mixer::new(current, true, 1.0, false, 0);
+    mixer.next = Some(next);
+    let rt = mixer.rt.clone();
+
+    let mut bridge = OutputBridge::start(mixer, 48_000, 2, 48_000, 2).unwrap();
+    let pipe = bridge.pipe();
+
+    // 1. Bypass path: 48 kHz stereo -> 48 kHz stereo
+    let mut consumer = pipe.consumer(48_000, 2);
+    let mut out_48k = vec![0.0_f32; 1024 * 2];
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while out_48k.iter().all(|&s| s == 0.0) && Instant::now() < deadline {
+        consumer.render_typed(&mut out_48k);
+        if out_48k.iter().all(|&s| s == 0.0) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    assert!(out_48k.iter().any(|&s| s.abs() > 0.1));
+    assert!((out_48k.iter().copied().fold(0.0_f32, f32::max) - 0.5).abs() < 0.02);
+    drop(consumer);
+
+    // 2. Simulate system switching to a Bluetooth HFP device (16 kHz mono).
+    pipe.set_format(16_000, 1);
+    let mut consumer_16k = pipe.consumer(16_000, 1);
+    let mut out_16k = vec![0.0_f32; 512];
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while out_16k.iter().all(|&s| s == 0.0) && Instant::now() < deadline {
+        consumer_16k.render_typed(&mut out_16k);
+        if out_16k.iter().all(|&s| s == 0.0) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    assert!(out_16k.iter().any(|&s| s.abs() > 0.1));
+    assert!(!current_buffer.stop.load(Ordering::Acquire));
+    assert!(!next_buffer.stop.load(Ordering::Acquire));
+    assert_eq!(rt.next_id.load(Ordering::Acquire), 2);
+    drop(consumer_16k);
+
+    // 3. Switch again to Bluetooth A2DP (44.1 kHz stereo).
+    pipe.set_format(44_100, 2);
+    let mut consumer_44k = pipe.consumer(44_100, 2);
+    let mut out_44k = vec![0.0_f32; 1024 * 2];
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while out_44k.iter().all(|&s| s == 0.0) && Instant::now() < deadline {
+        consumer_44k.render_typed(&mut out_44k);
+        if out_44k.iter().all(|&s| s == 0.0) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    assert!(out_44k.iter().any(|&s| s.abs() > 0.1));
+    assert!(!current_buffer.stop.load(Ordering::Acquire));
+    assert!(!next_buffer.stop.load(Ordering::Acquire));
+
+    drop(consumer_44k);
+    bridge.shutdown();
+}
+
+#[test]
+fn output_bridge_notify_seek_flushes_stale_ring_chunks() {
+    let current = voice(1, 48_000, 2, 2000, 0, 0.4, 48_000);
+    let buffer = current.buffer.clone();
+    let mixer = Mixer::new(current, true, 1.0, false, 0);
+    let rt = mixer.rt.clone();
+
+    let mut bridge = OutputBridge::start(mixer, 48_000, 2, 48_000, 2).unwrap();
+    let pipe = bridge.pipe();
+    let mut consumer = pipe.consumer(48_000, 2);
+
+    // Wait for the output ring to fill with the initial 0.4 sample values.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rt.output_ring_ms.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(rt.output_ring_ms.load(Ordering::Acquire) > 0);
+
+    // Seek to a new epoch carrying a distinct sample value (-0.6).
+    let epoch = buffer.request_seek(500);
+    buffer.drain_stale(epoch);
+    let _ = rt.push_command(RtCommand::NotifySeek { target_ms: 500 });
+    pipe.notify_seek();
+    assert_eq!(rt.output_ring_ms.load(Ordering::Acquire), 0);
+
+    let mut chunk = buffer.take_chunk().unwrap();
+    chunk.epoch = epoch;
+    chunk.base_ms = 500;
+    chunk
+        .samples
+        .extend(std::iter::repeat_n(-0.6_f32, 1024 * 2));
+    buffer.add_buffered(chunk.samples.len() as u64);
+    buffer.samples.push(chunk).unwrap();
+    buffer.applied_epoch.store(epoch, Ordering::Release);
+
+    let mut out = vec![0.0_f32; 512 * 2];
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while out.iter().all(|&s| s == 0.0) && Instant::now() < deadline {
+        consumer.render_typed(&mut out);
+        if out.iter().all(|&s| s == 0.0) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let first_nonzero = out.iter().copied().find(|&s| s != 0.0).unwrap();
+    assert!(
+        (first_nonzero - (-0.6)).abs() < 0.02,
+        "expected flushed post-seek sample -0.6, got {first_nonzero}"
+    );
+
+    drop(consumer);
+    bridge.shutdown();
 }
