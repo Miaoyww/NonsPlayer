@@ -9,8 +9,7 @@ import {
   setFavoriteTrackState,
   subscribeFavoritesChanged
 } from '@/lib/favorites-store'
-import { invalidateNativeCache } from '@/lib/runtime-cache'
-import { resetAccountCache, setLibraryAccount } from '@/features/library/shared/library-api'
+import { invalidateMusicSourceContext } from '@/lib/runtime-cache'
 import { patchLibraryPreviewFavorite } from '@/features/library/shared/library-preview'
 import {
   publishFavoriteChange,
@@ -42,6 +41,9 @@ export const accountProfile = (record: AccountRecord): AccountProfile => ({
   nickname: record.displayName,
   avatarUrl: record.avatar
 })
+
+const sameAccountRef = (a?: AccountRef | null, b?: AccountRef | null) =>
+  a === b || (!!a && !!b && a.source === b.source && a.id === b.id)
 
 function reconcileProfile(previous: AccountProfile | null, next: AccountProfile | null) {
   if (
@@ -171,7 +173,6 @@ const unavailableTrackFavorite: TrackFavoriteState = {
 class SourceAccountController {
   readonly source: string
   private readonly notify: () => void
-  private readonly isCurrentSource: () => boolean
   private descriptor?: SourceDescriptor
   private available = false
   private canToggleLike = false
@@ -204,22 +205,15 @@ class SourceAccountController {
   private likesAutoRefresh = false
   private generation = 0
   private likesGeneration = 0
-  private likesPending = false
   private started = false
   private disposed = false
   private eventCleanups: (() => void)[] = []
   private revalidationCleanup?: () => void
   private snapshot: AccountState
 
-  constructor(
-    source: string,
-    descriptor: SourceDescriptor | undefined,
-    notify: () => void,
-    isCurrentSource: () => boolean
-  ) {
+  constructor(source: string, descriptor: SourceDescriptor | undefined, notify: () => void) {
     this.source = source
     this.notify = notify
-    this.isCurrentSource = isCurrentSource
     dropLegacyLikesStorage(source)
     this.globalLikesReady = false
     this.likedIds = new Set()
@@ -455,23 +449,6 @@ class SourceAccountController {
     }
   }
 
-  flushPendingLikes(): boolean {
-    if (!this.likesPending || this.disposed) return false
-    this.likesPending = false
-    this.loadLikes()
-    return true
-  }
-
-  private scheduleLikes(defer: boolean) {
-    if (defer) {
-      this.likesPending = true
-      this.emit()
-    } else {
-      this.likesPending = false
-      this.loadLikes()
-    }
-  }
-
   private updateProfileState(
     next: AccountProfile | null,
     extra?: { loading?: boolean; error?: string; clearError?: boolean }
@@ -482,11 +459,9 @@ class SourceAccountController {
     if (extra?.clearError) this.error = undefined
     else if (extra?.error !== undefined) this.error = extra.error
     const nextReference = this.profile?.reference
-    if (prevReference !== nextReference) {
+    if (!sameAccountRef(prevReference, nextReference)) {
       this.syncRevalidation()
-      // Defer the active source's favorite read until AccountStore has
-      // invalidated the previous account's native cache and updated library-api.
-      this.scheduleLikes(this.isCurrentSource())
+      this.loadLikes()
     } else {
       this.emit()
     }
@@ -497,8 +472,11 @@ class SourceAccountController {
     const hasAccountCap = Boolean(
       this.source && this.descriptor?.capabilities.includes('account') && isTauri()
     )
-    this.updateProfileState(null, { loading: hasAccountCap, clearError: true })
-    if (!hasAccountCap) return
+    if (!hasAccountCap) {
+      this.updateProfileState(null, { loading: false, clearError: true })
+      return
+    }
+    this.updateProfileState(this.profile, { loading: true, clearError: true })
     void (async () => {
       const saved = await musicClient.currentAccount(this.source)
       if (this.disposed || serial !== this.generation) return
@@ -663,9 +641,16 @@ class SourceAccountController {
       .catch((cause) => {
         reportCaughtError('app/src/features/account/account-state.tsx', cause)
         if (currentRead()) {
+          const code = errorCode(cause)
+          // Account/instance changes emit their own reload; avoid surfacing a transient
+          // staleContext failure as a 30s-backoff error banner.
+          if (code === 'staleContext') {
+            this.likesStale = true
+            this.emit()
+            return
+          }
           this.lastReadFailed = true
           this.likesFailureCount += 1
-          const code = errorCode(cause)
           this.likesRetryAllowed = !code || !LIKES_NON_RETRYABLE.has(code)
           this.likesError = errorText(cause)
           this.likesStale = true
@@ -687,7 +672,7 @@ class SourceAccountController {
   }
 
   readonly setProfile = (value: AccountProfile | null) => {
-    invalidateNativeCache(undefined, 'context', 'account-state.setProfile')
+    invalidateMusicSourceContext(this.source, 'account-state.setProfile')
     this.generation++
     this.likesGeneration++
     this.updateProfileState(value, { loading: false, clearError: true })
@@ -770,37 +755,6 @@ class SourceAccountController {
 class AccountStore {
   private controllers = new Map<string, SourceAccountController>()
   private listeners = new Map<string, Set<() => void>>()
-  private currentSource = ''
-  private libraryAccountInitialized = false
-  private lastLibraryAccount: AccountRef | null = null
-
-  private syncLibraryAccount(): boolean {
-    const next = this.currentSource
-      ? (this.controllers.get(this.currentSource)?.getSnapshot().profile?.reference ?? null)
-      : null
-    if (this.libraryAccountInitialized && this.lastLibraryAccount === next) return false
-    this.libraryAccountInitialized = true
-    this.lastLibraryAccount = next
-    resetAccountCache()
-    setLibraryAccount(next)
-    return true
-  }
-
-  setCurrentSource(source: string) {
-    if (this.currentSource === source) return
-    this.currentSource = source
-    if (this.libraryAccountInitialized && this.syncLibraryAccount()) {
-      this.flushPendingLikes()
-    }
-  }
-
-  flushPendingLikes(): boolean {
-    let flushed = false
-    for (const controller of this.controllers.values()) {
-      if (controller.flushPendingLikes()) flushed = true
-    }
-    return flushed
-  }
 
   subscribe = (source: string, listener: () => void): (() => void) => {
     let set = this.listeners.get(source)
@@ -818,9 +772,6 @@ class AccountStore {
   }
 
   private notifySource(source: string) {
-    if (source === this.currentSource && this.syncLibraryAccount()) {
-      if (this.flushPendingLikes()) return
-    }
     const set = this.listeners.get(source)
     if (!set) return
     for (const listener of [...set]) listener()
@@ -839,12 +790,7 @@ class AccountStore {
         )?.descriptor
         this.controllers.set(
           source,
-          new SourceAccountController(
-            source,
-            descriptor,
-            () => this.notifySource(source),
-            () => this.currentSource === source
-          )
+          new SourceAccountController(source, descriptor, () => this.notifySource(source))
         )
       }
     }
@@ -865,11 +811,8 @@ class AccountStore {
       )?.descriptor
       let controller = this.controllers.get(source)
       if (!controller) {
-        controller = new SourceAccountController(
-          source,
-          descriptor,
-          () => this.notifySource(source),
-          () => this.currentSource === source
+        controller = new SourceAccountController(source, descriptor, () =>
+          this.notifySource(source)
         )
         this.controllers.set(source, controller)
         controller.start()
@@ -878,14 +821,9 @@ class AccountStore {
         controller.start()
       }
     }
-    if (this.syncLibraryAccount()) {
-      this.flushPendingLikes()
-    }
   }
 
   reset() {
-    this.libraryAccountInitialized = false
-    this.lastLibraryAccount = null
     for (const [source, controller] of [...this.controllers]) {
       controller.dispose()
       this.controllers.delete(source)
@@ -898,8 +836,7 @@ const accountStore = new AccountStore()
 
 export function startAccountStoreSync(): () => void {
   const sync = () => {
-    const { statuses, preferences } = getMusicSourcesSnapshot()
-    accountStore.setCurrentSource(preferences?.current ?? '')
+    const { statuses } = getMusicSourcesSnapshot()
     accountStore.syncSources(statuses)
   }
   const stop = subscribeMusicSources(sync)
@@ -911,8 +848,7 @@ export function startAccountStoreSync(): () => void {
 }
 
 export function AccountProvider({ children }: { children: ReactNode }) {
-  const { statuses, preferences } = useMusicSources()
-  accountStore.setCurrentSource(preferences?.current ?? '')
+  const { statuses } = useMusicSources()
   // Seed initial snapshots (e.g. stored favorites) without side effects before first paint.
   accountStore.prepareSources(statuses)
   useEffect(() => {

@@ -58,12 +58,10 @@ export class ScopedMusicQueries {
 
   async read<T>(source: string, command: string, args?: Record<string, unknown>): Promise<T> {
     const diagnostic = diagnosticContext(command, { ...args, source })
-    const revision = this.cache.contextRevision
     let scope = await this.invoke<string>('music_context', { source })
     const initial = scope
     const check = (current = scope) => {
-      if (revision !== this.cache.contextRevision || !sameIdentity(initial, current))
-        throw contextChanged()
+      if (!sameIdentity(initial, current)) throw contextChanged()
     }
     const request = args?.request as { page?: { cursor?: unknown } } | undefined
     const paginated = Boolean(request?.page?.cursor) || Number(args?.offset ?? 0) > 0

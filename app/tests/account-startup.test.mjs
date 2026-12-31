@@ -57,30 +57,33 @@ for (const changedMetadata of [false, true])
     let finishProfile,
       snapshot,
       active = 0,
-      currentReads = 0,
-      accountResets = 0
+      currentReads = 0
     const listeners = new Map()
     const cache = load('../src/lib/runtime-cache.ts', { 'lru-cache': { LRUCache } })
     const jobs = [],
       failures = [],
       queries = []
     const query = (operation, data) =>
-      cache.requestCache.get(operation, () => {
-        queries.push(operation)
-        // Mirror AdapterManager's four ordinary-query permits. Keep the first
-        // wave pending while the saved profile is validated.
-        if (active >= 4) {
-          failures.push(operation)
-          return Promise.reject(new Error('RateLimited'))
-        }
-        active++
-        return new Promise((resolve) =>
-          jobs.push(() => {
-            active--
-            resolve(data)
-          })
-        )
-      })
+      cache.requestCache.get(
+        operation,
+        () => {
+          queries.push(operation)
+          // Mirror AdapterManager's four ordinary-query permits. Keep the first
+          // wave pending while the saved profile is validated.
+          if (active >= 4) {
+            failures.push(operation)
+            return Promise.reject(new Error('RateLimited'))
+          }
+          active++
+          return new Promise((resolve) =>
+            jobs.push(() => {
+              active--
+              resolve(data)
+            })
+          )
+        },
+        { meta: { command: 'music_query', source: 'netease', operation } }
+      )
     const empty = () => null
     const wrapper = ({ children }) => React.createElement('div', {}, children)
     const modules = new Proxy(
@@ -128,11 +131,6 @@ for (const changedMetadata of [false, true])
           }
         },
         '@/features/library/shared/library-api': {
-          resetAccountCache() {
-            accountResets++
-            cache.invalidateNativeCache(undefined, 'context')
-          },
-          setLibraryAccount() {},
           invalidateMusicLibrary() {},
           peekMusicLibrary() {},
           peekLibraryCollections() {},
@@ -216,6 +214,9 @@ for (const changedMetadata of [false, true])
       )
     const emit = (event, payload) =>
       act(async () => {
+        // Mirror player.ts's listener, which evicts the changed source's scoped cache.
+        if (event === 'music-account-changed' && typeof payload === 'string' && payload)
+          cache.invalidateMusicSourceContext(payload, event)
         for (const changed of listeners.get(event) ?? []) changed({ payload })
       })
     try {
@@ -234,7 +235,6 @@ for (const changedMetadata of [false, true])
       await emit('adapters-changed', 'qqmusic')
       statuses = statuses.map((status) => ({ ...status, enabled: true, loading: false }))
       await render()
-      assert.equal(accountResets, 2)
       assert.equal(currentReads, 2)
       await act(async () => jobs.splice(0).forEach((finish) => finish()))
       assert.deepEqual(failures, [], `startup requests were rejected: ${failures.join(', ')}`)
@@ -245,7 +245,6 @@ for (const changedMetadata of [false, true])
       await emit('music-account-changed', 'netease')
       assert.equal(snapshot.profile.reference.id, 'another-listener')
       assert.equal(snapshot.likesReady, true)
-      assert.equal(accountResets, 4)
       await act(async () => finishProfile({ type: 'profile', data: structuredClone(record) }))
       await act(async () => jobs.splice(0).forEach((finish) => finish()))
       assert.equal(snapshot.likesReady, true)

@@ -70,7 +70,7 @@ export function useMusicLibraryController({
   const player = usePlayer('index', 'queue')
   const currentKey = player.index !== null ? player.queue[player.index]?.key : undefined
   const [summaryState, setSummary] = useState<LibrarySummary | undefined>(() =>
-    profile ? peekMusicLibrary(profile.userId, profile.reference?.source) : undefined
+    peekMusicLibrary(profile?.reference)
   )
   const summary =
     summaryState?.profile.userId === profile?.userId &&
@@ -105,12 +105,12 @@ export function useMusicLibraryController({
       return
     }
     if (showingDetail) return
-    const cached = peekMusicLibrary(account.id, account.source)
+    const cached = peekMusicLibrary(account)
     const current = cached ?? (summary?.profile.userId === account.id ? summary : undefined)
     setSummary(current)
     setSummaryBusy(!current)
     const version = summaryVersion.current
-    void getMusicLibrary(account.id)
+    void getMusicLibrary(account)
       .then((value) => {
         if (!disposed && version === summaryVersion.current)
           setSummary((previous) => ({
@@ -132,11 +132,12 @@ export function useMusicLibraryController({
 
   const listLoader = useCallback(
     async (offset: number) => {
+      if (!account) throw new Error('账号上下文已变化')
       if (tab === 'history') {
-        const value = await getLibraryHistory(week, offset)
+        const value = await getLibraryHistory(week, offset, account)
         return { items: value.tracks, more: value.more }
       }
-      const value = await getLibraryCollections(tab, offset, filter, account?.id)
+      const value = await getLibraryCollections(tab, offset, filter, account)
       return { items: value.items, more: value.more }
     },
     [account, tab, filter, week, refresh, showingDetail, collectionRevision]
@@ -153,7 +154,7 @@ export function useMusicLibraryController({
     filter === 'all' &&
     !list.items.length &&
     (list.busy || list.error)
-      ? peekLibraryCollections(profile.userId, profile.reference?.source)
+      ? peekLibraryCollections(profile.reference)
       : undefined
   const collections = {
     items: mergeLibraryPlaylists(
@@ -197,7 +198,7 @@ export function useMusicLibraryController({
 
   const detailLoader = useCallback(
     async (offset: number) => {
-      const value = await getLibraryTracks(collection!, offset, account!.id)
+      const value = await getLibraryTracks(collection!, offset)
       return { items: value.tracks, more: value.more, metadata: value }
     },
     [collection, account, showingDetail]

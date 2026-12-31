@@ -91,7 +91,7 @@ function harness(snapshot = null, storage = new Map()) {
       setFavoriteTrackState: async () => {},
       subscribeFavoritesChanged: () => () => {}
     },
-    '@/lib/runtime-cache': { invalidateNativeCache() {} },
+    '@/lib/runtime-cache': { invalidateNativeCache() {}, invalidateMusicSourceContext() {} },
     '@/features/music/client': {
       musicClient: {
         currentAccount: async () =>
@@ -121,13 +121,11 @@ function harness(snapshot = null, storage = new Map()) {
       }
     },
     '@/features/library/shared/library-api': {
-      resetAccountCache() {},
-      setLibraryAccount() {},
       invalidateMusicLibrary() {
         libraryRefreshes.push('invalidate')
       },
-      getMusicLibrary(userId) {
-        libraryRefreshes.push(userId)
+      getMusicLibrary(account) {
+        libraryRefreshes.push(account.id)
         return Promise.resolve()
       }
     },

@@ -1,6 +1,6 @@
 import { nativeCall, scopedNativeCall } from '@/lib/player'
 import type { Track } from '@/lib/player'
-import { invalidateMusicWriteCache, invalidateNativeCache } from '@/lib/runtime-cache'
+import { invalidateMusicSourceContext, invalidateMusicWriteCache } from '@/lib/runtime-cache'
 import type {
   AccountPresentation,
   AccountRecord,
@@ -75,13 +75,13 @@ export const musicClient: MusicSourceClient & {
   async account(source, request) {
     const result = await nativeCall<AccountPresentation>('music_account', { source, request })
     if (request.operation === 'logout' || (result.type === 'progress' && result.data.code === 803))
-      invalidateNativeCache(undefined, 'context', 'musicClient.account.logout')
+      invalidateMusicSourceContext(source, 'musicClient.account.logout')
     return result
   },
   async connection(source, request) {
     const result = await nativeCall<ConnectionPresentation>('music_connection', { source, request })
     if (result.type === 'progress' && result.data.code === 803)
-      invalidateNativeCache(undefined, 'context', 'musicClient.connection.complete')
+      invalidateMusicSourceContext(source, 'musicClient.connection.complete')
     return result
   },
   selectAccount: (reference) => nativeCall('music_select_account', { reference }),

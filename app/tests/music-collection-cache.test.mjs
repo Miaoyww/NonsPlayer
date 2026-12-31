@@ -16,12 +16,10 @@ test('collection update invalidates only matching queries and first-page present
   requestCache.set(key(entity), 'old')
   requestCache.set(key(other), 'other')
   requestCache.set(display, 'presentation')
-  const contextRevision = requestCache.contextRevision
   invalidateCollectionCache(entity)
   assert.equal(requestCache.peek(key(entity)), undefined)
   assert.equal(requestCache.peek(display), undefined)
   assert.equal(requestCache.peek(key(other)), 'other')
-  assert.equal(requestCache.contextRevision, contextRevision)
 })
 
 test('collection update rejects a pending old delivery', async () => {

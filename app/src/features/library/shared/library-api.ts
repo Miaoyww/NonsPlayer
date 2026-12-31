@@ -42,36 +42,26 @@ export interface CollectionTracks {
   total: number
   more: boolean
 }
-let account: AccountRef | null = null
-export function setLibraryAccount(value: AccountRef | null) {
-  account = value
-}
 export function invalidateMusicLibrary() {
   clearLibraryPreviews()
   clearContinuations()
   invalidateNativeCache(['music_query'], 'refresh', 'library-api.invalidateMusicLibrary')
 }
-export function resetAccountCache() {
-  account = null
-  clearContinuations()
-  invalidateNativeCache(undefined, 'context', 'library-api.resetAccountCache')
+function sameAccount(a: AccountRef | null | undefined, b: AccountRef | null | undefined) {
+  return !!a && !!b && a.source === b.source && a.id === b.id
 }
-function selectAccount(userId: string) {
-  if (!account || account.id !== userId) throw new Error('账号上下文已变化')
-  return account
-}
-export function peekMusicLibrary(userId: string, source?: string) {
-  if (!account || account.id !== userId || (source !== undefined && account.source !== source))
-    return undefined
+export function peekMusicLibrary(account: AccountRef | null | undefined) {
+  if (!account) return undefined
   return peekLibraryPreview(JSON.stringify(account))?.summary
 }
-export async function getMusicLibrary(userId: string): Promise<LibrarySummary> {
-  const owner = selectAccount(userId)
+export async function getMusicLibrary(owner: AccountRef): Promise<LibrarySummary> {
   reportSummaryRequest(owner.source)
   let step = 'library_summary'
   try {
     const response = await queryMusic({ operation: 'librarySummary' }, owner.source)
     if (response.type !== 'summary') throw new Error('音乐库摘要响应无效')
+    if (!sameAccount(response.data.account.reference, owner))
+      throw Object.assign(new Error('账号上下文已变化'), { code: 'staleContext' })
     step = 'liked_tracks'
     const value = {
       profile: accountProfile(response.data.account),
@@ -81,8 +71,7 @@ export async function getMusicLibrary(userId: string): Promise<LibrarySummary> {
       likedTracks: await musicClient.queueTracks(owner.source, response.data.likedTracks),
       likedError: response.data.likedError?.code ?? null
     }
-    if (!value.likedError && JSON.stringify(account) === JSON.stringify(owner))
-      saveLibraryPreview(JSON.stringify(owner), { summary: value })
+    if (!value.likedError) saveLibraryPreview(JSON.stringify(owner), { summary: value })
     reportSummaryComplete(
       owner.source,
       !!value.likedPlaylist,
@@ -95,19 +84,17 @@ export async function getMusicLibrary(userId: string): Promise<LibrarySummary> {
     throw cause
   }
 }
-export function peekLibraryCollections(userId: string, source?: string) {
-  if (!account || account.id !== userId || (source !== undefined && account.source !== source))
-    return undefined
+export function peekLibraryCollections(account: AccountRef | null | undefined) {
+  if (!account) return undefined
   return peekLibraryPreview(JSON.stringify(account))?.collections
 }
 export function getLibraryCollections(
   kind: LibraryTab,
   offset: number,
   filter: PlaylistFilter,
-  userId = account?.id
+  owner: AccountRef
 ): Promise<CollectionPage> {
-  if (!userId || kind === 'history') throw new Error('收藏查询缺少账号或类型无效')
-  const owner = selectAccount(userId)
+  if (!owner || kind === 'history') throw new Error('收藏查询缺少账号或类型无效')
   const providerFilter = filter === 'mine' ? 'created' : filter === 'liked' ? 'collected' : filter
   reportCollectionRequest(owner.source, kind, filter, providerFilter, offset)
   return queryPage(
@@ -127,12 +114,7 @@ export function getLibraryCollections(
         items: response.data.items.map(musicCollection),
         more: response.data.nextCursor !== null
       }
-      if (
-        kind === 'playlist' &&
-        offset === 0 &&
-        filter === 'all' &&
-        JSON.stringify(account) === JSON.stringify(owner)
-      )
+      if (kind === 'playlist' && offset === 0 && filter === 'all')
         saveLibraryPreview(JSON.stringify(owner), { collections: value })
       reportCollectionComplete(
         owner.source,
@@ -152,11 +134,9 @@ export function getLibraryCollections(
 }
 export function getLibraryTracks(
   collection: MusicCollection,
-  offset: number,
-  userId: string
+  offset: number
 ): Promise<CollectionTracks> {
-  const owner = selectAccount(userId)
-  const source = collection.reference?.source ?? owner.source
+  const source = collectionReference(collection).source
   reportTracksRequest(source, collection.kind, offset)
   return tracksForCollection(collection, offset)
     .then((value) => {
@@ -175,8 +155,11 @@ export function getLibraryTracks(
       throw cause
     })
 }
-export async function getLibraryHistory(week: boolean, offset: number): Promise<CollectionTracks> {
-  const owner = account
+export async function getLibraryHistory(
+  week: boolean,
+  offset: number,
+  owner: AccountRef
+): Promise<CollectionTracks> {
   if (!owner) throw new Error('账号上下文已变化')
   const response = await queryPage(
     { operation: 'history', week, page: { cursor: null, limit: 100 } },

@@ -116,7 +116,7 @@ function CollectionActionDialog({
     setDescription('')
     setLoading(!target.deleting)
     if (!target.deleting && profile)
-      void getLibraryTracks(target.item, 0, profile.userId)
+      void getLibraryTracks(target.item, 0)
         .then((value) => {
           if (!disposed) {
             setDescription(value.description ?? '')

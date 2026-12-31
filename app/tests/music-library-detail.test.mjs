@@ -42,6 +42,7 @@ test('favorite changes update one loaded playlist row without refetching or unmo
   }
   const placeholder = ({ children }) => React.createElement('div', {}, children)
   seedLibraryImports(modules, placeholder)
+  modules['@/features/library/shared/library-api'] = { peekMusicLibrary: () => undefined }
   modules['@/lib/runtime-cache'] = createRuntimeCache()
   modules['@/components/music/batch-toolbar'] = batchModule()
   const profile = { userId: '1', reference: { source: 'netease', id: '1' } }
@@ -256,6 +257,7 @@ test('playlist detail siblings have distinct keys and search state resets when s
   }
   const placeholder = ({ children }) => React.createElement('div', {}, children)
   seedLibraryImports(modules, placeholder)
+  modules['@/features/library/shared/library-api'] = { peekMusicLibrary: () => undefined }
   modules['@/lib/runtime-cache'] = createRuntimeCache()
   modules['@/components/music/batch-toolbar'] = batchModule()
   let collection = { kind: 'playlist', id: 18282029444, name: 'First' }

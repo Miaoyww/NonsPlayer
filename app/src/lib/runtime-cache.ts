@@ -102,7 +102,6 @@ export class RuntimeCache {
   private cache: LRUCache<string, Entry, Loader>
   private pending = new Map<string, PendingRead>()
   private meta = new Map<string, CacheEntryMeta>()
-  contextRevision = 0
   revision = 0
   constructor(
     maxBytes = RUNTIME_MAX_BYTES,
@@ -313,7 +312,6 @@ export class RuntimeCache {
     trigger = 'runtime-cache.invalidate'
   ) {
     this.revision++
-    if (reason === 'context') this.contextRevision++
     if (!prefixes) {
       for (const [key, pending] of this.pending)
         this.invalidatePending(key, pending, reason, trigger)
@@ -446,9 +444,15 @@ export function requestKey(command: string, args?: Record<string, unknown>) {
         entity?: { source: string; kind?: string; id: string }
       }
     | undefined
+  const reference = args?.reference as { source?: unknown } | undefined
   rememberKeyMeta(key, {
     command,
-    source: typeof args?.source === 'string' ? args.source : undefined,
+    source:
+      typeof args?.source === 'string'
+        ? args.source
+        : typeof reference?.source === 'string'
+          ? reference.source
+          : undefined,
     operation: typeof request?.operation === 'string' ? request.operation : undefined,
     kind:
       typeof request?.kind === 'string'
@@ -493,6 +497,14 @@ export function presentationMetaFromParts(parts: readonly unknown[]): CacheEntry
       presentationSource: entity?.source,
       presentationEntity: entity,
       presentationEntities: entities
+    }
+  }
+  if (presentationKind === 'library') {
+    const account = parts[1] as { source?: string } | undefined
+    return {
+      presentationKind,
+      presentationSource: account?.source,
+      presentationEntities: entities.length ? entities : undefined
     }
   }
   if (presentationKind === 'library-detail') {
@@ -594,6 +606,24 @@ export function invalidateMusicWriteCache(change: MusicWriteCacheChange) {
     },
     'event',
     `music-write.${change.operation}`
+  )
+}
+
+export function invalidateMusicSourceContext(source: string, trigger = 'context') {
+  requestCache.invalidateMatching(
+    (_key, meta) => {
+      if (!meta) return false
+      if (
+        meta.command === 'music_query' ||
+        meta.command === 'music_read_track' ||
+        meta.command === 'music_playlist_contains'
+      )
+        return meta.source === source
+      if (meta.presentationSource === source) return true
+      return Boolean(meta.presentationEntities?.some((entity) => entity.source === source))
+    },
+    'context',
+    trigger
   )
 }
 

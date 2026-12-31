@@ -43,18 +43,23 @@ test('library preview renders through account reset without throwing or showing 
   })
   const root = createRoot(document.getElementById('root'))
   const Preview = () =>
-    React.createElement('p', {}, library.peekMusicLibrary('7', 'netease')?.title ?? 'loading')
+    React.createElement(
+      'p',
+      {},
+      library.peekMusicLibrary({ source: 'netease', id: '7' })?.title ?? 'loading'
+    )
   try {
-    library.setLibraryAccount({ source: 'netease', id: '7' })
     await act(async () => root.render(React.createElement(Preview)))
     assert.equal(document.querySelector('p').textContent, 'netease')
-    library.setLibraryAccount(null)
-    await act(async () => root.render(React.createElement(Preview)))
-    assert.equal(document.querySelector('p').textContent, 'loading')
-    library.setLibraryAccount({ source: 'qqmusic', id: '7' })
-    await act(async () => root.render(React.createElement(Preview)))
-    assert.equal(document.querySelector('p').textContent, 'loading')
-    assert.equal(library.peekLibraryCollections('7', 'netease'), undefined)
+    assert.equal(library.peekMusicLibrary(null), undefined)
+    assert.equal(
+      library.peekLibraryCollections({ source: 'qqmusic', id: '7' })?.items[0],
+      'qqmusic'
+    )
+    assert.equal(
+      library.peekLibraryCollections({ source: 'netease', id: '7' })?.items[0],
+      'netease'
+    )
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

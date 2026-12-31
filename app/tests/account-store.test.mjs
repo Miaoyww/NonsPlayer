@@ -58,7 +58,7 @@ function createHarness(initialStatuses) {
   let revision = 0
   const listeners = new Map()
   const sourceListeners = new Set()
-  const libraryAccounts = []
+  const invalidatedSources = []
   let sourceSnapshot = { preferences: { current }, statuses, loading: false, revision, error: '' }
   const publishSources = () => {
     sourceSnapshot = {
@@ -89,13 +89,13 @@ function createHarness(initialStatuses) {
       subscribeFavoritesChanged: () => () => {}
     },
     '@/lib/player': { errorText: String, nativeCall: async () => {} },
-    '@/lib/runtime-cache': { invalidateNativeCache() {} },
-    '@/features/library/shared/library-api': {
-      resetAccountCache() {},
-      setLibraryAccount(ref) {
-        libraryAccounts.push(ref)
+    '@/lib/runtime-cache': {
+      invalidateNativeCache() {},
+      invalidateMusicSourceContext(source) {
+        invalidatedSources.push(source)
       }
     },
+    '@/features/library/shared/library-api': {},
     '@/features/library/shared/library-preview': {
       patchLibraryPreviewFavorite() {}
     },
@@ -140,7 +140,7 @@ function createHarness(initialStatuses) {
   const account = loadAccount(modules)
   return {
     account,
-    libraryAccounts,
+    invalidatedSources,
     setStatuses(next) {
       statuses = next
       publishSources()
@@ -337,7 +337,6 @@ test('startAccountStoreSync, useAccountProfile and explicit-source useAccount is
 
     await act(async () => root.render(React.createElement(AppShell)))
     assert.equal(document.querySelector('[data-active="profile"]').textContent, 'netease-user')
-    assert.equal(harness.libraryAccounts.at(-1)?.source, 'netease')
 
     const beforeToggle = { ...renders }
     await act(async () => song1Favorite.toggle())
@@ -398,7 +397,6 @@ test('startAccountStoreSync, useAccountProfile and explicit-source useAccount is
       'active useAccountProfile updates to the newly selected source'
     )
     assert.equal(document.querySelector('[data-active="profile"]').textContent, 'qqmusic-user')
-    assert.equal(harness.libraryAccounts.at(-1)?.source, 'qqmusic')
   })
 })
 
@@ -744,5 +742,43 @@ test('CollectionActionsProvider keeps context value stable when dialog opens and
       values[0].link({ id: 'p1', kind: 'playlist' }),
       'https://b.example/playlist/{id}:p1'
     )
+  })
+})
+
+test('source context invalidation stays scoped and profile reload keeps existing profile', async () => {
+  await withDom(async (root) => {
+    const harness = createHarness([
+      {
+        enabled: true,
+        descriptor: { source: 'netease', capabilities: ['account', 'favorites'] }
+      },
+      {
+        enabled: true,
+        descriptor: { source: 'qqmusic', capabilities: ['account', 'favorites'] }
+      }
+    ])
+    let stopSync
+    function Host() {
+      useEffect(() => {
+        stopSync = harness.account.startAccountStoreSync()
+        return () => stopSync?.()
+      }, [])
+      return null
+    }
+    await act(async () => root.render(React.createElement(Host)))
+    const netease = harness.account.getAccountSnapshot('netease')
+    assert.equal(netease.profile?.reference.id, 'netease-user')
+    await act(async () => {
+      harness.emit('music-account-changed', 'netease')
+    })
+    assert.equal(
+      harness.account.getAccountSnapshot('netease').profile?.reference.id,
+      'netease-user'
+    )
+    assert.deepEqual(harness.invalidatedSources, [])
+    await act(async () => {
+      harness.account.getAccountSnapshot('netease').setProfile(null)
+    })
+    assert.deepEqual(harness.invalidatedSources, ['netease'])
   })
 })

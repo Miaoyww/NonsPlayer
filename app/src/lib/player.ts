@@ -24,6 +24,7 @@ import {
   invalidateAggregateCache,
   invalidateCollectionCache,
   invalidateMusicSourceCache,
+  invalidateMusicSourceContext,
   invalidateMusicWriteCache,
   requestCache,
   requestKey
@@ -372,18 +373,16 @@ export async function nativeCall<T>(command: string, args?: Record<string, unkno
     remove_local_playlist_track: ['local_entities', 'local_entity_detail', 'local_entity_tracks'],
     reorder_local_playlist: ['local_entities', 'local_entity_detail', 'local_entity_tracks'],
     clear_local_cache: ['track_lyrics'],
-    set_local_cache_options: ['track_lyrics'],
-    music_select_account: [...cachedCommands],
-    music_remove_account: [...cachedCommands]
+    set_local_cache_options: ['track_lyrics']
   }
-  if (affected[command])
+  if (command === 'music_select_account' || command === 'music_remove_account') {
+    const source = (args?.reference as { source?: string } | undefined)?.source
+    if (source) invalidateMusicSourceContext(source, `nativeCall.${command}`)
+    else invalidateNativeCache([...cachedCommands], 'context', `nativeCall.${command}`)
+  } else if (affected[command])
     invalidateNativeCache(
       affected[command],
-      ['music_select_account', 'music_remove_account'].includes(command)
-        ? 'context'
-        : command === 'clear_local_cache'
-          ? 'clear'
-          : 'refresh',
+      command === 'clear_local_cache' ? 'clear' : 'refresh',
       `nativeCall.${command}`
     )
   return result
@@ -498,8 +497,10 @@ export async function connectPlayer(options: { observerOnly?: boolean } = {}): P
       )
     )
     listeners.push(
-      await listen('music-account-changed', () =>
-        invalidateNativeCache(undefined, 'context', 'music-account-changed')
+      await listen<string>('music-account-changed', ({ payload }) =>
+        typeof payload === 'string' && payload
+          ? invalidateMusicSourceContext(payload, 'music-account-changed')
+          : invalidateNativeCache(undefined, 'context', 'music-account-changed')
       )
     )
     await synchronize()

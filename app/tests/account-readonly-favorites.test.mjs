@@ -73,7 +73,7 @@ async function readonlyFavoritesScenario(scenario = 'complete') {
         subscribeFavoritesChanged: () => () => {}
       },
       '@/lib/player': { errorText: String, nativeCall: async () => {} },
-      '@/lib/runtime-cache': { invalidateNativeCache() {} },
+      '@/lib/runtime-cache': { invalidateNativeCache() {}, invalidateMusicSourceContext() {} },
       '@/features/library/shared/library-api': {
         invalidateMusicLibrary() {},
         resetAccountCache() {},
@@ -278,7 +278,7 @@ test('page source selection preserves every platform account and routes favorite
         subscribeFavoritesChanged: () => () => {}
       },
       '@/lib/player': { errorText: String, nativeCall: async () => {} },
-      '@/lib/runtime-cache': { invalidateNativeCache() {} },
+      '@/lib/runtime-cache': { invalidateNativeCache() {}, invalidateMusicSourceContext() {} },
       '@/features/library/shared/library-api': {
         invalidateMusicLibrary() {},
         resetAccountCache() {},

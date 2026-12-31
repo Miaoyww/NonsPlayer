@@ -145,6 +145,7 @@ function harness() {
       coverGeneration++
     },
     cache,
+    scoped,
     player,
     library,
     client,
@@ -311,7 +312,7 @@ test('cover metadata TTL expiry retains the displayed asset URL and later reads 
 })
 
 test('lyrics refresh bypasses runtime cache and cover cache stays separate from account reset', async () => {
-  const { player, library, requests } = harness()
+  const { player, cache, requests } = harness()
   const lyrics = { format: 'ttml', content: '<tt><body/></tt>' }
   const first = player.nativeCall('track_lyrics', { key: 'netease:1', refresh: false })
   await tick()
@@ -330,7 +331,7 @@ test('lyrics refresh bypasses runtime cache and cover cache stays separate from 
   requests[2].resolve('C:/cache/a.jpg')
   await cover
   await tick()
-  library.resetAccountCache()
+  cache.invalidateMusicSourceContext('netease')
   assert.equal(
     await player.nativeCall('runtime_cover', { url: 'https://p1.music.126.net/a.jpg' }),
     'asset://C:/cache/a.jpg'
@@ -827,4 +828,86 @@ test('playlist track writes invalidate only the target playlist', async () => {
   assert.equal(requests.length, before + 1)
   requests.at(-1).resolve({ type: 'tracks', data: { items: [], nextCursor: null } })
   await changed
+})
+
+test('context invalidation for one source does not abort concurrent reads on another source', async () => {
+  const { cache, scoped, requests } = harness()
+  const scopes = {
+    netease: JSON.stringify([{ source: 'netease', account: 'a', generation: 1 }, 1, 1]),
+    qqmusic: JSON.stringify([{ source: 'qqmusic', account: 'b', generation: 1 }, 1, 1])
+  }
+  let holdFirstContext = true
+  const pendingContext = []
+  const queries = new scoped.ScopedMusicQueries(cache.requestCache, (command, args) => {
+    if (command === 'music_context') {
+      if (args.source === 'qqmusic' && holdFirstContext) {
+        holdFirstContext = false
+        return new Promise((resolve) => pendingContext.push(resolve))
+      }
+      return Promise.resolve(scopes[args.source])
+    }
+    return new Promise((resolve, reject) => requests.push({ command, args, resolve, reject }))
+  })
+  const qqRead = queries.read('qqmusic', 'music_query', { request: { operation: 'favorites' } })
+  await tick()
+  // Simulate another source resetting its account context while qqmusic awaits music_context.
+  cache.invalidateMusicSourceContext('netease', 'test.netease.reset')
+  pendingContext.shift()(scopes.qqmusic)
+  await tick()
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].args.source, 'qqmusic')
+  requests[0].resolve({ type: 'favorites', data: [] })
+  assert.deepEqual(await qqRead, { type: 'favorites', data: [] })
+})
+
+test('invalidateMusicSourceContext evicts source entries including read_track and library presentation only', () => {
+  const { cache } = harness()
+  const neteaseQuery = cache.requestKey('music_query', {
+    source: 'netease',
+    scope: 's1',
+    request: { operation: 'librarySummary' }
+  })
+  const neteaseTrack = cache.requestKey('music_read_track', {
+    reference: { source: 'netease', kind: 'track', id: '1' },
+    scope: 's1'
+  })
+  const neteasePresentation = cache.presentationKey(
+    'library',
+    { source: 'netease', id: '1' },
+    'playlist',
+    'all',
+    true
+  )
+  const qqQuery = cache.requestKey('music_query', {
+    source: 'qqmusic',
+    scope: 's2',
+    request: { operation: 'librarySummary' }
+  })
+  const qqTrack = cache.requestKey('music_read_track', {
+    reference: { source: 'qqmusic', kind: 'track', id: '2' },
+    scope: 's2'
+  })
+  const qqPresentation = cache.presentationKey(
+    'library',
+    { source: 'qqmusic', id: '2' },
+    'playlist',
+    'all',
+    true
+  )
+  for (const [k, v] of [
+    [neteaseQuery, 'n1'],
+    [neteaseTrack, 'n2'],
+    [neteasePresentation, 'n3'],
+    [qqQuery, 'q1'],
+    [qqTrack, 'q2'],
+    [qqPresentation, 'q3']
+  ])
+    cache.requestCache.set(k, v)
+  cache.invalidateMusicSourceContext('netease', 'test.netease')
+  assert.equal(cache.requestCache.peek(neteaseQuery), undefined)
+  assert.equal(cache.requestCache.peek(neteaseTrack), undefined)
+  assert.equal(cache.requestCache.peek(neteasePresentation), undefined)
+  assert.equal(cache.requestCache.peek(qqQuery), 'q1')
+  assert.equal(cache.requestCache.peek(qqTrack), 'q2')
+  assert.equal(cache.requestCache.peek(qqPresentation), 'q3')
 })
