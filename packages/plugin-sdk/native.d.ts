@@ -72,6 +72,7 @@ export interface PluginFilterBand {
 }
 export interface PluginAudioDspOptions {
   enabled: boolean
+  preampDb?: number
   bands: PluginFilterBand[]
   limiterEnabled: boolean
   limiterCeilingDb: number

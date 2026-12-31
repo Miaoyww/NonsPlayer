@@ -3,6 +3,7 @@ import { cloneElement, useEffect, useRef, useState, type ReactElement } from 're
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
+  AudioLines,
   Blocks,
   Download,
   FolderCog,
@@ -115,6 +116,7 @@ export function SettingsDialog({
     | 'general'
     | 'personalization'
     | 'playback'
+    | 'equalizer'
     | 'network-services'
     | 'download-manager'
     | 'download'
@@ -320,6 +322,18 @@ export function SettingsDialog({
               <span>播放</span>
             </Button>
             <Button
+              variant={section === 'equalizer' ? 'secondary' : 'ghost'}
+              className="justify-start gap-2.5 rounded-lg px-3"
+              aria-current={section === 'equalizer' ? 'page' : undefined}
+              onClick={() => {
+                setSearchTarget(undefined)
+                setSection('equalizer')
+              }}
+            >
+              <AudioLines aria-hidden="true" />
+              <span>均衡器与音效</span>
+            </Button>
+            <Button
               variant={section === 'network-services' ? 'secondary' : 'ghost'}
               className="justify-start gap-2.5 rounded-lg px-3"
               aria-current={section === 'network-services' ? 'page' : undefined}
@@ -446,23 +460,25 @@ export function SettingsDialog({
               ? '个性化'
               : section === 'playback'
                 ? '播放'
-                : section === 'network-services'
-                  ? '网络与服务'
-                  : section === 'download'
-                    ? '下载与缓存'
-                    : section === 'lyrics'
-                      ? '歌词'
-                      : section === 'local-library'
-                        ? '本地媒体库'
-                        : section === 'adapters'
-                          ? '适配器设置'
-                          : section === 'plugins'
-                            ? '插件设置'
-                            : section === 'shortcuts'
-                              ? '快捷键'
-                              : section === 'logs'
-                                ? '日志'
-                                : '关于 Nons'
+                : section === 'equalizer'
+                  ? '均衡器与音效'
+                  : section === 'network-services'
+                    ? '网络与服务'
+                    : section === 'download'
+                      ? '下载与缓存'
+                      : section === 'lyrics'
+                        ? '歌词'
+                        : section === 'local-library'
+                          ? '本地媒体库'
+                          : section === 'adapters'
+                            ? '适配器设置'
+                            : section === 'plugins'
+                              ? '插件设置'
+                              : section === 'shortcuts'
+                                ? '快捷键'
+                                : section === 'logs'
+                                  ? '日志'
+                                  : '关于 Nons'
         }
       >
         <motion.div

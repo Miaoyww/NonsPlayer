@@ -15,7 +15,8 @@ import { settingsSections, type SettingsSection } from './settings-sections'
 import { version } from '../../../../package.json'
 
 const desktopNavGroups: { label: string; sections: SettingsSection[] }[] = [
-  { label: '基础', sections: ['general', 'personalization', 'playback', 'shortcuts'] },
+  { label: '基础', sections: ['general', 'personalization', 'shortcuts'] },
+  { label: '播放', sections: ['playback', 'equalizer'] },
   { label: '体验', sections: ['lyrics', 'local-library', 'download'] },
   { label: '扩展', sections: ['adapters', 'plugins'] },
   { label: '系统', sections: ['network-services', 'logs', 'about'] }

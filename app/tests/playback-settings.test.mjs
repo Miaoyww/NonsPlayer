@@ -9,6 +9,14 @@ import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
 
+const useDspOptionsCompiled = ts.transpileModule(
+  readFileSync(
+    new URL('../src/features/settings/playback/use-dsp-options.ts', import.meta.url),
+    'utf8'
+  ),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }
+).outputText
+
 const compiled = ts.transpileModule(
   readFileSync(new URL('../src/features/settings/pages/playback.tsx', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }
@@ -43,7 +51,14 @@ async function harness({
     }
   }
   let musicOptions = { quality: 'exhigh', allowDowngrade: true }
-  let loudnessMode = 'off'
+  let dspOptions = {
+    enabled: false,
+    preampDb: 0,
+    bands: [],
+    limiterEnabled: true,
+    limiterCeilingDb: -0.5,
+    loudness: { mode: 'off', targetLufs: -14, preampDb: 0, preventClipping: true }
+  }
   const musicUpdates = []
   const doubleClickSettings = { action: 'play', scope: 'single' }
   let devices = deviceList
@@ -137,6 +152,9 @@ async function harness({
     '@/features/playback/track/use-track-double-click': {
       useTrackDoubleClickSettings: () => [doubleClickSettings, () => {}]
     },
+    '@/features/settings/playback/equalizer-presets': {
+      normalizeDspOptions: (raw) => raw
+    },
     '@/lib/player': {
       usePlayer: () =>
         React.useSyncExternalStore(
@@ -150,11 +168,11 @@ async function harness({
       nativeCall: async (command, args) => {
         calls.push([command, args])
         if (command === 'player_devices') return devices
-        if (command === 'player_loudness_mode') return loudnessMode
-        if (command === 'set_player_loudness_mode') {
+        if (command === 'player_dsp') return dspOptions
+        if (command === 'set_player_dsp') {
           await persist(command, args)
-          loudnessMode = args.mode
-          return loudnessMode
+          dspOptions = args.options
+          return dspOptions
         }
         assert.ok(['player_device', 'set_playback_options'].includes(command), command)
         await persist(command, args)
@@ -168,6 +186,18 @@ async function harness({
       }
     }
   }
+  const hookExports = {}
+  runInNewContext(useDspOptionsCompiled, {
+    exports: hookExports,
+    window: dom.window,
+    require(name) {
+      if (name === './equalizer-presets')
+        return modules['@/features/settings/playback/equalizer-presets']
+      assert.ok(Object.hasOwn(modules, name), `unexpected hook dependency: ${name}`)
+      return modules[name]
+    }
+  })
+  modules['@/features/settings/playback/use-dsp-options'] = hookExports
   const exports = {}
   runInNewContext(compiled, {
     exports,
@@ -337,7 +367,7 @@ for (const platform of ['Windows', 'Macintosh', 'Linux'])
       assert.equal(app.toggle('播放/暂停渐变').disabled, false)
       assert.equal(app.toggle('交叉淡入淡出').disabled, false)
       assert.deepEqual(app.calls, [
-        ['player_loudness_mode', undefined],
+        ['player_dsp', undefined],
         ['player_devices', undefined]
       ])
       assert.deepEqual(
@@ -394,14 +424,32 @@ test('loudness normalization mode loads and persists across selections', async (
     await app.change(loudness, 'track')
     assert.equal(loudness.value, 'track')
     assert.deepEqual(JSON.parse(JSON.stringify(app.calls.at(-1))), [
-      'set_player_loudness_mode',
-      { mode: 'track' }
+      'set_player_dsp',
+      {
+        options: {
+          enabled: false,
+          preampDb: 0,
+          bands: [],
+          limiterEnabled: true,
+          limiterCeilingDb: -0.5,
+          loudness: { mode: 'track', targetLufs: -14, preampDb: 0, preventClipping: true }
+        }
+      }
     ])
     await app.change(loudness, 'album')
     assert.equal(loudness.value, 'album')
     assert.deepEqual(JSON.parse(JSON.stringify(app.calls.at(-1))), [
-      'set_player_loudness_mode',
-      { mode: 'album' }
+      'set_player_dsp',
+      {
+        options: {
+          enabled: false,
+          preampDb: 0,
+          bands: [],
+          limiterEnabled: true,
+          limiterCeilingDb: -0.5,
+          loudness: { mode: 'album', targetLufs: -14, preampDb: 0, preventClipping: true }
+        }
+      }
     ])
   } finally {
     await app.dispose()

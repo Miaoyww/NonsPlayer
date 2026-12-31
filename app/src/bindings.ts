@@ -632,6 +632,10 @@ export const commands = {
     __TAURI_INVOKE<LoudnessMode>('player_loudness_mode', undefined, options),
   setPlayerLoudnessMode: (mode: LoudnessMode, options?: InvokeOptions) =>
     __TAURI_INVOKE<LoudnessMode>('set_player_loudness_mode', { mode }, options),
+  playerDsp: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<AudioDspOptions_Serialize>('player_dsp', undefined, options),
+  setPlayerDsp: (options: AudioDspOptions_Deserialize, _options?: InvokeOptions) =>
+    __TAURI_INVOKE<AudioDspOptions_Serialize>('set_player_dsp', { options }, _options),
   trackLyrics: (
     key: string,
     refresh: boolean,
@@ -1134,6 +1138,26 @@ export type ArtistAvatarProgress_Serialize = {
 }
 
 export type ArtistAvatarStatus = 'auto' | 'manual' | 'notFound' | 'pending' | 'default' | 'failed'
+
+export type AudioDspOptions = AudioDspOptions_Serialize | AudioDspOptions_Deserialize
+
+export type AudioDspOptions_Deserialize = {
+  enabled?: boolean
+  preampDb?: number | null
+  bands?: FilterBand[]
+  limiterEnabled?: boolean
+  limiterCeilingDb?: number | null
+  loudness?: LoudnessOptions_Deserialize
+}
+
+export type AudioDspOptions_Serialize = {
+  enabled: boolean
+  preampDb: number | null
+  bands: FilterBand[]
+  limiterEnabled: boolean
+  limiterCeilingDb: number | null
+  loudness: LoudnessOptions_Serialize
+}
 
 export type AudioOutputMode = 'shared' | 'wasapiExclusive'
 
@@ -1837,6 +1861,17 @@ export type FavoritesSnapshot_Serialize = {
   state: FavoriteSyncState | null
 }
 
+export type FilterBand = {
+  enabled: boolean
+  kind: FilterKind
+  freqHz: number | null
+  q: number | null
+  gainDb: number | null
+}
+
+export type FilterKind =
+  'peak' | 'lowShelf' | 'highShelf' | 'lowPass' | 'highPass' | 'bandPass' | 'notch'
+
 export type FrontendEntry = FrontendEntry_Serialize | FrontendEntry_Deserialize
 
 export type FrontendEntry_Deserialize = {
@@ -2162,6 +2197,22 @@ export type LogoutReport_Serialize = {
 }
 
 export type LoudnessMode = 'off' | 'track' | 'album'
+
+export type LoudnessOptions = LoudnessOptions_Serialize | LoudnessOptions_Deserialize
+
+export type LoudnessOptions_Deserialize = {
+  mode?: LoudnessMode
+  targetLufs?: number | null
+  preampDb?: number | null
+  preventClipping?: boolean
+}
+
+export type LoudnessOptions_Serialize = {
+  mode: LoudnessMode
+  targetLufs: number | null
+  preampDb: number | null
+  preventClipping: boolean
+}
 
 export type LyricIdentifier = LyricIdentifier_Serialize | LyricIdentifier_Deserialize
 

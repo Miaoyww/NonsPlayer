@@ -1,6 +1,7 @@
 import { GeneralPage } from '../pages/general'
 import { PersonalizationPage } from '../pages/personalization'
 import { PlaybackPage } from '../pages/playback'
+import { EqualizerPage } from '../pages/equalizer'
 import { DownloadPage } from '../pages/download'
 import { DownloadManagerContent } from '@/features/downloads/download-dialog'
 import { LyricsPage } from '../pages/lyrics'
@@ -35,6 +36,8 @@ export function SettingsContent({
       return <PersonalizationPage theme={theme} onThemeChange={onThemeChange} />
     case 'playback':
       return <PlaybackPage />
+    case 'equalizer':
+      return <EqualizerPage />
     case 'network-services':
       return <NetworkServicePage />
     case 'download-manager':

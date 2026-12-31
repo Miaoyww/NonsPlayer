@@ -23,6 +23,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { SettingsCard } from '@/features/settings/shell/settings-card'
 import { useTrackDoubleClickSettings } from '@/features/playback/track/use-track-double-click'
+import { useDspOptions } from '@/features/settings/playback/use-dsp-options'
 
 type LoudnessMode = 'off' | 'track' | 'album'
 
@@ -63,9 +64,7 @@ export function PlaybackPage() {
   const windows = isWindows()
   const { options, busy, error: optionsError, update } = useMusicOptions()
   const [devices, setDevices] = useState<OutputDevice[]>([])
-  const [loudnessMode, setLoudnessMode] = useState<LoudnessMode>('off')
-  const [loadingLoudness, setLoadingLoudness] = useState(isTauri())
-  const [savingLoudness, setSavingLoudness] = useState(false)
+  const { dspOptions, loadingDsp, dspError, updateDspOptions } = useDspOptions()
   const [error, setError] = useState<string>()
   const [switching, setSwitching] = useState(false)
   const [savingOptions, setSavingOptions] = useState(false)
@@ -81,39 +80,15 @@ export function PlaybackPage() {
       .finally(() => setSavingOptions(false))
   }
   function updateLoudnessMode(mode: LoudnessMode) {
-    if (savingLoudness || loadingLoudness || mode === loudnessMode) return
-    setSavingLoudness(true)
-    setError(undefined)
-    void nativeCall<LoudnessMode>('set_player_loudness_mode', { mode })
-      .then((saved) => setLoudnessMode(saved))
-      .catch((cause) => {
-        reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
-        setError(errorText(cause))
-      })
-      .finally(() => setSavingLoudness(false))
+    if (loadingDsp || mode === dspOptions.loudness.mode) return
+    updateDspOptions(
+      {
+        ...dspOptions,
+        loudness: { ...dspOptions.loudness, mode }
+      },
+      true
+    )
   }
-  useEffect(() => {
-    if (!isTauri()) {
-      setLoadingLoudness(false)
-      return
-    }
-    let disposed = false
-    setLoadingLoudness(true)
-    void nativeCall<LoudnessMode>('player_loudness_mode')
-      .then((value) => {
-        if (!disposed) setLoudnessMode(value)
-      })
-      .catch((cause) => {
-        reportCaughtError('app/src/features/settings/pages/playback.tsx', cause)
-        if (!disposed) setError(errorText(cause))
-      })
-      .finally(() => {
-        if (!disposed) setLoadingLoudness(false)
-      })
-    return () => {
-      disposed = true
-    }
-  }, [])
   useEffect(() => {
     if (!isTauri() || android) {
       setDevices([])
@@ -302,8 +277,8 @@ export function PlaybackPage() {
         >
           <Select
             items={loudnessModes}
-            value={loudnessMode}
-            disabled={!isTauri() || loadingLoudness || savingLoudness}
+            value={dspOptions.loudness.mode}
+            disabled={!isTauri() || loadingDsp}
             onValueChange={(value) => {
               if (value === 'off' || value === 'track' || value === 'album') {
                 updateLoudnessMode(value)
@@ -381,7 +356,9 @@ export function PlaybackPage() {
           正在保存播放设置…
         </p>
       )}
-      {(error || optionsError) && <ErrorNotice error={error ?? optionsError} />}
+      {(error || dspError || optionsError) && (
+        <ErrorNotice error={error ?? dspError ?? optionsError} />
+      )}
     </div>
   )
 }

@@ -3,7 +3,7 @@
 //! Signal chain:
 //! - Per-voice: loudness normalization gain -> optional transition 3-band EQ envelope
 //! - Crossfade mix: `linear` / `equalPower` / `sCurve`
-//! - Master bus: master volume -> up to 16 generic biquad EQ/filter bands -> zero-latency soft peak limiter -> clamp(-1, 1)
+//! - Master bus: master volume -> preamp -> up to 16 generic biquad EQ/filter bands -> zero-latency soft peak limiter -> clamp(-1, 1)
 //!
 //! Parameter changes enter via `ArrayQueue` snapshots and are retired back to the control plane
 //! so neither allocation nor deallocation happens inside the real-time audio callback.
@@ -159,6 +159,7 @@ impl FilterBand {
 #[serde(rename_all = "camelCase", default)]
 pub struct AudioDspOptions {
     pub enabled: bool,
+    pub preamp_db: f32,
     pub bands: Vec<FilterBand>,
     pub limiter_enabled: bool,
     pub limiter_ceiling_db: f32,
@@ -169,6 +170,7 @@ impl Default for AudioDspOptions {
     fn default() -> Self {
         Self {
             enabled: false,
+            preamp_db: 0.0,
             bands: Vec::new(),
             limiter_enabled: true,
             limiter_ceiling_db: -0.5,
@@ -179,6 +181,12 @@ impl Default for AudioDspOptions {
 
 impl AudioDspOptions {
     pub fn validate(&self) -> Result<(), String> {
+        if !self.preamp_db.is_finite() || !(MIN_PREAMP_DB..=MAX_PREAMP_DB).contains(&self.preamp_db)
+        {
+            return Err(format!(
+                "preampDb 必须介于 {MIN_PREAMP_DB} 和 {MAX_PREAMP_DB}"
+            ));
+        }
         if self.bands.len() > MAX_DSP_BANDS {
             return Err(format!("EQ/滤波频段数量最多支持 {MAX_DSP_BANDS} 段"));
         }
@@ -346,6 +354,7 @@ fn filter_coefficients(band: &FilterBand, sample_rate: u32) -> Option<Coefficien
 #[derive(Clone, Debug)]
 pub(super) struct DspSnapshot {
     pub enabled: bool,
+    pub preamp_gain: f32,
     pub band_count: usize,
     pub bands: [FilterBand; MAX_DSP_BANDS],
     pub limiter_enabled: bool,
@@ -361,6 +370,7 @@ impl DspSnapshot {
         }
         Self {
             enabled: options.enabled,
+            preamp_gain: db_to_linear(options.preamp_db.clamp(MIN_PREAMP_DB, MAX_PREAMP_DB)),
             band_count: count,
             bands,
             limiter_enabled: options.limiter_enabled,
@@ -507,6 +517,9 @@ pub(super) struct MasterDspChain {
     enabled: bool,
     wet: f32,
     wet_step: f32,
+    preamp_gain: f32,
+    target_preamp_gain: f32,
+    preamp_coeff: f32,
     band_count: usize,
     bands: [BiquadBand; MAX_DSP_BANDS],
     limiter: SoftLimiter,
@@ -521,6 +534,9 @@ impl MasterDspChain {
             enabled: false,
             wet: 0.0,
             wet_step: 1.0 / (0.010 * rate as f32),
+            preamp_gain: 1.0,
+            target_preamp_gain: 1.0,
+            preamp_coeff: (-1.0 / (0.005 * rate as f32)).exp(),
             band_count: 0,
             bands: std::array::from_fn(|_| BiquadBand::new(rate)),
             limiter: SoftLimiter::new(rate, true, db_to_linear(-0.5)),
@@ -535,6 +551,7 @@ impl MasterDspChain {
         }
         self.sample_rate = rate;
         self.wet_step = 1.0 / (0.010 * rate as f32);
+        self.preamp_coeff = (-1.0 / (0.005 * rate as f32)).exp();
         for band in &mut self.bands[..self.band_count] {
             let current = band.band;
             band.update(current, rate);
@@ -546,6 +563,10 @@ impl MasterDspChain {
     pub fn apply_snapshot(&mut self, snapshot: &DspSnapshot) {
         let was_enabled = self.enabled;
         self.enabled = snapshot.enabled;
+        self.target_preamp_gain = snapshot.preamp_gain;
+        if !was_enabled && self.enabled {
+            self.preamp_gain = snapshot.preamp_gain;
+        }
         self.band_count = snapshot.band_count.min(MAX_DSP_BANDS);
         for i in 0..self.band_count {
             self.bands[i].update(snapshot.bands[i], self.sample_rate);
@@ -567,7 +588,9 @@ impl MasterDspChain {
 
     #[inline]
     pub fn process_frame(&mut self, frame: &mut [f32]) {
-        let target_wet = if self.enabled && self.band_count > 0 {
+        let preamp_active =
+            (self.preamp_gain - 1.0).abs() > 1e-4 || (self.target_preamp_gain - 1.0).abs() > 1e-4;
+        let target_wet = if self.enabled && (self.band_count > 0 || preamp_active) {
             1.0
         } else {
             0.0
@@ -577,11 +600,17 @@ impl MasterDspChain {
         } else if self.wet > target_wet {
             self.wet = (self.wet - self.wet_step).max(target_wet);
         }
+        if (self.target_preamp_gain - self.preamp_gain).abs() > 1e-5 {
+            self.preamp_gain = self.preamp_coeff * self.preamp_gain
+                + (1.0 - self.preamp_coeff) * self.target_preamp_gain;
+        } else {
+            self.preamp_gain = self.target_preamp_gain;
+        }
         if self.wet > 0.0 {
             let len = frame.len().min(MAX_DSP_CHANNELS);
             self.dry_scratch[..len].copy_from_slice(&frame[..len]);
             for (ch, sample) in frame[..len].iter_mut().enumerate() {
-                let mut value = *sample;
+                let mut value = *sample * self.preamp_gain;
                 for band in &mut self.bands[..self.band_count] {
                     value = band.process(ch, value);
                 }
@@ -771,6 +800,7 @@ mod tests {
     fn master_dsp_and_limiter_bound_peaks_and_validate_limits() {
         let mut opts = AudioDspOptions {
             enabled: true,
+            preamp_db: 0.0,
             bands: vec![FilterBand {
                 enabled: true,
                 kind: FilterKind::LowPass,
@@ -783,12 +813,16 @@ mod tests {
             loudness: LoudnessOptions::default(),
         };
         assert!(opts.validate().is_ok());
+        opts.preamp_db = MAX_PREAMP_DB + 1.0;
+        assert!(opts.validate().is_err());
+        opts.preamp_db = 0.0;
         opts.bands = vec![FilterBand::default(); MAX_DSP_BANDS + 1];
         assert!(opts.validate().is_err());
 
         let mut chain = MasterDspChain::new(48_000);
         chain.apply_snapshot(&DspSnapshot::from_options(&AudioDspOptions {
             enabled: true,
+            preamp_db: 0.0,
             bands: vec![FilterBand {
                 enabled: true,
                 kind: FilterKind::Peak,
@@ -803,6 +837,33 @@ mod tests {
         let mut frame = [2.5_f32, -2.5_f32];
         chain.process_frame(&mut frame);
         assert!(frame[0].abs() <= 1.0 && frame[1].abs() <= 1.0);
+    }
+
+    #[test]
+    fn preamp_applies_without_bands_and_deserializes_legacy_json() {
+        let legacy: AudioDspOptions = serde_json::from_str(
+            r#"{"enabled":true,"bands":[],"limiterEnabled":true,"limiterCeilingDb":-0.5}"#,
+        )
+        .expect("legacy dsp json without preampDb should deserialize");
+        assert_eq!(legacy.preamp_db, 0.0);
+
+        let mut chain = MasterDspChain::new(48_000);
+        chain.apply_snapshot(&DspSnapshot::from_options(&AudioDspOptions {
+            enabled: true,
+            preamp_db: -6.0,
+            bands: Vec::new(),
+            limiter_enabled: false,
+            limiter_ceiling_db: 0.0,
+            loudness: LoudnessOptions::default(),
+        }));
+        let mut frame = [0.5_f32, -0.5_f32];
+        for _ in 0..1000 {
+            frame = [0.5, -0.5];
+            chain.process_frame(&mut frame);
+        }
+        let expected = 0.5 * db_to_linear(-6.0);
+        assert!((frame[0] - expected).abs() < 1e-3);
+        assert!((frame[1] + expected).abs() < 1e-3);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   Blocks,
   Download,
   FolderCog,
@@ -31,6 +32,12 @@ export const settingsSections = [
     label: '播放',
     description: '调整播放控制、歌曲操作与输出设备。',
     icon: Volume2
+  },
+  {
+    id: 'equalizer',
+    label: '均衡器与音效',
+    description: '调整 10 段图形均衡器、预设、前置增益与峰值限制器。',
+    icon: AudioLines
   },
   {
     id: 'network-services',
