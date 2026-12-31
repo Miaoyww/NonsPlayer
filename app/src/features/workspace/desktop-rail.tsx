@@ -92,13 +92,12 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
         aria-hidden={hidden}
         inert={hidden}
         className={cn(
-          'desktop-rail relative z-[26] flex h-full w-16 shrink-0 select-none flex-col items-center border-r border-border/50 bg-background pb-4',
-          macos ? 'pt-12' : 'pt-3',
+          'desktop-rail relative z-[26] grid h-full w-16 shrink-0 select-none grid-rows-[1fr_auto_1fr] border-r border-border/50 bg-background',
           hidden && 'hidden'
         )}
       >
         <div
-          className="flex w-full shrink-0 flex-col items-center gap-2.5"
+          className={cn('flex w-full flex-col items-center gap-2.5', macos ? 'pt-12' : 'pt-3')}
           onMouseDown={drag}
           data-tauri-drag-region=""
         >
@@ -152,7 +151,7 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
 
         <nav
           aria-label="音乐导航"
-          className="flex w-full flex-1 flex-col items-center justify-center gap-2.5"
+          className="flex w-full flex-col items-center justify-center gap-2.5 py-2"
           onMouseDown={drag}
         >
           {RAIL_ITEMS.map(({ view, label, icon: Icon }) => {
@@ -187,7 +186,11 @@ export function DesktopRail({ hidden = false }: { hidden?: boolean }) {
           })}
         </nav>
 
-        <div className="flex shrink-0 flex-col items-center gap-2.5">
+        <div
+          className="flex w-full flex-col items-center justify-end gap-2.5 pb-4"
+          onMouseDown={drag}
+          data-tauri-drag-region=""
+        >
           {hasTools && (
             <RailTooltip label="工具">
               <span className="flex">
