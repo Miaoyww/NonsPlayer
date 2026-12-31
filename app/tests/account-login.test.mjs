@@ -934,3 +934,154 @@ test('explicit source switching works for personal adapters while connection ada
     assert.equal(sourceRefreshed, 1)
   })
 })
+
+test('fixed form key awaits cancelLogin before begin across stale retry and remount', async () => {
+  await withDom(async (root, dom) => {
+    const active = new Set()
+    const events = []
+    let releaseCancel
+    let firstSubmit = true
+    let connected = 0
+    const makeForm = () => ({
+      type: 'form',
+      data: {
+        key: 'server',
+        title: '连接 Jellyfin 服务器',
+        description: '',
+        submitLabel: '连接',
+        fields: [
+          {
+            id: 'serverUrl',
+            label: '服务器地址',
+            kind: 'url',
+            required: true,
+            placeholder: '',
+            options: []
+          }
+        ]
+      }
+    })
+    const { AdapterLoginCard } = load('../src/features/account/account-login-page.tsx', {
+      ...base,
+      '@/components/ui/input': {
+        Input: ({ onChange, ...props }) =>
+          React.createElement('input', { ...props, onInput: onChange })
+      },
+      '@/components/ui/select': {
+        Select: wrapper,
+        SelectContent: wrapper,
+        SelectItem: wrapper,
+        SelectTrigger: wrapper,
+        SelectValue: wrapper
+      },
+      '@/features/music/client': {
+        musicClient: {
+          connection: async (_source, request) => {
+            if (request.operation === 'begin') {
+              events.push('begin')
+              active.add('server')
+              return makeForm()
+            }
+            events.push('submit')
+            if (firstSubmit) {
+              firstSubmit = false
+              active.delete('server')
+              throw { code: 'staleContext', message: 'staleContext' }
+            }
+            if (!active.has('server')) throw { code: 'staleContext', message: 'staleContext' }
+            return { type: 'progress', data: { code: 803, message: '连接成功' } }
+          },
+          cancelLogin: async (_source, key) => {
+            events.push('cancel-start')
+            if (releaseCancel) {
+              const wait = releaseCancel
+              releaseCancel = undefined
+              await wait
+            }
+            active.delete(key)
+            events.push('cancel-end')
+          }
+        }
+      }
+    })
+    const adapter = {
+      descriptor: {
+        source: 'jellyfin',
+        displayName: 'Jellyfin',
+        capabilities: ['account', 'mediaLibrary'],
+        loginMethods: []
+      },
+      connectionMethods: [{ id: 'password', label: '账号密码' }],
+      enabled: true,
+      current: null
+    }
+    const setValue = Object.getOwnPropertyDescriptor(
+      dom.window.HTMLInputElement.prototype,
+      'value'
+    ).set
+
+    await act(async () =>
+      root.render(React.createElement(AdapterLoginCard, { adapter, onChanged: () => connected++ }))
+    )
+    await act(async () => {
+      const input = document.querySelector('input')
+      setValue.call(input, 'http://nas.local:8096')
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+
+    let resolveRetryCancel
+    releaseCancel = new Promise((resolve) => {
+      resolveRetryCancel = resolve
+    })
+    const submitPromise = act(async () => {
+      document
+        .querySelector('form')
+        .dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await submitPromise
+    assert.deepEqual(events, ['begin', 'submit', 'cancel-start'])
+    assert.equal(active.has('server'), false)
+
+    await act(async () => {
+      resolveRetryCancel()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    assert.deepEqual(events, ['begin', 'submit', 'cancel-start', 'cancel-end', 'begin'])
+    assert.equal(active.has('server'), true)
+
+    // Unmount -> immediate remount while a challenge is active must wait for cancelLogin.
+    events.length = 0
+    let resolveUnmountCancel
+    releaseCancel = new Promise((resolve) => {
+      resolveUnmountCancel = resolve
+    })
+    await act(async () => {
+      root.render(null)
+    })
+    await act(async () => {
+      root.render(React.createElement(AdapterLoginCard, { adapter, onChanged: () => connected++ }))
+    })
+    assert.deepEqual(events, ['cancel-start'])
+
+    await act(async () => {
+      resolveUnmountCancel()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    assert.deepEqual(events, ['cancel-start', 'cancel-end', 'begin'])
+    assert.equal(active.has('server'), true)
+
+    await act(async () => {
+      const input = document.querySelector('input')
+      setValue.call(input, 'http://nas.local:8096')
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      document
+        .querySelector('form')
+        .dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }))
+    })
+    assert.equal(connected, 1)
+  })
+})

@@ -108,7 +108,7 @@ impl AdapterManager {
     }
     pub fn cancel_login(&self, source: &SourceId, key: &str) -> MusicResult<()> {
         let entry = self.entry(source)?;
-        entry
+        let removed_challenge = entry
             .login_challenges
             .lock()
             .inspect_err(|error| {
@@ -118,8 +118,15 @@ impl AdapterManager {
                 );
             })
             .map_err(|_| ErrorCode::Internal)?
-            .remove(key);
+            .remove(key)
+            .is_some();
         entry.adapter.cancel_login(key);
+        log::info!(
+            target: "nons::adapter",
+            "source={} operation=music.cancel_login removed_challenge={}",
+            source.as_str(),
+            removed_challenge
+        );
         Ok(())
     }
     pub fn statuses(&self) -> MusicResult<Vec<AdapterStatus>> {
@@ -344,6 +351,11 @@ impl AdapterManager {
         {
             previous.adapter.revoke();
             previous.notify_change();
+            log::info!(
+                target: "nons::adapter",
+                "source={} operation=adapter.replace",
+                source.as_str()
+            );
         }
         self.providers
             .lock()
@@ -427,6 +439,12 @@ impl AdapterManager {
                 .map_err(|_| ErrorCode::Internal)?
                 .clear();
         }
+        log::info!(
+            target: "nons::adapter",
+            "source={} operation=adapter.{}",
+            source.as_str(),
+            if enabled { "enable" } else { "disable" }
+        );
         self.record_diagnostic(
             source.as_str(),
             "lifecycle",
@@ -452,6 +470,11 @@ impl AdapterManager {
             })
             .map_err(|_| ErrorCode::Internal)?
             .clear();
+        log::info!(
+            target: "nons::adapter",
+            "source={} operation=adapter.reload",
+            source.as_str()
+        );
         self.record_diagnostic(
             source.as_str(),
             "lifecycle",

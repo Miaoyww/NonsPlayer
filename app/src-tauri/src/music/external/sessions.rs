@@ -113,9 +113,15 @@ impl Sessions {
                 target: "nons::adapter",
                 "source={source} operation=login.session_replace reason=duplicate_key"
             );
+        } else {
+            log::info!(
+                target: "nons::adapter",
+                "source={source} operation=login.session_insert"
+            );
         }
         let weak = Arc::downgrade(&slot);
         let registry = Arc::downgrade(self);
+        let source = source.to_owned();
         tokio::spawn(async move {
             let mut tick = Instant::now();
             let mut events_supported = true;
@@ -181,6 +187,13 @@ impl Sessions {
                 }
             }
             if let Some(slot) = weak.upgrade() {
+                log::info!(
+                    target: "nons::adapter",
+                    "source={source} operation=login.session_exit closed={} cancelled={} expired={}",
+                    slot.closed.load(Ordering::Acquire),
+                    slot.host.cancel.is_cancelled(),
+                    Instant::now() >= slot.expires
+                );
                 slot.host.release().await;
                 if let Some(registry) = registry.upgrade() {
                     registry.cancel_if_same(&key, &slot);
@@ -199,7 +212,6 @@ impl ExternalAdapter {
         let services = self.services.clone().ok_or(ErrorCode::Unsupported)?;
         match request {
             AccountRequest::BeginLogin { .. } => {
-                let expires = Instant::now() + Duration::from_secs(180);
                 let host = host::Context::new(services, context.clone(), true);
                 let interrupt = Arc::new(AtomicBool::new(false));
                 let mut runtime = self
@@ -235,6 +247,7 @@ impl ExternalAdapter {
                 if key.is_empty() || key.len() > 256 {
                     return Err(ErrorCode::InvalidData.into());
                 }
+                let expires = Instant::now() + Duration::from_secs(180);
                 self.sessions.insert(
                     self.descriptor.source.as_str(),
                     key.clone(),
@@ -253,8 +266,23 @@ impl ExternalAdapter {
                 })
             }
             AccountRequest::PollLogin { key } => {
-                let slot = self.sessions.get(key)?;
-                if slot.closed.load(Ordering::Acquire) || Instant::now() >= slot.expires {
+                let slot = self.sessions.get(key).inspect_err(|error| {
+                    if error.code == ErrorCode::StaleContext {
+                        log::info!(
+                            target: "nons::adapter",
+                            "source={} operation=login.session_lookup reason=missing",
+                            self.descriptor.source.as_str()
+                        );
+                    }
+                })?;
+                let closed = slot.closed.load(Ordering::Acquire);
+                if closed || Instant::now() >= slot.expires {
+                    log::info!(
+                        target: "nons::adapter",
+                        "source={} operation=login.session_lookup reason={}",
+                        self.descriptor.source.as_str(),
+                        if closed { "closed" } else { "expired" }
+                    );
                     self.sessions.cancel_if_same(key, &slot);
                     return Err(ErrorCode::StaleContext.into());
                 }
@@ -334,7 +362,6 @@ impl ExternalAdapter {
         let services = self.services.clone().ok_or(ErrorCode::Unsupported)?;
         match request {
             ConnectionRequest::Begin { .. } => {
-                let expires = Instant::now() + Duration::from_secs(180);
                 let host = host::Context::new(services, context.clone(), true);
                 let interrupt = Arc::new(AtomicBool::new(false));
                 let mut runtime = self
@@ -362,6 +389,7 @@ impl ExternalAdapter {
                 if key.is_empty() || key.len() > 256 {
                     return Err(ErrorCode::InvalidData.into());
                 }
+                let expires = Instant::now() + Duration::from_secs(180);
                 self.sessions.insert(
                     self.descriptor.source.as_str(),
                     key.clone(),
@@ -380,8 +408,23 @@ impl ExternalAdapter {
                 })
             }
             ConnectionRequest::Submit { key, .. } | ConnectionRequest::Poll { key } => {
-                let slot = self.sessions.get(key)?;
-                if slot.closed.load(Ordering::Acquire) || Instant::now() >= slot.expires {
+                let slot = self.sessions.get(key).inspect_err(|error| {
+                    if error.code == ErrorCode::StaleContext {
+                        log::info!(
+                            target: "nons::adapter",
+                            "source={} operation=connection.session_lookup reason=missing",
+                            self.descriptor.source.as_str()
+                        );
+                    }
+                })?;
+                let closed = slot.closed.load(Ordering::Acquire);
+                if closed || Instant::now() >= slot.expires {
+                    log::info!(
+                        target: "nons::adapter",
+                        "source={} operation=connection.session_lookup reason={}",
+                        self.descriptor.source.as_str(),
+                        if closed { "closed" } else { "expired" }
+                    );
                     self.sessions.cancel_if_same(key, &slot);
                     return Err(ErrorCode::StaleContext.into());
                 }

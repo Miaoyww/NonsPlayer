@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 问题修复
+
+- 修复 `ExternalAdapter` Host 在单次 HTTP 请求结束时误取消整个会话 `CancellationToken`（导致 Emby、Jellyfin 等连接会话在首次 HTTP 请求后立即失效，后续提交反复报 `staleContext` /「连接会话已过期，已重新准备连接，请重试。」）的问题。
+- 修复使用固定会话 key 的连接表单适配器在重连、关开弹窗或会话过期自动重建时，因未等待 `cancelLogin` 完成就发起新 `begin` 导致的取消竞态，并补充会话生命周期与 `staleContext` 原因日志及过期时间对齐。
+
 ## [2.0.0] - 2026-12-30
 
 ![NonsPlayer v2.0.0 UI重构与体验提升，迈入多源时代头图](https://raw.githubusercontent.com/Miaoyww/Nons/v2.0.0/docs/release-assets/header.png)

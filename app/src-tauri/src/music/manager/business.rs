@@ -273,12 +273,29 @@ impl AdapterManager {
             challenges.retain(|key, (_, _, expires)| {
                 let valid = Instant::now() < *expires;
                 if !valid {
+                    log::info!(
+                        target: "nons::adapter",
+                        "source={} operation=music.connection_challenge reason=expired",
+                        source.as_str()
+                    );
                     entry.adapter.cancel_login(key);
                 }
                 valid
             });
-            let (session, generation, _) = challenges.get(key).ok_or(ErrorCode::StaleContext)?;
+            let Some((session, generation, _)) = challenges.get(key) else {
+                log::info!(
+                    target: "nons::adapter",
+                    "source={} operation=music.connection_challenge reason=missing",
+                    source.as_str()
+                );
+                return Err(ErrorCode::StaleContext.into());
+            };
             if session != &context.session || *generation != context.adapter_generation {
+                log::info!(
+                    target: "nons::adapter",
+                    "source={} operation=music.connection_challenge reason=session_mismatch",
+                    source.as_str()
+                );
                 return Err(ErrorCode::StaleContext.into());
             }
         }
@@ -471,12 +488,29 @@ impl AdapterManager {
             challenges.retain(|key, (_, _, expires)| {
                 let valid = Instant::now() < *expires;
                 if !valid {
+                    log::info!(
+                        target: "nons::adapter",
+                        "source={} operation=music.login_challenge reason=expired",
+                        source.as_str()
+                    );
                     entry.adapter.cancel_login(key);
                 }
                 valid
             });
-            let (session, generation, _) = challenges.get(key).ok_or(ErrorCode::StaleContext)?;
+            let Some((session, generation, _)) = challenges.get(key) else {
+                log::info!(
+                    target: "nons::adapter",
+                    "source={} operation=music.login_challenge reason=missing",
+                    source.as_str()
+                );
+                return Err(ErrorCode::StaleContext.into());
+            };
             if session != &context.session || *generation != context.adapter_generation {
+                log::info!(
+                    target: "nons::adapter",
+                    "source={} operation=music.login_challenge reason=session_mismatch",
+                    source.as_str()
+                );
                 return Err(ErrorCode::StaleContext.into());
             }
         }

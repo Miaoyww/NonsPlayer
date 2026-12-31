@@ -38,6 +38,32 @@ import { useAccountAdapters, type AccountAdapter } from './use-account-adapters'
 
 const noLoginMethods: { id: string; label: string }[] = []
 type LoginForm = Extract<ConnectionPresentation, { type: 'form' }>['data']
+const sourceQueues = new Map<string, Promise<unknown>>()
+
+// Serialize cancelLogin and begin calls per source across remounts and retries.
+function runForSource<T>(source: string, task: () => Promise<T>): Promise<T> {
+  const previous = sourceQueues.get(source)
+  const next = previous ? previous.then(task, task) : task()
+  sourceQueues.set(source, next)
+  void next.then(
+    () => {
+      if (sourceQueues.get(source) === next) sourceQueues.delete(source)
+    },
+    () => {
+      if (sourceQueues.get(source) === next) sourceQueues.delete(source)
+    }
+  )
+  return next
+}
+
+function cancelLoginQueued(source: string, key: string): Promise<void> {
+  return runForSource(source, () =>
+    musicClient.cancelLogin(source, key).catch((cause) => {
+      reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
+    })
+  )
+}
+
 const isStaleContext = (cause: unknown): boolean =>
   Boolean(
     cause &&
@@ -73,7 +99,6 @@ export function AdapterLoginCard({
   const initialLogin = useRef(needsLogin)
   const previousAccount = useRef(adapter.current?.reference.id)
   const generation = useRef(0)
-  const inFlightBegin = useRef<Promise<void> | null>(null)
   const intent = useRef<number | undefined>(undefined)
   const acceptForm = useCallback((next: LoginForm) => {
     setForm(next)
@@ -93,21 +118,16 @@ export function AdapterLoginCard({
   const cancel = useCallback(() => {
     const key = challenge.current
     challenge.current = undefined
-    if (key)
-      void musicClient.cancelLogin(source, key).catch((cause) => {
-        reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
-      })
+    if (key) void cancelLoginQueued(source, key)
   }, [source])
   const generate = useCallback(async () => {
     const serial = ++generation.current
-    const previous = inFlightBegin.current
     cancel()
     setBusy(true)
     setQr(undefined)
     setForm(undefined)
     setMessage(useConnectionApi ? '正在准备连接…' : '正在生成二维码…')
-    const run = (async () => {
-      if (previous) await previous
+    await runForSource(source, async () => {
       if (serial !== generation.current) return
       try {
         const nextIntent = personalPages ? await sourcePreferences.beginIntent() : undefined
@@ -135,13 +155,7 @@ export function AdapterLoginCard({
       } finally {
         if (serial === generation.current) setBusy(false)
       }
-    })()
-    inFlightBegin.current = run
-    try {
-      await run
-    } finally {
-      if (inFlightBegin.current === run) inFlightBegin.current = null
-    }
+    })
   }, [source, method, methodLabel, personalPages, cancel, acceptForm, useConnectionApi])
 
   useEffect(() => {
@@ -252,30 +266,35 @@ export function AdapterLoginCard({
       if (isStaleContext(cause)) {
         cancel()
         try {
-          const nextIntent = hasPersonalPages(adapter.descriptor)
-            ? await sourcePreferences.beginIntent()
-            : undefined
-          if (serial !== generation.current) return
-          intent.current = nextIntent
-          const restarted = await musicClient.connection(source, { operation: 'begin', method })
-          if (serial !== generation.current) {
-            if (restarted.type === 'challenge' || restarted.type === 'form') {
-              void musicClient.cancelLogin(source, restarted.data.key).catch((cancelCause) => {
-                reportCaughtError('app/src/features/account/account-login-page.tsx', cancelCause)
-              })
+          const restartedOutcome = await runForSource(source, async () => {
+            if (serial !== generation.current) return undefined
+            const nextIntent = hasPersonalPages(adapter.descriptor)
+              ? await sourcePreferences.beginIntent()
+              : undefined
+            if (serial !== generation.current) return undefined
+            intent.current = nextIntent
+            const restarted = await musicClient.connection(source, { operation: 'begin', method })
+            if (serial !== generation.current) {
+              if (restarted.type === 'challenge' || restarted.type === 'form') {
+                await musicClient.cancelLogin(source, restarted.data.key).catch((cancelCause) => {
+                  reportCaughtError('app/src/features/account/account-login-page.tsx', cancelCause)
+                })
+              }
+              return undefined
             }
-            return
-          }
-          if (restarted.type === 'form') {
-            challenge.current = restarted.data.key
-            acceptForm(restarted.data)
+            return restarted
+          })
+          if (!restartedOutcome) return
+          if (restartedOutcome.type === 'form') {
+            challenge.current = restartedOutcome.data.key
+            acceptForm(restartedOutcome.data)
             setMessage('连接会话已过期，已重新准备连接，请重试。')
             return
           }
-          if (restarted.type === 'challenge') {
-            challenge.current = restarted.data.key
+          if (restartedOutcome.type === 'challenge') {
+            challenge.current = restartedOutcome.data.key
             setForm(undefined)
-            setQr(restarted.data)
+            setQr(restartedOutcome.data)
             setMessage('连接会话已过期，请重新扫码确认。')
             return
           }
