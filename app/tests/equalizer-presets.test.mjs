@@ -239,12 +239,14 @@ test('EqualizerSettings applies presets, saves custom profile, and toggles limit
   const exports = {}
   runInNewContext(settingsCode, {
     exports,
+    window: env.dom.window,
     require(name) {
       assert.ok(Object.hasOwn(modules, name), `unexpected dependency: ${name}`)
       return modules[name]
     }
   })
 
+  const bypassCalls = []
   const root = createRoot(env.document.getElementById('root'))
   const render = async () => {
     await React.act(async () =>
@@ -254,6 +256,9 @@ test('EqualizerSettings applies presets, saves custom profile, and toggles limit
           onChange: (next, commit) => {
             changes.push({ next, commit })
             options = next
+          },
+          onBypassChange: (bypass) => {
+            bypassCalls.push(bypass)
           }
         })
       )
@@ -263,13 +268,42 @@ test('EqualizerSettings applies presets, saves custom profile, and toggles limit
   try {
     await render()
     const enableSwitch = env.document.querySelector('input[aria-label="启用均衡器"]')
+    const bypassButton = env.document.querySelector('button[aria-label="按住原声"]')
     assert.equal(enableSwitch.checked, false)
     assert.equal(env.document.querySelector('select').disabled, true)
+    assert.equal(bypassButton.disabled, true)
 
     await React.act(async () => enableSwitch.click())
     await render()
     assert.equal(options.enabled, true)
     assert.equal(options.bands.length, 10)
+    assert.equal(bypassButton.disabled, false)
+
+    // Hold-to-bypass toggles temporarily without changing saved options.enabled
+    await React.act(async () => {
+      bypassButton.dispatchEvent(
+        new env.dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0 })
+      )
+    })
+    assert.equal(bypassButton.getAttribute('aria-pressed'), 'true')
+    assert.equal(options.enabled, true)
+    await React.act(async () => {
+      bypassButton.dispatchEvent(
+        new env.dom.window.MouseEvent('pointerup', { bubbles: true, button: 0 })
+      )
+    })
+    assert.equal(bypassButton.getAttribute('aria-pressed'), 'false')
+    await React.act(async () => {
+      bypassButton.dispatchEvent(
+        new env.dom.window.KeyboardEvent('keydown', { key: ' ', bubbles: true })
+      )
+    })
+    assert.equal(bypassButton.getAttribute('aria-pressed'), 'true')
+    await React.act(async () => {
+      env.dom.window.dispatchEvent(new env.dom.window.Event('blur'))
+    })
+    assert.equal(bypassButton.getAttribute('aria-pressed'), 'false')
+    assert.deepEqual(bypassCalls, [true, false, true, false])
 
     const presetSelect = env.document.querySelector('select')
     await React.act(async () => {

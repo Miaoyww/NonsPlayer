@@ -14,7 +14,7 @@ import { SettingsCard } from '@/features/settings/shell/settings-card'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { setSetting, useSetting } from '@/lib/settings-store'
 import { RotateCcw } from 'lucide-react'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   EQ_BAND_LABELS,
   EQ_CUSTOM_SETTING_KEY,
@@ -44,13 +44,46 @@ interface EqualizerSettingsProps {
   options: AudioDspOptions_Serialize
   disabled?: boolean
   onChange: (next: AudioDspOptions_Serialize, commit: boolean) => void
+  onBypassChange?: (bypass: boolean) => void
 }
 
 const presetItems = EQ_PRESETS.map(({ id, label }) => ({ value: id, label }))
 
-export function EqualizerSettings({ options, disabled = false, onChange }: EqualizerSettingsProps) {
+export function EqualizerSettings({
+  options,
+  disabled = false,
+  onChange,
+  onBypassChange
+}: EqualizerSettingsProps) {
   const rawCustomProfile = useSetting(EQ_CUSTOM_SETTING_KEY)
   const customProfile = useMemo(() => parseCustomEqProfile(rawCustomProfile), [rawCustomProfile])
+  const [bypassing, setBypassing] = useState(false)
+  const bypassingRef = useRef(false)
+  const bypassCallbackRef = useRef(onBypassChange)
+  bypassCallbackRef.current = onBypassChange
+
+  function setBypassState(next: boolean) {
+    if (bypassingRef.current === next) return
+    bypassingRef.current = next
+    setBypassing(next)
+    bypassCallbackRef.current?.(next)
+  }
+
+  useEffect(() => {
+    const release = () => setBypassState(false)
+    window.addEventListener('blur', release)
+    return () => {
+      window.removeEventListener('blur', release)
+      if (bypassingRef.current) {
+        bypassingRef.current = false
+        bypassCallbackRef.current?.(false)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (disabled || !options.enabled) setBypassState(false)
+  }, [disabled, options.enabled])
   const preampDb = options.preampDb ?? 0
   const limiterCeilingDb = options.limiterCeilingDb ?? -0.5
   const gains = useMemo(() => extractGraphicEq10Gains(options.bands), [options.bands])
@@ -144,7 +177,7 @@ export function EqualizerSettings({ options, disabled = false, onChange }: Equal
     <div className="flex flex-col gap-8">
       <SettingsCard
         searchId="playback-equalizer"
-        title="10 段图形均衡器"
+        title="均衡器"
         description="实时调整各频段增益与前置增益，支持共享模式与 WASAPI 独占模式。"
         className="lg:flex-col lg:items-stretch"
       >
@@ -186,6 +219,45 @@ export function EqualizerSettings({ options, disabled = false, onChange }: Equal
               </Select>
 
               <Button
+                variant={bypassing ? 'secondary' : 'outline'}
+                size="sm"
+                className="touch-none select-none"
+                disabled={controlsDisabled}
+                aria-label="按住原声"
+                aria-pressed={bypassing}
+                title="按住暂时关闭均衡器以试听原声"
+                onPointerDown={(event) => {
+                  if (controlsDisabled || event.button !== 0) return
+                  event.currentTarget.setPointerCapture?.(event.pointerId)
+                  setBypassState(true)
+                }}
+                onPointerUp={(event) => {
+                  if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                    event.currentTarget.releasePointerCapture?.(event.pointerId)
+                  }
+                  setBypassState(false)
+                }}
+                onPointerCancel={() => setBypassState(false)}
+                onLostPointerCapture={() => setBypassState(false)}
+                onKeyDown={(event) => {
+                  if (controlsDisabled || event.repeat) return
+                  if (event.key === ' ' || event.key === 'Enter') {
+                    event.preventDefault()
+                    setBypassState(true)
+                  }
+                }}
+                onKeyUp={(event) => {
+                  if (event.key === ' ' || event.key === 'Enter') {
+                    event.preventDefault()
+                    setBypassState(false)
+                  }
+                }}
+                onBlur={() => setBypassState(false)}
+              >
+                按住原声
+              </Button>
+
+              <Button
                 variant="ghost"
                 size="sm"
                 disabled={controlsDisabled}
@@ -200,7 +272,7 @@ export function EqualizerSettings({ options, disabled = false, onChange }: Equal
 
           {hasCustomParametricBands && (
             <p role="status" className="text-xs text-muted-foreground">
-              当前由外部插件设置了自定义参数频段，切换预设或调整滑块后将替换为 10 段图形均衡器。
+              当前由外部插件设置了自定义参数频段，切换预设或调整滑块后将替换为均衡器。
             </p>
           )}
 

@@ -868,6 +868,10 @@ impl Actor {
                 });
                 result.map(|_| ()).map_err(AppError::Playback)?;
             }
+            Command::SetDspBypass(bypass) => {
+                self.audio_engine.set_dsp_bypass(bypass);
+                return Ok(());
+            }
             Command::SetTransitionPlan(plan, reply) => {
                 let result = self.apply_transition_plan(plan).await;
                 let _ = reply.send(result.clone()).inspect_err(|_| {

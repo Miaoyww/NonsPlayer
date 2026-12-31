@@ -84,7 +84,7 @@ const groups: SearchGroup[] = [
     items: [
       [
         'playback-equalizer',
-        '10 段图形均衡器',
+        '均衡器',
         'EQ 均衡器 音效 前置增益 Preamp 预设 原声 流行 摇滚 爵士 古典 电子 人声 低音 高音 自定义'
       ],
       ['playback-limiter', '峰值限制器', 'Limiter 防爆音 削波 限制上限']

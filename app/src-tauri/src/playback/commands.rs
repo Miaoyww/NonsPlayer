@@ -292,3 +292,8 @@ pub(crate) async fn set_player_dsp(
 ) -> AppResult<crate::playback::native_audio::dsp::AudioDspOptions> {
     backend.player.set_dsp_options_async(options).await
 }
+
+#[tauri::command]
+pub(crate) fn set_player_dsp_bypass(bypass: bool, backend: State<'_, Backend>) -> AppResult<()> {
+    backend.player.set_dsp_bypass(bypass)
+}

@@ -28,6 +28,7 @@ export function useDspOptions() {
   const dspSeqRef = useRef(0)
   const pendingDspRef = useRef<AudioDspOptions_Serialize | null>(null)
   const dspTimerRef = useRef<number | null>(null)
+  const bypassActiveRef = useRef(false)
   const disposedRef = useRef(false)
 
   function sendDspOptions(next: AudioDspOptions_Serialize) {
@@ -80,6 +81,15 @@ export function useDspOptions() {
     }, DSP_THROTTLE_MS)
   }
 
+  function setDspBypass(bypass: boolean) {
+    if (!isTauri() || bypassActiveRef.current === bypass) return
+    bypassActiveRef.current = bypass
+    void nativeCall('set_player_dsp_bypass', { bypass }).catch((cause) => {
+      reportCaughtError('app/src/features/settings/playback/use-dsp-options.ts', cause)
+      if (!disposedRef.current) setDspError(errorText(cause))
+    })
+  }
+
   useEffect(() => {
     disposedRef.current = false
     if (!isTauri()) {
@@ -113,8 +123,14 @@ export function useDspOptions() {
           reportCaughtError('app/src/features/settings/playback/use-dsp-options.ts', cause)
         })
       }
+      if (bypassActiveRef.current) {
+        bypassActiveRef.current = false
+        void nativeCall('set_player_dsp_bypass', { bypass: false }).catch((cause) => {
+          reportCaughtError('app/src/features/settings/playback/use-dsp-options.ts', cause)
+        })
+      }
     }
   }, [])
 
-  return { dspOptions, loadingDsp, dspError, updateDspOptions }
+  return { dspOptions, loadingDsp, dspError, updateDspOptions, setDspBypass }
 }

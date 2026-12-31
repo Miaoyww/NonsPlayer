@@ -636,6 +636,8 @@ export const commands = {
     __TAURI_INVOKE<AudioDspOptions_Serialize>('player_dsp', undefined, options),
   setPlayerDsp: (options: AudioDspOptions_Deserialize, _options?: InvokeOptions) =>
     __TAURI_INVOKE<AudioDspOptions_Serialize>('set_player_dsp', { options }, _options),
+  setPlayerDspBypass: (bypass: boolean, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>('set_player_dsp_bypass', { bypass }, options),
   trackLyrics: (
     key: string,
     refresh: boolean,

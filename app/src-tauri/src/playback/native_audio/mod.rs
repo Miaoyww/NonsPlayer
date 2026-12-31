@@ -182,6 +182,7 @@ pub(crate) struct AudioEngine {
     crossfade_ms: u32,
     crossfade_curve: CrossfadeCurve,
     dsp_options: AudioDspOptions,
+    dsp_bypass: bool,
     current_loudness_gain: f32,
     next_loudness_gain: f32,
     use_system_proxy: bool,
@@ -229,6 +230,7 @@ impl AudioEngine {
             crossfade_ms: 0,
             crossfade_curve: CrossfadeCurve::EqualPower,
             dsp_options: AudioDspOptions::default(),
+            dsp_bypass: false,
             current_loudness_gain: 1.0,
             next_loudness_gain: 1.0,
             use_system_proxy: true,
@@ -400,16 +402,39 @@ impl AudioEngine {
         Ok(())
     }
 
-    pub fn set_dsp_options(&mut self, options: AudioDspOptions) {
-        self.dsp_options = options.clone();
+    fn dsp_snapshot(&self) -> Box<DspSnapshot> {
+        let mut snapshot = DspSnapshot::from_options(&self.dsp_options);
+        if self.dsp_bypass {
+            snapshot.enabled = false;
+        }
+        Box::new(snapshot)
+    }
+
+    fn push_dsp_snapshot(&mut self) {
+        if self.session.is_none() {
+            return;
+        }
+        let snapshot = self.dsp_snapshot();
         if let Some(session) = &mut self.session {
-            let snapshot = Box::new(DspSnapshot::from_options(&options));
             let _ = session.rt.push_command(RtCommand::SetDsp(snapshot));
             if let Some(mixer) = session.detached_mixer.as_mut() {
                 mixer.apply_pending();
             }
             session.rt.drain_retired_dsp();
         }
+    }
+
+    pub fn set_dsp_options(&mut self, options: AudioDspOptions) {
+        self.dsp_options = options;
+        self.push_dsp_snapshot();
+    }
+
+    pub fn set_dsp_bypass(&mut self, bypass: bool) {
+        if self.dsp_bypass == bypass {
+            return;
+        }
+        self.dsp_bypass = bypass;
+        self.push_dsp_snapshot();
     }
 
     pub fn set_current_loudness_gain(&mut self, gain: f32) {
@@ -939,9 +964,7 @@ impl AudioEngine {
         .with_rebuffer_ms(REBUFFER_MS);
         let rt = mixer.rt.clone();
         rt.set_crossfade_curve(self.crossfade_curve);
-        let _ = rt.push_command(RtCommand::SetDsp(Box::new(DspSnapshot::from_options(
-            &self.dsp_options,
-        ))));
+        let _ = rt.push_command(RtCommand::SetDsp(self.dsp_snapshot()));
         match self
             .ensure_output()
             .open(device_id, exclusive, source_format, mixer, rt.clone())?
@@ -1149,9 +1172,7 @@ impl AudioEngine {
         .with_rebuffer_ms(REBUFFER_MS);
         let mut rt = mixer.rt.clone();
         rt.set_crossfade_curve(self.crossfade_curve);
-        let _ = rt.push_command(RtCommand::SetDsp(Box::new(DspSnapshot::from_options(
-            &self.dsp_options,
-        ))));
+        let _ = rt.push_command(RtCommand::SetDsp(self.dsp_snapshot()));
         let open_outcome = self.ensure_output().open(
             device_id.clone(),
             exclusive,
@@ -1193,9 +1214,7 @@ impl AudioEngine {
                 .with_rebuffer_ms(REBUFFER_MS);
                 rt = mixer.rt.clone();
                 rt.set_crossfade_curve(self.crossfade_curve);
-                let _ = rt.push_command(RtCommand::SetDsp(Box::new(DspSnapshot::from_options(
-                    &self.dsp_options,
-                ))));
+                let _ = rt.push_command(RtCommand::SetDsp(self.dsp_snapshot()));
                 if let OpenOutcome::Opened(opened) =
                     self.ensure_output()
                         .open(device_id, false, source_format, mixer, rt.clone())?

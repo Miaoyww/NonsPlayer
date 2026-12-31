@@ -140,6 +140,7 @@ pub enum Command {
         crate::playback::native_audio::dsp::AudioDspOptions,
         oneshot::Sender<AppResult<crate::playback::native_audio::dsp::AudioDspOptions>>,
     ),
+    SetDspBypass(bool),
     SetTransitionPlan(
         crate::playback::native_audio::dsp::TransitionPlan,
         oneshot::Sender<AppResult<crate::playback::native_audio::dsp::TransitionPlan>>,
@@ -694,6 +695,10 @@ impl Player {
             .await
             .map_err(|_| "更新音频 DSP 设置超时".to_string())?
             .map_err(|_| "更新音频 DSP 设置失败".to_string())?
+    }
+
+    pub fn set_dsp_bypass(&self, bypass: bool) -> AppResult<()> {
+        self.send(Command::SetDspBypass(bypass))
     }
 
     pub fn transition_plan(

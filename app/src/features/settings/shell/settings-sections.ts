@@ -36,7 +36,7 @@ export const settingsSections = [
   {
     id: 'equalizer',
     label: '均衡器与音效',
-    description: '调整 10 段图形均衡器、预设、前置增益与峰值限制器。',
+    description: '调整均衡器、预设、前置增益与峰值限制器。',
     icon: AudioLines
   },
   {
