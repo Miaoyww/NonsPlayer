@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="800" viewBox="0 0 1600 800" role="img" aria-labelledby="title desc">
-  <title id="title">NonsPlayer v2.0.0 发布头图</title>
-  <desc id="desc">极简留白风格，v2.0.0，UI重构与体验提升，迈入多源时代，Windows、Linux、macOS、Android，重大版本更新</desc>
+  <title id="title">NonsPlayer v2.1.0 发布头图</title>
+  <desc id="desc">极简留白风格，v2.1.0，均衡器与音效上线，歌词与多源稳定性增强，Windows、Linux、macOS、Android，功能与稳定性更新</desc>
   <defs>
     <filter id="w-shadow-back" x="-10%" y="-10%" width="120%" height="125%">
       <feDropShadow dx="0" dy="8" stdDeviation="14" flood-color="#0F172A" flood-opacity="0.06"/>
@@ -33,14 +33,14 @@
 
     <text x="96" y="252" fill="#64748B" font-size="16" font-weight="500" letter-spacing="3.2">RELEASE</text>
 
-    <text id="version" x="88" y="424" fill="#111827" font-size="184" font-weight="700" letter-spacing="-7">v2.0.0</text>
+    <text id="version" x="88" y="424" fill="#111827" font-size="184" font-weight="700" letter-spacing="-7">v2.1.0</text>
 
-    <text id="subtitle" x="96" y="496" fill="#334155" font-size="30" font-weight="400">UI重构与体验提升，迈入多源时代</text>
+    <text id="subtitle" x="96" y="496" fill="#334155" font-size="30" font-weight="400">均衡器与音效上线，歌词与多源稳定性增强</text>
 
     <line x1="96" y1="566" x2="680" y2="566" stroke="#E5E7EB" stroke-width="1.5"/>
 
     <text id="platform" x="96" y="616" fill="#64748B" font-size="19" font-weight="400">Windows、Linux、macOS、Android</text>
-    <text id="release-kind" x="680" y="616" text-anchor="end" fill="#245DF1" font-size="19" font-weight="500">重大版本更新</text>
+    <text id="release-kind" x="680" y="616" text-anchor="end" fill="#245DF1" font-size="19" font-weight="500">功能与稳定性更新</text>
 
     <text x="96" y="712" fill="#94A3B8" font-size="16" font-weight="400" letter-spacing="0.3">github.com/Miaoyww/Nons</text>
   </g>

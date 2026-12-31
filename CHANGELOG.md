@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-31
+
+![NonsPlayer v2.1.0 均衡器与音效上线，歌词与多源稳定性增强头图](https://raw.githubusercontent.com/Miaoyww/Nons/v2.1.0/docs/release-assets/header.png)
+
+NonsPlayer 2.1.0 均衡器与音效上线，歌词与多源稳定性增强。本次 Release 提供 **Windows、Linux、macOS、Android** 构建附件：Windows 提供 x64 与 ARM64 的 MSI、EXE 安装包与免安装便携 ZIP，Linux 提供 AppImage 与 deb，macOS 提供 ARM64 与 x64 DMG，Android 提供 ARM64 APK。
+
 ### 新功能
 
 - 开放音乐适配器 `lyrics` 能力（`music.get-lyrics`）与 `lyricPlatforms` 跨平台声明（支持 `"*"` 覆盖任意平台与本地曲目），在线歌词按 `AMLL DB → QQ 音乐 → 曲目所属适配器 → 网易云音乐 → 跨平台适配器` 顺序自动回退；主歌词新增支持 `eslrc`、`lys`、`lqe` 格式（共 7 种，附属翻译/音译沿用 `yrc`/`qrc`/`lrc`）；设置「歌词 → 来源」新增适配器总开关与每适配器开关，单曲歌词纠错支持固定到声明歌词能力的适配器。
