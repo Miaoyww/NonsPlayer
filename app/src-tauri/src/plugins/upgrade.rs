@@ -360,7 +360,7 @@ mod tests {
             serde_json::json!({
                 "id": "upgrade-test", "name": "Upgrade test", "version": version,
                 "frontend": "ui.mjs", "permissions": ["ui", "storage"],
-                "engines": {"app": "^1.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0"}
+                "engines": {"app": "^2.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0"}
             })
             .to_string(),
         )

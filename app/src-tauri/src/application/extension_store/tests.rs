@@ -7,7 +7,7 @@ fn plugin_review_always_explains_frontend_trust_and_wildcard_file_access() {
     let mut manifest: crate::plugins::manifest::Manifest = serde_json::from_value(json!({
         "id": "review-test", "name": "Review test", "version": "1.0.0",
         "frontend": "ui.mjs", "permissions": ["ui", "files:selected"], "fileRoots": ["*"],
-        "engines": {"app": "^1.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0"}
+        "engines": {"app": "^2.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0"}
     }))
     .unwrap();
     let warnings = plugin_review_warnings(&manifest);
@@ -184,7 +184,7 @@ fn plugin() -> Value {
         "authors": [{"name": "Owner"}],
         "release": {"tag": "v1.2.0", "created_at": "2026-10-30T12:00:00Z"},
         "blocked": false, "unavailable": false, "deprecated": false,
-        "engines": {"app": "^1.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0"},
+        "engines": {"app": "^2.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0"},
         "permissions": ["ui"], "artifact": {
             "url": artifact.url, "size": artifact.size, "sha256": artifact.sha256
         }, "futureMetadata": {"preserved": true}

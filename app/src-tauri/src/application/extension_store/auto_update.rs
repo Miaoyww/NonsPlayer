@@ -384,7 +384,7 @@ mod tests {
             "version": version,
             "frontend": "ui.mjs",
             "permissions": ["ui", "player:read"],
-            "engines": { "app": "^1.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0" }
+            "engines": { "app": "^2.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0" }
         }))
         .unwrap()
     }

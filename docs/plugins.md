@@ -79,7 +79,7 @@ cd my-plugin && pnpm install && pnpm build
   "backend": "backend.wasm",
   "frontend": "ui.mjs",
   "permissions": ["clipboard:read", "music:metadata", "ui"],
-  "engines": { "app": "^1.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0" },
+  "engines": { "app": "^2.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0" },
   "contributes": {
     "views": [{ "id": "island", "slot": "main.overlay", "export": "DynamicIsland" }],
     "pages": [],

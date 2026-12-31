@@ -596,7 +596,7 @@ mod tests {
                 "frontend": "ui.mjs",
                 "permissions": ["ui", "files:selected"],
                 "fileRoots": ["*"],
-                "engines": { "app": "^1.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0" },
+                "engines": { "app": "^2.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0" },
                 "contributes": {
                     "pages": [{ "id": "convert", "path": "/", "export": "ConverterPage" }],
                     "navigation": [{
@@ -648,7 +648,7 @@ mod tests {
                 "frontend": "ui.mjs",
                 "configuration": "configuration.json",
                 "permissions": ["ui", "config", "storage", "account:credentials", "player:control", "files:selected"],
-                "engines": { "app": "^1.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0" },
+                "engines": { "app": "^2.0.0", "pluginApi": "^3.0.0", "uiApi": "^3.0.0" },
                 "contributes": {
                     "contextMenus": [{
                         "id": "download",
