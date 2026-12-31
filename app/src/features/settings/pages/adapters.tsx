@@ -1,31 +1,28 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { TextSkeleton } from '@/components/music/loading'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
-import { openUrl } from '@tauri-apps/plugin-opener'
-import { Blocks, ExternalLink, RefreshCw, ScrollText, Settings, Trash2 } from 'lucide-react'
+import { Blocks, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog'
-import {
+  ExtensionDropBanner,
   ExtensionInstallPage,
-  ExtensionTabs,
+  ExtensionInstalledCard,
   ExtensionListHeader,
-  ExtensionListToolbar
+  ExtensionListSection,
+  ExtensionListToolbar,
+  ExtensionStoreFeedback,
+  ExtensionTabs,
+  openExtensionUrl
 } from '../extensions/extension-list'
-import { Switch } from '@/components/ui/switch'
+import {
+  ExtensionPermissionDialog,
+  ExtensionUninstallDialog
+} from '../extensions/extension-dialogs'
 import type { ResourceProviderStatus } from '@/features/music/resource-providers'
 import { sourceLabel } from '@/features/music/source-label'
 import type { AdapterSettingsDefinition, SourceDescriptor } from '@/features/music/types'
@@ -36,11 +33,10 @@ import {
   ExtensionAutoUpdateToggle,
   ExtensionStore,
   ExtensionStoreReviewDialog,
-  ExtensionStoreUpdateButton,
   useExtensionStore,
-  type StoreEntry
+  useExtensionUpdateAction
 } from '../extensions/extension-store'
-import { unavailableReason } from '../extensions/extension-store-state'
+import { permissionLabels as sharedPermissionLabels } from '../extensions/extension-store-state'
 import { AdapterSettingsPage } from '../adapters/adapter-settings-page'
 import { ExtensionDiagnosticsDialog } from '../extensions/diagnostics-dialog'
 
@@ -118,11 +114,13 @@ const capabilityLabels: Record<string, string> = {
   download: '下载'
 }
 
-function permissionLabels(permissions: AdapterPermissions) {
+function adapterPermissionItems(permissions: AdapterPermissions) {
   return [
-    permissions.credentials ? '读取当前平台账号凭据' : undefined,
-    permissions.state ? '保存适配器专属状态' : undefined
-  ].filter((value): value is string => !!value)
+    permissions.credentials ? 'credentials' : undefined,
+    permissions.state ? 'state' : undefined
+  ]
+    .filter((value): value is string => !!value)
+    .map((key) => ({ key, label: sharedPermissionLabels[key] ?? key }))
 }
 
 export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: string } = {}) {
@@ -149,9 +147,7 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [review, setReview] = useState<{ path: string; package: AdapterPackagePreview }>()
-  const [trusted, setTrusted] = useState(false)
   const [removing, setRemoving] = useState<InstalledAdapterPackage>()
-  const [removeData, setRemoveData] = useState(false)
   const [dragging, setDragging] = useState(false)
   const pageRef = useRef<HTMLDivElement>(null)
   const running = useRef(false)
@@ -209,29 +205,9 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
     onBusyChange: handleStoreBusyChange,
     onInstalled: refreshInstalled
   })
-  const updatableEntries = useMemo(() => {
-    const map = new Map<string, StoreEntry>()
-    for (const entry of store.state.index?.adapters ?? []) {
-      if (entry.updateAvailable && !unavailableReason(entry)) map.set(entry.id, entry)
-    }
-    return map
-  }, [store.state.index])
-  const renderUpdateButton = (id: string, name: string, pending = false) => {
-    if (mobile) return null
-    const entry = updatableEntries.get(id)
-    const source = store.state.index?.source
-    if (!entry || !source) return null
-    const preparing = store.state.phase === 'prepare' && store.state.preparingId === entry.id
-    return (
-      <ExtensionStoreUpdateButton
-        entry={entry}
-        name={name}
-        preparing={preparing}
-        disabled={busy || loading || !!review || store.state.busy || store.state.loading || pending}
-        onClick={() => void store.controller.prepare(entry, source)}
-      />
-    )
-  }
+  const renderUpdate = useExtensionUpdateAction(store, 'adapter', busy || loading || !!review)
+  const renderUpdateButton = (id: string, name: string, pending = false) =>
+    mobile ? null : renderUpdate(id, name, pending)
   useEffect(() => {
     mounted.current = true
     void refresh()
@@ -263,7 +239,6 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
       path
     })
     setReview({ path, package: packageInfo })
-    setTrusted(false)
   }, [])
 
   const previewPackage = useCallback(
@@ -373,14 +348,13 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
   }
 
   const installReviewed = async () => {
-    if (!review || !trusted || running.current) return
+    if (!review || running.current) return
     running.current = true
     setBusy(true)
     setError(undefined)
     try {
       await nativeCall('adapter_install', { path: review.path, authorized: true })
       setReview(undefined)
-      setTrusted(false)
       setTab('installed')
       invalidateNativeCache()
       await refresh()
@@ -394,7 +368,7 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
     }
   }
 
-  const uninstall = async () => {
+  const uninstall = async (keepData: boolean) => {
     if (!removing || running.current) return
     running.current = true
     setBusy(true)
@@ -402,10 +376,9 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
     try {
       await nativeCall('adapter_uninstall', {
         source: removing.id,
-        removeData
+        removeData: !keepData
       })
       setRemoving(undefined)
-      setRemoveData(false)
       invalidateNativeCache()
       await refresh()
       if (!mobile) void store.controller.load()
@@ -487,14 +460,7 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
         }
       />
       {error && !review && !removing && <ErrorNotice error={error} />}
-      {dragging && (
-        <div
-          role="status"
-          className="rounded-lg border border-dashed border-primary bg-primary/5 p-3 text-sm font-medium"
-        >
-          松开即可预览适配器安装包
-        </div>
-      )}
+      {dragging && <ExtensionDropBanner message="松开即可预览适配器安装包" />}
       {loading && <TextSkeleton />}
       <ExtensionDiagnosticsDialog
         target={diagnosticsAdapter}
@@ -544,14 +510,11 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
           </ExtensionInstallPage>
         }
       >
-        {tab === 'installed' && store.state.error && !store.state.review && (
-          <ErrorNotice error={store.state.error} />
-        )}
-        {tab === 'installed' && store.state.notice && (
-          <p role="status" className="text-sm">
-            {store.state.notice}
-          </p>
-        )}
+        <ExtensionStoreFeedback
+          error={store.state.error}
+          notice={store.state.notice}
+          showError={tab === 'installed' && !store.state.review}
+        />
         <ExtensionListToolbar
           noun="适配器"
           query={query}
@@ -572,58 +535,55 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
           total={rows.length}
         />
         {installedPackages.some((item) => !rows.some((row) => row.id === item.id)) && (
-          <section
-            aria-label="等待处理的适配器包"
-            className="divide-y divide-border rounded-xl border border-border"
-          >
+          <ExtensionListSection ariaLabel="等待处理的适配器包">
             {installedPackages
               .filter((item) => !rows.some((row) => row.id === item.id))
               .map((item) => (
-                <div
+                <ExtensionInstalledCard
                   key={`package/${item.id}`}
-                  className="flex flex-wrap items-center justify-between gap-3 p-4"
-                >
-                  <div className="min-w-0">
-                    <p className="font-medium">{item.name}</p>
-                    <p className="mt-1 break-all text-xs text-muted-foreground">
-                      {item.id} · v{item.version} · {item.authorized ? '未加载' : '需要授权'}
-                    </p>
-                    {item.loadError && <ErrorNotice error={item.loadError} />}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      disabled={busy}
-                      aria-label={`诊断日志 ${item.name}`}
-                      title="诊断日志"
-                      onClick={() => setDiagnosticsAdapter({ id: item.id, name: item.name })}
-                    >
-                      <ScrollText aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`卸载${item.name}`}
-                      title="卸载"
-                      disabled={busy || loading}
-                      onClick={() => {
-                        setError(undefined)
-                        setRemoveData(false)
-                        setRemoving(item)
-                      }}
-                    >
-                      <Trash2 aria-hidden="true" />
-                    </Button>
-                    {renderUpdateButton(item.id, item.name)}
-                  </div>
-                </div>
+                  name={item.name}
+                  id={item.id}
+                  version={item.version}
+                  statusLabel={item.authorized ? '未加载' : '需要授权'}
+                  statusTone={item.loadError ? 'error' : 'default'}
+                  diagnostics={{
+                    disabled: busy,
+                    onClick: () => setDiagnosticsAdapter({ id: item.id, name: item.name })
+                  }}
+                  uninstall={{
+                    title: '卸载',
+                    disabled: busy || loading,
+                    onClick: () => {
+                      setError(undefined)
+                      setRemoving(item)
+                    }
+                  }}
+                  updateAction={renderUpdateButton(item.id, item.name)}
+                  error={item.loadError ?? undefined}
+                />
               ))}
-          </section>
+          </ExtensionListSection>
         )}
-        <section
-          aria-label="已安装的音乐适配器"
-          className="divide-y divide-border rounded-xl border border-border"
+        <ExtensionListSection
+          ariaLabel="已安装的音乐适配器"
+          empty={!loading && !filtered.length}
+          emptyMessage={
+            rows.length
+              ? '没有符合条件的适配器。'
+              : error
+                ? '适配器列表加载失败，请刷新重试。'
+                : '暂无音乐适配器。'
+          }
+          onClearFilters={
+            query || statusFilter !== 'all' || capability !== 'all'
+              ? () => {
+                  setQuery('')
+                  setStatusFilter('all')
+                  setCapability('all')
+                }
+              : undefined
+          }
+          note="停用会停止该适配器的新查询和播放解析，保存的账号与播放队列仍会保留。"
         >
           {filtered.map((row) => {
             const { enabled, loading: pending, loadError } = row
@@ -634,268 +594,116 @@ export function AdaptersPage({ initialAdapterSource }: { initialAdapterSource?: 
                 author.link ? /^https:\/\/github\.com\//i.test(author.link) : false
               )?.link
             return (
-              <div key={row.key} className="min-w-0 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold [overflow-wrap:anywhere]">{row.name}</h3>
-                      <span className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                        {pending
-                          ? '加载中'
-                          : loadError
-                            ? '加载失败'
-                            : enabled
-                              ? '已启用'
-                              : '已停用'}
+              <ExtensionInstalledCard
+                key={row.key}
+                name={row.name}
+                id={row.id}
+                version={installed?.version}
+                statusLabel={
+                  pending ? '加载中' : loadError ? '加载失败' : enabled ? '已启用' : '已停用'
+                }
+                statusTone={loadError ? 'error' : 'default'}
+                meta={
+                  <>
+                    {installed && !installed.authorized && <span>· 待授权</span>}
+                    {row.platforms.length > 0 && (
+                      <span>
+                        · 支持平台：
+                        {row.platforms
+                          .map((platform) =>
+                            sourceLabel(
+                              platform,
+                              adapters.map((item) => item.descriptor)
+                            )
+                          )
+                          .join('、')}
                       </span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                      <span className="break-all">{row.id}</span>
-                      {installed && (
-                        <span className="tabular-nums">
-                          · v{installed.version}
-                          {installed.authorized ? '' : ' · 待授权'}
-                        </span>
-                      )}
-                      {repositoryUrl && (
-                        <Button
-                          variant="link"
-                          size="xs"
-                          className="h-auto gap-1 p-0 text-xs"
-                          aria-label={`打开${row.name}的代码仓库`}
-                          title={repositoryUrl}
-                          onClick={() =>
-                            void openUrl(repositoryUrl).catch((cause) =>
-                              reportCaughtError(
-                                'app/src/features/settings/pages/adapters.tsx',
-                                cause
-                              )
-                            )
-                          }
-                        >
-                          <ExternalLink aria-hidden="true" />
-                          代码仓库
-                        </Button>
-                      )}
-                      {row.platforms.length > 0 && (
-                        <span>
-                          · 支持平台：
-                          {row.platforms
-                            .map((platform) =>
-                              sourceLabel(
-                                platform,
-                                adapters.map((item) => item.descriptor)
-                              )
-                            )
-                            .join('、')}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {row.settings && !row.provider && (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={busy || pending}
-                        aria-label={`设置${row.name}`}
-                        title="适配器设置"
-                        onClick={() => setSettingsSource(row.key)}
-                      >
-                        <Settings aria-hidden="true" />
-                      </Button>
                     )}
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      disabled={busy}
-                      aria-label={`诊断日志 ${row.name}`}
-                      title="诊断日志"
-                      onClick={() => setDiagnosticsAdapter({ id: row.id, name: row.name })}
-                    >
-                      <ScrollText aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      aria-label={`卸载${row.name}`}
-                      title={installed ? '卸载' : '内置适配器无法卸载'}
-                      disabled={busy || loading || pending || !installed}
-                      onClick={() => {
-                        if (!installed) return
-                        setError(undefined)
-                        setRemoveData(false)
-                        setRemoving(installed)
-                      }}
-                    >
-                      <Trash2 aria-hidden="true" />
-                    </Button>
-                    <Switch
-                      checked={enabled}
-                      disabled={busy || loading || pending || !!loadError}
-                      aria-label={`启用${row.name}`}
-                      onCheckedChange={(next) => void run(row, next)}
-                    />
-                    {renderUpdateButton(row.id, row.name, pending)}
-                  </div>
-                </div>
-                {row.description && (
-                  <p className="mt-1.5 whitespace-pre-line text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]">
-                    {row.description}
-                  </p>
-                )}
-                <div className="mt-3 flex flex-wrap gap-1.5" aria-label="支持的能力">
-                  {row.capabilities.map((capability) => (
-                    <span
-                      key={capability}
-                      className="rounded-md bg-muted/60 px-2 py-1 text-xs text-muted-foreground"
-                    >
-                      {capabilityLabels[capability] ?? capability}
-                    </span>
-                  ))}
-                </div>
-                {pending && (
-                  <p role="status" className="mt-2 text-xs text-muted-foreground">
-                    正在加载适配器，请稍候。
-                  </p>
-                )}
-                {loadError && <ErrorNotice error={loadError} />}
-              </div>
+                  </>
+                }
+                repositoryUrl={repositoryUrl}
+                onOpenRepository={(url) =>
+                  void openExtensionUrl(url).catch((cause) =>
+                    reportCaughtError('app/src/features/settings/pages/adapters.tsx', cause)
+                  )
+                }
+                description={row.description}
+                tags={row.capabilities.map((cap) => capabilityLabels[cap] ?? cap)}
+                tagsAriaLabel="支持的能力"
+                settings={
+                  row.settings && !row.provider
+                    ? {
+                        title: '适配器设置',
+                        disabled: busy || !!pending,
+                        onClick: () => setSettingsSource(row.key)
+                      }
+                    : undefined
+                }
+                diagnostics={{
+                  disabled: busy,
+                  onClick: () => setDiagnosticsAdapter({ id: row.id, name: row.name })
+                }}
+                uninstall={{
+                  title: installed ? '卸载' : '内置适配器无法卸载',
+                  disabled: busy || loading || !!pending || !installed,
+                  onClick: () => {
+                    if (!installed) return
+                    setError(undefined)
+                    setRemoving(installed)
+                  }
+                }}
+                toggle={{
+                  checked: enabled,
+                  disabled: busy || loading || !!pending || !!loadError,
+                  onCheckedChange: (next) => void run(row, next)
+                }}
+                updateAction={renderUpdateButton(row.id, row.name, pending)}
+                pendingMessage={pending ? '正在加载适配器，请稍候。' : undefined}
+                error={loadError ?? undefined}
+              />
             )
           })}
-          {!loading && !filtered.length && (
-            <div className="space-y-2 p-8 text-center">
-              <p className="text-sm text-muted-foreground">
-                {rows.length
-                  ? '没有符合条件的适配器。'
-                  : error
-                    ? '适配器列表加载失败，请刷新重试。'
-                    : '暂无音乐适配器。'}
-              </p>
-              {(query || statusFilter !== 'all' || capability !== 'all') && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setQuery('')
-                    setStatusFilter('all')
-                    setCapability('all')
-                  }}
-                >
-                  清除筛选
-                </Button>
-              )}
-            </div>
-          )}
-        </section>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          停用会停止该适配器的新查询和播放解析，保存的账号与播放队列仍会保留。
-        </p>
+        </ExtensionListSection>
       </ExtensionTabs>
-      <Dialog
+      <ExtensionPermissionDialog
         open={!!review}
-        onOpenChange={(open) => {
-          if (!open && !busy) {
-            setReview(undefined)
-            setTrusted(false)
-          }
-        }}
-      >
-        <DialogContent className="max-h-[80dvh] overflow-auto">
-          <DialogHeader>
-            <DialogTitle>
-              {review?.package.installedVersion ? '升级适配器' : '安装适配器'}
-            </DialogTitle>
-            <DialogDescription>
-              安装前请确认来源和权限。适配器将在受控 WASM 环境中运行。
-            </DialogDescription>
-          </DialogHeader>
-          {error && <ErrorNotice error={error} />}
-          {review && (
-            <div className="space-y-4">
-              <div>
-                <p className="font-medium">{review.package.name}</p>
-                <p className="mt-1 break-all text-xs text-muted-foreground">
-                  {review.package.id} · v{review.package.version}
-                  {review.package.installedVersion
-                    ? ` · 当前 v${review.package.installedVersion}`
-                    : ''}
-                </p>
-                {review.package.description && (
-                  <p className="mt-2 whitespace-pre-line text-sm text-muted-foreground">
-                    {review.package.description}
-                  </p>
-                )}
-              </div>
-              <section aria-label="适配器权限" className="space-y-2">
-                <h3 className="text-sm font-semibold">请求的权限</h3>
-                {permissionLabels(review.package.permissions).length ? (
-                  <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-                    {permissionLabels(review.package.permissions).map((permission) => (
-                      <li key={permission}>{permission}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-muted-foreground">不请求额外 Host 权限。</p>
-                )}
-                {!!review.package.permissionChanges.length && (
-                  <p className="text-sm text-amber-600 dark:text-amber-400">
-                    新增或变化的权限：{review.package.permissionChanges.join('、')}
-                  </p>
-                )}
-              </section>
-              <label className="flex items-start gap-2 text-sm">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={trusted}
-                  onCheckedChange={(checked) => setTrusted(checked)}
-                />
-                <span>我已阅读权限范围，并信任此适配器的来源。</span>
-              </label>
-            </div>
-          )}
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" disabled={busy} />}>取消</DialogClose>
-            <Button disabled={!trusted || busy} onClick={() => void installReviewed()}>
-              {review?.package.installedVersion ? '确认升级' : '确认安装'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <Dialog
+        identityKey={review ? `${review.path}:${review.package.version}` : undefined}
+        title={review?.package.installedVersion ? '升级适配器' : '安装适配器'}
+        description="安装前请确认来源和权限。适配器将在受控 WASM 环境中运行。"
+        summary={
+          review
+            ? {
+                name: review.package.name,
+                id: review.package.id,
+                version: review.package.version,
+                installedVersion: review.package.installedVersion,
+                description: review.package.description
+              }
+            : undefined
+        }
+        permissions={review ? adapterPermissionItems(review.package.permissions) : []}
+        emptyPermissionText="不请求额外 Host 权限。"
+        changes={review?.package.permissionChanges}
+        trustLabel="我已阅读权限范围，并信任此适配器的来源。"
+        trustAriaLabel="同意适配器权限"
+        confirmLabel={review?.package.installedVersion ? '确认升级' : '确认安装'}
+        error={error}
+        busy={busy}
+        onClose={() => setReview(undefined)}
+        onConfirm={() => void installReviewed()}
+      />
+      <ExtensionUninstallDialog
         open={!!removing}
-        onOpenChange={(open) => {
-          if (!open && !busy) {
-            setRemoving(undefined)
-            setRemoveData(false)
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>卸载适配器</DialogTitle>
-            <DialogDescription>
-              {removing?.name} 将停止接收新的请求。已交付的播放资源可以继续使用。
-            </DialogDescription>
-          </DialogHeader>
-          {error && <ErrorNotice error={error} />}
-          <label className="flex items-start gap-2 text-sm">
-            <Checkbox
-              className="mt-0.5"
-              checked={removeData}
-              onCheckedChange={(checked) => setRemoveData(checked)}
-            />
-            <span>同时删除账号凭据和适配器专属状态（不可恢复）。</span>
-          </label>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" disabled={busy} />}>取消</DialogClose>
-            <Button variant="destructive" disabled={busy} onClick={() => void uninstall()}>
-              确认卸载
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        identityKey={removing?.id}
+        title="卸载适配器"
+        description={`${removing?.name ?? ''} 将停止接收新的请求。已交付的播放资源可以继续使用。`}
+        keepDataLabel="保留账号凭据和适配器专属状态，重新安装时恢复。"
+        keepDataAriaLabel="保留适配器数据"
+        error={error}
+        busy={busy}
+        onClose={() => setRemoving(undefined)}
+        onConfirm={(keepData) => void uninstall(keepData)}
+      />
       <ExtensionStoreReviewDialog kind="adapter" controller={store.controller} />
     </div>
   )

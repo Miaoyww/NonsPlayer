@@ -31,9 +31,12 @@ import {
   ExtensionStoreController,
   permissionLines,
   searchEntries,
+  sortEntries,
+  storeSortOptions,
   unavailableReason,
   type StoreEntry,
-  type StoreKind
+  type StoreKind,
+  type StoreSort
 } from './extension-store-state'
 
 export type { StoreEntry } from './extension-store-state'
@@ -138,6 +141,39 @@ export function ExtensionAutoUpdateToggle({
       />
     </label>
   )
+}
+
+export function useExtensionUpdateAction(
+  store: {
+    controller: ExtensionStoreController
+    state: ReturnType<ExtensionStoreController['getSnapshot']>
+  },
+  kind: StoreKind,
+  disabled: boolean
+) {
+  const entries = kind === 'plugin' ? store.state.index?.plugins : store.state.index?.adapters
+  const updatable = useMemo(() => {
+    const map = new Map<string, StoreEntry>()
+    for (const entry of entries ?? []) {
+      if (entry.updateAvailable && !unavailableReason(entry)) map.set(entry.id, entry)
+    }
+    return map
+  }, [entries])
+  const source = store.state.index?.source
+  return (id: string, name: string, pending = false) => {
+    const entry = updatable.get(id)
+    if (!entry || !source) return null
+    const preparing = store.state.phase === 'prepare' && store.state.preparingId === entry.id
+    return (
+      <ExtensionStoreUpdateButton
+        entry={entry}
+        name={name}
+        preparing={preparing}
+        disabled={disabled || store.state.busy || store.state.loading || pending}
+        onClick={() => void store.controller.prepare(entry, source)}
+      />
+    )
+  }
 }
 
 export function ExtensionStoreUpdateButton({
@@ -328,12 +364,16 @@ export function ExtensionStore({
   const controller = externalController ?? internal.controller
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const [query, setQuery] = useState('')
+  const [sort, setSort] = useState<StoreSort>('default')
   const [limit, setLimit] = useState(24)
   const noun = kind === 'plugin' ? '插件' : '适配器'
-  useEffect(() => setLimit(24), [query, state.source, kind])
-  const entries = searchEntries(
-    controller.entries().filter((entry) => entriesFilter?.(entry) ?? true),
-    query
+  useEffect(() => setLimit(24), [query, sort, state.source, kind])
+  const entries = sortEntries(
+    searchEntries(
+      controller.entries().filter((entry) => entriesFilter?.(entry) ?? true),
+      query
+    ),
+    sort
   )
   const detail = state.detail
   const preview = state.review?.preview
@@ -426,6 +466,32 @@ export function ExtensionStore({
             />
           </div>
         </label>
+        <div className="space-y-1.5">
+          <span id={`store-sort-${kind}`} className="text-xs font-medium">
+            排序方式
+          </span>
+          <Select
+            value={sort}
+            disabled={state.phase === 'install'}
+            onValueChange={(value) => {
+              if (value === 'default' || value === 'updated' || value === 'downloads')
+                setSort(value)
+            }}
+          >
+            <SelectTrigger aria-labelledby={`store-sort-${kind}`}>
+              <SelectValue>
+                {storeSortOptions.find((option) => option.value === sort)?.label ?? '默认顺序'}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {storeSortOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         <div className="space-y-1.5">
           <span id={`store-source-${kind}`} className="text-xs font-medium">
             索引来源

@@ -34,7 +34,8 @@ const card = load('extension-store-card.tsx', {
   },
   '@/components/error-notice': { ErrorNotice: () => null },
   '@/lib/player': { errorText: String },
-  '@/assets/icons/github.svg': { default: 'github.svg' }
+  '@/assets/icons/github.svg': { default: 'github.svg' },
+  './extension-store-state': model
 })
 const entry = (overrides = {}) => ({
   id: 'download',
@@ -353,6 +354,61 @@ test('search covers name, id, description and labels; permissions use stable fie
   )
 })
 
+test('sortEntries orders by default, updated release timestamp and download count with missing values last', () => {
+  const items = [
+    entry({ id: 'no-meta', release: undefined, total_download_count: null }),
+    entry({
+      id: 'older-popular',
+      release: { created_at: '2026-01-01T00:00:00Z' },
+      total_download_count: 1500
+    }),
+    entry({
+      id: 'invalid',
+      release: { created_at: 'not-a-date' },
+      total_download_count: -5
+    }),
+    entry({
+      id: 'newest-small',
+      release: { created_at: '2026-12-01T00:00:00Z' },
+      total_download_count: 120
+    }),
+    entry({
+      id: 'same-count',
+      release: { created_at: '2026-06-01T00:00:00Z' },
+      total_download_count: 1500
+    }),
+    entry({
+      id: 'zero-downloads',
+      release: { created_at: '2026-03-01T00:00:00Z' },
+      total_download_count: 0
+    })
+  ]
+  assert.deepEqual(Array.from(model.sortEntries(items, 'default').map((item) => item.id)), [
+    'no-meta',
+    'older-popular',
+    'invalid',
+    'newest-small',
+    'same-count',
+    'zero-downloads'
+  ])
+  assert.deepEqual(Array.from(model.sortEntries(items, 'updated').map((item) => item.id)), [
+    'newest-small',
+    'same-count',
+    'zero-downloads',
+    'older-popular',
+    'no-meta',
+    'invalid'
+  ])
+  assert.deepEqual(Array.from(model.sortEntries(items, 'downloads').map((item) => item.id)), [
+    'older-popular',
+    'same-count',
+    'newest-small',
+    'zero-downloads',
+    'no-meta',
+    'invalid'
+  ])
+})
+
 test('plugin and adapter cards display total downloads with k units and exact accessible counts', () => {
   const cases = [
     [0, '0'],
@@ -457,12 +513,24 @@ test('React store renders bounded searchable list, index source, details and exp
       Input: ({ onChange, ...props }) =>
         React.createElement('input', { ...props, onInput: onChange })
     },
-    '@/components/ui/select': Object.fromEntries(
-      ['Select', 'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue'].map((name) => [
-        name,
-        wrapper
-      ])
-    ),
+    '@/components/ui/select': (() => {
+      const selectCtx = React.createContext(null)
+      return {
+        Select: ({ value, onValueChange, children }) =>
+          React.createElement(selectCtx.Provider, { value: { value, onValueChange } }, children),
+        SelectContent: ({ children }) => React.createElement('div', null, children),
+        SelectTrigger: ({ children, ...props }) => React.createElement('button', props, children),
+        SelectValue: ({ children }) => React.createElement('span', null, children),
+        SelectItem: ({ value, children }) => {
+          const ctx = React.useContext(selectCtx)
+          return React.createElement(
+            'button',
+            { 'data-select-value': value, onClick: () => ctx?.onValueChange?.(value) },
+            children
+          )
+        }
+      }
+    })(),
     '@/components/ui/dialog': {
       Dialog: ({ open, children }) =>
         open ? React.createElement('div', { role: 'dialog' }, children) : null,
@@ -522,6 +590,18 @@ test('React store renders bounded searchable list, index source, details and exp
     assert.ok(document.querySelector('[data-infinite-marker]'))
     await act(async () => loadMore())
     assert.equal(document.querySelectorAll('article').length, 31)
+    assert.ok(document.querySelector('[aria-labelledby="store-sort-plugin"]'))
+    await click('更新时间（新→旧）')
+    assert.match(
+      document.querySelector('[aria-labelledby="store-sort-plugin"]').textContent,
+      /更新时间/
+    )
+    await click('下载量（高→低）')
+    assert.match(
+      document.querySelector('[aria-labelledby="store-sort-plugin"]').textContent,
+      /下载量/
+    )
+    await click('默认顺序')
     const search = document.querySelector('input')
     await act(async () => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(

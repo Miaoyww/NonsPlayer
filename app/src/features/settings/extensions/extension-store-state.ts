@@ -1,5 +1,12 @@
 export type StoreKind = 'plugin' | 'adapter'
 export type StoreSource = 'cdn' | 'github'
+export type StoreSort = 'default' | 'updated' | 'downloads'
+
+export const storeSortOptions: readonly { value: StoreSort; label: string }[] = [
+  { value: 'default', label: '默认顺序' },
+  { value: 'updated', label: '更新时间（新→旧）' },
+  { value: 'downloads', label: '下载量（高→低）' }
+]
 
 export interface StoreEntry {
   [field: string]: unknown
@@ -80,6 +87,33 @@ export function unavailableReason(entry: StoreEntry): string | undefined {
   return entry.unavailableReason || undefined
 }
 
+export function parseDownloadCount(count: unknown): number | undefined {
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : undefined
+}
+
+export function parseReleaseTimestamp(value?: string): number | undefined {
+  if (!value) return undefined
+  const timestamp = new Date(value).getTime()
+  return Number.isFinite(timestamp) ? timestamp : undefined
+}
+
+export function sortEntries(entries: readonly StoreEntry[], sort: StoreSort): StoreEntry[] {
+  const list = [...entries]
+  if (sort === 'default') return list
+  const valueOf =
+    sort === 'updated'
+      ? (entry: StoreEntry) => parseReleaseTimestamp(entry.release?.created_at)
+      : (entry: StoreEntry) => parseDownloadCount(entry.total_download_count)
+  return list.sort((a, b) => {
+    const left = valueOf(a)
+    const right = valueOf(b)
+    if (left === undefined && right === undefined) return 0
+    if (left === undefined) return 1
+    if (right === undefined) return -1
+    return right - left
+  })
+}
+
 export function searchEntries(entries: readonly StoreEntry[], query: string) {
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
   return entries.filter((entry) => {
@@ -90,14 +124,25 @@ export function searchEntries(entries: readonly StoreEntry[], query: string) {
   })
 }
 
-const permissionLabels: Record<string, string> = {
+export const permissionLabels: Record<string, string> = {
+  'clipboard:read': '读取剪贴板文本及监听变化',
+  secrets: '管理插件自己的系统凭据',
   'account:credentials': '读取当前平台账号凭据',
   credentials: '读取当前平台账号凭据',
+  'music:metadata': '读取音乐来源的公开音乐信息',
+  'music:library': '读取当前账号的音乐库、收藏和听歌记录',
+  'music:write': '更改当前账号的收藏、歌单和推荐',
+  'player:read': '读取播放状态',
+  'player:control': '控制播放',
   'process:spawn': '启动白名单内的本机程序并管理其输入输出',
   'ipc:connect': '连接白名单内的本机应用通道（IPC）',
   'audio:analyze': '敏感权限：读取当前或队列曲目的离线音频分析流（可能触发在线下载）',
   'lyrics:read': '读取当前播放曲目的歌词及变化事件',
-  'music:write': '更改当前账号的收藏、歌单和推荐',
+  'window:manage': '创建和管理插件独立窗口（含置顶、透明和鼠标穿透）',
+  storage: '保存独立插件数据',
+  ui: '运行受信任的界面代码',
+  config: '管理独立插件配置',
+  'files:data': '读写插件专属数据目录',
   'files:selected': '访问用户选择的外部目录',
   state: '保存适配器专属状态'
 }

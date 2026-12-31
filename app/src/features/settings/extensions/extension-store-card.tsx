@@ -7,12 +7,11 @@ import { Button } from '@/components/ui/button'
 import { ErrorNotice } from '@/components/error-notice'
 import { reportCaughtError } from '@/lib/diagnostics'
 import { errorText } from '@/lib/player'
-import type { StoreEntry } from './extension-store-state'
+import { parseDownloadCount, parseReleaseTimestamp, type StoreEntry } from './extension-store-state'
 
 function formatRelativeReleaseDate(value?: string) {
-  if (!value) return undefined
-  const timestamp = new Date(value).getTime()
-  if (!Number.isFinite(timestamp)) return undefined
+  const timestamp = parseReleaseTimestamp(value)
+  if (timestamp === undefined) return undefined
 
   const elapsedMinutes = Math.max(1, Math.floor((Date.now() - timestamp) / 60000))
   if (elapsedMinutes < 60) return `${elapsedMinutes}分钟前`
@@ -43,9 +42,7 @@ export function ExtensionStoreCard({
   const [linkError, setLinkError] = useState<string>()
   const authors = entry.authors?.map((author) => author.name).join('、') || '作者未提供'
   const releaseDate = formatRelativeReleaseDate(entry.release?.created_at)
-  const count = entry.total_download_count
-  const downloads =
-    typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : undefined
+  const downloads = parseDownloadCount(entry.total_download_count)
   const downloadText =
     downloads === undefined
       ? '暂无统计'
@@ -107,12 +104,12 @@ export function ExtensionStoreCard({
             <UserRound aria-hidden="true" className="size-4 shrink-0" />
             <span className="[overflow-wrap:anywhere]">{authors}</span>
           </span>
-          <span className="inline-flex items-center gap-1.5" title="版本发布时间">
+          <span className="inline-flex items-center gap-1.5" title="更新时间">
             <Clock3 aria-hidden="true" className="size-4 shrink-0" />
             {releaseDate ? (
               <time dateTime={entry.release?.created_at}>{releaseDate}</time>
             ) : (
-              '发布时间未提供'
+              '更新时间未提供'
             )}
           </span>
           <span

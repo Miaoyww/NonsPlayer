@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client'
 import * as jsx from 'react/jsx-runtime'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
-import { loadExtensionList } from './helpers/extension-list.mjs'
+import { loadExtensionDialogs, loadExtensionList } from './helpers/extension-list.mjs'
 
 test('adapter settings persist changes and guard package operations and drag lifecycle', async (t) => {
   const dom = new JSDOM('<div id="root"></div>')
@@ -48,7 +48,11 @@ test('adapter settings persist changes and guard package operations and drag lif
   const modules = {
     '../extensions/diagnostics-dialog': { ExtensionDiagnosticsDialog: () => null },
     '../extensions/extension-store-state': {
-      unavailableReason: (entry) => entry.unavailableReason
+      unavailableReason: (entry) => entry.unavailableReason,
+      permissionLabels: {
+        credentials: '读取当前平台账号凭据',
+        state: '保存适配器专属状态'
+      }
     },
     '../extensions/extension-store': {
       ExtensionStore: () =>
@@ -75,7 +79,27 @@ test('adapter settings persist changes and guard package operations and drag lif
       useExtensionStore: () => ({
         controller: storeController,
         state: { index: storeIndex, busy: false, loading: false }
-      })
+      }),
+      useExtensionUpdateAction:
+        (store, kind, disabled) =>
+        (id, name, pending = false) => {
+          const list = kind === 'plugin' ? store.state.index?.plugins : store.state.index?.adapters
+          const entry = (list ?? []).find(
+            (item) => item.id === id && item.updateAvailable && !item.unavailableReason
+          )
+          const source = store.state.index?.source
+          if (!entry || !source) return null
+          return React.createElement(
+            'button',
+            {
+              type: 'button',
+              'aria-label': `更新${name}`,
+              disabled: disabled || store.state.busy || store.state.loading || pending,
+              onClick: () => void store.controller.prepare(entry, source)
+            },
+            '更新'
+          )
+        }
     },
     '@/features/music/source-label': {
       sourceLabel: (source) => (source === 'netease' ? '网易云音乐' : source)
@@ -206,7 +230,14 @@ test('adapter settings persist changes and guard package operations and drag lif
       }
     }
   }
-  modules['../extensions/extension-list'] = loadExtensionList(modules)
+  modules['../extensions/extension-list'] = loadExtensionList({
+    ...modules,
+    '@/components/error-notice': errorNoticeModule
+  })
+  modules['../extensions/extension-dialogs'] = loadExtensionDialogs({
+    ...modules,
+    '@/components/error-notice': errorNoticeModule
+  })
   const exports = {}
   const code = ts.transpileModule(
     readFileSync(new URL('../src/features/settings/pages/adapters.tsx', import.meta.url), 'utf8'),
@@ -248,7 +279,7 @@ test('adapter settings persist changes and guard package operations and drag lif
         ?.contains(document.querySelector('[aria-label="扩展后台自动更新"]')),
       false
     )
-    assert.match(document.body.textContent, /选择 ZIP 文件或插件目录/)
+    assert.match(document.body.textContent, /选择 ZIP 文件或适配器目录/)
     assert.equal(
       [...document.querySelectorAll('button')].find((button) => button.textContent === '选择 ZIP')
         .disabled,
@@ -327,7 +358,7 @@ test('adapter settings persist changes and guard package operations and drag lif
     assert.doesNotMatch(gd.textContent, /单曲读取|账号|收藏/)
     assert.equal(gd.querySelectorAll('button').length, 3)
     assert.ok(gd.querySelector('[aria-label="诊断日志 GD音乐台（星海）"]'))
-    const gdUninstall = gd.querySelector('[aria-label="卸载GD音乐台（星海）"]')
+    const gdUninstall = gd.querySelector('[aria-label="卸载 GD音乐台（星海）"]')
     assert.ok(gdUninstall)
     assert.equal(gdUninstall.disabled, true)
     assert.equal(document.querySelector('[aria-label="更新GD音乐台（星海）"]'), null)
@@ -564,9 +595,9 @@ test('adapter settings persist changes and guard package operations and drag lif
     await t.test(
       'uninstall failures stay in the modal and completed operations allow another drop',
       async () => {
-        await click(document.querySelector('[aria-label="卸载测试适配器"]'))
+        await click(document.querySelector('[aria-label="卸载 测试适配器"]'))
         assert.equal(dialog().querySelector('[role="alert"]'), null)
-        assert.equal(dialog().querySelector('input[type="checkbox"]').checked, false)
+        assert.equal(dialog().querySelector('input[type="checkbox"]').checked, true)
         await click(dialogButton('确认卸载'))
         assert.equal(lastRequest().command, 'adapter_uninstall')
         assert.equal(lastRequest().args.source, 'fixture-radio')
@@ -579,8 +610,9 @@ test('adapter settings persist changes and guard package operations and drag lif
         assert.match(dialog().querySelector('[role="alert"]').textContent, /卸载目录被占用/)
         assert.equal(document.querySelectorAll('[role="alert"]').length, 1)
         await click(dialogButton('取消'))
-        await click(document.querySelector('[aria-label="卸载测试适配器"]'))
+        await click(document.querySelector('[aria-label="卸载 测试适配器"]'))
         assert.equal(dialog().querySelector('[role="alert"]'), null)
+        assert.equal(dialog().querySelector('input[type="checkbox"]').checked, true)
         await click(dialog().querySelector('input[type="checkbox"]'))
         await click(dialogButton('确认卸载'))
         assert.equal(lastRequest().args.removeData, true)

@@ -1,19 +1,27 @@
 import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
-import { Switch } from '@/components/ui/switch'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
-import { openUrl } from '@tauri-apps/plugin-opener'
-import { ExternalLink, FolderOpen, Package, ScrollText, Settings, Trash2 } from 'lucide-react'
+import { FolderOpen, Package } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
+  ExtensionDropBanner,
   ExtensionInstallPage,
-  ExtensionTabs,
+  ExtensionInstalledCard,
   ExtensionListHeader,
-  ExtensionListToolbar
+  ExtensionListSection,
+  ExtensionListToolbar,
+  ExtensionStoreFeedback,
+  ExtensionTabs,
+  openExtensionUrl
 } from '../extensions/extension-list'
+import {
+  ExtensionPermissionDialog,
+  ExtensionUninstallDialog,
+  type ExtensionPermissionItem
+} from '../extensions/extension-dialogs'
 import { errorText, nativeCall } from '@/lib/player'
 import { usePlugins } from '@/plugins/host'
 import type { PluginDescriptor, PluginManifest } from '@/plugins/types'
@@ -23,39 +31,91 @@ import {
   ExtensionAutoUpdateToggle,
   ExtensionStore,
   ExtensionStoreReviewDialog,
-  ExtensionStoreUpdateButton,
   useExtensionStore,
-  type StoreEntry
+  useExtensionUpdateAction
 } from '../extensions/extension-store'
-import { unavailableReason } from '../extensions/extension-store-state'
-import { LocalPluginUpgrade } from '../extensions/local-plugin-upgrade'
+import { permissionLabels } from '../extensions/extension-store-state'
 
-const permissionLabels: Record<string, string> = {
-  'clipboard:read': '读取剪贴板文本及监听变化',
-  secrets: '管理插件自己的系统凭据',
-  'account:credentials': '敏感权限：读取 NonsPlayer 的网易云账户凭证',
-  'music:metadata': '读取音乐来源的公开音乐信息',
-  'music:library': '读取当前账号的音乐库、收藏和听歌记录',
-  'music:write': '敏感权限：更改当前账号的收藏、歌单和推荐',
-  'player:read': '读取播放状态',
-  'player:control': '控制播放',
-  'audio:analyze': '敏感权限：读取当前或队列曲目的离线音频分析流（可能触发在线下载）',
-  'lyrics:read': '读取当前播放曲目的歌词及变化事件',
-  'process:spawn': '敏感权限：启动白名单内的本机程序并管理其输入输出',
-  'ipc:connect': '连接白名单内的本机应用通道（IPC）',
-  'window:manage': '创建和管理插件独立窗口（含置顶、透明和鼠标穿透）',
-  storage: '保存独立插件数据',
-  ui: '运行受信任的界面代码',
-  config: '管理独立插件配置',
-  'files:data': '读写插件专属数据目录',
-  'files:selected': '申请访问用户选择的外部目录'
-}
 const statusFilters = [
   ['all', '全部'],
   ['loaded', '已加载'],
   ['unloaded', '未加载'],
   ['error', '加载异常']
 ] as const
+
+function pluginEnablePermissions(manifest: PluginManifest): ExtensionPermissionItem[] {
+  return manifest.permissions.map((permission) => {
+    const wildcardFiles = permission === 'files:selected' && manifest.fileRoots?.includes('*')
+    const sensitive =
+      permission === 'account:credentials' ||
+      permission === 'process:spawn' ||
+      permission === 'audio:analyze' ||
+      permission === 'music:write' ||
+      wildcardFiles
+    const label = wildcardFiles
+      ? '敏感权限：读写任意文件'
+      : permission === 'account:credentials'
+        ? '敏感权限：读取 NonsPlayer 的网易云账户凭证'
+        : permission === 'process:spawn' && manifest.processPrograms?.length
+          ? `${permissionLabels[permission] ?? permission}（${manifest.processPrograms.join('、')}）`
+          : permission === 'ipc:connect' && manifest.ipcChannels?.length
+            ? `${permissionLabels[permission] ?? permission}（${manifest.ipcChannels.join('、')}）`
+            : (permissionLabels[permission] ?? permission)
+    return { key: permission, label, sensitive }
+  })
+}
+
+function pluginEnableWarnings(manifest: PluginManifest): string[] {
+  const warnings: string[] = []
+  if (manifest.permissions.includes('process:spawn')) {
+    warnings.push(
+      `${
+        manifest.processPrograms?.includes('*')
+          ? '此插件的程序白名单包含 *，可启动任意本机程序。'
+          : `此插件可启动白名单内的本机程序（${manifest.processPrograms?.join('、') ?? ''}）。`
+      }程序拥有当前系统用户的文件和网络访问能力，不受插件目录和域名授权限制。停用插件或退出应用时结束其进程树。请仅授权你信任的插件。`
+    )
+  }
+  if (manifest.permissions.includes('audio:analyze')) {
+    warnings.push(
+      '此插件可读取当前或队列曲目的解码音频采样（不含本地路径与播放地址）。对未缓存在线曲目发起分析时，可能产生额外的网络下载与流量消耗。'
+    )
+  }
+  if (manifest.permissions.includes('account:credentials')) {
+    warnings.push(
+      '此插件可以读取当前账号的登录 Cookie，并以你的账号身份请求网易云服务。请仅授权你信任的插件。'
+    )
+  }
+  warnings.push(
+    '此插件可访问任意网络地址，发送其可读取的数据。若同时授权账户凭证，登录 Cookie 也可能被发送到其他网站。请仅授权你信任的插件。'
+  )
+  if (manifest.fileRoots?.includes('*')) {
+    warnings.push(
+      '此插件可读取、创建、修改和删除当前用户能够访问的任意文件，不受已授权目录限制。若同时授予网络权限，它也可能发送文件内容。请仅授权你信任的插件。'
+    )
+  }
+  return warnings
+}
+
+function pluginUpgradePermissions(manifest: PluginManifest): ExtensionPermissionItem[] {
+  const items: ExtensionPermissionItem[] = manifest.permissions.map((permission) => ({
+    key: permission,
+    label: permissionLabels[permission] ?? permission
+  }))
+  if (manifest.fileRoots?.length)
+    items.push({ key: 'fileRoots', label: `文件范围：${manifest.fileRoots.join('、')}` })
+  if (manifest.ipcChannels?.length)
+    items.push({
+      key: 'ipcChannels',
+      label: `本地通道白名单：${manifest.ipcChannels.join('、')}`
+    })
+  if (manifest.processPrograms?.length)
+    items.push({
+      key: 'processPrograms',
+      label: `程序白名单：${manifest.processPrograms.join('、')}`
+    })
+  return items
+}
 
 export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = {}) {
   const { plugins } = usePlugins()
@@ -64,9 +124,7 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
   const [upgrade, setUpgrade] = useState<{ path: string; manifest: PluginManifest }>()
   const [error, setError] = useState<string>()
   const [review, setReview] = useState<PluginDescriptor>()
-  const [trusted, setTrusted] = useState(false)
-  const [removing, setRemoving] = useState<string>()
-  const [keepData, setKeepData] = useState(true)
+  const [removing, setRemoving] = useState<PluginDescriptor>()
   const [configuring, setConfiguring] = useState<string | undefined>(initialPluginId)
   const [diagnosticsPlugin, setDiagnosticsPlugin] = useState<{ id: string; name: string }>()
   useEffect(() => {
@@ -95,28 +153,7 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
     onBusyChange: handleStoreBusyChange,
     onInstalled: handleStoreInstalled
   })
-  const updatableEntries = useMemo(() => {
-    const map = new Map<string, StoreEntry>()
-    for (const entry of store.state.index?.plugins ?? []) {
-      if (entry.updateAvailable && !unavailableReason(entry)) map.set(entry.id, entry)
-    }
-    return map
-  }, [store.state.index])
-  const renderUpdateButton = (id: string, name: string) => {
-    const entry = updatableEntries.get(id)
-    const source = store.state.index?.source
-    if (!entry || !source) return null
-    const preparing = store.state.phase === 'prepare' && store.state.preparingId === entry.id
-    return (
-      <ExtensionStoreUpdateButton
-        entry={entry}
-        name={name}
-        preparing={preparing}
-        disabled={busy || !!upgrade || store.state.busy || store.state.loading}
-        onClick={() => void store.controller.prepare(entry, source)}
-      />
-    )
-  }
+  const renderUpdateButton = useExtensionUpdateAction(store, 'plugin', busy || !!upgrade)
   const installPath = useCallback(async (path: string, multiple = false) => {
     if (installed.current.length) {
       const manifest = await nativeCall<PluginManifest>('plugin_package_preview', { path })
@@ -132,16 +169,18 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
     setTab('installed')
   }, [])
   const run = useCallback(async (work: () => Promise<unknown>) => {
-    if (running.current || storeRunning.current) return
+    if (running.current || storeRunning.current) return false
     running.current = true
     setBusy(true)
     setError(undefined)
     try {
       await work()
+      return true
     } catch (error) {
       reportCaughtError('app/src/features/settings/pages/plugins.tsx', error)
 
       setError(errorText(error))
+      return false
     } finally {
       running.current = false
       setBusy(false)
@@ -212,7 +251,6 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
   function resetReview() {
     setReview(undefined)
     setRemoving(undefined)
-    setTrusted(false)
   }
   const selectedPlugin = plugins.find((plugin) => plugin.manifest.id === configuring)
   const action = (id: string, action: string, confirmed = false) =>
@@ -260,22 +298,32 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
           打开文件夹
         </Button>
       </ExtensionListHeader>
-      {dragging && (
-        <div
-          role="status"
-          className="rounded-lg border border-dashed border-primary bg-primary/5 p-3 text-sm font-medium"
-        >
-          松开即可安装插件
-        </div>
-      )}
-      {error && <ErrorNotice error={error} />}
-      <LocalPluginUpgrade
-        packageInfo={upgrade?.manifest}
-        installedVersion={
-          plugins.find((plugin) => plugin.manifest.id === upgrade?.manifest.id)?.manifest.version
+      {dragging && <ExtensionDropBanner message="松开即可安装插件" />}
+      {error && !upgrade && !review && !removing && <ErrorNotice error={error} />}
+      <ExtensionPermissionDialog
+        open={!!upgrade}
+        identityKey={upgrade ? `${upgrade.path}:${upgrade.manifest.version}` : undefined}
+        title="升级插件"
+        description={
+          upgrade
+            ? `${upgrade.manifest.name}：${
+                plugins.find((plugin) => plugin.manifest.id === upgrade.manifest.id)?.manifest
+                  .version ?? ''
+              } → ${upgrade.manifest.version}。保留配置和数据。`
+            : ''
         }
-        busy={busy}
+        permissionHeading="请确认新版本的权限范围"
+        permissions={upgrade ? pluginUpgradePermissions(upgrade.manifest) : []}
+        emptyPermissionText="未请求额外权限"
+        warnings={[
+          '前端代码与播放器共享界面环境。任意网络地址、文件、账号凭据或程序执行权限可能允许访问或发送个人数据。请仅升级你信任的插件。'
+        ]}
+        trustLabel="我已阅读并同意新版本的权限，信任此插件。"
+        trustAriaLabel="同意升级插件权限"
+        confirmLabel="确认升级"
+        busyLabel="正在升级…"
         error={error}
+        busy={busy}
         onClose={() => setUpgrade(undefined)}
         onConfirm={() =>
           void run(async () => {
@@ -291,6 +339,47 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
             setTab('installed')
           })
         }
+      />
+      <ExtensionPermissionDialog
+        open={!!review}
+        identityKey={review ? `${review.manifest.id}:${review.manifest.version}` : undefined}
+        title="启用前确认"
+        description={review ? `${review.manifest.name} · v${review.manifest.version}` : ''}
+        permissions={review ? pluginEnablePermissions(review.manifest) : []}
+        emptyPermissionText="未请求额外权限"
+        warnings={review ? pluginEnableWarnings(review.manifest) : []}
+        note="前端插件与播放器运行在同一界面环境，能够执行代码。只启用你信任的插件；WASM 权限限制不代表前端沙箱。"
+        trustLabel="我信任此插件并同意以上权限"
+        trustAriaLabel="同意插件权限"
+        confirmLabel="确认启用"
+        error={error}
+        busy={busy}
+        onClose={() => setReview(undefined)}
+        onConfirm={() => {
+          if (!review) return
+          const id = review.manifest.id
+          void action(id, 'enable', true).then((ok) => {
+            if (ok) setReview(undefined)
+          })
+        }}
+      />
+      <ExtensionUninstallDialog
+        open={!!removing}
+        identityKey={removing?.manifest.id}
+        title="卸载插件"
+        description={`${removing?.manifest.name ?? ''} 将停止运行。外部授权目录不会被清理。`}
+        keepDataLabel="保留插件配置、独立存储和专属数据目录，重新安装时恢复。"
+        keepDataAriaLabel="保留插件数据"
+        error={error}
+        busy={busy}
+        onClose={() => setRemoving(undefined)}
+        onConfirm={(keepData) => {
+          if (!removing) return
+          const id = removing.manifest.id
+          void action(id, keepData ? 'uninstall-keep-data' : 'uninstall').then((ok) => {
+            if (ok) setRemoving(undefined)
+          })
+        }}
       />
       <ExtensionDiagnosticsDialog
         target={diagnosticsPlugin}
@@ -330,14 +419,11 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
           </ExtensionInstallPage>
         }
       >
-        {tab === 'installed' && store.state.error && !store.state.review && (
-          <ErrorNotice error={store.state.error} />
-        )}
-        {tab === 'installed' && store.state.notice && (
-          <p role="status" className="text-sm">
-            {store.state.notice}
-          </p>
-        )}
+        <ExtensionStoreFeedback
+          error={store.state.error}
+          notice={store.state.notice}
+          showError={tab === 'installed' && !store.state.review}
+        />
         <ExtensionListToolbar
           noun="插件"
           query={query}
@@ -354,291 +440,91 @@ export function PluginsPage({ initialPluginId }: { initialPluginId?: string } = 
           count={filteredPlugins.length}
           total={plugins.length}
         />
-        <section
-          aria-label="已安装的插件"
-          className="divide-y divide-border rounded-xl border border-border"
+        <ExtensionListSection
+          ariaLabel="已安装的插件"
+          empty={filteredPlugins.length === 0}
+          emptyMessage={plugins.length ? '没有符合条件的插件。' : '暂无已安装的插件。'}
+          onClearFilters={
+            query || statusFilter !== 'all'
+              ? () => {
+                  setQuery('')
+                  setStatusFilter('all')
+                  resetReview()
+                }
+              : undefined
+          }
+          note="停用会停止插件运行，已保存的数据仍会保留。"
         >
-          {filteredPlugins.length === 0 && (
-            <div className="space-y-2 p-8 text-center">
-              <p className="text-sm text-muted-foreground">
-                {plugins.length ? '没有符合条件的插件。' : '暂无已安装的插件。'}
-              </p>
-              {(query || statusFilter !== 'all') && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setQuery('')
-                    setStatusFilter('all')
-                    resetReview()
-                  }}
-                >
-                  清除筛选
-                </Button>
-              )}
-            </div>
-          )}
           {filteredPlugins.map((plugin) => (
-            <section key={plugin.manifest.id} className="min-w-0 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="break-words text-sm font-semibold">{plugin.manifest.name}</h3>
-                    <span
-                      className={`rounded-md px-1.5 py-0.5 text-xs ${plugin.error ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground'}`}
-                    >
-                      {plugin.error
-                        ? '发生错误'
-                        : plugin.loaded
-                          ? '已加载'
-                          : plugin.enabled
-                            ? '待加载'
-                            : '已停用'}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                    <span className="break-all">{plugin.manifest.id}</span>
-                    <span className="tabular-nums">· v{plugin.manifest.version}</span>
-                    {plugin.manifest.authors?.length ? (
-                      <span className="break-words">
-                        · {plugin.manifest.authors.map((author) => author.name).join('、')}
-                      </span>
-                    ) : null}
-                    {plugin.manifest.repository && (
-                      <Button
-                        variant="link"
-                        size="xs"
-                        className="h-auto gap-1 p-0 text-xs"
-                        disabled={busy}
-                        aria-label={`打开 ${plugin.manifest.name} 的代码仓库`}
-                        title={plugin.manifest.repository}
-                        onClick={() =>
-                          void run(() =>
-                            isTauri()
-                              ? openUrl(plugin.manifest.repository!)
-                              : Promise.resolve(
-                                  window.open(
-                                    plugin.manifest.repository!,
-                                    '_blank',
-                                    'noopener,noreferrer'
-                                  )
-                                )
-                          )
-                        }
-                      >
-                        <ExternalLink aria-hidden="true" />
-                        代码仓库
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                <div className="ml-auto flex flex-wrap items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={
-                      busy ||
-                      !(
-                        plugin.manifest.configuration ||
-                        plugin.manifest.permissions.some(
-                          (p) => p === 'files:data' || p === 'files:selected'
-                        )
-                      )
-                    }
-                    aria-label={`设置 ${plugin.manifest.name}`}
-                    title="插件设置"
-                    onClick={() => setConfiguring(plugin.manifest.id)}
-                  >
-                    <Settings aria-hidden="true" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={busy}
-                    aria-label={`诊断日志 ${plugin.manifest.name}`}
-                    title="诊断日志"
-                    onClick={() =>
-                      setDiagnosticsPlugin({ id: plugin.manifest.id, name: plugin.manifest.name })
-                    }
-                  >
-                    <ScrollText aria-hidden="true" />
-                  </Button>
-                  <Button
-                    disabled={busy}
-                    variant="ghost"
-                    size="icon-sm"
-                    className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                    aria-label={`卸载 ${plugin.manifest.name}`}
-                    title="卸载插件"
-                    onClick={() => {
-                      setRemoving(plugin.manifest.id)
-                      setKeepData(true)
-                      setReview(undefined)
-                    }}
-                  >
-                    <Trash2 aria-hidden="true" />
-                  </Button>
-                  <Switch
-                    aria-label={`启用${plugin.manifest.name}`}
-                    checked={plugin.enabled}
-                    disabled={busy}
-                    onCheckedChange={(enabled) => {
-                      if (!enabled) void action(plugin.manifest.id, 'disable')
-                      else {
-                        setReview(plugin)
-                        setTrusted(false)
-                        setRemoving(undefined)
-                      }
-                    }}
-                  />
-                  {renderUpdateButton(plugin.manifest.id, plugin.manifest.name)}
-                </div>
-              </div>
-              {plugin.manifest.description && (
-                <p className="mt-1.5 whitespace-pre-line text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]">
-                  {plugin.manifest.description}
-                </p>
-              )}
-              {plugin.error && <ErrorNotice error={plugin.error} />}
-              {review?.manifest.id === plugin.manifest.id && (
-                <div className="mt-4 rounded-lg bg-muted/50 p-4 text-sm">
-                  <h4 className="font-semibold">启用前确认</h4>
-                  <ul className="my-3 list-disc space-y-1 pl-5">
-                    {plugin.manifest.permissions.map((p) => (
-                      <li
-                        key={p}
-                        className={
-                          p === 'account:credentials' ||
-                          p === 'process:spawn' ||
-                          p === 'audio:analyze' ||
-                          p === 'music:write' ||
-                          (p === 'files:selected' && plugin.manifest.fileRoots?.includes('*'))
-                            ? 'font-semibold text-destructive'
-                            : undefined
-                        }
-                      >
-                        {p === 'files:selected' && plugin.manifest.fileRoots?.includes('*')
-                          ? '敏感权限：读写任意文件'
-                          : p === 'process:spawn' && plugin.manifest.processPrograms?.length
-                            ? `${permissionLabels[p]}（${plugin.manifest.processPrograms.join('、')}）`
-                            : p === 'ipc:connect' && plugin.manifest.ipcChannels?.length
-                              ? `${permissionLabels[p]}（${plugin.manifest.ipcChannels.join('、')}）`
-                              : (permissionLabels[p] ?? p)}
-                      </li>
-                    ))}
-                  </ul>
-                  {plugin.manifest.permissions.includes('process:spawn') && (
-                    <p
-                      role="alert"
-                      className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive"
-                    >
-                      {plugin.manifest.processPrograms?.includes('*')
-                        ? '此插件的程序白名单包含 *，可启动任意本机程序。'
-                        : `此插件可启动白名单内的本机程序（${plugin.manifest.processPrograms?.join('、') ?? ''}）。`}
-                      程序拥有当前系统用户的文件和网络访问能力，不受插件目录和域名授权限制。停用插件或退出应用时结束其进程树。请仅授权你信任的插件。
-                    </p>
-                  )}
-                  {plugin.manifest.permissions.includes('audio:analyze') && (
-                    <p
-                      role="alert"
-                      className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive"
-                    >
-                      此插件可读取当前或队列曲目的解码音频采样（不含本地路径与播放地址）。对未缓存在线曲目发起分析时，可能产生额外的网络下载与流量消耗。
-                    </p>
-                  )}
-                  {plugin.manifest.permissions.includes('account:credentials') && (
-                    <p
-                      role="alert"
-                      className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive"
-                    >
-                      此插件可以读取当前账号的登录
-                      Cookie，并以你的账号身份请求网易云服务。请仅授权你信任的插件。
-                    </p>
-                  )}
-                  <p
-                    role="alert"
-                    className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive"
-                  >
-                    此插件可访问任意网络地址，发送其可读取的数据。若同时授权账户凭证，登录 Cookie
-                    也可能被发送到其他网站。请仅授权你信任的插件。
-                  </p>
-                  {plugin.manifest.fileRoots?.includes('*') && (
-                    <p
-                      role="alert"
-                      className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive"
-                    >
-                      此插件可读取、创建、修改和删除当前用户能够访问的任意文件，不受已授权目录限制。
-                      若同时授予网络权限，它也可能发送文件内容。请仅授权你信任的插件。
-                    </p>
-                  )}
-                  <p className="leading-6 text-muted-foreground">
-                    前端插件与播放器运行在同一界面环境，能够执行代码。只启用你信任的插件；WASM
-                    权限限制不代表前端沙箱。
-                  </p>
-                  <label className="my-3 flex items-center gap-2">
-                    <Switch
-                      aria-label="同意插件权限"
-                      checked={trusted}
-                      onCheckedChange={setTrusted}
-                    />
-                    我信任此插件并同意以上权限
-                  </label>
-                  <div className="flex gap-2">
-                    <Button
-                      disabled={!trusted || busy}
-                      onClick={() => {
-                        void action(plugin.manifest.id, 'enable', true)
-                        setReview(undefined)
-                      }}
-                    >
-                      确认启用
-                    </Button>
-                    <Button variant="ghost" onClick={() => setReview(undefined)}>
-                      取消
-                    </Button>
-                  </div>
-                </div>
-              )}
-              {removing === plugin.manifest.id && (
-                <div className="mt-4 rounded-lg bg-muted/50 p-4 text-sm">
-                  <p>
-                    默认保留插件配置、独立存储和专属数据目录，重新安装时恢复；关闭下方选项后清理这些数据。外部授权目录不会被清理。
-                  </p>
-                  <label className="mt-3 flex items-center gap-2">
-                    <Switch
-                      aria-label="保留插件数据"
-                      checked={keepData}
-                      onCheckedChange={setKeepData}
-                      disabled={busy}
-                    />
-                    保留插件数据，重新安装时恢复
-                  </label>
-                  <div className="mt-3 flex gap-2">
-                    <Button
-                      variant="destructive"
-                      disabled={busy}
-                      onClick={() => {
-                        void action(
-                          plugin.manifest.id,
-                          keepData ? 'uninstall-keep-data' : 'uninstall'
-                        )
-                        setRemoving(undefined)
-                      }}
-                    >
-                      确认卸载
-                    </Button>
-                    <Button variant="ghost" onClick={() => setRemoving(undefined)}>
-                      取消
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </section>
+            <ExtensionInstalledCard
+              key={plugin.manifest.id}
+              name={plugin.manifest.name}
+              id={plugin.manifest.id}
+              version={plugin.manifest.version}
+              statusLabel={
+                plugin.error
+                  ? '发生错误'
+                  : plugin.loaded
+                    ? '已加载'
+                    : plugin.enabled
+                      ? '待加载'
+                      : '已停用'
+              }
+              statusTone={plugin.error ? 'error' : 'default'}
+              meta={
+                plugin.manifest.authors?.length ? (
+                  <span className="break-words">
+                    · {plugin.manifest.authors.map((author) => author.name).join('、')}
+                  </span>
+                ) : undefined
+              }
+              repositoryUrl={plugin.manifest.repository ?? undefined}
+              repositoryDisabled={busy}
+              onOpenRepository={(url) => void run(() => openExtensionUrl(url))}
+              description={plugin.manifest.description ?? undefined}
+              settings={{
+                title: '插件设置',
+                disabled:
+                  busy ||
+                  !(
+                    plugin.manifest.configuration ||
+                    plugin.manifest.permissions.some(
+                      (p) => p === 'files:data' || p === 'files:selected'
+                    )
+                  ),
+                onClick: () => setConfiguring(plugin.manifest.id)
+              }}
+              diagnostics={{
+                disabled: busy,
+                onClick: () =>
+                  setDiagnosticsPlugin({ id: plugin.manifest.id, name: plugin.manifest.name })
+              }}
+              uninstall={{
+                title: '卸载插件',
+                disabled: busy,
+                onClick: () => {
+                  setError(undefined)
+                  setRemoving(plugin)
+                  setReview(undefined)
+                }
+              }}
+              toggle={{
+                checked: plugin.enabled,
+                disabled: busy,
+                onCheckedChange: (enabled) => {
+                  if (!enabled) void action(plugin.manifest.id, 'disable')
+                  else {
+                    setError(undefined)
+                    setReview(plugin)
+                    setRemoving(undefined)
+                  }
+                }
+              }}
+              updateAction={renderUpdateButton(plugin.manifest.id, plugin.manifest.name)}
+              error={plugin.error ?? undefined}
+            />
           ))}
-        </section>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          停用会停止插件运行，已保存的数据仍会保留。
-        </p>
+        </ExtensionListSection>
       </ExtensionTabs>
       <ExtensionStoreReviewDialog kind="plugin" controller={store.controller} />
     </div>

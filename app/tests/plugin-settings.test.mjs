@@ -8,7 +8,7 @@ import * as jsx from 'react/jsx-runtime'
 import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
-import { loadExtensionList } from './helpers/extension-list.mjs'
+import { loadExtensionDialogs, loadExtensionList } from './helpers/extension-list.mjs'
 
 test('plugin settings scopes native drops, serializes ZIP installs and removes its listener', async () => {
   const dom = new JSDOM('<section aria-label="插件设置"><div id="root"></div></section>')
@@ -43,7 +43,12 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
   const selectContext = React.createContext(null)
   const modules = {
     '../extensions/extension-store-state': {
-      unavailableReason: (entry) => entry.unavailableReason
+      unavailableReason: (entry) => entry.unavailableReason,
+      permissionLabels: {
+        'account:credentials': '读取当前平台账号凭据',
+        'files:selected': '访问用户选择的外部目录',
+        ui: '运行受信任的界面代码'
+      }
     },
     '../extensions/extension-store': {
       ExtensionStore: () =>
@@ -70,13 +75,45 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
       useExtensionStore: () => ({
         controller: storeController,
         state: { index: storeIndex, busy: false, loading: false }
-      })
+      }),
+      useExtensionUpdateAction:
+        (store, kind, disabled) =>
+        (id, name, pending = false) => {
+          const list = kind === 'plugin' ? store.state.index?.plugins : store.state.index?.adapters
+          const entry = (list ?? []).find(
+            (item) => item.id === id && item.updateAvailable && !item.unavailableReason
+          )
+          const source = store.state.index?.source
+          if (!entry || !source) return null
+          return React.createElement(
+            'button',
+            {
+              type: 'button',
+              'aria-label': `更新${name}`,
+              disabled: disabled || store.state.busy || store.state.loading || pending,
+              onClick: () => void store.controller.prepare(entry, source)
+            },
+            '更新'
+          )
+        }
     },
-    '../extensions/local-plugin-upgrade': {
-      LocalPluginUpgrade: (props) => {
-        upgradeProps = props
-        return null
-      }
+    '@/components/ui/dialog': {
+      Dialog: ({ open, children }) =>
+        open ? React.createElement('div', { role: 'dialog' }, children) : null,
+      DialogContent: ({ children }) => React.createElement('div', null, children),
+      DialogDescription: ({ children }) => React.createElement('p', null, children),
+      DialogFooter: ({ children }) => React.createElement('div', null, children),
+      DialogHeader: ({ children }) => React.createElement('div', null, children),
+      DialogTitle: ({ children }) => React.createElement('h2', null, children)
+    },
+    '@/components/ui/checkbox': {
+      Checkbox: ({ checked, onCheckedChange, ...props }) =>
+        React.createElement('input', {
+          ...props,
+          type: 'checkbox',
+          checked,
+          onChange: (event) => onCheckedChange(event.target.checked)
+        })
     },
     '@/components/ui/select': {
       Select: ({ onValueChange, children }) =>
@@ -161,7 +198,24 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
       }
     }
   }
-  modules['../extensions/extension-list'] = loadExtensionList(modules)
+  modules['../extensions/extension-list'] = loadExtensionList({
+    ...modules,
+    '@/components/error-notice': errorNoticeModule
+  })
+  const realDialogs = loadExtensionDialogs({
+    ...modules,
+    '@/components/error-notice': errorNoticeModule
+  })
+  modules['../extensions/extension-dialogs'] = {
+    ExtensionUninstallDialog: realDialogs.ExtensionUninstallDialog,
+    ExtensionPermissionDialog: (props) => {
+      if (props.title === '升级插件') {
+        upgradeProps = props.open ? props : undefined
+        return null
+      }
+      return React.createElement(realDialogs.ExtensionPermissionDialog, props)
+    }
+  }
   const exports = {}
   runInNewContext(
     ts.transpileModule(
@@ -293,13 +347,14 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
     const beforeUpgrade = calls.length
     await emit('drop', ['upgrade.zip'])
     assert.equal(calls.length, beforeUpgrade)
-    assert.equal(upgradeProps.packageInfo.id, 'download')
-    assert.equal(upgradeProps.installedVersion, '1.1.0')
+    assert.equal(upgradeProps.title, '升级插件')
+    assert.match(upgradeProps.description, /download|下载管理/)
+    assert.match(upgradeProps.description, /1\.1\.0 → 2\.0\.0/)
     await React.act(async () => upgradeProps.onConfirm())
     assert.equal(calls.at(-1)[0], 'plugin_install')
     assert.equal(calls.at(-1)[1].path, 'upgrade.zip')
     assert.equal(calls.at(-1)[1].confirmed, true)
-    assert.equal(upgradeProps.packageInfo, undefined)
+    assert.equal(upgradeProps, undefined)
     assert.equal(document.querySelector('[aria-label="筛选插件能力"]'), null)
     assert.equal(list().querySelector('[aria-label="声明的权限"]'), null)
     const search = document.querySelector('[type=search]')
@@ -371,20 +426,23 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
     assert.equal(calls.at(-1)[1].path, 'chosen-directory')
     const beforeEnable = calls.length
     await React.act(async () => document.querySelector('[aria-label="启用下载管理"]').click())
-    assert.match(document.body.textContent, /敏感权限：读取 NonsPlayer 的网易云账户凭证/)
+    const enableDialog = () => document.querySelector('[role="dialog"]')
+    assert.ok(enableDialog())
+    assert.match(enableDialog().textContent, /敏感权限：读取 NonsPlayer 的网易云账户凭证/)
     assert.equal(calls.length, beforeEnable)
     assert.equal(
-      [...document.querySelectorAll('button')].find((button) => button.textContent === '确认启用')
-        .disabled,
+      [...enableDialog().querySelectorAll('button')].find(
+        (button) => button.textContent === '确认启用'
+      ).disabled,
       true
     )
-    const warning = [...document.querySelectorAll('[role="alert"]')].find((element) =>
+    const warning = [...enableDialog().querySelectorAll('[role="alert"]')].find((element) =>
       element.textContent.includes('登录 Cookie')
     )
     assert.ok(warning.className.includes('text-destructive'))
-    assert.match(document.body.textContent, /当前用户能够访问的任意文件/)
-    assert.doesNotMatch(document.body.textContent, /example\.org/)
-    const networkWarning = [...document.querySelectorAll('[role="alert"]')].find((element) =>
+    assert.match(enableDialog().textContent, /当前用户能够访问的任意文件/)
+    assert.doesNotMatch(enableDialog().textContent, /example\.org/)
+    const networkWarning = [...enableDialog().querySelectorAll('[role="alert"]')].find((element) =>
       element.textContent.includes('此插件可访问任意网络地址')
     )
     assert.ok(networkWarning.className.includes('text-destructive'))
@@ -397,12 +455,13 @@ test('plugin settings scopes native drops, serializes ZIP installs and removes i
       )
     const beginUninstall = async () =>
       React.act(async () => document.querySelector('[aria-label="卸载 下载管理"]').click())
-    await React.act(async () => document.querySelector('[aria-label="同意插件权限"]').click())
+    await React.act(async () => enableDialog().querySelector('[aria-label="同意插件权限"]').click())
     await clickButton('确认启用')
     assert.equal(calls.at(-1)[0], 'plugin_action')
     assert.equal(calls.at(-1)[1].action, 'enable')
     assert.equal(calls.at(-1)[1].confirmed, true)
     await beginUninstall()
+    assert.ok(document.querySelector('[role="dialog"]'))
     assert.equal(document.querySelector('[aria-label="保留插件数据"]').checked, true)
     await React.act(async () => document.querySelector('[aria-label="保留插件数据"]').click())
     await clickButton('取消')
