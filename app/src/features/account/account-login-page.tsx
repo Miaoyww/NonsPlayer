@@ -2,13 +2,14 @@ import { reportCaughtError } from '@/lib/diagnostics'
 import { ErrorNotice } from '@/components/error-notice'
 import { hasPersonalPages } from '@/features/music/source-capabilities'
 import { TextSkeleton } from '@/components/music/loading'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { Check, LogOut, PowerOff, QrCode, RefreshCw, Settings2, UserPlus } from 'lucide-react'
+import { Check, LogOut, PowerOff, QrCode, RefreshCw, Settings2, UserPlus, X } from 'lucide-react'
 import { MusicPage, MusicPageHeader } from '@/components/music/music-page'
 import { ActionButton } from '@/components/music/action-button'
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -75,11 +76,13 @@ const isStaleContext = (cause: unknown): boolean =>
 export function AdapterLoginCard({
   adapter,
   onChanged,
-  embedded = false
+  embedded = false,
+  headerActions
 }: {
   adapter: AccountAdapter
   onChanged: () => void
   embedded?: boolean
+  headerActions?: ReactNode
 }) {
   const { source, displayName } = adapter.descriptor
   const connectionMethods = adapter.connectionMethods ?? noLoginMethods
@@ -512,49 +515,54 @@ export function AdapterLoginCard({
           <p className="text-sm text-muted-foreground">账号登录</p>
           <h2 className="mt-1 truncate text-lg font-semibold">{displayName}</h2>
         </div>
-        {adapter.enabled && needsLogin && (
-          <ActionButton
-            variant="ghost"
-            size="icon-sm"
-            className="shrink-0 rounded-full"
-            aria-label={qr || form ? '重新开始登录' : '开始登录'}
-            title={qr || form ? '重新开始登录' : '开始登录'}
-            disabled={busy || !isTauri()}
-            onClick={() => void generate()}
-          >
-            <RefreshCw
-              aria-hidden="true"
-              className={busy ? 'animate-spin motion-reduce:animate-none' : undefined}
-            />
-          </ActionButton>
-        )}
-        {adapter.enabled && adapter.current && (
-          <ActionButton
-            variant="ghost"
-            size="icon-sm"
-            className="shrink-0 rounded-full"
-            aria-label="退出账号"
-            title="退出账号"
-            disabled={busy}
-            onClick={() => {
-              if (busy) return
-              setBusy(true)
-              void musicClient
-                .account(source, { operation: 'logout' })
-                .then((result) => {
-                  if (result.type !== 'logout' || !result.data.localCleared)
-                    throw new Error('退出当前账号失败，请重试。')
-                  onChanged()
-                })
-                .catch((cause) => {
-                  reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
-                  return setMessage(errorText(cause))
-                })
-                .finally(() => setBusy(false))
-            }}
-          >
-            <LogOut aria-hidden="true" />
-          </ActionButton>
+        {(headerActions || (adapter.enabled && (needsLogin || adapter.current))) && (
+          <div className="flex shrink-0 items-center gap-1">
+            {adapter.enabled && needsLogin && (
+              <ActionButton
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0 rounded-full"
+                aria-label={qr || form ? '重新开始登录' : '开始登录'}
+                title={qr || form ? '重新开始登录' : '开始登录'}
+                disabled={busy || !isTauri()}
+                onClick={() => void generate()}
+              >
+                <RefreshCw
+                  aria-hidden="true"
+                  className={busy ? 'animate-spin motion-reduce:animate-none' : undefined}
+                />
+              </ActionButton>
+            )}
+            {adapter.enabled && adapter.current && (
+              <ActionButton
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0 rounded-full"
+                aria-label="退出账号"
+                title="退出账号"
+                disabled={busy}
+                onClick={() => {
+                  if (busy) return
+                  setBusy(true)
+                  void musicClient
+                    .account(source, { operation: 'logout' })
+                    .then((result) => {
+                      if (result.type !== 'logout' || !result.data.localCleared)
+                        throw new Error('退出当前账号失败，请重试。')
+                      onChanged()
+                    })
+                    .catch((cause) => {
+                      reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
+                      return setMessage(errorText(cause))
+                    })
+                    .finally(() => setBusy(false))
+                }}
+              >
+                <LogOut aria-hidden="true" />
+              </ActionButton>
+            )}
+            {headerActions}
+          </div>
         )}
       </header>
       {body}
@@ -832,7 +840,10 @@ export default function AccountLoginPage() {
           if (!open) setDialogSource(null)
         }}
       >
-        <DialogContent className="max-h-[85dvh] overflow-y-auto rounded-3xl p-5 sm:max-w-lg sm:p-6">
+        <DialogContent
+          showCloseButton={false}
+          className="max-h-[85dvh] overflow-y-auto rounded-3xl p-5 sm:max-w-lg sm:p-6"
+        >
           {dialogAdapter && (
             <>
               <DialogHeader className="sr-only">
@@ -844,6 +855,21 @@ export default function AccountLoginPage() {
                 adapter={dialogAdapter}
                 onChanged={onChanged}
                 embedded
+                headerActions={
+                  <DialogClose
+                    render={
+                      <ActionButton
+                        variant="ghost"
+                        size="icon-sm"
+                        className="shrink-0 rounded-full"
+                        aria-label="关闭"
+                        title="关闭"
+                      />
+                    }
+                  >
+                    <X aria-hidden="true" />
+                  </DialogClose>
+                }
               />
             </>
           )}
