@@ -29,12 +29,70 @@ pub(super) fn cache_status(
     crate::infrastructure::other_cache::file_usage(&owned_files(directory)?)
 }
 
+#[derive(serde::Serialize, specta::Type, Debug, Clone, PartialEq, Eq)]
+#[serde(rename = "LogFileEntry", rename_all = "camelCase")]
+pub(crate) struct LogFileEntry {
+    pub(crate) name: String,
+    pub(crate) size_bytes: u64,
+    pub(crate) modified_ms: Option<i64>,
+    pub(crate) active: bool,
+}
+
+fn canonical_active(active: Option<&Path>) -> crate::model::AppResult<Option<std::path::PathBuf>> {
+    match active.map(Path::canonicalize).transpose() {
+        Ok(active) => Ok(active),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+pub(super) fn list_files(
+    directory: &Path,
+    active: Option<&Path>,
+) -> crate::model::AppResult<Vec<LogFileEntry>> {
+    let active = canonical_active(active)?;
+    let mut entries = Vec::new();
+    for file in owned_files(directory)? {
+        let Some(name) = file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        let metadata = match fs::symlink_metadata(&file) {
+            Ok(metadata)
+                if metadata.is_file()
+                    && !crate::infrastructure::other_cache::is_link(&metadata) =>
+            {
+                metadata
+            }
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+        let modified_ms = metadata.modified().ok().and_then(|time| {
+            time.duration_since(SystemTime::UNIX_EPOCH)
+                .ok()
+                .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+        });
+        entries.push(LogFileEntry {
+            name,
+            size_bytes: metadata.len(),
+            modified_ms,
+            active: active.as_ref().is_some_and(|active| active == &file),
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.active
+            .cmp(&a.active)
+            .then_with(|| b.modified_ms.cmp(&a.modified_ms))
+            .then_with(|| b.name.cmp(&a.name))
+    });
+    Ok(entries)
+}
+
 pub(super) fn clear_cache(directory: &Path, active: Option<&Path>) -> crate::model::AppResult<()> {
-    let active = match active.map(Path::canonicalize).transpose() {
-        Ok(active) => active,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.to_string()),
-    };
+    let active = canonical_active(active)?;
     for file in owned_files(directory)? {
         crate::infrastructure::other_cache::checked_resource(directory, &file)?;
         let result = if active.as_ref().is_some_and(|active| active == &file) {
@@ -189,5 +247,42 @@ mod tests {
         assert!(dir.path().join(format!("{recent}.log")).exists());
         assert!(dir.path().join("notes.log").exists());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn list_files_returns_owned_metadata_sorted_with_active_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let active = dir.path().join("2026-10-26_12-00-00-123.log");
+        let newer = dir.path().join("2026-10-26_13-00-00-456.log");
+        let older = dir.path().join("2026-10-25_12-00-00-123.log");
+        let unrelated = dir.path().join("notes.log");
+        let now = SystemTime::now();
+        let f_active = fs::File::create(&active).unwrap();
+        f_active.set_len(12).unwrap();
+        f_active
+            .set_modified(now - Duration::from_secs(60))
+            .unwrap();
+        let f_newer = fs::File::create(&newer).unwrap();
+        f_newer.set_len(345).unwrap();
+        f_newer.set_modified(now).unwrap();
+        let f_older = fs::File::create(&older).unwrap();
+        f_older.set_len(6).unwrap();
+        f_older
+            .set_modified(now - Duration::from_secs(3600))
+            .unwrap();
+        fs::write(&unrelated, "ignored").unwrap();
+
+        let entries = list_files(dir.path(), Some(&active)).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].name, "2026-10-26_12-00-00-123.log");
+        assert!(entries[0].active);
+        assert_eq!(entries[0].size_bytes, 12);
+        assert_eq!(entries[1].name, "2026-10-26_13-00-00-456.log");
+        assert!(!entries[1].active);
+        assert_eq!(entries[1].size_bytes, 345);
+        assert_eq!(entries[2].name, "2026-10-25_12-00-00-123.log");
+        assert!(!entries[2].active);
+        assert_eq!(entries[2].size_bytes, 6);
+        assert!(entries.iter().all(|entry| entry.modified_ms.is_some()));
     }
 }

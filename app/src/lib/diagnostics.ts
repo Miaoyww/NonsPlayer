@@ -138,6 +138,37 @@ function drainDiagnostics() {
   }
 }
 
+export type LiveLogEntry = {
+  id: number
+  level: 'info' | 'warn' | 'error'
+  message: string
+}
+
+const MAX_LIVE_LOGS = 100
+const MAX_LIVE_LINE_CHARS = 2048
+let nextLiveLogId = 1
+let liveLogs: readonly LiveLogEntry[] = []
+const liveLogListeners = new Set<() => void>()
+
+function pushLiveLog(level: LiveLogEntry['level'], message: string) {
+  const singleLine = message.replace(/[\r\n]+/g, ' ').slice(0, MAX_LIVE_LINE_CHARS)
+  const next = liveLogs.length >= MAX_LIVE_LOGS ? liveLogs.slice(1) : liveLogs.slice()
+  next.push({ id: nextLiveLogId++, level, message: singleLine })
+  liveLogs = next
+  for (const listener of liveLogListeners) listener()
+}
+
+export function getLiveLogs(): readonly LiveLogEntry[] {
+  return liveLogs
+}
+
+export function subscribeLiveLogs(listener: () => void): () => void {
+  liveLogListeners.add(listener)
+  return () => {
+    liveLogListeners.delete(listener)
+  }
+}
+
 export function reportDiagnostic(entry: Diagnostic) {
   const clean = {
     ...entry,
@@ -152,7 +183,13 @@ export function reportDiagnostic(entry: Diagnostic) {
     concise: entry.concise
   }
   console[entry.level]('[NonsPlayer]', clean)
-  if (!isTauri()) return
+  if (!isTauri()) {
+    const summary = [clean.command, clean.operation, clean.code, clean.message]
+      .filter(Boolean)
+      .join(' ')
+    pushLiveLog(entry.level, summary)
+    return
+  }
   if (queue.length < 48) queue.push(clean)
   else dropped++
   drainDiagnostics()
@@ -366,9 +403,10 @@ export async function diagnosticInvoke<T>(
 export function installDiagnostics() {
   if (isTauri()) {
     void listen<{ level: number; message: string }>('log://log', ({ payload }) => {
+      const level = payload.level >= 5 ? 'error' : payload.level === 4 ? 'warn' : 'info'
+      pushLiveLog(level, payload.message)
       if (payload.message.includes(' nons::webview ')) return
       // Already sanitized by the native logger; never report back and create a logging loop.
-      const level = payload.level >= 5 ? 'error' : payload.level === 4 ? 'warn' : 'info'
       console[level]('[NonsPlayer native]', payload.message)
     }).catch((cause) => reportCaughtError('diagnostics.subscribe', cause))
   }

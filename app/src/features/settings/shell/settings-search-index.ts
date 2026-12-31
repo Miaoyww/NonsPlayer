@@ -202,9 +202,13 @@ const groups: SearchGroup[] = [
     ]
   },
   {
-    section: 'download',
-    path: '下载与缓存 / 日志',
-    items: [['other-cache-logs', '运行日志', '日志 文件夹 目录 打开 占用 清理']]
+    section: 'logs',
+    path: '系统 / 日志',
+    items: [
+      ['logs-live', '实时日志', '最新 滚动 实时 输出'],
+      ['logs-management', '运行日志', '日志 文件夹 目录 打开 占用 清理'],
+      ['logs-list', '日志文件', '日志 列表 文件名 大小 修改时间 复制']
+    ]
   },
   {
     section: 'about',

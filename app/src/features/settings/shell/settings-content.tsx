@@ -10,6 +10,7 @@ import { PluginsPage } from '../pages/plugins'
 import { ShortcutsPage } from '../pages/shortcuts'
 import { AboutPage } from '../pages/about'
 import { NetworkServicePage } from '../network-service/network-service-page'
+import { LogsPage } from '../pages/logs'
 import type { Theme } from '../appearance/use-theme'
 import type { SettingsSection } from './settings-sections'
 import { version } from '../../../../package.json'
@@ -50,6 +51,8 @@ export function SettingsContent({
       return <PluginsPage initialPluginId={pluginId} />
     case 'shortcuts':
       return <ShortcutsPage />
+    case 'logs':
+      return <LogsPage />
     case 'about':
       return <AboutPage version={version} />
   }

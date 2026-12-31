@@ -174,7 +174,7 @@ export function DownloadPage() {
       <div>
         <h2 className="text-xl font-bold">下载与缓存</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          管理下载、MV 保存、缓存与运行日志；歌曲下载会自动加入本地音乐库。
+          管理下载、MV 保存与缓存；歌曲下载会自动加入本地音乐库。
         </p>
       </div>
       <SettingsCard

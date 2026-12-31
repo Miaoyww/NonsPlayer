@@ -12,6 +12,7 @@ mod ring;
 #[path = "diagnostics/tracing.rs"]
 mod trace_transport;
 
+pub(crate) use files::LogFileEntry;
 pub use ring::{DiagnosticEntry, DiagnosticStore};
 
 const MAX_RECORD_BYTES: usize = 64 * 1024;
@@ -22,6 +23,16 @@ pub(crate) fn cache_status(
 ) -> crate::model::AppResult<super::other_cache::Usage> {
     log::logger().flush();
     files::cache_status(directory)
+}
+
+pub(crate) fn list_files(
+    directory: &std::path::Path,
+) -> crate::model::AppResult<Vec<LogFileEntry>> {
+    log::logger().flush();
+    files::list_files(
+        directory,
+        SESSION_LOG.get().map(std::path::PathBuf::as_path),
+    )
 }
 
 pub(crate) fn clear_cache(directory: &std::path::Path) -> crate::model::AppResult<()> {

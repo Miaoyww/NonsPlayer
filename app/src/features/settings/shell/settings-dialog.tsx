@@ -11,6 +11,7 @@ import {
   Keyboard,
   LayoutGrid,
   Mic2,
+  ScrollText,
   SlidersHorizontal,
   Settings,
   Volume2,
@@ -122,6 +123,7 @@ export function SettingsDialog({
     | 'adapters'
     | 'plugins'
     | 'shortcuts'
+    | 'logs'
     | 'about'
   >('general')
   const [theme, setTheme] = useTheme()
@@ -380,6 +382,18 @@ export function SettingsDialog({
               <span>本地媒体库</span>
             </Button>
             <Button
+              variant={section === 'logs' ? 'secondary' : 'ghost'}
+              className="justify-start gap-2.5 rounded-lg px-3"
+              aria-current={section === 'logs' ? 'page' : undefined}
+              onClick={() => {
+                setSearchTarget(undefined)
+                setSection('logs')
+              }}
+            >
+              <ScrollText aria-hidden="true" />
+              <span>日志</span>
+            </Button>
+            <Button
               variant={section === 'about' ? 'secondary' : 'ghost'}
               className="justify-start gap-2.5 rounded-lg px-3"
               aria-current={section === 'about' ? 'page' : undefined}
@@ -446,7 +460,9 @@ export function SettingsDialog({
                             ? '插件设置'
                             : section === 'shortcuts'
                               ? '快捷键'
-                              : '关于 Nons'
+                              : section === 'logs'
+                                ? '日志'
+                                : '关于 Nons'
         }
       >
         <motion.div

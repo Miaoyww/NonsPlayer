@@ -339,3 +339,29 @@ test('native reasons reach the browser console without being submitted back to t
   })
   assert.equal(app.consoleLogs.length, 1)
 })
+
+test('live log buffer keeps bounded single-line entries including webview logs', () => {
+  const app = harness()
+  app.installDiagnostics()
+  let notified = 0
+  const unsubscribe = app.subscribeLiveLogs(() => {
+    notified++
+  })
+  const emit = app.handlers.get('log://log')
+  emit({ payload: { level: 4, message: 'line one\nline two' } })
+  emit({ payload: { level: 3, message: '2026-12-31 INFO nons::webview command=ping' } })
+  assert.equal(notified, 2)
+  assert.equal(app.getLiveLogs().length, 2)
+  assert.equal(app.getLiveLogs()[0].level, 'warn')
+  assert.equal(app.getLiveLogs()[0].message, 'line one line two')
+  assert.equal(app.getLiveLogs()[1].level, 'info')
+  assert.match(app.getLiveLogs()[1].message, /nons::webview command=ping/)
+  for (let i = 0; i < 120; i++) {
+    emit({ payload: { level: 3, message: `entry ${i}` } })
+  }
+  assert.equal(app.getLiveLogs().length, 100)
+  assert.equal(app.getLiveLogs().at(-1).message, 'entry 119')
+  unsubscribe()
+  emit({ payload: { level: 3, message: 'after unsubscribe' } })
+  assert.equal(notified, 122)
+})

@@ -278,6 +278,8 @@ export const commands = {
     __TAURI_INVOKE<PlayerBootstrap_Serialize>('player_snapshot', undefined, options),
   listeningStatistics: (options?: InvokeOptions) =>
     __TAURI_INVOKE<ListeningStatistics>('listening_statistics', undefined, options),
+  listeningDays: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<ListeningDay[]>('listening_days', undefined, options),
   adapterList: (options?: InvokeOptions) =>
     __TAURI_INVOKE<AdapterStatus_Serialize[]>('adapter_list', undefined, options),
   adapterDiagnosticsList: (id: SourceId_Deserialize, options?: InvokeOptions) =>
@@ -505,6 +507,8 @@ export const commands = {
     __TAURI_INVOKE<OtherCacheStatus>('other_cache_status', undefined, options),
   clearOtherCache: (kind: OtherCacheKind, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('clear_other_cache', { kind }, options),
+  listLogFiles: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<LogFileEntry_Serialize[]>('list_log_files', undefined, options),
   openLogsFolder: (options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('open_logs_folder', undefined, options),
   localOptions: (options?: InvokeOptions) =>
@@ -2118,6 +2122,22 @@ export type LocalTrackTags_Serialize = {
 
 export type LocalTtml = {
   path: string
+}
+
+export type LogFileEntry = LogFileEntry_Serialize | LogFileEntry_Deserialize
+
+export type LogFileEntry_Deserialize = {
+  name: string
+  sizeBytes: number
+  modifiedMs?: number | null
+  active: boolean
+}
+
+export type LogFileEntry_Serialize = {
+  name: string
+  sizeBytes: number
+  modifiedMs: number | null
+  active: boolean
 }
 
 export type LoginMethod = {

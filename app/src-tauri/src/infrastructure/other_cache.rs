@@ -42,6 +42,16 @@ fn logs_directory(app: &tauri::AppHandle) -> AppResult<PathBuf> {
 }
 
 #[tauri::command]
+pub(crate) async fn list_log_files(
+    app: tauri::AppHandle,
+) -> AppResult<Vec<super::diagnostics::LogFileEntry>> {
+    let directory = logs_directory(&app)?;
+    tauri::async_runtime::spawn_blocking(move || super::diagnostics::list_files(&directory))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn open_logs_folder(app: tauri::AppHandle) -> AppResult<()> {
     #[cfg(target_os = "android")]
     {
@@ -152,7 +162,7 @@ pub(crate) async fn clear_other_cache(
     Ok(())
 }
 
-fn is_link(metadata: &std::fs::Metadata) -> bool {
+pub(super) fn is_link(metadata: &std::fs::Metadata) -> bool {
     if metadata.file_type().is_symlink() {
         return true;
     }

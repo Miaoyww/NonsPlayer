@@ -7,6 +7,7 @@ import {
   Keyboard,
   LayoutGrid,
   Mic2,
+  ScrollText,
   Settings,
   SlidersHorizontal,
   Volume2
@@ -46,7 +47,7 @@ export const settingsSections = [
   {
     id: 'download',
     label: '下载与缓存',
-    description: '管理下载、MV 保存、缓存与日志。',
+    description: '管理下载、MV 保存与缓存。',
     icon: Download
   },
   { id: 'shortcuts', label: '快捷键', description: '配置播放快捷键。', icon: Keyboard },
@@ -59,6 +60,12 @@ export const settingsSections = [
   },
   { id: 'adapters', label: '适配器', description: '管理音乐来源。', icon: Blocks },
   { id: 'plugins', label: '插件', description: '管理功能插件。', icon: LayoutGrid },
+  {
+    id: 'logs',
+    label: '日志',
+    description: '查看和管理运行日志文件。',
+    icon: ScrollText
+  },
   { id: 'about', label: '关于', description: '了解 Nons。', icon: Info }
 ] as const
 export type SettingsSection = (typeof settingsSections)[number]['id']

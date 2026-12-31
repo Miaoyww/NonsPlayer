@@ -18,7 +18,7 @@ const desktopNavGroups: { label: string; sections: SettingsSection[] }[] = [
   { label: '基础', sections: ['general', 'personalization', 'playback', 'shortcuts'] },
   { label: '体验', sections: ['lyrics', 'local-library', 'download'] },
   { label: '扩展', sections: ['adapters', 'plugins'] },
-  { label: '系统', sections: ['network-services', 'about'] }
+  { label: '系统', sections: ['network-services', 'logs', 'about'] }
 ]
 
 const desktopSectionIds = new Set<SettingsSection>(
