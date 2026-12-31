@@ -35,6 +35,14 @@ pub(crate) fn list_files(
     )
 }
 
+pub(crate) fn resolve_owned_file(
+    directory: &std::path::Path,
+    name: &str,
+) -> crate::model::AppResult<std::path::PathBuf> {
+    log::logger().flush();
+    files::resolve_owned_file(directory, name)
+}
+
 pub(crate) fn clear_cache(directory: &std::path::Path) -> crate::model::AppResult<()> {
     log::logger().flush();
     files::clear_cache(

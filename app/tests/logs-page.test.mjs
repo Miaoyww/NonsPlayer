@@ -63,7 +63,7 @@ async function fixture({ initial = [], initialLive = [], android = false, failLi
           if (failList) throw new Error('读取日志列表失败')
           return files
         }
-        if (command === 'open_logs_folder') return undefined
+        if (command === 'open_logs_folder' || command === 'copy_log_file') return undefined
         throw new Error(`Unexpected command: ${command}`)
       }
     },
@@ -146,19 +146,34 @@ test('logs page lists log file metadata without reading contents and formats siz
   }
 })
 
-test('each log row provides a one-click copy button for its filename', async () => {
+test('each log row copies the actual file on desktop and falls back to filename on android', async () => {
   const name = '2026-12-31_12-00-00-123.log'
-  const app = await fixture({
+  const desktop = await fixture({
     initial: [{ name, sizeBytes: 128, modifiedMs: null, active: true }]
   })
   try {
-    const copyButton = app.document.querySelector(`button[aria-label="复制 ${name}"]`)
+    const copyButton = desktop.document.querySelector(`button[aria-label="复制文件 ${name}"]`)
     assert.ok(copyButton)
     await React.act(async () => copyButton.click())
-    assert.deepEqual(app.copied, [name])
-    assert.ok(app.document.querySelector(`button[aria-label="已复制 ${name}"]`))
+    assert.equal(JSON.stringify(desktop.calls.at(-1)), JSON.stringify(['copy_log_file', { name }]))
+    assert.deepEqual(desktop.copied, [])
+    assert.ok(desktop.document.querySelector(`button[aria-label="已复制 ${name}"]`))
   } finally {
-    await app.dispose()
+    await desktop.dispose()
+  }
+
+  const android = await fixture({
+    android: true,
+    initial: [{ name, sizeBytes: 128, modifiedMs: null, active: true }]
+  })
+  try {
+    const copyButton = android.document.querySelector(`button[aria-label="复制文件名 ${name}"]`)
+    assert.ok(copyButton)
+    await React.act(async () => copyButton.click())
+    assert.deepEqual(android.copied, [name])
+    assert.ok(!android.calls.some(([command]) => command === 'copy_log_file'))
+  } finally {
+    await android.dispose()
   }
 })
 

@@ -210,6 +210,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::infrastructure::other_cache::other_cache_status,
             crate::infrastructure::other_cache::clear_other_cache,
             crate::infrastructure::other_cache::list_log_files,
+            crate::infrastructure::other_cache::copy_log_file,
             crate::infrastructure::other_cache::open_logs_folder,
             crate::local::commands::local_options,
             crate::local::commands::set_local_options,

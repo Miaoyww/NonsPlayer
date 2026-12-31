@@ -51,6 +51,59 @@ pub(crate) async fn list_log_files(
         .map_err(|error| error.to_string())?
 }
 
+#[cfg(windows)]
+fn clipboard_file_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.into_owned()
+    }
+}
+
+#[cfg(all(not(target_os = "android"), not(windows)))]
+fn clipboard_file_path(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+pub(crate) async fn copy_log_file(app: tauri::AppHandle, name: String) -> AppResult<()> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, name);
+        return Err("Android 不支持直接复制日志文件".into());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let directory = logs_directory(&app)?;
+        tauri::async_runtime::spawn_blocking(move || -> AppResult<()> {
+            let path = super::diagnostics::resolve_owned_file(&directory, &name)?;
+            let target = clipboard_file_path(&path);
+            #[cfg(windows)]
+            {
+                let _clip = clipboard_win::Clipboard::new_attempts(10)
+                    .map_err(|error| format!("访问剪贴板失败：{error}"))?;
+                clipboard_win::raw::set_file_list_with(&[target], clipboard_win::options::DoClear)
+                    .map_err(|error| format!("复制日志文件失败：{error}"))?;
+            }
+            #[cfg(not(windows))]
+            {
+                use clipboard_rs::Clipboard;
+                let context = clipboard_rs::ClipboardContext::new()
+                    .map_err(|error| format!("访问剪贴板失败：{error}"))?;
+                context
+                    .set_files(vec![target])
+                    .map_err(|error| format!("复制日志文件失败：{error}"))?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn open_logs_folder(app: tauri::AppHandle) -> AppResult<()> {
     #[cfg(target_os = "android")]

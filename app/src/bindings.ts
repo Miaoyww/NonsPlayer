@@ -509,6 +509,8 @@ export const commands = {
     __TAURI_INVOKE<null>('clear_other_cache', { kind }, options),
   listLogFiles: (options?: InvokeOptions) =>
     __TAURI_INVOKE<LogFileEntry_Serialize[]>('list_log_files', undefined, options),
+  copyLogFile: (name: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>('copy_log_file', { name }, options),
   openLogsFolder: (options?: InvokeOptions) =>
     __TAURI_INVOKE<null>('open_logs_folder', undefined, options),
   localOptions: (options?: InvokeOptions) =>

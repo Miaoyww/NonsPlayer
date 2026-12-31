@@ -119,10 +119,11 @@ export function LogsPage() {
     }
   }, [loadFiles])
 
-  async function copyName(name: string) {
+  async function copyEntry(name: string) {
     setError(undefined)
     try {
-      if (desktop) await writeText(name)
+      if (desktop && !isAndroid()) await nativeCall('copy_log_file', { name })
+      else if (desktop) await writeText(name)
       else await navigator.clipboard.writeText(name)
       if (!mounted.current) return
       setCopiedName(name)
@@ -285,9 +286,15 @@ export function LogsPage() {
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          aria-label={copied ? `已复制 ${entry.name}` : `复制 ${entry.name}`}
-                          title={copied ? '已复制' : '复制文件名'}
-                          onClick={() => void copyName(entry.name)}
+                          aria-label={
+                            copied
+                              ? `已复制 ${entry.name}`
+                              : isAndroid()
+                                ? `复制文件名 ${entry.name}`
+                                : `复制文件 ${entry.name}`
+                          }
+                          title={copied ? '已复制' : isAndroid() ? '复制文件名' : '复制文件'}
+                          onClick={() => void copyEntry(entry.name)}
                         >
                           {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
                         </Button>

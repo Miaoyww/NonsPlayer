@@ -91,6 +91,42 @@ pub(super) fn list_files(
     Ok(entries)
 }
 
+pub(super) fn resolve_owned_file(
+    directory: &Path,
+    name: &str,
+) -> crate::model::AppResult<std::path::PathBuf> {
+    if name.is_empty()
+        || name.contains(['/', '\\'])
+        || name == "."
+        || name == ".."
+        || !OWNED.is_match(name)
+    {
+        return Err("无效的日志文件名".into());
+    }
+    let root = directory
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let candidate = root.join(name);
+    let metadata = match fs::symlink_metadata(&candidate) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err("日志文件不存在".into());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    if crate::infrastructure::other_cache::is_link(&metadata) || !metadata.is_file() {
+        return Err("日志文件不可用".into());
+    }
+    crate::infrastructure::other_cache::checked_resource(&root, &candidate)?;
+    let target = candidate
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !target.starts_with(&root) {
+        return Err("日志文件超出日志目录".into());
+    }
+    Ok(target)
+}
+
 pub(super) fn clear_cache(directory: &Path, active: Option<&Path>) -> crate::model::AppResult<()> {
     let active = canonical_active(active)?;
     for file in owned_files(directory)? {
@@ -284,5 +320,30 @@ mod tests {
         assert!(!entries[2].active);
         assert_eq!(entries[2].size_bytes, 6);
         assert!(entries.iter().all(|entry| entry.modified_ms.is_some()));
+    }
+
+    #[test]
+    fn resolve_owned_file_accepts_owned_logs_and_rejects_traversal_or_unrelated() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = dir.path().join("2026-10-26_12-00-00-123.log");
+        let unrelated = dir.path().join("notes.log");
+        fs::write(&valid, "log").unwrap();
+        fs::write(&unrelated, "notes").unwrap();
+        assert_eq!(
+            resolve_owned_file(dir.path(), "2026-10-26_12-00-00-123.log").unwrap(),
+            valid.canonicalize().unwrap()
+        );
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../2026-10-26_12-00-00-123.log",
+            "sub/2026-10-26_12-00-00-123.log",
+            "sub\\2026-10-26_12-00-00-123.log",
+            "notes.log",
+            "2099-01-01_00-00-00-1.log",
+        ] {
+            assert!(resolve_owned_file(dir.path(), bad).is_err(), "{bad}");
+        }
     }
 }
