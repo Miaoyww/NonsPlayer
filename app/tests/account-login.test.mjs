@@ -63,6 +63,10 @@ const base = {
   '@/components/ui/dialog': {
     Dialog: ({ open, children }) =>
       open ? React.createElement('div', { role: 'dialog' }, children) : null,
+    DialogClose: ({ render, children }) =>
+      render
+        ? React.cloneElement(render, {}, children)
+        : React.createElement('button', {}, children),
     DialogContent: wrapper,
     DialogHeader: wrapper,
     DialogTitle: wrapper,
@@ -83,7 +87,8 @@ const base = {
       'UserPlus',
       'LogOut',
       'PowerOff',
-      'ArrowRight'
+      'ArrowRight',
+      'X'
     ].map((name) => [name, () => null])
   ),
   '@/components/music/action-button': { ActionButton: button },
