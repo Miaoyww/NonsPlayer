@@ -73,6 +73,22 @@ const isStaleContext = (cause: unknown): boolean =>
     (cause as { code?: unknown }).code === 'staleContext'
   )
 
+const MAX_AUTO_RETRY_MS = 10_000
+const MAX_AUTO_RETRIES = 2
+
+const retryAfterMs = (cause: unknown): number | undefined => {
+  if (!cause || typeof cause !== 'object') return undefined
+  const error = cause as { code?: unknown; retryAfterMs?: unknown }
+  if (error.code !== 'rateLimited') return undefined
+  if (
+    typeof error.retryAfterMs !== 'number' ||
+    !Number.isFinite(error.retryAfterMs) ||
+    error.retryAfterMs <= 0
+  )
+    return undefined
+  return Math.ceil(error.retryAfterMs)
+}
+
 export function AdapterLoginCard({
   adapter,
   onChanged,
@@ -116,50 +132,107 @@ export function AdapterLoginCard({
     )
   }, [])
   const challenge = useRef<string | undefined>(undefined)
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const generateRef = useRef<(retryAttempt?: number) => Promise<void>>(async () => {})
   const onChangedRef = useRef(onChanged)
   onChangedRef.current = onChanged
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimer.current !== undefined) {
+      clearTimeout(retryTimer.current)
+      retryTimer.current = undefined
+    }
+  }, [])
   const cancel = useCallback(() => {
+    clearRetryTimer()
     const key = challenge.current
     challenge.current = undefined
     if (key) void cancelLoginQueued(source, key)
-  }, [source])
-  const generate = useCallback(async () => {
-    const serial = ++generation.current
-    cancel()
-    setBusy(true)
-    setQr(undefined)
-    setForm(undefined)
-    setMessage(useConnectionApi ? '正在准备连接…' : '正在生成二维码…')
-    await runForSource(source, async () => {
-      if (serial !== generation.current) return
-      try {
-        const nextIntent = personalPages ? await sourcePreferences.beginIntent() : undefined
+  }, [source, clearRetryTimer])
+  const generate = useCallback(
+    async (retryAttempt = 0) => {
+      const serial = ++generation.current
+      cancel()
+      setBusy(true)
+      setQr(undefined)
+      setForm(undefined)
+      setMessage(useConnectionApi ? '正在准备连接…' : '正在生成二维码…')
+      await runForSource(source, async () => {
         if (serial !== generation.current) return
-        intent.current = nextIntent
-        const result = useConnectionApi
-          ? await musicClient.connection(source, { operation: 'begin', method })
-          : await musicClient.account(source, { operation: 'beginLogin', method })
-        if (result.type !== 'challenge' && result.type !== 'form')
-          throw new Error('此来源暂未提供可展示的登录方式。')
-        if (serial === generation.current) {
-          challenge.current = result.data.key
-          if (result.type === 'challenge') setQr(result.data)
-          else acceptForm(result.data)
-          setMessage(result.type === 'form' ? '' : `使用${methodLabel}，并确认登录。`)
-        } else {
-          await musicClient.cancelLogin(source, result.data.key).catch((cause) => {
-            reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
-          })
-        }
-      } catch (cause) {
-        reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
+        try {
+          const nextIntent = personalPages ? await sourcePreferences.beginIntent() : undefined
+          if (serial !== generation.current) return
+          intent.current = nextIntent
+          const result = useConnectionApi
+            ? await musicClient.connection(source, { operation: 'begin', method })
+            : await musicClient.account(source, { operation: 'beginLogin', method })
+          if (result.type !== 'challenge' && result.type !== 'form')
+            throw new Error('此来源暂未提供可展示的登录方式。')
+          if (serial === generation.current) {
+            challenge.current = result.data.key
+            if (result.type === 'challenge') setQr(result.data)
+            else acceptForm(result.data)
+            setMessage(result.type === 'form' ? '' : `使用${methodLabel}，并确认登录。`)
+          } else {
+            await musicClient.cancelLogin(source, result.data.key).catch((cause) => {
+              reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
+            })
+          }
+        } catch (cause) {
+          reportCaughtError('app/src/features/account/account-login-page.tsx', cause)
 
-        if (serial === generation.current) setMessage(errorText(cause))
-      } finally {
-        if (serial === generation.current) setBusy(false)
-      }
-    })
-  }, [source, method, methodLabel, personalPages, cancel, acceptForm, useConnectionApi])
+          if (serial !== generation.current) return
+          const waitMs = retryAfterMs(cause)
+          if (
+            waitMs !== undefined &&
+            waitMs <= MAX_AUTO_RETRY_MS &&
+            retryAttempt < MAX_AUTO_RETRIES
+          ) {
+            clearRetryTimer()
+            let remaining = waitMs + 50
+            const updateMessage = () => {
+              const seconds = Math.max(1, Math.ceil(remaining / 1000))
+              setMessage(`操作过于频繁，${seconds} 秒后自动重试…`)
+            }
+            const tick = () => {
+              if (serial !== generation.current) {
+                retryTimer.current = undefined
+                return
+              }
+              const step = remaining > 1000 ? remaining % 1000 || 1000 : remaining
+              retryTimer.current = setTimeout(() => {
+                retryTimer.current = undefined
+                if (serial !== generation.current) return
+                remaining -= step
+                if (remaining <= 0) {
+                  void generateRef.current(retryAttempt + 1)
+                  return
+                }
+                updateMessage()
+                tick()
+              }, step)
+            }
+            updateMessage()
+            tick()
+            return
+          }
+          setMessage(errorText(cause))
+        } finally {
+          if (serial === generation.current) setBusy(false)
+        }
+      })
+    },
+    [
+      source,
+      method,
+      methodLabel,
+      personalPages,
+      cancel,
+      clearRetryTimer,
+      acceptForm,
+      useConnectionApi
+    ]
+  )
+  generateRef.current = generate
 
   useEffect(() => {
     if (adapter.enabled && isTauri() && initialLogin.current) void generate()
@@ -318,12 +391,13 @@ export function AdapterLoginCard({
     if (adapter.current?.reference.id === previousAccount.current) return
     previousAccount.current = adapter.current?.reference.id
     if (challenge.current) return
+    clearRetryTimer()
     generation.current++
     setQr(undefined)
     setForm(undefined)
     setBusy(false)
     setMessage('')
-  }, [adapter.current?.reference.id])
+  }, [adapter.current?.reference.id, clearRetryTimer])
 
   const body = !adapter.enabled ? (
     <div className="flex flex-1 flex-col">

@@ -1085,3 +1085,142 @@ test('fixed form key awaits cancelLogin before begin across stale retry and remo
     assert.equal(connected, 1)
   })
 })
+
+test('login card counts down and retries automatically on rateLimited with retryAfterMs', async () => {
+  await withDom(async (root) => {
+    const adapter = {
+      descriptor: { source: 'qqmusic', displayName: 'QQ音乐', capabilities: ['account'] },
+      enabled: true,
+      current: null
+    }
+    const timers = new Map()
+    let timerId = 0
+    let attempts = 0
+    const { AdapterLoginCard } = load(
+      '../src/features/account/account-login-page.tsx',
+      {
+        ...base,
+        '@/lib/diagnostics': { reportCaughtError: () => {} },
+        './use-account-adapters': {
+          useAccountAdapters: () => ({
+            adapters: [adapter],
+            loading: false,
+            error: '',
+            refresh() {}
+          })
+        },
+        '@/features/workspace/music-navigation': {
+          useMusicNavigation: () => ({ page: { view: 'library', query: '' }, navigate() {} })
+        },
+        '@/features/music/client': {
+          musicClient: {
+            cancelLogin: async () => {},
+            account: async () => {
+              attempts += 1
+              if (attempts === 1) throw { code: 'rateLimited', retryAfterMs: 1417 }
+              return {
+                type: 'challenge',
+                data: { key: 'qr-ok', image: 'data:image/png;base64,b2s=' }
+              }
+            }
+          }
+        }
+      },
+      {
+        setTimeout: (callback, delay) => {
+          const id = ++timerId
+          timers.set(id, { callback, delay })
+          return id
+        },
+        clearTimeout: (id) => timers.delete(id)
+      }
+    )
+
+    await act(async () => {
+      root.render(React.createElement(AdapterLoginCard, { adapter, onChanged: () => {} }))
+      await Promise.resolve()
+    })
+    assert.equal(attempts, 1)
+    assert.match(document.body.textContent, /操作过于频繁，2 秒后自动重试/)
+
+    await act(async () => {
+      const [[id, timer]] = [...timers.entries()]
+      timers.delete(id)
+      assert.equal(timer.delay, 467)
+      timer.callback()
+      await Promise.resolve()
+    })
+    assert.equal(attempts, 1)
+    assert.match(document.body.textContent, /操作过于频繁，1 秒后自动重试/)
+
+    await act(async () => {
+      const [[id, timer]] = [...timers.entries()]
+      timers.delete(id)
+      assert.equal(timer.delay, 1000)
+      timer.callback()
+      await Promise.resolve()
+    })
+    assert.equal(attempts, 2)
+    assert.ok(document.querySelector('[alt="QQ音乐登录二维码"]'))
+  })
+})
+
+test('login card cancels scheduled rateLimited retry on unmount', async () => {
+  await withDom(async (root) => {
+    const adapter = {
+      descriptor: { source: 'qqmusic', displayName: 'QQ音乐', capabilities: ['account'] },
+      enabled: true,
+      current: null
+    }
+    const timers = new Map()
+    let timerId = 0
+    let attempts = 0
+    const { AdapterLoginCard } = load(
+      '../src/features/account/account-login-page.tsx',
+      {
+        ...base,
+        '@/lib/diagnostics': { reportCaughtError: () => {} },
+        './use-account-adapters': {
+          useAccountAdapters: () => ({
+            adapters: [adapter],
+            loading: false,
+            error: '',
+            refresh() {}
+          })
+        },
+        '@/features/workspace/music-navigation': {
+          useMusicNavigation: () => ({ page: { view: 'library', query: '' }, navigate() {} })
+        },
+        '@/features/music/client': {
+          musicClient: {
+            cancelLogin: async () => {},
+            account: async () => {
+              attempts += 1
+              throw { code: 'rateLimited', retryAfterMs: 1417 }
+            }
+          }
+        }
+      },
+      {
+        setTimeout: (callback, delay) => {
+          const id = ++timerId
+          timers.set(id, { callback, delay })
+          return id
+        },
+        clearTimeout: (id) => timers.delete(id)
+      }
+    )
+
+    await act(async () => {
+      root.render(React.createElement(AdapterLoginCard, { adapter, onChanged: () => {} }))
+      await Promise.resolve()
+    })
+    assert.equal(attempts, 1)
+    assert.equal(timers.size, 1)
+
+    await act(async () => {
+      root.render(null)
+    })
+    assert.equal(timers.size, 0)
+  })
+})

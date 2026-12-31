@@ -564,6 +564,19 @@ export function errorText(error: unknown): string {
     error &&
     typeof error === 'object' &&
     'code' in error &&
+    error.code === 'rateLimited' &&
+    'retryAfterMs' in error &&
+    typeof error.retryAfterMs === 'number' &&
+    Number.isFinite(error.retryAfterMs) &&
+    error.retryAfterMs > 0
+  ) {
+    const seconds = Math.max(1, Math.ceil(error.retryAfterMs / 1000))
+    return `操作过于频繁，请 ${seconds} 秒后重试`
+  }
+  if (
+    error &&
+    typeof error === 'object' &&
+    'code' in error &&
     typeof error.code === 'string' &&
     messages[error.code]
   )

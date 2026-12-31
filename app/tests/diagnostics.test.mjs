@@ -365,3 +365,23 @@ test('live log buffer keeps bounded single-line entries including webview logs',
   emit({ payload: { level: 3, message: 'after unsubscribe' } })
   assert.equal(notified, 122)
 })
+
+test('rateLimited errors log as warn and retain retryAfterMs without error escalation', async () => {
+  const app = harness(false, false, { code: 'rateLimited', retryAfterMs: 1417 })
+  await assert.rejects(
+    app.diagnosticInvoke('music_account', {
+      source: 'qqmusic',
+      request: { operation: 'beginLogin' }
+    })
+  )
+  const invoked = app.calls.at(-1).args.entry
+  assert.equal(invoked.level, 'warn')
+  assert.equal(invoked.code, 'rateLimited')
+  assert.match(invoked.message, /retryAfterMs=1417/)
+
+  app.reportCaughtError('account.login', { code: 'rateLimited', retryAfterMs: 900 })
+  const caught = app.calls.at(-1).args.entry
+  assert.equal(caught.level, 'warn')
+  assert.equal(caught.code, 'rateLimited')
+  assert.match(caught.message, /retryAfterMs=900/)
+})

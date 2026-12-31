@@ -202,8 +202,28 @@ const expectedCodes = new Set([
   'writeRevisionChanged',
   'emptyLyrics'
 ])
+const warnCodes = new Set(['rateLimited'])
 /** 页面已有降级表现的一言请求，失败按预期状态记录。 */
 const bestEffortCommands = new Set(['discovery_hitokoto'])
+
+function retryAfterLabel(cause: unknown): string | undefined {
+  if (!cause || typeof cause !== 'object') return undefined
+  const error = cause as { code?: unknown; retryAfterMs?: unknown }
+  if (error.code !== 'rateLimited') return undefined
+  if (
+    typeof error.retryAfterMs !== 'number' ||
+    !Number.isFinite(error.retryAfterMs) ||
+    error.retryAfterMs <= 0
+  )
+    return undefined
+  return `retryAfterMs=${Math.ceil(error.retryAfterMs)}`
+}
+
+function diagnosticLevel(code: string, command?: string): Diagnostic['level'] {
+  if (expectedCodes.has(code) || (command && bestEffortCommands.has(command))) return 'info'
+  if (warnCodes.has(code)) return 'warn'
+  return 'error'
+}
 
 const observationErrors = new WeakSet<object>()
 
@@ -325,8 +345,10 @@ export function reportCaughtError(operation: string, cause: unknown, context: Er
     fields.code === 'cacheInvalidated' && Number.isInteger(cacheError?.attempts)
       ? Number(cacheError?.attempts)
       : undefined
+  const retryLabel = retryAfterLabel(cause)
   const message = [
     fields.message,
+    retryLabel,
     context.trigger && `trigger=${context.trigger}`,
     attempt !== undefined && `attempt=${attempt}${attempts ? `/${attempts}` : ''}`
   ]
@@ -334,7 +356,7 @@ export function reportCaughtError(operation: string, cause: unknown, context: Er
     .join('; ')
   const concise = fields.code === 'cacheInvalidated'
   reportDiagnostic({
-    level: context.level ?? (expectedCodes.has(fields.code) ? 'info' : 'error'),
+    level: context.level ?? diagnosticLevel(fields.code),
     command: context.command ?? 'handled_error',
     operation: context.operation ?? operation,
     source: context.source,
@@ -388,13 +410,15 @@ export async function diagnosticInvoke<T>(
     if (typeof cause === 'string') observationErrors.add(error as Error)
     if (error && typeof error === 'object') reportedErrors.add(error)
     const fields = errorFields(error)
+    const retryLabel = retryAfterLabel(error)
     reportDiagnostic({
-      level: expectedCodes.has(fields.code) || bestEffortCommands.has(command) ? 'info' : 'error',
+      level: diagnosticLevel(fields.code, command),
       command,
       operation,
       source,
       elapsedMs: Math.round(performance.now() - started),
-      ...fields
+      ...fields,
+      message: retryLabel ? [fields.message, retryLabel].filter(Boolean).join('; ') : fields.message
     })
     throw error
   }
@@ -424,7 +448,7 @@ export function installDiagnostics() {
   window.addEventListener('unhandledrejection', (event) => {
     const fields = errorFields(event.reason)
     reportDiagnostic({
-      level: expectedCodes.has(fields.code) ? 'info' : 'error',
+      level: diagnosticLevel(fields.code),
       command: 'window.unhandledrejection',
       ...fields
     })

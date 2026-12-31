@@ -377,6 +377,7 @@ pub(crate) async fn observe<T>(
         Err(error) if matches!(error.code, ErrorCode::Cancelled | ErrorCode::StaleContext) => {
             log::Level::Info
         }
+        Err(error) if error.code == ErrorCode::RateLimited => log::Level::Warn,
         Err(_) => log::Level::Error,
     };
     let code = result
@@ -384,7 +385,29 @@ pub(crate) async fn observe<T>(
         .err()
         .map(|error| format!("{:?}", error.code))
         .unwrap_or_else(|| "ok".into());
-    log::log!(target: "nons::music", level, "request={} source={} operation={} elapsed_ms={} code={}", request.id, source, operation, request.start.elapsed().as_millis(), code);
+    match result.as_ref().err().and_then(|error| error.retry_after_ms) {
+        Some(retry_ms) => log::log!(
+            target: "nons::music",
+            level,
+            "request={} source={} operation={} elapsed_ms={} code={} retry_after_ms={}",
+            request.id,
+            source,
+            operation,
+            request.start.elapsed().as_millis(),
+            code,
+            retry_ms
+        ),
+        None => log::log!(
+            target: "nons::music",
+            level,
+            "request={} source={} operation={} elapsed_ms={} code={}",
+            request.id,
+            source,
+            operation,
+            request.start.elapsed().as_millis(),
+            code
+        ),
+    }
     request.finished = true;
     result
 }
@@ -667,6 +690,29 @@ mod tests {
             records[1]
         );
         assert!(records[1].contains("diagnostics.rs:"), "{}", records[1]);
+    }
+
+    #[tokio::test]
+    async fn observe_logs_rate_limited_as_warn_with_retry_after_and_no_backtrace() {
+        test_log::start();
+        let result: MusicResult<()> = observe("qqmusic", "beginLogin", async {
+            Err(crate::music::MusicError {
+                code: ErrorCode::RateLimited,
+                retry_after_ms: Some(1417),
+            })
+        })
+        .await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::RateLimited);
+        let records = test_log::take();
+        assert!(
+            records.iter().any(|line| {
+                line.contains("source=qqmusic operation=beginLogin")
+                    && line.contains("code=RateLimited")
+                    && line.contains("retry_after_ms=1417")
+                    && !line.contains("backtrace_kind=")
+            }),
+            "{records:?}"
+        );
     }
 
     #[test]
