@@ -368,7 +368,7 @@ impl HostHandler for Context {
         Box::pin(async move {
             self.check()?;
             let started = std::time::Instant::now();
-            let cancel = match options.cancel {
+            let child = match options.cancel {
                 Some(extra) => {
                     if extra.is_cancelled() {
                         return Err("cancelled".into());
@@ -382,10 +382,11 @@ impl HostHandler for Context {
                             _ = child.cancelled() => {}
                         }
                     });
-                    linked
+                    Some(linked)
                 }
-                None => self.cancel.clone(),
+                None => None,
             };
+            let cancel = child.as_ref().unwrap_or(&self.cancel);
             let result = self
                 .services
                 .http
@@ -404,10 +405,12 @@ impl HostHandler for Context {
                         max_bytes: options.max_bytes,
                         truncate: options.truncate,
                     },
-                    &cancel,
+                    cancel,
                 )
                 .await;
-            cancel.cancel();
+            if let Some(child) = child {
+                child.cancel();
+            }
             let elapsed_ms = started.elapsed().as_millis() as u64;
             match result {
                 Ok(response) => {

@@ -1749,3 +1749,111 @@ async fn persistent_js_resource_provider_survives_errors_and_rebuilds_on_configu
         .unwrap();
     assert_eq!(t_after.quality(), "calls1-qcustom");
 }
+
+#[tokio::test]
+async fn host_http_request_does_not_cancel_session_token() {
+    use crate::music::accounts::{AccountManager, CredentialStore};
+    use crate::wasm_runtime::{host_io, HostHandler, HttpRequestOptions};
+
+    #[derive(Default)]
+    struct EmptySecrets;
+    impl CredentialStore for EmptySecrets {
+        fn read(&self, _: &str) -> MusicResult<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn write(&self, _: &str, _: &[u8]) -> MusicResult<()> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> MusicResult<()> {
+            Ok(())
+        }
+    }
+
+    struct Stub(SourceDescriptor);
+    impl MusicAdapter for Stub {
+        fn descriptor(&self) -> &SourceDescriptor {
+            &self.0
+        }
+        fn read_track<'a>(
+            &'a self,
+            _: &'a EntityRef,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, MusicTrack> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+        fn resolve_playback<'a>(
+            &'a self,
+            _: &'a ResolveRequest,
+            _: &'a RequestContext,
+        ) -> AdapterFuture<'a, PlaybackResource> {
+            Box::pin(async { Err(ErrorCode::Unsupported.into()) })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(crate::storage::Store::open(&dir.path().join("http.sqlite3")).unwrap());
+    let accounts = Arc::new(AccountManager::new(store.clone(), Arc::new(EmptySecrets)).unwrap());
+    let manager = Arc::new(AdapterManager::default());
+    let session_source = source();
+    let session_accounts = accounts.clone();
+    manager
+        .register(
+            Arc::new(Stub(descriptor())),
+            Arc::new(move || session_accounts.session(&session_source)),
+        )
+        .unwrap();
+    let (session, adapter_generation) = manager.stamp(&source()).unwrap();
+    let services = Arc::new(
+        host::Services::new(
+            accounts,
+            Arc::downgrade(&manager),
+            store,
+            Arc::new(crate::infrastructure::http::Http::new().unwrap()),
+            host::Permissions {
+                system: false,
+                state: false,
+                credentials: false,
+            },
+            descriptor(),
+        )
+        .unwrap(),
+    );
+    let ctx = host::Context::new(
+        services,
+        RequestContext {
+            session,
+            adapter_generation,
+            deadline: None,
+            cancellation: Cancellation::default(),
+        },
+        true,
+    );
+
+    let request = host_io::Request {
+        url: "not-a-valid-url".into(),
+        method: "GET".into(),
+        headers: Vec::new(),
+        body: Vec::new(),
+        follow_redirects: false,
+        timeout_ms: 1000,
+    };
+    assert!(ctx
+        .http_request_with_options(request.clone(), HttpRequestOptions::default())
+        .await
+        .is_err());
+    assert!(!ctx.cancel.is_cancelled());
+
+    let extra = tokio_util::sync::CancellationToken::new();
+    assert!(ctx
+        .http_request_with_options(
+            request,
+            HttpRequestOptions {
+                cancel: Some(extra.clone()),
+                ..HttpRequestOptions::default()
+            }
+        )
+        .await
+        .is_err());
+    assert!(!ctx.cancel.is_cancelled());
+    assert!(!extra.is_cancelled());
+}
