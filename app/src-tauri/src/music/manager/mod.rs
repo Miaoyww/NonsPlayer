@@ -362,6 +362,57 @@ impl ResourceTicket {
         self.lease
             .check(&(entry.session)(), state.generation, playback_generation)
     }
+    pub(crate) fn diagnose(&self, playback_generation: u64) -> String {
+        let now = Instant::now();
+        let expires_at_ms = self
+            .resource
+            .metadata
+            .expires_at_ms
+            .map_or_else(|| "none".to_owned(), |value| value.to_string());
+        let (remaining_ms, expired_by_ms) = if self.lease.valid_until >= now {
+            (
+                self.lease.valid_until.duration_since(now).as_millis(),
+                0u128,
+            )
+        } else {
+            (
+                0u128,
+                now.duration_since(self.lease.valid_until).as_millis(),
+            )
+        };
+        let detail = if let Some(provider) = &self.provider {
+            provider.diagnose(&self.lease, playback_generation)
+        } else if let Some(entry) = self.entry.as_ref() {
+            let state = entry.lifecycle.snapshot();
+            let cur_session = (entry.session)();
+            format!(
+                "kind=entry source={} enabled={} adapter_gen={}/{} session_gen={}/{} account_same={} playback_gen={}/{} cancelled={} remaining_ms={remaining_ms} expired_by_ms={expired_by_ms}",
+                entry.adapter.descriptor().source.as_str(),
+                state.enabled,
+                self.lease.context.adapter_generation,
+                state.generation,
+                self.lease.context.session.generation,
+                cur_session.generation,
+                self.lease.context.session.account == cur_session.account,
+                self.lease.playback_generation,
+                playback_generation,
+                self.lease.context.cancellation.is_cancelled(),
+            )
+        } else {
+            format!(
+                "kind=detached source={} playback_gen={}/{} cancelled={} remaining_ms={remaining_ms} expired_by_ms={expired_by_ms}",
+                self.lease.context.session.source.as_str(),
+                self.lease.playback_generation,
+                playback_generation,
+                self.lease.context.cancellation.is_cancelled(),
+            )
+        };
+        format!(
+            "age_ms={} expires_at_ms={expires_at_ms} now_ms={} {detail}",
+            self.age_ms(),
+            now_ms()
+        )
+    }
     pub(crate) fn uri(&self) -> &str {
         match &self.resource.access {
             ResourceAccess::Http(http) => &http.url,

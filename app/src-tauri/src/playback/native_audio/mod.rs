@@ -346,7 +346,7 @@ impl AudioEngine {
                         .session
                         .as_ref()
                         .map_or(0, |s| s.rt.current_position_ms.load(Ordering::Acquire));
-                    self.reopen_for_format(format.rate, format.channels, position_ms)?;
+                    self.reopen_for_format("configure", format.rate, format.channels, position_ms)?;
                 }
             }
         }
@@ -374,7 +374,7 @@ impl AudioEngine {
                     .session
                     .as_ref()
                     .map_or(0, |s| s.rt.current_position_ms.load(Ordering::Acquire));
-                self.reopen_for_format(format.rate, format.channels, position_ms)?;
+                self.reopen_for_format("switch_device", format.rate, format.channels, position_ms)?;
             }
         }
         Ok(())
@@ -811,7 +811,12 @@ impl AudioEngine {
                                 .as_ref()
                                 .map_or(0, |s| s.rt.current_position_ms.load(Ordering::Acquire));
                             let rel_ms = position_ms.saturating_sub(self.current_cue_start_ms);
-                            self.reopen_for_format(format.rate, format.channels, rel_ms)?;
+                            self.reopen_for_format(
+                                "resume_exclusive",
+                                format.rate,
+                                format.channels,
+                                rel_ms,
+                            )?;
                         }
                         Err(error) => {
                             crate::infrastructure::diagnostics::warn(
@@ -855,7 +860,12 @@ impl AudioEngine {
                     self.waiting_for_device = false;
                     self.output_status = status;
                     let rel_ms = position_ms.saturating_sub(self.current_cue_start_ms);
-                    if let Err(error) = self.reopen_for_format(rate, channels, rel_ms) {
+                    if let Err(error) = self.reopen_for_format(
+                        "output_event_format_changed",
+                        rate,
+                        channels,
+                        rel_ms,
+                    ) {
                         return Some(Feedback {
                             kind: FeedbackKind::DeviceError,
                             position_ms,
@@ -909,15 +919,59 @@ impl AudioEngine {
         None
     }
 
-    fn reopen_for_format(&mut self, rate: u32, channels: usize, position_ms: u64) -> AppResult<()> {
+    fn reopen_for_format(
+        &mut self,
+        origin: &'static str,
+        rate: u32,
+        channels: usize,
+        position_ms: u64,
+    ) -> AppResult<()> {
         let Some(source) = self.current_source.as_ref() else {
             return Ok(());
         };
         let resolved = source.resolved.clone();
         let resource = source.resource.clone();
         let generation = source.generation;
+        let track_source = crate::infrastructure::diagnostics::field(resolved.track.source_id());
+        let track_id = match &resolved.track.source {
+            crate::model::TrackSource::Online { track } => {
+                crate::infrastructure::diagnostics::field(track.reference.id.as_str())
+            }
+            crate::model::TrackSource::Local { .. } => "local".into(),
+        };
+        let uri_kind = if resolved.decoded_audio.is_some() {
+            "decoded_file"
+        } else if matches!(
+            resolved.track.source,
+            crate::model::TrackSource::Local { .. }
+        ) {
+            "local"
+        } else if resolved.uri.starts_with("file:") {
+            "cache_file"
+        } else {
+            "http"
+        };
+        let prev_rate = self.session.as_ref().map_or(0, |s| s.rate);
+        let prev_channels = self.session.as_ref().map_or(0, |s| s.channels);
+        let resource_age_ms = resource.as_ref().map_or(0, |r| r.age_ms());
+        log::info!(
+            target: "nons::audio",
+            "operation=playback.reopen_for_format stage=start origin={origin} source={track_source} track_id={track_id} uri_kind={uri_kind} prev_rate={prev_rate} prev_ch={prev_channels} new_rate={rate} new_ch={channels} position_ms={position_ms} cue_start_ms={} follow_default={} mode={:?} playing={} has_resource={} resource_age_ms={resource_age_ms} has_next_source={} generation={generation}",
+            self.current_cue_start_ms,
+            self.device_id.is_none(),
+            self.output_status.mode,
+            self.playing,
+            resource.is_some(),
+            self.next_source.is_some(),
+        );
         if let Some(resource) = &resource {
-            if resource.check(generation).is_err() {
+            if let Err(check_error) = resource.check(generation) {
+                let diag = resource.diagnose(generation);
+                log::warn!(
+                    target: "nons::audio",
+                    "operation=playback.reopen_for_format stage=resource_check_failed origin={origin} source={track_source} track_id={track_id} uri_kind={uri_kind} code={:?} error={check_error} {diag}",
+                    check_error.code,
+                );
                 return Err("音频资源已过期".into());
             }
         }
@@ -973,9 +1027,21 @@ impl AudioEngine {
                 self.output_status = fmt.status;
             }
             OpenOutcome::FallbackFormatChanged(fmt) => {
+                log::warn!(
+                    target: "nons::audio",
+                    "operation=playback.reopen_for_format stage=fallback_format_changed prev_rate={rate} prev_ch={channels} new_rate={} new_ch={} reason={:?}",
+                    fmt.rate,
+                    fmt.channels,
+                    fmt.status.fallback_reason,
+                );
                 self.output_status = fmt.status;
                 self.reaper.reap(decoder);
-                return self.reopen_for_format(fmt.rate, fmt.channels, position_ms);
+                return self.reopen_for_format(
+                    "fallback_format_changed",
+                    fmt.rate,
+                    fmt.channels,
+                    position_ms,
+                );
             }
         }
         self.session = Some(Session {

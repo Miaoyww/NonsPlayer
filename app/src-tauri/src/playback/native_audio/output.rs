@@ -579,6 +579,15 @@ impl SinkRuntime {
         }
 
         if probed.rate != active.rate || probed.channels != active.channels {
+            log::info!(
+                target: "nons::audio",
+                "operation=playback.audio.switch stage=format_changed follow_default={} exclusive={exclusive} old_rate={} old_ch={} new_rate={} new_ch={}",
+                device_id.is_none(),
+                active.rate,
+                active.channels,
+                probed.rate,
+                probed.channels,
+            );
             self.target_device_id = device_id;
             self.exclusive_requested = exclusive;
             self.preferred_source = source_for_probe;
@@ -955,6 +964,13 @@ impl SinkRuntime {
                     let endpoint_id = stream.endpoint_id();
                     let status = exclusive_status(fmt, self.fallback_seq);
                     if fmt.rate != active_rate || fmt.channels != active_channels {
+                        log::info!(
+                            target: "nons::audio",
+                            "operation=playback.audio.rebind stage=format_changed mode=exclusive follow_default={} old_rate={active_rate} old_ch={active_channels} new_rate={} new_ch={} position_ms={position_ms}",
+                            target.is_none(),
+                            fmt.rate,
+                            fmt.channels,
+                        );
                         drop(stream);
                         if let Some(old) = self.active.take() {
                             old.into_dropped();
@@ -1037,6 +1053,16 @@ impl SinkRuntime {
                 };
                 if new_rate != active.rate || new_channels != active.channels {
                     let position_ms = active.current_position_ms();
+                    let endpoint_changed = endpoint_id != active.endpoint_id;
+                    let output_failed = active.rt.output_failed.load(Ordering::Acquire);
+                    log::info!(
+                        target: "nons::audio",
+                        "operation=playback.audio.rebind stage=format_changed mode=shared follow_default={} endpoint_changed={endpoint_changed} output_failed={output_failed} old_rate={} old_ch={} new_rate={new_rate} new_ch={new_channels} position_ms={position_ms} fallback_reason={:?}",
+                        target.is_none(),
+                        active.rate,
+                        active.channels,
+                        fallback_reason,
+                    );
                     if let Some(old) = self.active.take() {
                         old.into_dropped();
                     }
@@ -1387,6 +1413,15 @@ fn run_sink(
                     let _ = reply.send(());
                 }
                 Signal::EndpointChanged => {
+                    if sink.debounce_until.is_none() {
+                        log::info!(
+                            target: "nons::audio",
+                            "operation=playback.audio.endpoint_changed follow_default={} has_active={} exclusive_suspended={}",
+                            sink.target_device_id.is_none(),
+                            sink.active.is_some(),
+                            sink.suspended_exclusive,
+                        );
+                    }
                     sink.debounce_until = Some(Instant::now() + ENDPOINT_DEBOUNCE);
                     sink.retry_attempt = 0;
                     #[cfg(windows)]
@@ -1395,6 +1430,14 @@ fn run_sink(
                     }
                 }
                 Signal::StreamError => {
+                    if sink.debounce_until.is_none() {
+                        log::warn!(
+                            target: "nons::audio",
+                            "operation=playback.audio.stream_error follow_default={} has_active={}",
+                            sink.target_device_id.is_none(),
+                            sink.active.is_some(),
+                        );
+                    }
                     sink.retry_attempt = 0;
                     sink.debounce_until = Some(Instant::now() + Duration::from_millis(80));
                 }
