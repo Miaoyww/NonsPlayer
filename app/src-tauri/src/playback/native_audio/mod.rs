@@ -15,18 +15,19 @@ pub(crate) mod dsp;
 mod http_stream;
 mod mixer;
 mod output;
+mod output_bridge;
 mod wasapi_exclusive;
 
 use crate::infrastructure::http::Http;
 use crate::model::{AppResult, AudioOutputMode, AudioOutputStatus, PlayerSnapshot, ResolvedTrack};
 use cpal::{traits::DeviceTrait, FromSample, Sample, SampleFormat, SizedSample};
-use crossbeam_queue::ArrayQueue;
 use decoder::{Decoder, DecoderReaper};
 pub(crate) use decoder::{PendingDecoder, SourceAudioFormat};
 use dsp::{AudioDspOptions, CrossfadeCurve, DspSnapshot, TransitionPlan};
 pub(crate) use http_stream::HttpStreamContext;
 use mixer::{Mixer, RtCommand, RtState, RtTransitionPlan, Voice};
-use output::{OpenOutcome, OutputEvent, OutputSink, SwitchOutcome};
+use output::{OutputEvent, OutputSink, SwitchOutcome};
+use output_bridge::{OutputBridge, OutputConsumer};
 use std::{
     sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
@@ -76,30 +77,10 @@ pub(crate) struct Feedback {
     pub output_status: Option<AudioOutputStatus>,
 }
 
-/// Transfers ownership of `Mixer` exclusively into the CPAL callback and hands it back
-/// lock-free when the stream is dropped (for seamless device recovery).
-struct StreamMixerGuard {
-    mixer: Option<Mixer>,
-    return_slot: Arc<ArrayQueue<Mixer>>,
-}
-
-impl Drop for StreamMixerGuard {
-    fn drop(&mut self) {
-        if let Some(mixer) = self.mixer.take() {
-            let _ = self.return_slot.push(mixer);
-        }
-    }
-}
-
-struct ActiveSource {
-    resolved: ResolvedTrack,
-    resource: Resource,
-    generation: u64,
-}
-
 struct Session {
     rt: Arc<RtState>,
-    /// Kept only when no CPAL stream is currently attached (e.g. unit tests).
+    output_bridge: Option<OutputBridge>,
+    /// Kept only when no output stream is currently attached (e.g. unit tests).
     #[cfg_attr(not(test), allow(dead_code))]
     detached_mixer: Option<Mixer>,
     decoders: Vec<(u64, Decoder)>,
@@ -142,6 +123,9 @@ impl Session {
     }
 
     fn teardown_with(mut self, reaper: &DecoderReaper) {
+        if let Some(mut bridge) = self.output_bridge.take() {
+            bridge.shutdown();
+        }
         for (_, decoder) in &self.decoders {
             decoder.buffer.stop();
         }
@@ -158,6 +142,9 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if let Some(mut bridge) = self.output_bridge.take() {
+            bridge.shutdown();
+        }
         for (_, decoder) in &self.decoders {
             decoder.buffer.stop();
         }
@@ -190,11 +177,9 @@ pub(crate) struct AudioEngine {
     volume: f64,
     current_voice_id: Option<u64>,
     current_cue_start_ms: u64,
-    current_source: Option<ActiveSource>,
     current_source_format: Option<SourceAudioFormat>,
     next_voice_id: Option<u64>,
     next_cue_start_ms: u64,
-    next_source: Option<ActiveSource>,
     next_source_format: Option<SourceAudioFormat>,
     voice_id_seq: u64,
     last_status: Option<FeedbackKind>,
@@ -238,11 +223,9 @@ impl AudioEngine {
             volume: 0.8,
             current_voice_id: None,
             current_cue_start_ms: 0,
-            current_source: None,
             current_source_format: None,
             next_voice_id: None,
             next_cue_start_ms: 0,
-            next_source: None,
             next_source_format: None,
             voice_id_seq: 1,
             last_status: None,
@@ -340,21 +323,14 @@ impl AudioEngine {
                 SwitchOutcome::Unchanged(status) | SwitchOutcome::Rebound(status) => {
                     self.output_status = status;
                 }
-                SwitchOutcome::FormatChanged(format) => {
-                    self.output_status = format.status;
-                    let position_ms = self
-                        .session
-                        .as_ref()
-                        .map_or(0, |s| s.rt.current_position_ms.load(Ordering::Acquire));
-                    self.reopen_for_format(format.rate, format.channels, position_ms)?;
-                }
             }
         }
         Ok(device_changed || exclusive_changed)
     }
 
     /// Switches output device by opening and validating the real stream on the
-    /// `OutputSink` thread once. Leaves the previous stream untouched on error.
+    /// `OutputSink` thread once. Decoders, HTTP streams, and `ResourceTicket` leases
+    /// remain untouched even when the target device uses a different sample rate or channels.
     pub fn switch_device(&mut self, device_id: Option<String>) -> AppResult<()> {
         let exclusive = self.exclusive_mode;
         let source_format = self.current_source_format;
@@ -368,21 +344,12 @@ impl AudioEngine {
             SwitchOutcome::Unchanged(status) | SwitchOutcome::Rebound(status) => {
                 self.output_status = status;
             }
-            SwitchOutcome::FormatChanged(format) => {
-                self.output_status = format.status;
-                let position_ms = self
-                    .session
-                    .as_ref()
-                    .map_or(0, |s| s.rt.current_position_ms.load(Ordering::Acquire));
-                self.reopen_for_format(format.rate, format.channels, position_ms)?;
-            }
         }
         Ok(())
     }
 
     pub fn cancel_preload(&mut self) -> AppResult<()> {
         let expected = self.next_voice_id.take();
-        self.next_source = None;
         self.next_source_format = None;
         if let Some(session) = &mut self.session {
             if let Some(expected_id) = expected {
@@ -602,11 +569,6 @@ impl AudioEngine {
         session.decoders.push((voice_id, decoder));
         self.next_voice_id = Some(voice_id);
         self.next_cue_start_ms = cue_start_ms;
-        self.next_source = Some(ActiveSource {
-            resolved,
-            resource,
-            generation,
-        });
         self.next_source_format = next_source_format;
         Ok(Some(voice_id))
     }
@@ -615,7 +577,6 @@ impl AudioEngine {
         let next_id = self.next_voice_id.take().ok_or("下一首音频尚未准备")?;
         self.current_voice_id = Some(next_id);
         self.current_cue_start_ms = self.next_cue_start_ms;
-        self.current_source = self.next_source.take();
         self.current_source_format = self.next_source_format.take();
         self.current_loudness_gain = self.next_loudness_gain;
         self.next_loudness_gain = 1.0;
@@ -653,7 +614,6 @@ impl AudioEngine {
         }
         self.current_voice_id = Some(next_id);
         self.current_cue_start_ms = self.next_cue_start_ms;
-        self.current_source = self.next_source.take();
         self.current_source_format = self.next_source_format.take();
         self.current_loudness_gain = self.next_loudness_gain;
         self.next_loudness_gain = 1.0;
@@ -693,11 +653,9 @@ impl AudioEngine {
         }
         self.current_voice_id = None;
         self.current_cue_start_ms = 0;
-        self.current_source = None;
         self.current_source_format = None;
         self.next_voice_id = None;
         self.next_cue_start_ms = 0;
-        self.next_source = None;
         self.next_source_format = None;
         self.playing = false;
         self.exclusive_suspended = false;
@@ -775,6 +733,9 @@ impl AudioEngine {
         let decoder = session.decoder_for(current_id).ok_or("当前解码器不可用")?;
         decoder.seek(target_ms);
         let _ = session.rt.push_command(RtCommand::NotifySeek { target_ms });
+        if let Some(bridge) = session.output_bridge.as_ref() {
+            bridge.pipe().notify_seek();
+        }
         session
             .rt
             .current_position_ms
@@ -803,15 +764,6 @@ impl AudioEngine {
                     match output.resume_exclusive(source_format) {
                         Ok(SwitchOutcome::Unchanged(status) | SwitchOutcome::Rebound(status)) => {
                             self.output_status = status;
-                        }
-                        Ok(SwitchOutcome::FormatChanged(format)) => {
-                            self.output_status = format.status;
-                            let position_ms = self
-                                .session
-                                .as_ref()
-                                .map_or(0, |s| s.rt.current_position_ms.load(Ordering::Acquire));
-                            let rel_ms = position_ms.saturating_sub(self.current_cue_start_ms);
-                            self.reopen_for_format(format.rate, format.channels, rel_ms)?;
                         }
                         Err(error) => {
                             crate::infrastructure::diagnostics::warn(
@@ -846,36 +798,6 @@ impl AudioEngine {
                     self.waiting_for_device = false;
                     self.last_consumed_at = Instant::now();
                 }
-                OutputEvent::FormatChanged {
-                    rate,
-                    channels,
-                    position_ms,
-                    status,
-                } => {
-                    self.waiting_for_device = false;
-                    self.output_status = status;
-                    let rel_ms = position_ms.saturating_sub(self.current_cue_start_ms);
-                    if let Err(error) = self.reopen_for_format(rate, channels, rel_ms) {
-                        return Some(Feedback {
-                            kind: FeedbackKind::DeviceError,
-                            position_ms,
-                            duration_ms: 0,
-                            error: Some(error),
-                            retryable: false,
-                            next_voice_id: None,
-                            output_status: None,
-                        });
-                    }
-                    return Some(Feedback {
-                        kind: FeedbackKind::OutputStatus,
-                        position_ms,
-                        duration_ms: 0,
-                        error: None,
-                        retryable: false,
-                        next_voice_id: None,
-                        output_status: Some(self.output_status.clone()),
-                    });
-                }
                 OutputEvent::DeviceUnavailable { error } => {
                     self.waiting_for_device = false;
                     let position_ms = self
@@ -909,96 +831,6 @@ impl AudioEngine {
         None
     }
 
-    fn reopen_for_format(&mut self, rate: u32, channels: usize, position_ms: u64) -> AppResult<()> {
-        let Some(source) = self.current_source.as_ref() else {
-            return Ok(());
-        };
-        let resolved = source.resolved.clone();
-        let resource = source.resource.clone();
-        let generation = source.generation;
-        if let Some(resource) = &resource {
-            if resource.check(generation).is_err() {
-                return Err("音频资源已过期".into());
-            }
-        }
-        let playing = self.playing;
-        let volume = self.volume;
-        let device_id = self.device_id.clone();
-        let exclusive = self.is_exclusive_enabled()
-            && self.output_status.mode == AudioOutputMode::WasapiExclusive;
-        let source_format = self.current_source_format;
-        let http_context = self.http_context();
-
-        if let Some(session) = self.session.take() {
-            session.teardown_with(&self.reaper);
-        }
-        self.next_voice_id = None;
-        self.next_cue_start_ms = 0;
-        self.next_source = None;
-        self.next_source_format = None;
-
-        let voice_id = self.alloc_voice_id();
-        let cue_start_ms = resolved.track.cue().map_or(0, |cue| cue.start_ms);
-        let decoder = Decoder::spawn_with_resource(
-            resolved,
-            rate,
-            channels,
-            position_ms,
-            resource,
-            generation,
-            http_context,
-        )?;
-        let mixer = Mixer::new(
-            Voice::with_gain(
-                voice_id,
-                decoder.buffer.clone(),
-                cue_start_ms.saturating_add(position_ms),
-                cue_start_ms,
-                self.current_loudness_gain,
-            ),
-            playing,
-            volume as f32,
-            self.fades,
-            self.crossfade_ms,
-        )
-        .with_rebuffer_ms(REBUFFER_MS);
-        let rt = mixer.rt.clone();
-        rt.set_crossfade_curve(self.crossfade_curve);
-        let _ = rt.push_command(RtCommand::SetDsp(self.dsp_snapshot()));
-        match self
-            .ensure_output()
-            .open(device_id, exclusive, source_format, mixer, rt.clone())?
-        {
-            OpenOutcome::Opened(fmt) => {
-                self.output_status = fmt.status;
-            }
-            OpenOutcome::FallbackFormatChanged(fmt) => {
-                self.output_status = fmt.status;
-                self.reaper.reap(decoder);
-                return self.reopen_for_format(fmt.rate, fmt.channels, position_ms);
-            }
-        }
-        self.session = Some(Session {
-            rt,
-            detached_mixer: None,
-            decoders: vec![(voice_id, decoder)],
-            rate,
-            channels,
-            drained_at: None,
-        });
-        #[cfg(test)]
-        {
-            self.stream_opens += 1;
-        }
-        self.current_voice_id = Some(voice_id);
-        self.current_cue_start_ms = cue_start_ms;
-        self.last_status = None;
-        self.last_consumed = 0;
-        self.last_consumed_at = Instant::now();
-        self.waiting_for_device = false;
-        Ok(())
-    }
-
     pub fn poll(&mut self) -> Option<Feedback> {
         if let Some(feedback) = self.drain_output_events() {
             return Some(feedback);
@@ -1006,7 +838,11 @@ impl AudioEngine {
         let session = self.session.as_mut()?;
         session.drain_retired(&self.reaper);
         let rt = &session.rt;
-        let position_ms = rt.current_position_ms.load(Ordering::Acquire);
+        let ring_ms = rt.output_ring_ms.load(Ordering::Acquire);
+        let position_ms = rt
+            .current_position_ms
+            .load(Ordering::Acquire)
+            .saturating_sub(ring_ms);
         let duration_ms = self
             .current_cue_start_ms
             .saturating_add(rt.current_duration_ms.load(Ordering::Acquire));
@@ -1079,7 +915,11 @@ impl AudioEngine {
             FeedbackKind::HandoffReady
         } else if playing && current_finished && !has_outgoing {
             let drained_at = session.drained_at.get_or_insert_with(Instant::now);
-            if drained_at.elapsed() < Duration::from_millis(rt.latency_ms.load(Ordering::Relaxed)) {
+            let drain_ms = rt
+                .latency_ms
+                .load(Ordering::Relaxed)
+                .saturating_add(ring_ms);
+            if drained_at.elapsed() < Duration::from_millis(drain_ms) {
                 return None;
             }
             FeedbackKind::Ended
@@ -1130,33 +970,37 @@ impl AudioEngine {
         let format =
             self.ensure_output()
                 .probe_format(device_id.clone(), exclusive, source_format)?;
+        if let Some(output) = &self.output {
+            output.close();
+        }
         if let Some(session) = self.session.take() {
             session.teardown_with(&self.reaper);
         }
         self.next_voice_id = None;
         self.next_cue_start_ms = 0;
-        self.next_source = None;
         self.next_source_format = None;
         self.next_loudness_gain = 1.0;
 
         let voice_id = self.alloc_voice_id();
         let cue_start_ms = resolved.track.cue().map_or(0, |cue| cue.start_ms);
-        let mut rate = format.rate;
-        let mut channels = format.channels;
+        // Use source format as the internal bus when pre-probed (exclusive mode),
+        // or the initial output format otherwise so resampling stays bypassed until a device changes.
+        let (bus_rate, bus_channels) =
+            source_format.map_or((format.rate, format.channels), |s| (s.rate, s.channels));
         let http_context = self.http_context();
-        let mut decoder = match pending.take() {
-            Some(pending) => pending.activate(rate, channels, position_ms)?,
+        let decoder = match pending.take() {
+            Some(pending) => pending.activate(bus_rate, bus_channels, position_ms)?,
             None => Decoder::spawn_with_resource(
-                resolved.clone(),
-                rate,
-                channels,
+                resolved,
+                bus_rate,
+                bus_channels,
                 position_ms,
-                resource.clone(),
+                resource,
                 generation,
-                http_context.clone(),
+                http_context,
             )?,
         };
-        let mut mixer = Mixer::new(
+        let mixer = Mixer::new(
             Voice::with_gain(
                 voice_id,
                 decoder.buffer.clone(),
@@ -1170,69 +1014,26 @@ impl AudioEngine {
             self.crossfade_ms,
         )
         .with_rebuffer_ms(REBUFFER_MS);
-        let mut rt = mixer.rt.clone();
+        let rt = mixer.rt.clone();
         rt.set_crossfade_curve(self.crossfade_curve);
         let _ = rt.push_command(RtCommand::SetDsp(self.dsp_snapshot()));
-        let open_outcome = self.ensure_output().open(
-            device_id.clone(),
+        let bridge =
+            OutputBridge::start(mixer, bus_rate, bus_channels, format.rate, format.channels)?;
+        let opened = self.ensure_output().open(
+            device_id,
             exclusive,
             source_format,
-            mixer,
+            bridge.pipe(),
             rt.clone(),
         )?;
-        match open_outcome {
-            OpenOutcome::Opened(opened) => {
-                self.output_status = opened.status;
-            }
-            OpenOutcome::FallbackFormatChanged(fallback) => {
-                self.output_status = fallback.status.clone();
-                self.reaper.reap(decoder);
-                rate = fallback.rate;
-                channels = fallback.channels;
-                decoder = Decoder::spawn_with_resource(
-                    resolved.clone(),
-                    rate,
-                    channels,
-                    position_ms,
-                    resource.clone(),
-                    generation,
-                    http_context,
-                )?;
-                mixer = Mixer::new(
-                    Voice::with_gain(
-                        voice_id,
-                        decoder.buffer.clone(),
-                        cue_start_ms.saturating_add(position_ms),
-                        cue_start_ms,
-                        self.current_loudness_gain,
-                    ),
-                    playing,
-                    volume as f32,
-                    self.fades,
-                    self.crossfade_ms,
-                )
-                .with_rebuffer_ms(REBUFFER_MS);
-                rt = mixer.rt.clone();
-                rt.set_crossfade_curve(self.crossfade_curve);
-                let _ = rt.push_command(RtCommand::SetDsp(self.dsp_snapshot()));
-                if let OpenOutcome::Opened(opened) =
-                    self.ensure_output()
-                        .open(device_id, false, source_format, mixer, rt.clone())?
-                {
-                    self.output_status = AudioOutputStatus {
-                        fallback_reason: fallback.status.fallback_reason,
-                        fallback_seq: fallback.status.fallback_seq,
-                        ..opened.status
-                    };
-                }
-            }
-        }
+        self.output_status = opened.status;
         self.session = Some(Session {
             rt,
+            output_bridge: Some(bridge),
             detached_mixer: None,
             decoders: vec![(voice_id, decoder)],
-            rate,
-            channels,
+            rate: bus_rate,
+            channels: bus_channels,
             drained_at: None,
         });
         #[cfg(test)]
@@ -1241,11 +1042,6 @@ impl AudioEngine {
         }
         self.current_voice_id = Some(voice_id);
         self.current_cue_start_ms = cue_start_ms;
-        self.current_source = Some(ActiveSource {
-            resolved,
-            resource,
-            generation,
-        });
         self.current_source_format = source_format;
         self.playing = playing;
         self.volume = volume;
@@ -1275,15 +1071,14 @@ impl AudioEngine {
 fn build_stream(
     device: &cpal::Device,
     supported: &cpal::SupportedStreamConfig,
-    mixer: Mixer,
-    return_slot: Arc<ArrayQueue<Mixer>>,
+    consumer: OutputConsumer,
     rt: Arc<RtState>,
     on_error: Arc<dyn Fn() + Send + Sync>,
 ) -> AppResult<cpal::Stream> {
     let config = supported.config();
     macro_rules! build {
         ($sample:ty) => {
-            build_typed::<$sample>(device, config, mixer, return_slot, rt, on_error)
+            build_typed::<$sample>(device, config, consumer, rt, on_error)
         };
     }
     match supported.sample_format() {
@@ -1305,18 +1100,13 @@ fn build_stream(
 fn build_typed<T: SizedSample + Sample + FromSample<f32>>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    mixer: Mixer,
-    return_slot: Arc<ArrayQueue<Mixer>>,
+    mut consumer: OutputConsumer,
     rt: Arc<RtState>,
     on_error: Arc<dyn Fn() + Send + Sync>,
 ) -> AppResult<cpal::Stream> {
     let rate = config.sample_rate;
     let channels = config.channels as usize;
     let error_rt = rt.clone();
-    let mut guard = StreamMixerGuard {
-        mixer: Some(mixer),
-        return_slot,
-    };
     device
         .build_output_stream(
             config,
@@ -1327,11 +1117,7 @@ fn build_typed<T: SizedSample + Sample + FromSample<f32>>(
                     output_drain_ms(delay, data.len(), rate, channels),
                     Ordering::Relaxed,
                 );
-                if let Some(mixer) = guard.mixer.as_mut() {
-                    mixer.render(data);
-                } else {
-                    data.fill(T::EQUILIBRIUM);
-                }
+                consumer.render_typed(data);
             },
             move |error| {
                 crate::infrastructure::diagnostics::warn_error(

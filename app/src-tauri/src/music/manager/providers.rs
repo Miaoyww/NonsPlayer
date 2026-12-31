@@ -57,6 +57,48 @@ impl ProviderLease {
         }
         lease.check(&self.entry.session(), state.generation, generation)
     }
+
+    pub(super) fn diagnose(&self, lease: &ResourceLease, generation: u64) -> String {
+        let state = self.entry.lifecycle.snapshot();
+        let cur_session = self.entry.session();
+        let origin_diag = match &self.origin {
+            Some((entry, context)) => {
+                let origin_state = entry.lifecycle.snapshot();
+                let origin_session = (entry.session)();
+                format!(
+                    "origin_source={} origin_enabled={} origin_adapter_gen={}/{} origin_session_gen={}/{} origin_account_same={} origin_cancelled={}",
+                    entry.adapter.descriptor().source.as_str(),
+                    origin_state.enabled,
+                    context.adapter_generation,
+                    origin_state.generation,
+                    context.session.generation,
+                    origin_session.generation,
+                    context.session.account == origin_session.account,
+                    context.cancellation.is_cancelled()
+                )
+            }
+            None => "origin=none".into(),
+        };
+        let now = Instant::now();
+        let (remaining_ms, expired_by_ms) = if lease.valid_until >= now {
+            (lease.valid_until.duration_since(now).as_millis(), 0u128)
+        } else {
+            (0u128, now.duration_since(lease.valid_until).as_millis())
+        };
+        format!(
+            "kind=provider provider_source={} provider_enabled={} adapter_gen={}/{} session_gen={}/{} account_same={} playback_gen={}/{} cancelled={} remaining_ms={remaining_ms} expired_by_ms={expired_by_ms} {origin_diag}",
+            self.entry.adapter.descriptor().id.as_str(),
+            state.enabled,
+            lease.context.adapter_generation,
+            state.generation,
+            lease.context.session.generation,
+            cur_session.generation,
+            lease.context.session.account == cur_session.account,
+            lease.playback_generation,
+            generation,
+            lease.context.cancellation.is_cancelled(),
+        )
+    }
 }
 #[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

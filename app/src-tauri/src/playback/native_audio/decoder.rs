@@ -606,9 +606,21 @@ fn open_http(
     for url in urls {
         let guard = resource.clone();
         let allow = move || {
-            guard
-                .as_ref()
-                .is_none_or(|ticket| ticket.check(generation).is_ok())
+            let Some(ticket) = guard.as_ref() else {
+                return true;
+            };
+            match ticket.check(generation) {
+                Ok(()) => true,
+                Err(error) => {
+                    let diag = ticket.diagnose(generation);
+                    log::warn!(
+                        target: "nons::audio",
+                        "operation=playback.http.resource_check_failed code={:?} error={error} {diag}",
+                        error.code,
+                    );
+                    false
+                }
+            }
         };
         match BufferedHttpAudioSource::open(
             url,

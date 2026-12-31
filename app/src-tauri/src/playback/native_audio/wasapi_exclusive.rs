@@ -1,6 +1,6 @@
 //! Native Windows WASAPI exclusive output backend built directly on `windows` 0.62.
 //!
-//! Shares the lock-free `Mixer` with CPAL shared mode while providing:
+//! Shares the lock-free `OutputConsumer` with CPAL shared mode while providing:
 //! - Sample-rate family negotiation (`44.1k` / `48k` families, exact match first).
 //! - Source channel matching with stereo fallback and highest-precision container priority
 //!   (`I32 -> I24-in-32 -> I24 packed -> F32 -> I16`).
@@ -11,9 +11,7 @@
 //! - Pre-start silence prefill and pre-stop residual-buffer soft mute to prevent clicks/pops.
 
 #[cfg(windows)]
-use super::mixer::{Mixer, RtState};
-#[cfg(windows)]
-use crossbeam_queue::ArrayQueue;
+use super::{mixer::RtState, output_bridge::OutputConsumer};
 #[cfg(windows)]
 use std::sync::Arc;
 
@@ -821,33 +819,6 @@ mod win {
         Err(hr)
     }
 
-    /// Returns `mixer` to `mixer_return` whenever dropped before being moved out,
-    /// guaranteeing zero mixer loss on any early error path.
-    struct MixerReturnGuard {
-        mixer: Option<Mixer>,
-        return_slot: Arc<ArrayQueue<Mixer>>,
-    }
-
-    impl MixerReturnGuard {
-        fn new(mixer: Mixer, return_slot: Arc<ArrayQueue<Mixer>>) -> Self {
-            Self {
-                mixer: Some(mixer),
-                return_slot,
-            }
-        }
-        fn take(&mut self) -> Option<Mixer> {
-            self.mixer.take()
-        }
-    }
-
-    impl Drop for MixerReturnGuard {
-        fn drop(&mut self) {
-            if let Some(mixer) = self.mixer.take() {
-                let _ = self.return_slot.push(mixer);
-            }
-        }
-    }
-
     pub(crate) struct ExclusiveStream {
         format: ExclusiveFormat,
         timing: ExclusiveTimingMode,
@@ -869,20 +840,16 @@ mod win {
             Ok((format, endpoint_id))
         }
 
-        /// Opens a Windows WASAPI exclusive stream.
-        /// On failure, `mixer` is ALWAYS returned via `mixer_return` so the caller can
-        /// immediately fall back to CPAL shared mode without losing playback state.
+        /// Opens a Windows WASAPI exclusive stream consuming from the shared `OutputConsumer`.
         #[allow(clippy::too_many_arguments)]
         pub(crate) fn open(
             device_id: Option<&str>,
             requested_rate: u32,
             requested_channels: usize,
-            mixer: Mixer,
-            mixer_return: Arc<ArrayQueue<Mixer>>,
+            consumer: OutputConsumer,
             rt: Arc<RtState>,
             on_error: Arc<dyn Fn() + Send + Sync>,
         ) -> Result<Self, ExclusiveOpenError> {
-            let mut mixer_guard = MixerReturnGuard::new(mixer, mixer_return.clone());
             let (device, endpoint_id) = open_endpoint(device_id)?;
             let mut client = activate_client(&device)?;
             let (format, wf) = negotiate_format(&client, requested_rate, requested_channels)?;
@@ -1028,17 +995,16 @@ mod win {
                 })?;
             }
 
-            let mixer_slot = Arc::new(std::sync::Mutex::new(mixer_guard.take()));
-            let worker_slot = mixer_slot.clone();
+            let consumer_slot = Arc::new(std::sync::Mutex::new(Some(consumer)));
+            let worker_slot = consumer_slot;
             let worker_stop = stop.clone();
             let worker_event = wake_event.clone();
             let worker_rt = rt.clone();
-            let worker_return = mixer_return.clone();
             let worker_error = on_error;
             let thread = match thread::Builder::new()
                 .name("nons-wasapi-exclusive".into())
                 .spawn(move || {
-                    let Some(mixer) = worker_slot.lock().ok().and_then(|mut g| g.take()) else {
+                    let Some(consumer) = worker_slot.lock().ok().and_then(|mut g| g.take()) else {
                         return;
                     };
                     render_loop(
@@ -1046,8 +1012,7 @@ mod win {
                         format,
                         timing,
                         buffer_frames,
-                        mixer,
-                        worker_return,
+                        consumer,
                         worker_rt,
                         worker_stop,
                         worker_event,
@@ -1058,9 +1023,6 @@ mod win {
                 Err(error) => {
                     let _ = unsafe { client.Stop() };
                     let _ = unsafe { client.Reset() };
-                    if let Some(m) = mixer_slot.lock().ok().and_then(|mut g| g.take()) {
-                        let _ = mixer_return.push(m);
-                    }
                     return Err(ExclusiveOpenError {
                         message: format!("无法启动独占音频线程：{error}"),
                         device_unavailable: false,
@@ -1126,8 +1088,7 @@ mod win {
         format: ExclusiveFormat,
         timing: ExclusiveTimingMode,
         buffer_frames: u32,
-        mut mixer: Mixer,
-        mixer_return: Arc<ArrayQueue<Mixer>>,
+        mut consumer: OutputConsumer,
         rt: Arc<RtState>,
         stop: Arc<AtomicBool>,
         wake_event: Arc<OwnedHandle>,
@@ -1230,7 +1191,7 @@ mod win {
 
             let sample_count = frames_available as usize * format.channels;
             let buf_slice = &mut scratch[..sample_count];
-            mixer.render(buf_slice);
+            consumer.render_f32(buf_slice);
 
             let out_ptr = match unsafe { handles.render_client.GetBuffer(frames_available) } {
                 Ok(ptr) => ptr,
@@ -1277,8 +1238,7 @@ mod win {
                 let _ = AvRevertMmThreadCharacteristics(handle);
             }
         }
-        // Return mixer BEFORE notifying stream error so OutputSink can immediately recover/fallback.
-        let _ = mixer_return.push(mixer);
+        drop(consumer);
         if let Some(hr) = failed_hr {
             log::warn!(
                 target: "nons::audio",
